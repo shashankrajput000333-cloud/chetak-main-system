@@ -1,0 +1,138 @@
+"""Zerodha broker adapter -- wraps ``kiteconnect.KiteTicker``.
+
+KiteTicker runs a threaded WebSocket and delivers ticks as a list of
+dicts via ``on_ticks(ws, ticks)``.  This adapter normalises each dict
+and bridges it to the asyncio tick queue.
+
+SDK docs: https://kite.trade/docs/pykiteconnect/v4/
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+
+from ..models import ConnectionState, NormalizedTick
+from .base import BrokerAdapterBase
+
+logger = logging.getLogger(__name__)
+
+
+class ZerodhaAdapter(BrokerAdapterBase):
+    """Wraps ``kiteconnect.KiteTicker``."""
+
+    broker_name = "zerodha"
+
+    def __init__(self, loop: asyncio.AbstractEventLoop) -> None:
+        super().__init__(loop)
+        self._kws = None
+        self._instrument_cache: dict[str, int] = {}  # symbol -> token
+        self._token_to_symbol: dict[int, str] = {}    # token -> symbol
+
+    # ── Lifecycle ──────────────────────────────────────────────────────
+
+    def connect(self, credentials: dict) -> None:
+        from kiteconnect import KiteTicker
+
+        api_key = credentials["api_key"]
+        access_token = credentials["access_token"]
+
+        self._kws = KiteTicker(api_key, access_token)
+        self._kws.on_ticks = self._on_ticks
+        self._kws.on_connect = self._on_ws_connect
+        self._kws.on_close = self._on_close
+        self._kws.on_error = self._on_error
+        self._kws.on_reconnect = self._on_reconnect
+        self._kws.connect(threaded=True)  # SDK runs in its own thread
+
+    def subscribe(self, symbols: list[str]) -> None:
+        if self._kws is None:
+            logger.error("Cannot subscribe: Zerodha WS not connected")
+            return
+        tokens = self._resolve_tokens(symbols)
+        if tokens:
+            self._kws.subscribe(tokens)
+            self._kws.set_mode(self._kws.MODE_FULL, tokens)
+            self._subscribed_symbols.update(symbols)
+            logger.info("[zerodha] Subscribed to %d instruments", len(tokens))
+
+    def disconnect(self) -> None:
+        if self._kws is not None:
+            try:
+                self._kws.close()
+            except Exception:
+                logger.exception("Error closing Zerodha WS")
+        self._state = ConnectionState.DISCONNECTED
+
+    # ── Normalisation ──────────────────────────────────────────────────
+
+    def normalize(self, raw: dict) -> NormalizedTick:
+        token = raw.get("instrument_token", 0)
+        symbol = self._token_to_symbol.get(token, str(token))
+
+        # last_trade_time may be a datetime object
+        ltt = raw.get("last_trade_time")
+        ts = int(ltt.timestamp() * 1_000) if ltt else 0
+
+        depth = raw.get("depth", {})
+        buy_depth = depth.get("buy", [{}])
+        sell_depth = depth.get("sell", [{}])
+
+        return NormalizedTick(
+            symbol=symbol,
+            timestamp=ts,
+            price=raw.get("last_price", 0.0),
+            volume=int(raw.get("volume_traded", 0)),
+            bid=buy_depth[0].get("price", 0.0) if buy_depth else 0.0,
+            ask=sell_depth[0].get("price", 0.0) if sell_depth else 0.0,
+            broker="zerodha",
+        )
+
+    # ── SDK callbacks (run in SDK thread) ──────────────────────────────
+
+    def _on_ticks(self, _ws, ticks: list[dict]) -> None:
+        """KiteTicker sends ticks as a list."""
+        for raw in ticks:
+            try:
+                tick = self.normalize(raw)
+                self._bridge_tick(tick)
+            except Exception:
+                logger.exception("[zerodha] Error normalising tick")
+
+    def _on_ws_connect(self, ws, response) -> None:  # noqa: ARG002
+        self._on_connect()
+
+    # ── Instrument token resolution ────────────────────────────────────
+
+    def _resolve_tokens(self, symbols: list[str]) -> list[int]:
+        """Convert canonical symbols to Zerodha instrument tokens.
+
+        Symbols are expected in ``EXCHANGE:SYMBOL`` format (e.g.
+        ``NSE:RELIANCE-EQ``).  We strip the exchange prefix and look up
+        the numeric token.
+        """
+        tokens: list[int] = []
+        for sym in symbols:
+            cached = self._instrument_cache.get(sym)
+            if cached is not None:
+                tokens.append(cached)
+            else:
+                # In production, instrument tokens come from kite.instruments()
+                # or a Redis cache populated at session start.
+                logger.warning(
+                    "[zerodha] No instrument token for %s -- "
+                    "register via set_instrument_map()",
+                    sym,
+                )
+        return tokens
+
+    def set_instrument_map(self, mapping: dict[str, int]) -> None:
+        """Pre-populate instrument token cache.
+
+        Args:
+            mapping: ``{ "NSE:RELIANCE-EQ": 738561, ... }``
+        """
+        self._instrument_cache.update(mapping)
+        self._token_to_symbol.update(
+            {token: sym for sym, token in mapping.items()}
+        )

@@ -1,0 +1,75 @@
+"""ML Signal Strategy -- uses FeatureComputer + external ModelServer.
+
+This strategy is a thin wrapper: compute features, call model, emit signal.
+The actual model server is injected at runtime by Pod 6.
+"""
+
+from __future__ import annotations
+
+from typing import Any, Protocol
+
+from chetak_models import NormalizedTick, StrategyConfig
+from chetak_models.enums import SignalType
+
+from chetak_strategies.base import BaseStrategy, Signal
+from chetak_strategies.indicators import IndicatorEngine
+
+
+class ModelServer(Protocol):
+    """Protocol for ML model inference (injected at runtime)."""
+
+    def predict(self, features: Any) -> tuple[float, float]:
+        """Return (prediction, confidence)."""
+        ...
+
+
+class MLSignalStrategy(BaseStrategy):
+    """ML-based signal generation using FeatureComputer."""
+
+    name = "ml_signal"
+    version = "1.0.0"
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._indicator_engine = IndicatorEngine()
+        self._model_server: ModelServer | None = None
+        self._confidence_threshold: float = 0.6
+
+    def set_model_server(self, server: ModelServer) -> None:
+        """Inject the ML model server (called by StrategyExecutionEngine)."""
+        self._model_server = server
+
+    def on_start(self, config: StrategyConfig) -> None:
+        self.config = config
+        self._confidence_threshold = config.params.get("confidence_threshold", 0.6)
+
+    def on_tick(self, tick: NormalizedTick) -> Signal | None:
+        if self._model_server is None:
+            return None
+
+        indicators = self._indicator_engine.on_tick(tick)
+        if not indicators:
+            return None
+
+        sid = self.config.strategy_id if self.config else ""
+
+        try:
+            prediction, confidence = self._model_server.predict(indicators)
+        except Exception:
+            return None
+
+        if confidence < self._confidence_threshold:
+            return None
+
+        signal_type = SignalType.BUY if prediction > 0 else SignalType.SELL
+        return Signal(
+            strategy_id=sid,
+            symbol=tick.symbol,
+            signal_type=signal_type,
+            price=tick.price,
+            confidence=confidence,
+            metadata={"prediction": prediction},
+        )
+
+    def on_stop(self) -> None:
+        self._model_server = None

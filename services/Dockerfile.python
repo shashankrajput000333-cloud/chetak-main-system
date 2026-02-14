@@ -1,0 +1,45 @@
+# Multi-stage Dockerfile for Chetak Python Services
+# Usage: docker build -f Dockerfile.python -t chetak-service .
+
+# Stage 1: Build stage
+FROM python:3.12-slim AS builder
+
+# Install system build dependencies
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential \
+    curl \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /build
+
+# Copy and install requirements
+# We assume requirements.txt is in the root of the service directory
+COPY requirements.txt .
+RUN pip install --user --no-cache-dir -r requirements.txt
+
+# Stage 2: Runtime stage
+FROM python:3.12-slim
+
+# Set environment variables
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PATH=/root/.local/bin:$PATH \
+    PYTHONPATH=/app/src
+
+WORKDIR /app
+
+# Copy installed packages from builder
+COPY --from=builder /root/.local /root/.local
+
+# Copy application source
+COPY . .
+
+# Default port (override per pod in docker-compose)
+EXPOSE 8000
+
+# Metadata
+LABEL project="chetak"
+LABEL layer="backend-services"
+
+# Entrypoint will be overridden by pod-specific compose commands
+CMD ["python", "src/main.py"]

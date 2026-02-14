@@ -1,0 +1,46 @@
+syntax = "proto3";
+
+package marketdata.v1;
+
+
+import "google/protobuf/timestamp.proto";
+import "google/protobuf/empty.proto";
+
+// Real-time tick data from market feeds
+message Tick {
+  fixed64 symbol_hash = 1;
+  string symbol = 2;
+  double ltp = 3;
+  double bid = 4;
+  double ask = 5;
+  int64 volume = 6;
+  google.protobuf.Timestamp exchange_ts = 7;
+  uint64 sequence = 8;
+}
+
+message SubscribeRequest {
+  repeated string symbols = 1;
+  string session_id = 2;
+}
+
+message SubscribeResponse {
+  bool success = 1;
+  string message = 2;
+}
+
+message StreamTicksRequest {
+  repeated string symbols = 1;
+}
+
+message HealthResponse {
+  string status = 1;
+  int32 active_symbols = 2;
+  int64 ticks_per_second = 3;
+}
+
+// Market data feed service
+service TickService {
+  rpc StreamTicks(StreamTicksRequest) returns (stream Tick);
+  rpc Subscribe(SubscribeRequest) returns (SubscribeResponse);
+  rpc GetHealth(google.protobuf.Empty) returns (HealthResponse);
+}

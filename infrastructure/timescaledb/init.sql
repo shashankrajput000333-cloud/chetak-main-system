@@ -1,0 +1,338 @@
+-- =============================================================================
+-- Chetak Trading Platform -- Database Initialization
+-- =============================================================================
+-- Pod 1: TimescaleDB (PostgreSQL 14 + TimescaleDB extension)
+-- Source: SYSTEM_ARCHITECTURE.md Section 4 (Pod 1 spec)
+-- =============================================================================
+
+-- Enable extensions
+CREATE EXTENSION IF NOT EXISTS timescaledb;
+CREATE EXTENSION IF NOT EXISTS pg_stat_statements;
+
+-- =============================================================================
+-- Schema: public (strategy configs, users, audit)
+-- =============================================================================
+
+-- Users and authentication
+CREATE TABLE IF NOT EXISTS users (
+    id SERIAL PRIMARY KEY,
+    username VARCHAR(100) UNIQUE NOT NULL,
+    email VARCHAR(255) UNIQUE,
+    hashed_password VARCHAR(255),
+    pin_hash VARCHAR(255),
+    is_active BOOLEAN DEFAULT TRUE,
+    is_admin BOOLEAN DEFAULT FALSE,
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- Strategy configurations
+CREATE TABLE IF NOT EXISTS strategies (
+    id SERIAL PRIMARY KEY,
+    strategy_id VARCHAR(100) UNIQUE NOT NULL,
+    strategy_type VARCHAR(50) NOT NULL,
+    name VARCHAR(255),
+    description TEXT,
+    parameters JSONB DEFAULT '{}',
+    constraints JSONB DEFAULT '{}',
+    is_active BOOLEAN DEFAULT FALSE,
+    created_by INTEGER REFERENCES users(id),
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- Strategy sessions (orchestrator tracking)
+CREATE TABLE IF NOT EXISTS strategy_sessions (
+    id SERIAL PRIMARY KEY,
+    session_id VARCHAR(255) UNIQUE NOT NULL,
+    strategy_id VARCHAR(100) REFERENCES strategies(strategy_id),
+    state VARCHAR(20) NOT NULL DEFAULT 'pending',
+    subscribed_symbols TEXT[] DEFAULT '{}',
+    broker_mapping JSONB DEFAULT '{}',
+    deployed_at TIMESTAMPTZ,
+    stopped_at TIMESTAMPTZ,
+    error_message TEXT,
+    metrics JSONB DEFAULT '{}',
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- Orders (OMS-managed, prices stored as paisa integers -- see OMS_ARCHITECTURE.md Section 5)
+CREATE TABLE IF NOT EXISTS orders (
+    id SERIAL PRIMARY KEY,
+    order_id VARCHAR(100) UNIQUE NOT NULL,
+    strategy_id VARCHAR(100),
+    symbol VARCHAR(50) NOT NULL,
+    side VARCHAR(10) NOT NULL,            -- 'buy' or 'sell'
+    order_type VARCHAR(20) NOT NULL,      -- 'MARKET','LIMIT','SL','SL_M'
+    product_type VARCHAR(10) DEFAULT 'MIS', -- 'MIS','CNC','NRML'
+    quantity INTEGER NOT NULL,
+    price_paisa BIGINT,                   -- integer paisa (₹2456.75 = 245675)
+    trigger_price_paisa BIGINT DEFAULT 0,
+    stop_loss_paisa BIGINT DEFAULT 0,
+    target_paisa BIGINT DEFAULT 0,
+    status VARCHAR(20) DEFAULT 'new',     -- new,submitted,accepted,partial,filled,cancelled,rejected,expired,error
+    broker VARCHAR(50),
+    broker_order_id VARCHAR(100),
+    idempotency_key VARCHAR(100),
+    parent_order_id VARCHAR(100),         -- for bracket/cover child orders
+    tag VARCHAR(100),                     -- user-defined tracking tag
+    filled_quantity INTEGER DEFAULT 0,
+    avg_fill_price_paisa BIGINT DEFAULT 0,
+    fees_paisa BIGINT DEFAULT 0,
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_orders_strategy ON orders (strategy_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_orders_symbol ON orders (symbol, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_orders_status ON orders (status) WHERE status NOT IN ('filled', 'cancelled', 'rejected');
+
+-- Fills (immutable fill records from broker -- see OMS_ARCHITECTURE.md Section 10)
+CREATE TABLE IF NOT EXISTS fills (
+    id SERIAL PRIMARY KEY,
+    fill_id VARCHAR(100) UNIQUE NOT NULL,
+    order_id VARCHAR(100) NOT NULL REFERENCES orders(order_id),
+    strategy_id VARCHAR(100),
+    symbol VARCHAR(50) NOT NULL,
+    side VARCHAR(10) NOT NULL,
+    quantity INTEGER NOT NULL,
+    fill_price_paisa BIGINT NOT NULL,
+    fees_paisa BIGINT DEFAULT 0,
+    slippage_paisa BIGINT DEFAULT 0,
+    broker VARCHAR(50),
+    timestamp TIMESTAMPTZ NOT NULL,
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_fills_order ON fills (order_id);
+CREATE INDEX IF NOT EXISTS idx_fills_strategy ON fills (strategy_id, timestamp DESC);
+
+-- Positions (Engine position snapshots for recovery -- see STRATEGY_ENGINE_ARCHITECTURE.md Section 8)
+CREATE TABLE IF NOT EXISTS positions (
+    id SERIAL PRIMARY KEY,
+    strategy_id VARCHAR(100) NOT NULL,
+    symbol VARCHAR(50) NOT NULL,
+    side VARCHAR(10) NOT NULL,
+    current_qty INTEGER DEFAULT 0,
+    avg_entry_price DOUBLE PRECISION DEFAULT 0,
+    realized_pnl DOUBLE PRECISION DEFAULT 0,
+    unrealized_pnl DOUBLE PRECISION DEFAULT 0,
+    updated_at TIMESTAMPTZ DEFAULT NOW(),
+    UNIQUE (strategy_id, symbol)
+);
+
+-- Corporate actions (Pod 7 fetches from broker APIs -- see STRATEGY_ENGINE_ARCHITECTURE.md Section 8.4)
+CREATE TABLE IF NOT EXISTS corporate_actions (
+    id SERIAL PRIMARY KEY,
+    symbol VARCHAR(50) NOT NULL,
+    action_type VARCHAR(20) NOT NULL,     -- 'split','dividend','merger','rights'
+    ex_date DATE NOT NULL,
+    ratio DOUBLE PRECISION NOT NULL,
+    source VARCHAR(50),                   -- 'fyers_api','zerodha_api','manual','nse_feed'
+    verified BOOLEAN DEFAULT FALSE,
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_corp_actions_date ON corporate_actions (ex_date, symbol);
+
+-- Broker credentials (encrypted -- see Security Architecture)
+CREATE TABLE IF NOT EXISTS broker_credentials (
+    id SERIAL PRIMARY KEY,
+    user_id INTEGER REFERENCES users(id),
+    broker_name VARCHAR(50) NOT NULL,
+    credentials_encrypted BYTEA NOT NULL, -- AES-256-GCM encrypted JSON
+    is_active BOOLEAN DEFAULT TRUE,
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    updated_at TIMESTAMPTZ DEFAULT NOW(),
+    UNIQUE (user_id, broker_name)
+);
+
+-- Risk policies (unified risk config for Pod 5 OMS Layer 3 + Pod 6 Engine Layer 1-2)
+-- Both pods load from this table every 60s. See DOMAIN_ANALYSIS.md Recommendation R3.
+CREATE TABLE IF NOT EXISTS risk_policies (
+    id SERIAL PRIMARY KEY,
+    scope VARCHAR(20) NOT NULL DEFAULT 'global',    -- 'global', 'strategy', 'symbol'
+    scope_id VARCHAR(100),                          -- strategy_id or symbol (NULL for global)
+    -- Layer 1-2 (Pod 6 Engine)
+    max_position_size INTEGER DEFAULT 1000,         -- max qty per symbol
+    max_drawdown_pct DOUBLE PRECISION DEFAULT 5.0,  -- max drawdown % before kill switch
+    max_loss_per_trade DOUBLE PRECISION DEFAULT 5000, -- max loss per trade (INR)
+    daily_loss_limit DOUBLE PRECISION DEFAULT 25000, -- daily loss limit (INR) -- conservative
+    max_price_deviation_pct DOUBLE PRECISION DEFAULT 5.0,  -- max price deviation from LTP (%)
+    max_exposure_inr DOUBLE PRECISION DEFAULT 2000000,     -- max total exposure (INR)
+    duplicate_order_window_ms INTEGER DEFAULT 1000,        -- duplicate detection window (ms)
+    -- Layer 3 (Pod 5 OMS)
+    rate_limit_per_sec INTEGER DEFAULT 10,          -- orders/sec per strategy
+    global_rate_limit_per_sec INTEGER DEFAULT 20,   -- orders/sec global
+    per_broker_rate_limit_per_sec INTEGER DEFAULT 5, -- orders/sec per broker
+    max_order_value_inr DOUBLE PRECISION DEFAULT 500000, -- max single order value (INR)
+    max_concurrent_orders INTEGER DEFAULT 100,      -- max pending orders per strategy
+    -- Market hours
+    enforce_market_hours BOOLEAN DEFAULT TRUE,
+    market_open_time TIME DEFAULT '09:15:00',
+    market_close_time TIME DEFAULT '15:30:00',
+    market_hours_buffer_min INTEGER DEFAULT 5,      -- buffer minutes before/after
+    -- Kill switch levels
+    kill_switch_enabled BOOLEAN DEFAULT TRUE,
+    -- Metadata
+    is_active BOOLEAN DEFAULT TRUE,
+    updated_by INTEGER REFERENCES users(id),
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_risk_policies_scope
+    ON risk_policies (scope, scope_id) WHERE is_active = TRUE;
+
+-- Seed default global risk policy
+INSERT INTO risk_policies (scope, scope_id)
+SELECT 'global', NULL
+WHERE NOT EXISTS (SELECT 1 FROM risk_policies WHERE scope = 'global' AND scope_id IS NULL);
+
+-- Audit log
+CREATE TABLE IF NOT EXISTS audit_log (
+    id SERIAL PRIMARY KEY,
+    event_type VARCHAR(50) NOT NULL,
+    entity_type VARCHAR(50),
+    entity_id VARCHAR(100),
+    user_id INTEGER REFERENCES users(id),
+    details JSONB DEFAULT '{}',
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- =============================================================================
+-- Schema: market_data (TimescaleDB hypertables)
+-- =============================================================================
+
+CREATE SCHEMA IF NOT EXISTS market_data;
+
+-- Historical ticks hypertable
+CREATE TABLE IF NOT EXISTS market_data.historical_ticks (
+    timestamp TIMESTAMPTZ NOT NULL,
+    symbol VARCHAR(50) NOT NULL,
+    price DOUBLE PRECISION NOT NULL,
+    volume DOUBLE PRECISION DEFAULT 0,
+    sequence BIGINT DEFAULT 0
+);
+
+-- Convert to hypertable (chunk by 1 hour)
+SELECT create_hypertable(
+    'market_data.historical_ticks',
+    'timestamp',
+    chunk_time_interval => INTERVAL '1 hour',
+    if_not_exists => TRUE
+);
+
+-- Compression policy: compress chunks older than 1 hour
+ALTER TABLE market_data.historical_ticks
+    SET (timescaledb.compress,
+         timescaledb.compress_segmentby = 'symbol',
+         timescaledb.compress_orderby = 'timestamp DESC');
+
+SELECT add_compression_policy(
+    'market_data.historical_ticks',
+    compress_after => INTERVAL '1 hour',
+    if_not_exists => TRUE
+);
+
+-- Retention policy: drop chunks older than 90 days
+SELECT add_retention_policy(
+    'market_data.historical_ticks',
+    drop_after => INTERVAL '90 days',
+    if_not_exists => TRUE
+);
+
+-- Indexes
+CREATE INDEX IF NOT EXISTS idx_ticks_symbol_time
+    ON market_data.historical_ticks (symbol, timestamp DESC);
+
+-- OHLCV 1-minute candles (Pod 7 aggregates from ticks -- used by Pod 6 for indicator warm-up)
+CREATE TABLE IF NOT EXISTS market_data.ohlcv_1m (
+    ts TIMESTAMPTZ NOT NULL,
+    symbol VARCHAR(50) NOT NULL,
+    o DOUBLE PRECISION NOT NULL,       -- open
+    h DOUBLE PRECISION NOT NULL,       -- high
+    l DOUBLE PRECISION NOT NULL,       -- low
+    c DOUBLE PRECISION NOT NULL,       -- close
+    v BIGINT DEFAULT 0                 -- volume
+);
+
+SELECT create_hypertable(
+    'market_data.ohlcv_1m',
+    'ts',
+    chunk_time_interval => INTERVAL '1 day',
+    if_not_exists => TRUE
+);
+
+ALTER TABLE market_data.ohlcv_1m
+    SET (timescaledb.compress,
+         timescaledb.compress_segmentby = 'symbol',
+         timescaledb.compress_orderby = 'ts DESC');
+
+SELECT add_compression_policy(
+    'market_data.ohlcv_1m',
+    compress_after => INTERVAL '7 days',
+    if_not_exists => TRUE
+);
+
+CREATE INDEX IF NOT EXISTS idx_ohlcv_symbol_time
+    ON market_data.ohlcv_1m (symbol, ts DESC);
+
+-- =============================================================================
+-- Schema: ml_features (ML training data -- Pod 7 writes, Pod 6 reads)
+-- =============================================================================
+
+CREATE SCHEMA IF NOT EXISTS ml_features;
+
+-- Feature vectors for ML training (Pod 7 computes nightly)
+CREATE TABLE IF NOT EXISTS ml_features.feature_vectors (
+    ts TIMESTAMPTZ NOT NULL,
+    symbol VARCHAR(50) NOT NULL,
+    features DOUBLE PRECISION[] NOT NULL, -- 18-element feature vector
+    label DOUBLE PRECISION,               -- forward return (training target)
+    model_version VARCHAR(50)
+);
+
+SELECT create_hypertable(
+    'ml_features.feature_vectors',
+    'ts',
+    chunk_time_interval => INTERVAL '7 days',
+    if_not_exists => TRUE
+);
+
+SELECT add_retention_policy(
+    'ml_features.feature_vectors',
+    drop_after => INTERVAL '180 days',
+    if_not_exists => TRUE
+);
+
+-- =============================================================================
+-- Schema: analytics (strategy performance)
+-- =============================================================================
+
+CREATE SCHEMA IF NOT EXISTS analytics;
+
+CREATE TABLE IF NOT EXISTS analytics.strategy_performance (
+    timestamp TIMESTAMPTZ NOT NULL,
+    strategy_id VARCHAR(100) NOT NULL,
+    pnl DOUBLE PRECISION DEFAULT 0,
+    trades_count INTEGER DEFAULT 0,
+    win_rate DOUBLE PRECISION DEFAULT 0,
+    sharpe_ratio DOUBLE PRECISION,
+    max_drawdown DOUBLE PRECISION
+);
+
+SELECT create_hypertable(
+    'analytics.strategy_performance',
+    'timestamp',
+    chunk_time_interval => INTERVAL '1 day',
+    if_not_exists => TRUE
+);
+
+-- =============================================================================
+-- Default admin user (PIN: set via env var)
+-- =============================================================================
+
+INSERT INTO users (username, email, is_admin)
+VALUES ('admin', 'admin@chetak.local', TRUE)
+ON CONFLICT (username) DO NOTHING;

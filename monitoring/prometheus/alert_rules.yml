@@ -1,0 +1,78 @@
+groups:
+  - name: chetak_service_availability
+    rules:
+      - alert: ChetakServiceDown
+        expr: up{job=~"feed-processor|backend|strategy-engine|worker|simulation"} == 0
+        for: 1m
+        labels:
+          severity: critical
+          team: platform
+        annotations:
+          summary: "Service {{ $labels.job }} is down"
+          description: "Prometheus cannot scrape {{ $labels.job }} for more than 1 minute."
+
+  - name: chetak_error_rates
+    rules:
+      - alert: FeedDropRateHigh
+        expr: rate(feed_ticks_dropped_total[5m]) / clamp_min(rate(feed_ticks_received_total[5m]), 1) > 0.05
+        for: 5m
+        labels:
+          severity: warning
+          team: feed
+        annotations:
+          summary: "Feed tick drop rate is high"
+          description: "More than 5% of ticks are being dropped over the last 5 minutes."
+
+      - alert: OMSOrderRejectionRateHigh
+        expr: rate(oms_orders_rejected_total[5m]) / clamp_min(rate(oms_orders_received_total[5m]), 1) > 0.10
+        for: 5m
+        labels:
+          severity: warning
+          team: trading
+        annotations:
+          summary: "OMS rejection rate is high"
+          description: "More than 10% of orders are being rejected over the last 5 minutes."
+
+  - name: chetak_risk_thresholds
+    rules:
+      - alert: EngineDrawdownHigh
+        expr: engine_drawdown_current > 50000
+        for: 2m
+        labels:
+          severity: critical
+          team: risk
+        annotations:
+          summary: "Engine drawdown threshold breached"
+          description: "Strategy {{ $labels.strategy_id }} drawdown is above 50,000."
+
+      - alert: EngineDailyLossLimitBreached
+        expr: engine_daily_pnl < -50000
+        for: 2m
+        labels:
+          severity: critical
+          team: risk
+        annotations:
+          summary: "Engine daily loss limit breached"
+          description: "Strategy {{ $labels.strategy_id }} daily PnL is below -50,000."
+
+      - alert: KillSwitchActivated
+        expr: increase(engine_kill_switch_activations_total[5m]) > 0
+        for: 0m
+        labels:
+          severity: critical
+          team: risk
+        annotations:
+          summary: "Kill switch activation detected"
+          description: "Engine kill switch was activated in the last 5 minutes."
+
+  - name: chetak_worker_failures
+    rules:
+      - alert: WorkerTaskFailuresDetected
+        expr: increase(worker_tasks_failed_total[10m]) > 0
+        for: 2m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "Worker task failures detected"
+          description: "One or more worker tasks failed in the last 10 minutes."

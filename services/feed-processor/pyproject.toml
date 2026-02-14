@@ -1,0 +1,27 @@
+[project]
+name = "chetak-feed-processor"
+version = "2.0.0"
+description = "Market Data Feed Processor - Pod 4 (Single Pod)"
+requires-python = ">=3.12"
+
+[tool.ruff]
+target-version = "py312"
+line-length = 120
+select = ["E", "F", "W", "I", "N", "UP", "B", "A", "SIM", "ARG", "PLW"]
+
+[tool.ruff.isort]
+known-first-party = ["src"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+warn_return_any = true
+warn_unused_configs = true
+plugins = ["pydantic.mypy"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+markers = [
+    "integration: marks tests requiring Redis/Kafka (deselect with '-m not integration')",
+]

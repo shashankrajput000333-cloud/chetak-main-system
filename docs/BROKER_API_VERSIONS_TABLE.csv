@@ -1,0 +1,5 @@
+Broker,SDK Package Name,SDK Version,API Version (Current),Available Versions,Documentation URL,API Version Parameter,Notes
+Zerodha,kiteconnect,5.0.1,v4 (zerodha_v4),v3 v4,https://kite.trade/docs/connect/v4/,N/A,KiteConnect v5.0 SDK API v4
+Fyers,fyers-apiv3,3.1.7,v3 (fyers_v3),v2 v3,https://myapi.fyers.in/docsv3/,N/A,Fyers API v3
+Shoonya/Finvasia,NorenRestApiPy,Latest,v1 (shoonya_v1),v1,https://api.shoonya.com/,N/A,Noren API
+Upstox,upstox-python-sdk,2.11.0,v3 (upstox_v3),v2 v3,https://upstox.com/developer/api-documentation,2.0 (default),SDK v2.11.0 API version parameter defaults to 2.0

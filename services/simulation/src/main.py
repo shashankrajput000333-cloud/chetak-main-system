@@ -1,0 +1,42 @@
+"""Pod 8: Simulation & Analysis entry point.
+
+Starts FastAPI server on :8003 for backtesting, paper trading, and scanner.
+Proxied through Pod 5 (Backend API) for the frontend.
+"""
+
+from __future__ import annotations
+
+import logging
+import uvicorn
+
+from .api.backtest_routes import router as backtest_router
+from .api.paper_trading_routes import router as paper_router
+from .api.scanner_routes import router as scanner_router
+from .config import SimulationConfig
+from .health import app as health_app
+from . import metrics as _metrics  # noqa: F401 - register Prometheus collectors
+
+logger = logging.getLogger(__name__)
+
+
+def create_app():
+    """Create FastAPI application for simulation service."""
+    config = SimulationConfig()
+
+    # Use health app as base (provides /health, /ready, /metrics)
+    app = health_app
+    app.title = "Chetak Simulation Service"
+    app.version = "1.0.0"
+    app.description = "Backtesting, Paper Trading, and Scanner (Pod 8)"
+
+    app.include_router(backtest_router)
+    app.include_router(paper_router)
+    app.include_router(scanner_router)
+
+    return app
+
+
+if __name__ == "__main__":
+    config = SimulationConfig()
+    app = create_app()
+    uvicorn.run(app, host=config.api_host, port=config.api_port)

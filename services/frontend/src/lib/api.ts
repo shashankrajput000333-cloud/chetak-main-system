@@ -1,0 +1,160 @@
+import axios from "axios";
+import type {
+  BacktestResult,
+  BrokerStatus,
+  ConflictLog,
+  Order,
+  OrchestratorSession,
+  Position,
+  Strategy,
+  SubscriptionMapping,
+} from "./types";
+import { useAuthStore } from "@/stores/authStore";
+
+const api = axios.create({
+  baseURL: "/api/v1",
+  withCredentials: true,
+  headers: {
+    "Content-Type": "application/json",
+  },
+});
+
+api.interceptors.request.use((config) => {
+  const token = useAuthStore.getState().token;
+  if (token) {
+    config.headers.Authorization = `Bearer ${token}`;
+  }
+  return config;
+});
+
+let isRefreshing = false;
+let refreshQueue: Array<(token: string | null) => void> = [];
+
+api.interceptors.response.use(
+  (response) => response,
+  async (error) => {
+    const originalRequest = error?.config;
+    const status = error?.response?.status as number | undefined;
+    const isAuthRoute = String(originalRequest?.url ?? "").includes("/auth/");
+
+    if (status === 401 && originalRequest && !originalRequest._retry && !isAuthRoute) {
+      originalRequest._retry = true;
+
+      if (isRefreshing) {
+        const token = await new Promise<string | null>((resolve) => {
+          refreshQueue.push(resolve);
+        });
+        if (token) {
+          originalRequest.headers.Authorization = `Bearer ${token}`;
+        }
+        return api(originalRequest);
+      }
+
+      isRefreshing = true;
+      try {
+        const refreshRes = await api.post<{ access_token: string }>("/auth/refresh");
+        const token = refreshRes.data.access_token;
+        const { username, role } = useAuthStore.getState();
+        useAuthStore.getState().login(token, username ?? "", role);
+        refreshQueue.forEach((resolve) => resolve(token));
+        refreshQueue = [];
+        originalRequest.headers.Authorization = `Bearer ${token}`;
+        return api(originalRequest);
+      } catch (refreshErr) {
+        refreshQueue.forEach((resolve) => resolve(null));
+        refreshQueue = [];
+        useAuthStore.getState().logout();
+        throw refreshErr;
+      } finally {
+        isRefreshing = false;
+      }
+    }
+    throw error;
+  }
+);
+
+export const authApi = {
+  login: (username: string, password: string) =>
+    api.post<{ access_token: string; token_type: string; role: "admin" | "trader" | "viewer" }>("/auth/login", {
+      username,
+      password,
+    }),
+  register: (username: string, email: string, password: string) =>
+    api.post("/auth/register", { username, email, password }),
+  refresh: () => api.post<{ access_token: string; token_type: string }>("/auth/refresh"),
+  logout: () => api.post("/auth/logout"),
+  me: () => api.get<{ username: string; role: string }>("/auth/me"),
+};
+
+export const strategiesApi = {
+  list: () => api.get<Strategy[]>("/strategies"),
+  create: (data: Record<string, unknown>) => api.post<Strategy>("/strategies", data),
+  get: (id: string) => api.get<Strategy>(`/strategies/${id}`),
+  update: (id: string, data: Record<string, unknown>) => api.patch<Strategy>(`/strategies/${id}`, data),
+  delete: (id: string) => api.delete(`/strategies/${id}`),
+};
+
+export const tradingApi = {
+  placeOrder: (data: {
+    symbol: string;
+    side: "BUY" | "SELL" | "buy" | "sell";
+    quantity: number;
+    price?: number;
+    price_paisa?: number;
+    order_type?: string;
+    stop_loss?: number;
+    target?: number;
+  }) =>
+    api.post<Order>("/trading/orders", {
+      ...data,
+      side: String(data.side).toLowerCase(),
+      price_paisa:
+        data.price_paisa ??
+        (typeof data.price === "number" ? Math.round(data.price * 100) : undefined),
+    }),
+  listOrders: () => api.get<Order[]>("/trading/orders"),
+  getOrder: (orderId: string) => api.get<Order>(`/trading/orders/${orderId}`),
+  cancelOrder: (orderId: string) => api.delete<Order>(`/trading/orders/${orderId}`),
+  listPositions: () => api.get<Position[]>("/trading/positions"),
+};
+
+export const brokersApi = {
+  list: () => api.get<BrokerStatus[]>("/brokers"),
+  get: (brokerName: string) => api.get<BrokerStatus>(`/brokers/${brokerName}`),
+};
+
+export const orchestratorApi = {
+  status: () =>
+    api.get<{
+      sessions?: OrchestratorSession[];
+      subscriptions?: SubscriptionMapping[];
+      conflicts?: ConflictLog[];
+      active_sessions?: number;
+      total_strategies?: number;
+    }>("/orchestrator/status"),
+  deploy: (data: { strategy_id: string; params?: Record<string, unknown> }) =>
+    api.post<{ session_id: string; status: string; message?: string }>("/orchestrator/deploy", data),
+  undeploy: (strategyId: string) =>
+    api.post<{ status: string; strategy_id: string }>("/orchestrator/undeploy", null, {
+      params: { strategy_id: strategyId },
+    }),
+  pause: (strategyId: string) =>
+    api.post<{ status: string; strategy_id: string }>("/orchestrator/pause", null, {
+      params: { strategy_id: strategyId },
+    }),
+  resume: (strategyId: string) =>
+    api.post<{ status: string; strategy_id: string }>("/orchestrator/resume", null, {
+      params: { strategy_id: strategyId },
+    }),
+};
+
+export const simulationApi = {
+  runBacktest: (data: Record<string, unknown>) =>
+    api.post<BacktestResult>("/backtest/run", data),
+  startPaperTrading: (data: Record<string, unknown>) =>
+    api.post<{ session_id: string }>("/paper/start", data),
+  stopPaperTrading: (sessionId: string) =>
+    api.post<{ status: string }>("/paper/stop", { session_id: sessionId }),
+  runScan: (data: Record<string, unknown>) =>
+    api.post<{ results: Array<Record<string, unknown>> }>("/scanner/run", data),
+};

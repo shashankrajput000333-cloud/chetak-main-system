@@ -1,0 +1,24 @@
+# Development Dockerfile -- hot-reload via volume mount
+# Build context: repo root (set in docker-compose.dev.yml)
+FROM python:3.12-slim
+WORKDIR /app
+
+# Install shared packages
+COPY packages/chetak-models /tmp/packages/chetak-models
+COPY packages/chetak-config-common /tmp/packages/chetak-config-common
+COPY packages/chetak-features /tmp/packages/chetak-features
+COPY packages/chetak-risk-common /tmp/packages/chetak-risk-common
+RUN pip install --no-cache-dir \
+    /tmp/packages/chetak-models \
+    /tmp/packages/chetak-config-common \
+    /tmp/packages/chetak-features \
+    /tmp/packages/chetak-risk-common
+
+# Install service deps
+COPY services/worker/requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt watchfiles
+
+# Source code will be volume-mounted
+COPY services/worker/src/ ./src/
+ENV PYTHONUNBUFFERED=1
+CMD ["watchfiles", "celery -A src.celery_app worker --loglevel=info", "src/"]

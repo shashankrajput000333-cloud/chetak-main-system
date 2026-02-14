@@ -1,0 +1,65 @@
+# ============================================
+# Chetak Trading Platform - main-system/
+# ============================================
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.egg-info/
+dist/
+build/
+.eggs/
+*.egg
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+htmlcov/
+.coverage
+coverage.xml
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Node / Frontend
+node_modules/
+.next/
+.cache/
+*.tsbuildinfo
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Environment
+.env
+.env.local
+.env.*.local
+!.env.example
+
+# Docker
+*.log
+docker-compose.override.yml
+
+# Generated protobuf
+proto/marketdata/v1/*_pb2.py
+proto/marketdata/v1/*_pb2_grpc.py
+proto/orchestrator/v1/*_pb2.py
+proto/orchestrator/v1/*_pb2_grpc.py
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Data / Secrets
+*.pem
+*.key
+secrets/
+data/

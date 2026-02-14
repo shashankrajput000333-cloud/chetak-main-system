@@ -1,0 +1,13 @@
+# Chetak Trading Platform -- Root Compose Convenience Wrapper
+#
+# The full 10-pod topology lives in infrastructure/docker/docker-compose.yml.
+# This file delegates so that `docker compose up` works from the repo root.
+#
+# Usage:
+#   docker compose up -d                     # Start all (production Dockerfiles)
+#   docker compose -f docker-compose.yml \
+#     -f infrastructure/docker/docker-compose.dev.yml up -d  # Dev mode
+#   docker compose down -v                   # Stop and remove volumes
+
+include:
+  - infrastructure/docker/docker-compose.yml

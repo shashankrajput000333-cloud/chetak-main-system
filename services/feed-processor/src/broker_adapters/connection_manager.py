@@ -1,0 +1,223 @@
+"""BrokerConnectionManager -- orchestrates all broker WebSocket connections.
+
+Responsibilities:
+  * Start / stop broker adapters based on ``FEED_*_ENABLED`` flags
+  * Inject a **single** asyncio.Queue so all adapters funnel ticks into
+    one unified stream (consumed by the TieredDispatcher)
+  * Track per-broker health for the /health endpoint and Prometheus
+  * Symbol-to-broker routing via a configurable mapping
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from typing import TYPE_CHECKING
+
+from ..config import (
+    FeedConfig,
+    FyersCredentials,
+    ShoonyaCredentials,
+    UpstoxCredentials,
+    ZerodhaCredentials,
+)
+from ..models import BrokerHealth, NormalizedTick
+from .base import BrokerAdapterBase
+
+if TYPE_CHECKING:
+    pass
+
+logger = logging.getLogger(__name__)
+
+
+class BrokerConnectionManager:
+    """Manage lifecycle of all enabled broker adapters in a single pod.
+
+    Usage::
+
+        mgr = BrokerConnectionManager(config, loop)
+        await mgr.start()
+        # ...
+        tick = await mgr.get_tick()   # blocks until a tick arrives
+        # ...
+        await mgr.stop()
+    """
+
+    def __init__(
+        self,
+        config: FeedConfig,
+        loop: asyncio.AbstractEventLoop,
+    ) -> None:
+        self._config = config
+        self._loop = loop
+        self._adapters: dict[str, BrokerAdapterBase] = {}
+        self._tick_queue: asyncio.Queue[NormalizedTick] = asyncio.Queue(
+            maxsize=config.tick_buffer_size,
+        )
+        # symbol -> broker name  (populated by subscribe)
+        self._symbol_broker_map: dict[str, str] = {}
+
+    # ── Lifecycle ──────────────────────────────────────────────────────
+
+    async def start(self) -> None:
+        """Instantiate and connect every enabled broker adapter."""
+        if self._config.fyers_enabled:
+            await self._start_broker("fyers")
+        if self._config.zerodha_enabled:
+            await self._start_broker("zerodha")
+        if self._config.upstox_enabled:
+            await self._start_broker("upstox")
+        if self._config.shoonya_enabled:
+            await self._start_broker("shoonya")
+
+        if not self._adapters:
+            logger.warning(
+                "No broker adapters enabled.  Set FEED_*_ENABLED=true "
+                "for at least one broker."
+            )
+
+    async def _start_broker(self, name: str) -> None:
+        """Create adapter, inject queue, connect."""
+        adapter = self._create_adapter(name)
+        adapter.set_tick_queue(self._tick_queue)
+        creds = self._load_credentials(name)
+
+        logger.info("Starting %s adapter...", name)
+        # SDK connect() is blocking -- run in thread pool
+        await self._loop.run_in_executor(None, adapter.connect, creds)
+        self._adapters[name] = adapter
+        logger.info("%s adapter connected", name)
+
+    async def stop(self) -> None:
+        """Disconnect all broker adapters (graceful shutdown)."""
+        for name, adapter in self._adapters.items():
+            logger.info("Disconnecting %s...", name)
+            try:
+                await self._loop.run_in_executor(None, adapter.disconnect)
+                logger.info("%s disconnected", name)
+            except Exception:
+                logger.exception("Error disconnecting %s", name)
+
+    # ── Subscription ───────────────────────────────────────────────────
+
+    async def subscribe(
+        self,
+        symbols: list[str],
+        broker_map: dict[str, str] | None = None,
+    ) -> None:
+        """Subscribe to symbols, routing each to its assigned broker.
+
+        Args:
+            symbols: List of canonical symbols (e.g. ``["NSE:RELIANCE-EQ"]``).
+            broker_map: Optional ``{symbol: broker_name}`` override.
+                If *None*, symbols are distributed round-robin across
+                connected adapters.
+        """
+        if broker_map:
+            self._symbol_broker_map.update(broker_map)
+        else:
+            # Round-robin distribution
+            adapter_names = list(self._adapters.keys())
+            if not adapter_names:
+                logger.error("No adapters connected; cannot subscribe")
+                return
+            for i, sym in enumerate(symbols):
+                self._symbol_broker_map[sym] = adapter_names[
+                    i % len(adapter_names)
+                ]
+
+        # Group symbols per broker then subscribe
+        per_broker: dict[str, list[str]] = {}
+        for sym in symbols:
+            broker = self._symbol_broker_map.get(sym)
+            if broker and broker in self._adapters:
+                per_broker.setdefault(broker, []).append(sym)
+
+        for broker_name, syms in per_broker.items():
+            adapter = self._adapters[broker_name]
+            await self._loop.run_in_executor(None, adapter.subscribe, syms)
+            logger.info("[%s] Subscribed to %d symbols", broker_name, len(syms))
+
+    # ── Tick consumption ───────────────────────────────────────────────
+
+    async def get_tick(self) -> NormalizedTick:
+        """Block until the next tick is available from any broker."""
+        return await self._tick_queue.get()
+
+    @property
+    def tick_queue(self) -> asyncio.Queue[NormalizedTick]:
+        """Direct access to the shared tick queue (used by dispatcher)."""
+        return self._tick_queue
+
+    # ── Health ─────────────────────────────────────────────────────────
+
+    def get_health(self) -> dict[str, BrokerHealth]:
+        return {
+            name: adapter.get_health()
+            for name, adapter in self._adapters.items()
+        }
+
+    @property
+    def connected_brokers(self) -> list[str]:
+        return [
+            name
+            for name, adapter in self._adapters.items()
+            if adapter.is_connected()
+        ]
+
+    # ── Internal helpers ───────────────────────────────────────────────
+
+    def _create_adapter(self, name: str) -> BrokerAdapterBase:
+        """Factory: instantiate the correct adapter class."""
+        # Deferred imports to avoid loading unused SDK libraries
+        if name == "fyers":
+            from .fyers_adapter import FyersAdapter
+
+            return FyersAdapter(self._loop)
+        if name == "zerodha":
+            from .zerodha_adapter import ZerodhaAdapter
+
+            return ZerodhaAdapter(self._loop)
+        if name == "upstox":
+            from .upstox_adapter import UpstoxAdapter
+
+            return UpstoxAdapter(self._loop)
+        if name == "shoonya":
+            from .shoonya_adapter import ShoonyaAdapter
+
+            return ShoonyaAdapter(self._loop)
+        raise ValueError(f"Unknown broker: {name}")
+
+    @staticmethod
+    def _load_credentials(name: str) -> dict:
+        """Load broker credentials from environment variables."""
+        if name == "fyers":
+            creds = FyersCredentials()
+            return {
+                "access_token": creds.access_token,
+                "client_id": creds.client_id,
+            }
+        if name == "zerodha":
+            creds = ZerodhaCredentials()
+            return {
+                "api_key": creds.api_key,
+                "access_token": creds.access_token,
+                "api_secret": creds.api_secret,
+            }
+        if name == "upstox":
+            creds = UpstoxCredentials()
+            return {
+                "access_token": creds.access_token,
+                "api_version": creds.api_version,
+            }
+        if name == "shoonya":
+            creds = ShoonyaCredentials()
+            return {
+                "user_id": creds.user_id,
+                "password": creds.password,
+                "vendor_code": creds.vendor_code,
+                "api_secret": creds.api_secret,
+                "totp_secret": creds.totp_secret,
+                "imei": creds.imei,
+            }
+        raise ValueError(f"Unknown broker: {name}")

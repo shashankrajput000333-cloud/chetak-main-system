@@ -1,0 +1,434 @@
+"""Strategy Execution Engine -- the orchestrator for Pod 6.
+
+Wires together all components and runs the main tick evaluation loop::
+
+    tick (from gRPC)
+      -> strategy.on_tick(tick)          # evaluate strategy
+      -> risk_manager.pre_trade_check()  # validate order
+      -> order_publisher.publish()       # send to OMS
+      -> position_manager.on_fill()      # update position (async)
+
+Lifecycle:
+    1. Load strategy configs
+    2. Instantiate strategy instances
+    3. Start gRPC consumer (Pod 4)
+    4. Start order publisher (Redis to Pod 5)
+    5. Enter tick loop
+    6. On shutdown: stop all strategies, cancel pending orders
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+
+from .communication.grpc_tick_consumer import GrpcTickConsumer
+from .communication.order_publisher import OrderPublisher
+from .communication.position_reporter import PositionReporter
+from .config import EngineConfig
+from .metrics import (
+    ACTIVE_STRATEGIES,
+    ENGINE_INFO,
+    SIGNALS_GENERATED,
+    SIGNALS_REJECTED,
+    STRATEGY_STATE,
+    TICK_EVAL_LATENCY,
+    TICKS_RECEIVED,
+)
+from .ml.model_server import ModelServer
+from .models import NormalizedTick, OrderRequest, StrategyConfig, StrategyState
+from .positions.portfolio_state import PortfolioState
+from .positions.position_manager import PositionManager
+from .positions.trailing_stop import StopConfig, TrailingStopManager
+from .risk.kill_switch import KillSwitch
+from .risk.pre_trade_validator import PreTradeValidator
+from .risk.realtime_monitor import RealTimeMonitor
+from .strategies import STRATEGY_REGISTRY
+from .strategies.base import BaseStrategy
+
+logger = logging.getLogger(__name__)
+
+
+class StrategyExecutionEngine:
+    """Top-level engine for Pod 6.
+
+    Usage::
+
+        engine = StrategyExecutionEngine(config)
+        await engine.start()
+        await engine.run()       # blocks until shutdown
+        await engine.shutdown()
+    """
+
+    def __init__(self, config: EngineConfig) -> None:
+        self._config = config
+
+        # Strategy instances
+        self._strategies: dict[str, BaseStrategy] = {}
+        self._strategy_configs: dict[str, StrategyConfig] = {}
+        self._strategy_states: dict[str, StrategyState] = {}
+
+        # Position management (one per strategy)
+        self._position_managers: dict[str, PositionManager] = {}
+        self._trailing_stops: dict[str, TrailingStopManager] = {}
+        self._portfolio = PortfolioState()
+
+        # Risk
+        self._kill_switch = KillSwitch(
+            heartbeat_timeout_sec=config.kill_switch_heartbeat_timeout_sec
+        )
+        self._pre_trade = PreTradeValidator(
+            max_position_size=config.max_position_size,
+            max_order_value=config.max_order_value,
+            max_price_deviation_pct=config.max_price_deviation_pct,
+            max_exposure=config.max_exposure,
+        )
+        self._realtime_monitor = RealTimeMonitor(
+            kill_switch=self._kill_switch,
+            portfolio=self._portfolio,
+            daily_loss_limit=config.daily_loss_limit,
+            max_drawdown_pct=config.max_drawdown_pct,
+            max_exposure=config.max_exposure,
+        )
+
+        # ML
+        self._model_server = ModelServer(
+            redis_url=f"redis://redis:6379/{config.redis_ml_db}"
+        )
+
+        # Communication
+        self._tick_queue: asyncio.Queue[NormalizedTick] = asyncio.Queue(
+            maxsize=10_000
+        )
+        self._grpc_consumer: GrpcTickConsumer | None = None
+        self._order_publisher: OrderPublisher | None = None
+        self._position_reporter: PositionReporter | None = None
+
+        # Control
+        self._shutdown_event = asyncio.Event()
+        self._fill_task: asyncio.Task | None = None
+
+    # ── Lifecycle ──────────────────────────────────────────────────────
+
+    async def start(self) -> None:
+        """Initialise all components."""
+        ENGINE_INFO.info(
+            {
+                "version": "2.0.0",
+                "pod": "6",
+                "environment": "production",
+            }
+        )
+
+        # ML models
+        if self._config.ml_inference_enabled:
+            try:
+                await self._model_server.load_models()
+            except Exception:
+                logger.warning("ML model loading failed -- inference disabled")
+
+        # Order publisher
+        self._order_publisher = OrderPublisher(
+            redis_url=self._config.redis_url,
+            order_channel=self._config.order_channel,
+            fill_channel=self._config.fill_channel,
+        )
+        await self._order_publisher.connect()
+
+        # Start fill processor
+        self._fill_task = asyncio.create_task(
+            self._process_fills(), name="fill-processor"
+        )
+
+        # Position reporter
+        self._position_reporter = PositionReporter(
+            redis_url=self._config.redis_url,
+            portfolio=self._portfolio,
+        )
+        await self._position_reporter.start()
+
+        logger.info("Strategy Execution Engine started")
+
+    async def deploy_strategy(self, config: StrategyConfig) -> None:
+        """Deploy a strategy instance."""
+        sid = config.strategy_id
+        strategy_type = config.strategy_type
+
+        cls = STRATEGY_REGISTRY.get(strategy_type)
+        if cls is None:
+            raise ValueError(f"Unknown strategy type: {strategy_type}")
+
+        # MLSignal needs model_server injection
+        if strategy_type == "ml_signal":
+            from .strategies.ml_signal import MLSignalStrategy
+
+            strategy = MLSignalStrategy(self._model_server)
+        else:
+            strategy = cls()
+
+        strategy.on_start(config)
+
+        # Create position manager
+        pm = PositionManager(
+            strategy_id=sid,
+            max_position_size=config.max_position_size,
+            risk_budget=config.risk_budget,
+        )
+        tsm = TrailingStopManager(StopConfig())
+
+        self._strategies[sid] = strategy
+        self._strategy_configs[sid] = config
+        self._strategy_states[sid] = StrategyState.ACTIVE
+        self._position_managers[sid] = pm
+        self._trailing_stops[sid] = tsm
+        self._portfolio.register(sid, pm)
+
+        ACTIVE_STRATEGIES.inc()
+        STRATEGY_STATE.labels(strategy_id=sid).set(1)
+        logger.info("Deployed strategy: %s (%s)", sid, strategy_type)
+
+    async def undeploy_strategy(self, strategy_id: str) -> None:
+        """Stop and remove a strategy instance."""
+        strategy = self._strategies.pop(strategy_id, None)
+        if strategy:
+            strategy.on_stop()
+        self._strategy_configs.pop(strategy_id, None)
+        self._strategy_states[strategy_id] = StrategyState.STOPPED
+        self._position_managers.pop(strategy_id, None)
+        self._trailing_stops.pop(strategy_id, None)
+        self._portfolio.unregister(strategy_id)
+
+        ACTIVE_STRATEGIES.dec()
+        STRATEGY_STATE.labels(strategy_id=strategy_id).set(0)
+        logger.info("Undeployed strategy: %s", strategy_id)
+
+    async def start_tick_consumer(self, symbols: list[str]) -> None:
+        """Start consuming ticks from Feed Processor (Pod 4)."""
+        address = f"{self._config.feed_grpc_host}:{self._config.feed_grpc_port}"
+        self._grpc_consumer = GrpcTickConsumer(address, symbols)
+        await self._grpc_consumer.start(self._tick_queue)
+        logger.info("gRPC tick consumer started: %s", address)
+
+    # ── Main tick loop ─────────────────────────────────────────────────
+
+    async def run(self) -> None:
+        """Main tick processing loop.  Blocks until shutdown."""
+        logger.info("Entering tick evaluation loop...")
+
+        while not self._shutdown_event.is_set():
+            try:
+                tick = await asyncio.wait_for(
+                    self._tick_queue.get(), timeout=1.0
+                )
+            except asyncio.TimeoutError:
+                # Heartbeat even when no ticks
+                self._kill_switch.heartbeat()
+                continue
+            except asyncio.CancelledError:
+                break
+
+            self._kill_switch.heartbeat()
+            TICKS_RECEIVED.inc()
+
+            # Portfolio-level risk check
+            if not self._realtime_monitor.check_portfolio():
+                continue  # engine halted
+
+            await self._evaluate_tick(tick)
+
+    async def _evaluate_tick(self, tick: NormalizedTick) -> None:
+        """Evaluate all active strategies against a single tick."""
+        start = time.monotonic()
+
+        for sid, strategy in self._strategies.items():
+            if self._strategy_states.get(sid) != StrategyState.ACTIVE:
+                continue
+            if self._kill_switch.is_strategy_halted(sid):
+                continue
+
+            config = self._strategy_configs.get(sid)
+            if config and tick.symbol not in config.symbols:
+                continue
+
+            # Strategy-level risk check
+            pm = self._position_managers.get(sid)
+            if pm:
+                pm.mark_to_market(tick)
+                if not self._realtime_monitor.check_strategy(sid, pm):
+                    continue
+
+                # Check trailing stops
+                tsm = self._trailing_stops.get(sid)
+                if tsm:
+                    for pos in pm.open_positions:
+                        if pos.symbol == tick.symbol:
+                            exit_signal = tsm.update(pos, tick)
+                            if exit_signal:
+                                await self._handle_signal(exit_signal, sid)
+
+            # Evaluate strategy
+            try:
+                signal = strategy.on_tick(tick)
+            except Exception:
+                logger.exception("Strategy %s error on tick", sid)
+                continue
+
+            if signal is not None:
+                await self._handle_signal(signal, sid)
+
+        TICK_EVAL_LATENCY.observe(time.monotonic() - start)
+
+    async def _handle_signal(self, signal, strategy_id: str) -> None:
+        """Process a signal: generate order -> risk check -> publish."""
+        SIGNALS_GENERATED.labels(
+            strategy_id=strategy_id,
+            signal_type=signal.signal_type.value,
+        ).inc()
+
+        strategy = self._strategies.get(strategy_id)
+        if strategy is None:
+            return
+
+        # Convert signal to order
+        order = strategy.on_signal(signal)
+        if order is None:
+            return
+
+        # Size the order
+        pm = self._position_managers.get(strategy_id)
+        if pm and order.quantity == 0:
+            qty = pm.calculate_quantity(signal.symbol, signal.price)
+            if qty <= 0:
+                return
+            order = OrderRequest(
+                strategy_id=order.strategy_id,
+                symbol=order.symbol,
+                side=order.side,
+                quantity=qty,
+                price=order.price,
+                order_type=order.order_type,
+                stop_loss=order.stop_loss,
+                target=order.target,
+            )
+
+        # Pre-trade risk check
+        current_pos = pm.get_position(signal.symbol) if pm else None
+        current_qty = current_pos.current_qty if current_pos else 0
+        exposure = pm.total_exposure if pm else 0.0
+        ltp = signal.price
+
+        result = self._pre_trade.validate(
+            order, current_qty, exposure, ltp
+        )
+        if not result.approved:
+            SIGNALS_REJECTED.labels(
+                strategy_id=strategy_id,
+                reason=result.check_name,
+            ).inc()
+            return
+
+        # Publish to OMS
+        if self._order_publisher:
+            await self._order_publisher.publish_order(order)
+
+    async def publish_order(self, order: OrderRequest) -> bool:
+        """Publish an order (e.g. EOD squareoff) with pre-trade validation.
+
+        Returns True if published, False if rejected by risk checks.
+        """
+        pm = self._position_managers.get(order.strategy_id)
+        current_pos = pm.get_position(order.symbol) if pm else None
+        current_qty = current_pos.current_qty if current_pos else 0
+        exposure = pm.total_exposure if pm else 0.0
+        ltp = order.price
+
+        result = self._pre_trade.validate(order, current_qty, exposure, ltp)
+        if not result.approved:
+            SIGNALS_REJECTED.labels(
+                strategy_id=order.strategy_id,
+                reason=result.check_name,
+            ).inc()
+            return False
+
+        if self._order_publisher:
+            await self._order_publisher.publish_order(order)
+        return True
+
+    # ── Fill processing ────────────────────────────────────────────────
+
+    async def _process_fills(self) -> None:
+        """Background task: process fills from OMS."""
+        if self._order_publisher is None:
+            return
+
+        while not self._shutdown_event.is_set():
+            try:
+                fill = await asyncio.wait_for(
+                    self._order_publisher.fill_queue.get(), timeout=1.0
+                )
+            except asyncio.TimeoutError:
+                continue
+            except asyncio.CancelledError:
+                break
+
+            pm = self._position_managers.get(fill.strategy_id)
+            if pm:
+                pm.on_fill(fill)
+
+            strategy = self._strategies.get(fill.strategy_id)
+            if strategy:
+                strategy.on_fill(fill)
+
+    # ── Shutdown ───────────────────────────────────────────────────────
+
+    def request_shutdown(self) -> None:
+        self._shutdown_event.set()
+
+    async def shutdown(self) -> None:
+        """Graceful shutdown: stop all components."""
+        logger.info("Engine shutdown initiated")
+        self._shutdown_event.set()
+
+        # Stop tick consumer
+        if self._grpc_consumer:
+            await self._grpc_consumer.stop()
+
+        # Stop fill processor
+        if self._fill_task:
+            self._fill_task.cancel()
+
+        # Stop all strategies
+        for sid in list(self._strategies.keys()):
+            await self.undeploy_strategy(sid)
+
+        # Stop position reporter
+        if self._position_reporter:
+            await self._position_reporter.stop()
+
+        # Close order publisher
+        if self._order_publisher:
+            await self._order_publisher.close()
+
+        # Close ML
+        await self._model_server.close()
+
+        logger.info("Engine shutdown complete")
+
+    # ── Queries ────────────────────────────────────────────────────────
+
+    @property
+    def active_strategy_count(self) -> int:
+        return sum(
+            1
+            for s in self._strategy_states.values()
+            if s == StrategyState.ACTIVE
+        )
+
+    @property
+    def kill_switch(self) -> KillSwitch:
+        return self._kill_switch
+
+    @property
+    def portfolio(self) -> PortfolioState:
+        return self._portfolio

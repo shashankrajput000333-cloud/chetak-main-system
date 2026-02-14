@@ -1,0 +1,132 @@
+"""OrderPublisher -- send orders to OMS (Pod 5) via Redis pub/sub.
+
+Orders are serialised with ``orjson`` and published to the ``orders:new``
+Redis channel.  The OMS subscribes to this channel and routes orders to
+the appropriate broker.
+
+Also subscribes to ``orders:fill`` to receive fill acknowledgements.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+
+import orjson
+from redis.asyncio import Redis
+
+from ..metrics import FILLS_RECEIVED, ORDERS_PUBLISHED
+from ..models import OrderFill, OrderRequest, OrderSide
+
+logger = logging.getLogger(__name__)
+
+
+class OrderPublisher:
+    """Publish orders to OMS and receive fills via Redis pub/sub.
+
+    Usage::
+
+        pub = OrderPublisher(redis_url="redis://redis:6379/0")
+        await pub.connect()
+        await pub.publish_order(order)
+        # fills arrive in the fill_queue
+        fill = await pub.fill_queue.get()
+    """
+
+    def __init__(
+        self,
+        redis_url: str = "redis://redis:6379/0",
+        order_channel: str = "orders:new",
+        fill_channel: str = "orders:fill",
+    ) -> None:
+        self._redis_url = redis_url
+        self._order_channel = order_channel
+        self._fill_channel = fill_channel
+        self._redis: Redis | None = None
+        self._pubsub = None
+        self._fill_task: asyncio.Task | None = None
+        self.fill_queue: asyncio.Queue[OrderFill] = asyncio.Queue(maxsize=1_000)
+
+    async def connect(self) -> None:
+        """Connect to Redis and start fill subscription."""
+        self._redis = Redis.from_url(self._redis_url, decode_responses=False)
+        await self._redis.ping()
+        logger.info("OrderPublisher connected to Redis: %s", self._redis_url)
+
+        # Subscribe to fills
+        self._pubsub = self._redis.pubsub()
+        await self._pubsub.subscribe(self._fill_channel)
+        self._fill_task = asyncio.create_task(
+            self._fill_listener(), name="fill-listener"
+        )
+
+    async def close(self) -> None:
+        if self._fill_task:
+            self._fill_task.cancel()
+        if self._pubsub:
+            await self._pubsub.unsubscribe(self._fill_channel)
+            await self._pubsub.close()
+        if self._redis:
+            await self._redis.close()
+
+    async def publish_order(self, order: OrderRequest) -> None:
+        """Publish an order request to the OMS."""
+        if self._redis is None:
+            raise RuntimeError("OrderPublisher not connected")
+
+        payload = orjson.dumps(
+            {
+                "strategy_id": order.strategy_id,
+                "symbol": order.symbol,
+                "side": order.side.value,
+                "quantity": order.quantity,
+                "price": order.price,
+                "order_type": order.order_type.value,
+                "stop_loss": order.stop_loss,
+                "target": order.target,
+                "tag": order.tag,
+            }
+        )
+        await self._redis.publish(self._order_channel, payload)
+        ORDERS_PUBLISHED.labels(
+            strategy_id=order.strategy_id, side=order.side.value
+        ).inc()
+        logger.info(
+            "Order published: %s %s %s qty=%d @ %.2f",
+            order.strategy_id,
+            order.side.value,
+            order.symbol,
+            order.quantity,
+            order.price,
+        )
+
+    async def _fill_listener(self) -> None:
+        """Listen for fill messages from OMS."""
+        assert self._pubsub is not None
+        try:
+            async for message in self._pubsub.listen():
+                if message["type"] != "message":
+                    continue
+                try:
+                    data = orjson.loads(message["data"])
+                    fill = OrderFill(
+                        order_id=data["order_id"],
+                        strategy_id=data["strategy_id"],
+                        symbol=data["symbol"],
+                        side=OrderSide(data["side"]),
+                        quantity=data["quantity"],
+                        fill_price=data["fill_price"],
+                        timestamp=data["timestamp"],
+                        fees=data.get("fees", 0.0),
+                    )
+                    try:
+                        self.fill_queue.put_nowait(fill)
+                        FILLS_RECEIVED.labels(
+                            strategy_id=fill.strategy_id
+                        ).inc()
+                    except asyncio.QueueFull:
+                        logger.warning("Fill queue full -- fill dropped")
+                except Exception:
+                    logger.exception("Error parsing fill message")
+        except asyncio.CancelledError:
+            pass

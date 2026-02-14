@@ -1,0 +1,31 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "chetak-config-common"
+version = "1.0.0"
+description = "Shared infrastructure: base config, health, metrics (all pods)"
+requires-python = ">=3.12"
+dependencies = [
+    "pydantic-settings>=2.0",
+    "fastapi>=0.100",
+    "prometheus-client>=0.19",
+    "httpx>=0.25",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=7.0"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 120
+select = ["E", "F", "W", "I", "N", "UP", "B", "A", "SIM", "ARG", "PLW"]
+
+[tool.ruff.isort]
+known-first-party = ["chetak_config_common"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+plugins = ["pydantic.mypy"]

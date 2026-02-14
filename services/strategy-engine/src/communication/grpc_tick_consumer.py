@@ -1,0 +1,150 @@
+"""gRPC tick stream consumer -- connects to Feed Processor (Pod 4).
+
+Opens a server-streaming gRPC call to ``TickService.StreamTicks`` and
+yields ``NormalizedTick`` objects into an asyncio queue for the engine.
+
+Handles:
+  * Automatic reconnection with exponential backoff
+  * Configurable symbol subscriptions
+  * Prometheus metrics for tick rate and latency
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+
+import grpc
+
+from ..metrics import TICKS_RECEIVED
+from ..models import NormalizedTick
+
+logger = logging.getLogger(__name__)
+
+
+class GrpcTickConsumer:
+    """Consume ticks from Feed Processor gRPC stream.
+
+    Usage::
+
+        consumer = GrpcTickConsumer("feed-processor:50051", symbols)
+        await consumer.start(tick_queue)
+        # ticks flow into tick_queue until stop() is called
+        await consumer.stop()
+    """
+
+    def __init__(
+        self,
+        feed_address: str,
+        symbols: list[str],
+        max_reconnect_delay: float = 60.0,
+    ) -> None:
+        self._address = feed_address
+        self._symbols = symbols
+        self._max_reconnect_delay = max_reconnect_delay
+        self._channel: grpc.aio.Channel | None = None
+        self._task: asyncio.Task | None = None
+        self._shutdown = asyncio.Event()
+
+    async def start(self, tick_queue: asyncio.Queue[NormalizedTick]) -> None:
+        """Start consuming ticks in a background task."""
+        self._task = asyncio.create_task(
+            self._consume_loop(tick_queue), name="grpc-consumer"
+        )
+
+    async def stop(self) -> None:
+        """Stop the consumer and close the gRPC channel."""
+        self._shutdown.set()
+        if self._task:
+            self._task.cancel()
+            try:
+                await self._task
+            except asyncio.CancelledError:
+                pass
+        if self._channel:
+            await self._channel.close()
+
+    async def _consume_loop(
+        self, tick_queue: asyncio.Queue[NormalizedTick]
+    ) -> None:
+        """Reconnecting consume loop."""
+        backoff = 1.0
+
+        while not self._shutdown.is_set():
+            try:
+                self._channel = grpc.aio.insecure_channel(
+                    self._address,
+                    options=[
+                        ("grpc.keepalive_time_ms", 10_000),
+                        ("grpc.keepalive_timeout_ms", 5_000),
+                    ],
+                )
+
+                # Try to import generated stubs
+                try:
+                    from ..generated.marketdata.v1 import (  # type: ignore[import-not-found]
+                        tick_service_pb2,
+                        tick_service_pb2_grpc,
+                    )
+
+                    stub = tick_service_pb2_grpc.TickServiceStub(self._channel)
+                    request = tick_service_pb2.StreamTicksRequest(
+                        symbols=self._symbols
+                    )
+                except ImportError:
+                    logger.error(
+                        "gRPC stubs not available. Cannot consume ticks. "
+                        "Generate stubs first."
+                    )
+                    await asyncio.sleep(30)
+                    continue
+
+                logger.info(
+                    "Connecting to Feed Processor at %s for %d symbols...",
+                    self._address,
+                    len(self._symbols),
+                )
+
+                async for tick_proto in stub.StreamTicks(request):
+                    if self._shutdown.is_set():
+                        break
+
+                    tick = NormalizedTick(
+                        symbol=tick_proto.symbol,
+                        timestamp=tick_proto.exchange_ts.ToMilliseconds()
+                        if tick_proto.exchange_ts.seconds > 0
+                        else int(time.time() * 1_000),
+                        price=tick_proto.ltp,
+                        volume=int(tick_proto.volume),
+                        bid=tick_proto.bid,
+                        ask=tick_proto.ask,
+                        sequence=tick_proto.sequence,
+                    )
+
+                    try:
+                        tick_queue.put_nowait(tick)
+                        TICKS_RECEIVED.inc()
+                    except asyncio.QueueFull:
+                        pass  # backpressure -- tick dropped
+
+                    backoff = 1.0  # reset on success
+
+            except grpc.aio.AioRpcError as e:
+                logger.warning(
+                    "gRPC stream error: %s. Reconnecting in %.0fs...",
+                    e.code(),
+                    backoff,
+                )
+            except asyncio.CancelledError:
+                break
+            except Exception:
+                logger.exception("Unexpected error in gRPC consumer")
+
+            if not self._shutdown.is_set():
+                await asyncio.sleep(backoff)
+                backoff = min(backoff * 2, self._max_reconnect_delay)
+
+    def update_symbols(self, symbols: list[str]) -> None:
+        """Update subscribed symbols (requires reconnect)."""
+        self._symbols = symbols

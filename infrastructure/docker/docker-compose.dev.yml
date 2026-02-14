@@ -1,0 +1,54 @@
+# Development override -- hot-reload with source mounts
+# Usage: docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d
+
+services:
+  feed-processor:
+    build:
+      context: ../..
+      dockerfile: services/feed-processor/Dockerfile.dev
+    volumes:
+      - ../../services/feed-processor/src:/app/src:ro
+      - ../../packages:/app/packages:ro
+
+  backend:
+    build:
+      context: ../..
+      dockerfile: services/backend/Dockerfile.dev
+    volumes:
+      - ../../services/backend/src:/app/src:ro
+      - ../../packages:/app/packages:ro
+    command: ["uvicorn", "src.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
+
+  strategy-engine:
+    build:
+      context: ../..
+      dockerfile: services/strategy-engine/Dockerfile.dev
+    volumes:
+      - ../../services/strategy-engine/src:/app/src:ro
+      - ../../packages:/app/packages:ro
+
+  simulation:
+    build:
+      context: ../..
+      dockerfile: services/simulation/Dockerfile
+    volumes:
+      - ../../services/simulation/src:/app/src:ro
+      - ../../packages:/app/packages:ro
+
+  worker:
+    build:
+      context: ../..
+      dockerfile: services/worker/Dockerfile.dev
+    volumes:
+      - ../../services/worker/src:/app/src:ro
+      - ../../packages:/app/packages:ro
+
+  frontend:
+    build:
+      context: ../../services/frontend
+      dockerfile: Dockerfile.dev
+    ports:
+      - "5173:5173"
+    volumes:
+      - ../../services/frontend/src:/app/src:ro
+    command: ["npm", "run", "dev", "--", "--host", "0.0.0.0"]

@@ -1,0 +1,32 @@
+# ── Core ─────────────────────────────────────────────────────────
+fastapi>=0.109.0
+uvicorn[standard]>=0.27.0
+pydantic>=2.5.0
+pydantic-settings>=2.1.0
+
+# ── Performance-critical ─────────────────────────────────────────
+orjson>=3.9.0
+xxhash>=3.4.0
+
+# ── gRPC ─────────────────────────────────────────────────────────
+grpcio>=1.60.0
+grpcio-tools>=1.60.0
+protobuf>=4.25.0
+
+# ── Data stores ──────────────────────────────────────────────────
+redis[hiredis]>=5.0.0
+aiokafka>=0.10.0
+
+# ── Monitoring ───────────────────────────────────────────────────
+prometheus-client>=0.19.0
+
+# ── Broker SDKs ──────────────────────────────────────────────────
+fyers-apiv3>=3.1.7
+kiteconnect>=5.0.1
+upstox-python-sdk>=2.11.0
+pyotp>=2.9.0
+websocket-client>=1.7.0
+
+# ── Utilities ────────────────────────────────────────────────────
+structlog>=24.1.0
+python-dotenv>=1.0.0

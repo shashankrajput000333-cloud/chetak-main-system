@@ -1,0 +1,353 @@
+"""Backend API entry point -- Pod 5 (Backend + Orchestrator + OMS)."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import time
+import uuid
+from contextlib import asynccontextmanager, suppress
+from typing import AsyncIterator
+
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi.middleware.cors import CORSMiddleware
+from prometheus_client import make_asgi_app
+
+from .core.config import BackendConfig
+from .core.database import Database
+from .core.redis_client import RedisManager
+from .core import auth as auth_module
+from .core import rate_limit as rate_limit_module
+from .core.middleware import CSRFMiddleware, RequestLoggingMiddleware
+from .notifications.in_app_notifier import in_app_notifier
+from .oms import metrics as _oms_metrics  # noqa: F401 - register Prometheus collectors
+
+logger = logging.getLogger(__name__)
+
+# Global instances (set during lifespan)
+config: BackendConfig | None = None
+db: Database | None = None
+redis: RedisManager | None = None
+session_revoke_listener_task: asyncio.Task[None] | None = None
+
+
+def ws_envelope(
+    event_type: str,
+    payload: dict,
+    *,
+    request_id: str | None = None,
+    protocol_version: str = "1.1",
+) -> dict:
+    return {
+        "type": event_type,
+        "protocol_version": protocol_version,
+        "request_id": request_id or str(uuid.uuid4()),
+        "ts_ms": int(time.time() * 1000),
+        "payload": payload,
+    }
+
+
+@asynccontextmanager
+async def lifespan(application: FastAPI) -> AsyncIterator[None]:
+    """Application startup/shutdown lifecycle."""
+    global config, db, redis, session_revoke_listener_task  # noqa: PLW0603
+
+    config = BackendConfig()
+    logger.info("Backend API starting (env=%s)...", config.environment)
+
+    # 1. Database connection pool (asyncpg)
+    db = Database(
+        dsn=config.database_url,
+        min_size=config.db_pool_min,
+        max_size=config.db_pool_max,
+    )
+    try:
+        await db.connect()
+    except Exception:
+        logger.warning("Database not available -- running in degraded mode")
+        db = None
+
+    # 2. Redis connections
+    redis = RedisManager(base_url=config.redis_url)
+    try:
+        await redis.get(0)   # Celery
+        await redis.get(2)   # Sessions
+        await redis.get(5)   # OMS
+        await redis.get(3)   # Cache
+    except Exception:
+        logger.warning("Redis not available -- running in degraded mode")
+        redis = None
+
+    # 3. JWT auth configuration
+    async def refresh_is_revoked(jti: str) -> bool:
+        if redis is None:
+            return False
+        sessions_redis = await redis.get(2)
+        return bool(await sessions_redis.get(f"auth:refresh:revoked:{jti}"))
+
+    async def revoke_refresh(jti: str, ttl_seconds: int) -> None:
+        if redis is None:
+            return
+        sessions_redis = await redis.get(2)
+        await sessions_redis.setex(f"auth:refresh:revoked:{jti}", ttl_seconds, "1")
+
+    async def increment_rate_limit(redis_key: str, window_seconds: int) -> int:
+        if redis is None:
+            return 0
+        cache_redis = await redis.get(3)
+        count = await cache_redis.incr(redis_key)
+        if count == 1:
+            await cache_redis.expire(redis_key, window_seconds)
+        return int(count)
+
+    async def listen_for_session_revocations() -> None:
+        if redis is None or config is None:
+            return
+        sessions_redis = await redis.get(2)
+        pubsub = sessions_redis.pubsub()
+        await pubsub.subscribe(config.session_revoke_channel)
+        logger.info("Subscribed to session revoke channel: %s", config.session_revoke_channel)
+        try:
+            while True:
+                message = await pubsub.get_message(ignore_subscribe_messages=True, timeout=1.0)
+                if message is None:
+                    await asyncio.sleep(0.05)
+                    continue
+                data_raw = message.get("data")
+                if not isinstance(data_raw, str):
+                    continue
+                try:
+                    payload = json.loads(data_raw)
+                except json.JSONDecodeError:
+                    logger.warning("Ignoring malformed session revoke payload")
+                    continue
+
+                if payload.get("event") != "session_revoked":
+                    continue
+
+                username = str(payload.get("username", "")).strip()
+                request_id = str(payload.get("request_id", "")).strip()
+                if not username:
+                    continue
+
+                await in_app_notifier.broadcast_user(
+                    username,
+                    {
+                        "type": "session_revoked",
+                        "schema_version": "1.1",
+                        "request_id": request_id or str(uuid.uuid4()),
+                        "message": "Logged out. Please sign in again.",
+                    },
+                )
+                await in_app_notifier.disconnect_user(username, code=4001, reason="session_revoked")
+                logger.info("Processed session revocation for user=%s request_id=%s", username, request_id or "unknown")
+        except asyncio.CancelledError:
+            raise
+        finally:
+            await pubsub.unsubscribe(config.session_revoke_channel)
+            await pubsub.close()
+            logger.info("Session revoke listener stopped")
+
+    auth_module.configure(
+        secret=config.jwt_secret,
+        algorithm=config.jwt_algorithm,
+        expire_minutes=config.jwt_expire_minutes,
+        refresh_days=config.jwt_refresh_days,
+        trading_pin=config.trading_pin,
+        admin_users_csv=config.auth_admin_users,
+        viewer_users_csv=config.auth_viewer_users,
+        refresh_is_revoked_cb=refresh_is_revoked,
+        refresh_revoke_cb=revoke_refresh,
+    )
+    rate_limit_module.configure(redis_increment_cb=increment_rate_limit)
+    application.state.redis_manager = redis
+    application.state.session_revoke_channel = config.session_revoke_channel
+    application.state.csrf_enforce = config.csrf_enforce
+    application.state.csrf_cookie_name = config.csrf_cookie_name
+    application.state.csrf_header_name = config.csrf_header_name
+    application.state.csrf_exempt_paths = {
+        "/api/v1/auth/login",
+        "/api/v1/auth/register",
+        "/api/v1/auth/refresh",
+        "/api/v1/auth/csrf",
+    }
+
+    if redis is not None:
+        session_revoke_listener_task = asyncio.create_task(
+            listen_for_session_revocations(),
+            name="session-revoke-listener",
+        )
+
+    logger.info("Backend API ready on :%d", config.api_port)
+    yield
+
+    # Cleanup
+    if session_revoke_listener_task is not None:
+        session_revoke_listener_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await session_revoke_listener_task
+        session_revoke_listener_task = None
+    if redis is not None:
+        await redis.close_all()
+    if db is not None:
+        await db.close()
+    logger.info("Backend API stopped")
+
+
+app = FastAPI(
+    title="Chetak Trading Platform",
+    version="2.0.0",
+    lifespan=lifespan,
+    docs_url="/api/docs",
+    redoc_url="/api/redoc",
+)
+app.mount("/metrics", make_asgi_app())
+
+# CORS
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:3000", "http://localhost:5173"],
+    allow_credentials=True,
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+    allow_headers=["Authorization", "Content-Type", "X-Trading-PIN", "X-CSRF-Token", "traceparent", "X-Request-ID"],
+)
+
+# CSRF middleware (cookie-auth profile)
+app.add_middleware(CSRFMiddleware)
+
+# Request logging
+app.add_middleware(RequestLoggingMiddleware)
+
+# API v1 routes
+from .api.v1.router import api_router
+app.include_router(api_router)
+
+
+@app.websocket("/ws")
+async def websocket_endpoint(websocket: WebSocket) -> None:
+    """Frontend WebSocket bridge endpoint.
+
+    Expected first message:
+      {"type":"auth","token":"<jwt>","protocol_version":"1.1"}
+    """
+    await websocket.accept()
+    authed_username = ""
+    ws_session_id = str(uuid.uuid4())
+    protocol_version = "1.1"
+    try:
+        init_message = await websocket.receive_json()
+        init_request_id = str(init_message.get("request_id") or str(uuid.uuid4()))
+        if init_message.get("type") != "auth" or not init_message.get("token"):
+            await websocket.send_json(ws_envelope("error", {"message": "auth_required"}, request_id=init_request_id))
+            await websocket.close(code=1008)
+            return
+
+        payload = auth_module.verify_token(str(init_message["token"]))
+        authed_username = str(payload.get("sub", ""))
+        protocol_version = str(init_message.get("protocol_version", "1.1"))
+        await in_app_notifier.connect(websocket, authed_username)
+        if redis is not None:
+            sessions_redis = await redis.get(2)
+            exp_raw = payload.get("exp")
+            ttl_seconds = 15 * 60
+            if isinstance(exp_raw, (int, float)):
+                ttl_seconds = max(60, int(exp_raw - time.time()))
+            await sessions_redis.setex(
+                f"ws:session:{ws_session_id}",
+                ttl_seconds,
+                authed_username or "anonymous",
+            )
+            await sessions_redis.sadd(f"ws:user_sessions:{authed_username}", ws_session_id)
+            await sessions_redis.expire(f"ws:user_sessions:{authed_username}", ttl_seconds)
+        auth_ack = ws_envelope(
+            "auth_ok",
+            {"session_id": ws_session_id, "username": authed_username},
+            request_id=init_request_id,
+            protocol_version=protocol_version,
+        )
+        # Backward-compatible top-level field for existing clients/doc examples.
+        auth_ack["session_id"] = ws_session_id
+        await websocket.send_json(auth_ack)
+
+        while True:
+            message = await websocket.receive_json()
+            msg_type = message.get("type")
+            request_id = str(message.get("request_id") or str(uuid.uuid4()))
+            if msg_type == "ping":
+                await websocket.send_json(
+                    ws_envelope("pong", {"status": "ok"}, request_id=request_id, protocol_version=protocol_version)
+                )
+                continue
+
+            if msg_type == "subscribe":
+                channel = str(message.get("channel", "")).strip()
+                if channel:
+                    await in_app_notifier.subscribe_channel(websocket, channel)
+                symbols = message.get("symbols") or []
+                if isinstance(symbols, list):
+                    await in_app_notifier.subscribe_symbols(websocket, [str(s) for s in symbols])
+                await websocket.send_json(
+                    ws_envelope(
+                        "subscribed",
+                        {"channel": channel, "symbols": symbols},
+                        request_id=request_id,
+                        protocol_version=protocol_version,
+                    )
+                )
+                continue
+
+            if msg_type == "unsubscribe":
+                channel = str(message.get("channel", "")).strip()
+                if channel:
+                    await in_app_notifier.unsubscribe_channel(websocket, channel)
+                symbols = message.get("symbols") or []
+                if isinstance(symbols, list):
+                    await in_app_notifier.unsubscribe_symbols(websocket, [str(s) for s in symbols])
+                await websocket.send_json(
+                    ws_envelope(
+                        "unsubscribed",
+                        {"channel": channel, "symbols": symbols},
+                        request_id=request_id,
+                        protocol_version=protocol_version,
+                    )
+                )
+                continue
+
+            await websocket.send_json(
+                ws_envelope(
+                    "error",
+                    {"message": "unsupported_message"},
+                    request_id=request_id,
+                    protocol_version=protocol_version,
+                )
+            )
+    except WebSocketDisconnect:
+        pass
+    except Exception:
+        logger.exception("WebSocket session error", extra={"user": authed_username})
+    finally:
+        if redis is not None and authed_username:
+            sessions_redis = await redis.get(2)
+            await sessions_redis.delete(f"ws:session:{ws_session_id}")
+            await sessions_redis.srem(f"ws:user_sessions:{authed_username}", ws_session_id)
+        await in_app_notifier.disconnect(websocket)
+
+# Health endpoint
+@app.get("/health")
+async def health() -> dict:
+    """Liveness probe."""
+    return {"status": "alive", "service": "backend", "pod": 5}
+
+
+@app.get("/ready")
+async def readiness() -> dict:
+    """Readiness probe."""
+    ready = db is not None and redis is not None
+    status_code = 200 if ready else 503
+    from fastapi.responses import JSONResponse
+
+    return JSONResponse(
+        content={"ready": ready, "db": db is not None, "redis": redis is not None},
+        status_code=status_code,
+    )

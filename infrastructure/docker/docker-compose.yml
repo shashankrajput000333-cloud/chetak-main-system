@@ -1,0 +1,440 @@
+# Chetak Trading Platform -- Development Docker Compose
+# 10-Pod Topology v2.0
+#
+# Pod 1:  timescaledb        (TimescaleDB / PostgreSQL 14)
+# Pod 2:  redis              (Redis 7.2+)
+# Pod 3:  kafka              (Kafka 3.6 KRaft mode)
+# Pod 4:  feed-processor     (Market Data Feed -- all 4 brokers)
+# Pod 5:  backend            (FastAPI + Strategy Orchestrator + OMS)
+# Pod 6:  strategy-engine    (Strategy Engine + Risk Manager + ML Inference)
+# Pod 7:  worker             (Celery + Historical Writer + ML Training)
+# Pod 8:  simulation         (Backtester + Paper Trading + Scanner)
+# Pod 9:  frontend           (React + Nginx)
+# Pod 10: prometheus + grafana + loki + alertmanager (Monitoring all-in-one)
+#
+# Usage:
+#   docker compose up -d                    # Start all
+#   docker compose up -d timescaledb redis kafka  # Infrastructure only
+#   docker compose logs -f backend          # Follow backend logs
+#   docker compose down -v                  # Stop and remove volumes
+
+services:
+
+  # ============================================================
+  # TIER 1: INFRASTRUCTURE (Pods 1-3)
+  # ============================================================
+
+  # Pod 1: TimescaleDB (PostgreSQL 14 + TimescaleDB)
+  timescaledb:
+    image: timescale/timescaledb:latest-pg14
+    container_name: chetak-timescaledb
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_USER: chetak
+      POSTGRES_PASSWORD: chetak_dev
+      POSTGRES_DB: trading_db
+    volumes:
+      - timescaledb-data:/var/lib/postgresql/data
+      - ../../infrastructure/timescaledb/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U chetak -d trading_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 4G
+
+  # Pod 2: Redis 7.2+
+  redis:
+    image: redis:7.2-alpine
+    container_name: chetak-redis
+    ports:
+      - "6379:6379"
+    command: >
+      redis-server
+      --maxmemory 1gb
+      --maxmemory-policy allkeys-lru
+      --appendonly yes
+      --stream-node-max-entries 100
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 1G
+
+  # Pod 3: Kafka 3.6 (KRaft mode -- no Zookeeper)
+  kafka:
+    image: confluentinc/cp-kafka:7.6.0
+    container_name: chetak-kafka
+    ports:
+      - "9092:9092"
+      - "9093:9093"
+    environment:
+      KAFKA_NODE_ID: 0
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 0@kafka:9093
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9092,CONTROLLER://0.0.0.0:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_NUM_PARTITIONS: 6
+      KAFKA_DEFAULT_REPLICATION_FACTOR: 1
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_LOG_RETENTION_HOURS: 168
+      KAFKA_LOG_SEGMENT_BYTES: 536870912
+      KAFKA_COMPRESSION_TYPE: lz4
+      CLUSTER_ID: "chetak-dev-cluster-001"
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "kafka-broker-api-versions --bootstrap-server localhost:9092 || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 4G
+
+  # Kafka topic auto-creation
+  kafka-init:
+    image: confluentinc/cp-kafka:7.6.0
+    container_name: chetak-kafka-init
+    depends_on:
+      kafka:
+        condition: service_healthy
+    command: >
+      bash -c "
+        echo 'Creating Kafka topics...' &&
+        kafka-topics --create --if-not-exists --bootstrap-server kafka:9092
+          --topic market-data.ticks --partitions 6 --replication-factor 1
+          --config compression.type=lz4 --config retention.ms=604800000 &&
+        kafka-topics --create --if-not-exists --bootstrap-server kafka:9092
+          --topic market-data.dlq --partitions 1 --replication-factor 1
+          --config retention.ms=2592000000 &&
+        kafka-topics --create --if-not-exists --bootstrap-server kafka:9092
+          --topic strategy.signals --partitions 3 --replication-factor 1
+          --config compression.type=lz4 --config retention.ms=2592000000 &&
+        kafka-topics --create --if-not-exists --bootstrap-server kafka:9092
+          --topic strategy.events --partitions 3 --replication-factor 1
+          --config compression.type=lz4 --config retention.ms=2592000000 &&
+        kafka-topics --create --if-not-exists --bootstrap-server kafka:9092
+          --topic order.events --partitions 3 --replication-factor 1
+          --config compression.type=lz4 --config retention.ms=7776000000 &&
+        kafka-topics --create --if-not-exists --bootstrap-server kafka:9092
+          --topic risk.events --partitions 1 --replication-factor 1
+          --config compression.type=lz4 --config retention.ms=7776000000 &&
+        echo 'All topics created successfully.'
+      "
+    restart: "no"
+
+  # ============================================================
+  # TIER 2: DATA PLANE (Pod 4)
+  # ============================================================
+
+  # Pod 4: Market Data Feed (all 4 brokers, single pod)
+  feed-processor:
+    build:
+      context: ../..
+      dockerfile: services/feed-processor/Dockerfile
+    container_name: chetak-feed-processor
+    ports:
+      - "50051:50051"
+      - "8001:8001"
+    environment:
+      REDIS_URL: redis://redis:6379/1
+      KAFKA_BOOTSTRAP: kafka:9092
+      KAFKA_TOPIC: market-data.ticks
+      KAFKA_PARTITIONS: 6
+      GRPC_PORT: 50051
+      METRICS_PORT: 8001
+      FEED_MODE: single
+      FYERS_ENABLED: "true"
+      ZERODHA_ENABLED: "true"
+      UPSTOX_ENABLED: "true"
+      SHOONYA_ENABLED: "true"
+    depends_on:
+      redis:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8001/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+    deploy:
+      resources:
+        limits:
+          cpus: "3.0"
+          memory: 4G
+
+  # ============================================================
+  # TIER 3: APPLICATION (Pods 5-9)
+  # ============================================================
+
+  # Pod 5: Backend API + Strategy Orchestrator + OMS
+  backend:
+    build:
+      context: ../..
+      dockerfile: services/backend/Dockerfile
+    container_name: chetak-backend
+    ports:
+      - "8000:8000"
+    environment:
+      DATABASE_URL: postgresql+asyncpg://chetak:chetak_dev@timescaledb:5432/trading_db
+      REDIS_URL: redis://redis:6379/0
+      KAFKA_BOOTSTRAP: kafka:9092
+      FEED_GRPC_HOST: feed-processor
+      FEED_GRPC_PORT: 50051
+      ENGINE_REDIS_CHANNEL: orders:new
+      JWT_SECRET: dev-secret-change-in-production
+      CORS_ORIGINS: http://localhost:3000,http://localhost:5173
+    depends_on:
+      timescaledb:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 2G
+
+  # Pod 6: Strategy Engine + Risk Manager + ML Inference
+  strategy-engine:
+    build:
+      context: ../..
+      dockerfile: services/strategy-engine/Dockerfile
+    container_name: chetak-strategy-engine
+    ports:
+      - "8002:8002"
+    environment:
+      ENGINE_FEED_GRPC_HOST: feed-processor
+      ENGINE_FEED_GRPC_PORT: 50051
+      ENGINE_REDIS_URL: redis://redis:6379
+      ENGINE_ORDER_CHANNEL: orders:new
+      ENGINE_FILL_CHANNEL: orders:fill
+      ENGINE_METRICS_PORT: 8002
+      ENGINE_ML_INFERENCE_ENABLED: "true"
+      ENGINE_ML_CONFIDENCE_THRESHOLD: 0.6
+      ENGINE_DAILY_LOSS_LIMIT: 50000
+      ENGINE_MAX_DRAWDOWN_PCT: 10.0
+      ENGINE_KILL_SWITCH_HEARTBEAT_TIMEOUT_SEC: 120
+    depends_on:
+      redis:
+        condition: service_healthy
+      feed-processor:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8002/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 2G
+
+  # Pod 7: Workers (Celery + Historical Writer + ML Training)
+  worker:
+    build:
+      context: ../..
+      dockerfile: services/worker/Dockerfile
+    container_name: chetak-worker
+    environment:
+      DATABASE_URL: postgresql+asyncpg://chetak:chetak_dev@timescaledb:5432/trading_db
+      REDIS_URL: redis://redis:6379/0
+      KAFKA_BOOTSTRAP: kafka:9092
+      CELERY_BROKER_URL: redis://redis:6379/0
+      CELERY_RESULT_BACKEND: redis://redis:6379/0
+      ML_TRAINING_ENABLED: "true"
+      HISTORICAL_WRITER_ENABLED: "true"
+    depends_on:
+      timescaledb:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 2G
+
+  # Pod 8: Simulation (Backtester + Paper Trading + Scanner)
+  simulation:
+    build:
+      context: ../..
+      dockerfile: services/simulation/Dockerfile
+    container_name: chetak-simulation
+    ports:
+      - "8003:8003"
+    environment:
+      SIM_DATABASE_URL: postgresql+asyncpg://chetak:chetak_dev@timescaledb:5432/trading_db
+      SIM_REDIS_URL: redis://redis:6379
+      SIM_API_PORT: 8003
+      SIM_EXECUTION_MODE: paper
+    depends_on:
+      timescaledb:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8003/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 2G
+
+  # Pod 9: Frontend (React + Nginx)
+  frontend:
+    build:
+      context: ../../services/frontend
+      dockerfile: Dockerfile  # frontend stays self-contained (no shared packages)
+    container_name: chetak-frontend
+    ports:
+      - "3000:80"
+    environment:
+      VITE_API_URL: http://localhost:8000
+      VITE_WS_URL: ws://localhost:8000/ws
+    depends_on:
+      backend:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 512M
+
+  # ============================================================
+  # TIER 4: OBSERVABILITY (Pod 10)
+  # ============================================================
+
+  # Pod 10a: Prometheus
+  prometheus:
+    image: prom/prometheus:v2.49.0
+    container_name: chetak-prometheus
+    ports:
+      - "9090:9090"
+    volumes:
+      - ../../monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.retention.time=7d"
+      - "--web.enable-lifecycle"
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 1G
+
+  # Pod 10b: Grafana
+  grafana:
+    image: grafana/grafana:10.3.0
+    container_name: chetak-grafana
+    ports:
+      - "3001:3000"
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - ../../monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - grafana-data:/var/lib/grafana
+    depends_on:
+      - prometheus
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 512M
+
+  # Pod 10c: Loki (log aggregation)
+  loki:
+    image: grafana/loki:2.9.0
+    container_name: chetak-loki
+    ports:
+      - "3100:3100"
+    volumes:
+      - ../../monitoring/loki/loki-config.yml:/etc/loki/local-config.yaml:ro
+      - loki-data:/loki
+    command: -config.file=/etc/loki/local-config.yaml
+    deploy:
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 512M
+
+  # Pod 10d: AlertManager
+  alertmanager:
+    image: prom/alertmanager:v0.27.0
+    container_name: chetak-alertmanager
+    ports:
+      - "9094:9093"
+    volumes:
+      - ../../monitoring/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+    deploy:
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 256M
+
+  # Pod 10e: Promtail (log collector)
+  promtail:
+    image: grafana/promtail:2.9.0
+    container_name: chetak-promtail
+    volumes:
+      - ../../monitoring/promtail/promtail-config.yml:/etc/promtail/config.yml:ro
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro
+    command: -config.file=/etc/promtail/config.yml
+    depends_on:
+      - loki
+    deploy:
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 256M
+
+volumes:
+  timescaledb-data:
+  redis-data:
+  kafka-data:
+  prometheus-data:
+  grafana-data:
+  loki-data:
+
+networks:
+  default:
+    name: chetak-network

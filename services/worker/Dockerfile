@@ -1,0 +1,29 @@
+# ── Stage 1: Builder ─────────────────────────────────────────────
+# Build context: repo root (set in docker-compose.yml)
+FROM python:3.12-slim AS builder
+WORKDIR /build
+
+# Install shared packages from monorepo
+COPY packages/chetak-models /tmp/packages/chetak-models
+COPY packages/chetak-config-common /tmp/packages/chetak-config-common
+COPY packages/chetak-features /tmp/packages/chetak-features
+COPY packages/chetak-risk-common /tmp/packages/chetak-risk-common
+RUN pip install --no-cache-dir --prefix=/install \
+    /tmp/packages/chetak-models \
+    /tmp/packages/chetak-config-common \
+    /tmp/packages/chetak-features \
+    /tmp/packages/chetak-risk-common
+
+# Install service dependencies
+COPY services/worker/requirements.txt .
+RUN pip install --no-cache-dir --prefix=/install -r requirements.txt
+
+# ── Stage 2: Runtime ─────────────────────────────────────────────
+FROM python:3.12-slim
+WORKDIR /app
+COPY --from=builder /install /usr/local
+COPY services/worker/src/ ./src/
+ENV PYTHONUNBUFFERED=1
+HEALTHCHECK --interval=30s --timeout=10s --retries=3 \
+    CMD celery -A src.celery_app inspect ping -d celery@$HOSTNAME
+CMD ["celery", "-A", "src.celery_app", "worker", "--loglevel=info", "--concurrency=4"]

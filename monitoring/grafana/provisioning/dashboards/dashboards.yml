@@ -1,0 +1,13 @@
+# Chetak Trading Platform -- Grafana Dashboard Provisioning
+apiVersion: 1
+
+providers:
+  - name: "Chetak Dashboards"
+    orgId: 1
+    folder: "Chetak"
+    type: file
+    disableDeletion: false
+    editable: true
+    options:
+      path: /etc/grafana/provisioning/dashboards/json
+      foldersFromFilesStructure: false

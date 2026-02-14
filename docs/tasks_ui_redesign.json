@@ -1,0 +1,115 @@
+{
+  "tasks": [
+    {
+      "id": "UI-1",
+      "name": "Complete UI Redesign - Hybrid Dashboard",
+      "category": "frontend",
+      "status": "pending",
+      "priority": "high",
+      "files": [
+        "frontend/src/pages/dashboard/HybridDashboard.tsx",
+        "frontend/src/components/dashboard/TerminalLogs.tsx",
+        "frontend/src/components/dashboard/StrategyPerformance.tsx",
+        "frontend/src/components/dashboard/MarketDataPanel.tsx",
+        "frontend/src/components/dashboard/OrderBookVisualization.tsx",
+        "frontend/src/components/dashboard/OrderManagement.tsx",
+        "frontend/src/components/dashboard/BrokerStatusPanel.tsx"
+      ],
+      "dependencies": [],
+      "estimated_hours": 12,
+      "description": "Complete UI redesign inspired by Hummingbot (terminal logs) + Freqtrade (dashboard). Create professional HFT trading dashboard with real-time components, dark theme, resizable panels, and comprehensive trading features.",
+      "assignee": "agent-ui",
+      "subtasks": [
+        "Terminal Logs Component (Hummingbot-style)",
+        "Strategy Performance Panel (Freqtrade-style)",
+        "Market Data Components",
+        "Order Book Visualization",
+        "Order Management Panel",
+        "Broker Status Panel",
+        "Dashboard Layout & Theme",
+        "Responsive Design"
+      ]
+    },
+    {
+      "id": "INT-1",
+      "name": "Backend Integration & Real-time Data",
+      "category": "frontend",
+      "status": "pending",
+      "priority": "high",
+      "files": [
+        "frontend/src/hooks/useWebSocket.ts",
+        "frontend/src/hooks/useSSE.ts",
+        "frontend/src/services/websocketService.ts",
+        "frontend/src/stores/tradingStore.ts",
+        "frontend/src/stores/marketDataStore.ts"
+      ],
+      "dependencies": ["UI-1"],
+      "estimated_hours": 10,
+      "description": "Integrate all backend features with new UI. Connect WebSocket endpoints, implement real-time data flow, order management UI, broker connection UI, and strategy execution UI.",
+      "assignee": "agent-integration",
+      "subtasks": [
+        "WebSocket client setup",
+        "Connect all WebSocket endpoints",
+        "Order management UI integration",
+        "Broker connection UI",
+        "Strategy execution UI",
+        "Real-time data flow",
+        "Error handling & reconnection"
+      ]
+    },
+    {
+      "id": "PERF-1",
+      "name": "Analytics & Monitoring Dashboard",
+      "category": "frontend",
+      "status": "pending",
+      "priority": "medium",
+      "files": [
+        "frontend/src/components/analytics/PerformanceCharts.tsx",
+        "frontend/src/components/analytics/TradeAnalytics.tsx",
+        "frontend/src/components/analytics/BacktestVisualization.tsx",
+        "frontend/src/components/monitoring/GrafanaEmbed.tsx",
+        "frontend/src/pages/analytics/AnalyticsDashboard.tsx"
+      ],
+      "dependencies": ["UI-1", "INT-1"],
+      "estimated_hours": 10,
+      "description": "Add analytics, monitoring, and advanced features. Performance charts, trade analytics, Grafana integration, backtest visualization, risk management display.",
+      "assignee": "agent-analytics",
+      "subtasks": [
+        "Performance charts (equity curve, P&L)",
+        "Trade analytics dashboard",
+        "Grafana integration",
+        "Backtest visualization",
+        "Risk management display",
+        "Export functionality",
+        "Advanced metrics"
+      ]
+    },
+    {
+      "id": "ORCH-STATUS",
+      "name": "Real-time Orchestrator Status System",
+      "category": "backend",
+      "status": "pending",
+      "priority": "high",
+      "files": [
+        "backend/app/api/v1/endpoints/orchestrator_status.py",
+        "frontend/src/components/orchestrator/OrchestratorStatus.tsx",
+        "frontend/src/hooks/useOrchestratorStatus.ts",
+        "orchestrator/status_server.py"
+      ],
+      "dependencies": [],
+      "estimated_hours": 6,
+      "description": "Implement real-time orchestrator status system with SSE endpoint, live agent activity feed, task progress tracking, commit timeline, and system health metrics.",
+      "assignee": "agent-integration",
+      "subtasks": [
+        "SSE endpoint for orchestrator status",
+        "Frontend status dashboard component",
+        "Live agent activity feed",
+        "Task progress tracking",
+        "Commit timeline",
+        "System health metrics"
+      ]
+    }
+  ],
+  "assignments": {},
+  "last_updated": "2026-01-18T18:45:00"
+}

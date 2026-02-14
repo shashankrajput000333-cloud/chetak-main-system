@@ -1,0 +1,284 @@
+"""TieredDispatcher -- three-path tick distribution engine.
+
+For every incoming ``NormalizedTick`` the dispatcher writes to all three
+data paths **concurrently**:
+
+    ┌──────────────────────────────────────────────────────┐
+    │  Path        │ Target          │ Latency  │ Purpose  │
+    ├──────────────┼─────────────────┼──────────┼──────────┤
+    │ Critical     │ gRPC stream     │ <200 us  │ Strategy │
+    │ Fast         │ Redis Streams   │ <500 us  │ Consumers│
+    │ Durable      │ Kafka topic     │ <10 ms   │ History  │
+    └──────────────────────────────────────────────────────┘
+
+The Redis writer uses a **batched pipeline** (5 ms window, up to 50 items)
+with the 40-byte ``BinaryTickCodec`` encoding.
+
+The Kafka producer uses **LZ4 compression** and batched sends.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+
+import orjson
+from redis.asyncio import Redis
+
+from .codec import BinaryTickCodec
+from .config import FeedConfig
+from .grpc_service import TickServicer
+from .metrics import (
+    KAFKA_BACKPRESSURE,
+    KAFKA_QUEUE_SIZE,
+    KAFKA_SEND_ERRORS,
+    KAFKA_SENDS,
+    REDIS_BACKPRESSURE,
+    REDIS_BATCH_SIZE,
+    REDIS_QUEUE_SIZE,
+    REDIS_WRITE_ERRORS,
+    REDIS_WRITES,
+)
+from .models import NormalizedTick
+
+logger = logging.getLogger(__name__)
+
+
+class TieredDispatcher:
+    """Dispatch ticks to gRPC, Redis Streams, and Kafka in parallel.
+
+    Usage::
+
+        dispatcher = TieredDispatcher(config, grpc_servicer)
+        await dispatcher.start()
+        await dispatcher.dispatch(tick)      # hot path – called per tick
+        await dispatcher.shutdown()
+    """
+
+    def __init__(
+        self,
+        config: FeedConfig,
+        grpc_servicer: TickServicer,
+    ) -> None:
+        self._config = config
+        self._grpc = grpc_servicer
+
+        # Redis
+        self._redis: Redis | None = None
+        self._redis_queue: asyncio.Queue[dict] = asyncio.Queue(
+            maxsize=config.tick_buffer_size,
+        )
+        self._redis_writer_task: asyncio.Task | None = None
+
+        # Kafka
+        self._kafka_producer = None  # aiokafka.AIOKafkaProducer
+        self._kafka_queue: asyncio.Queue[tuple[bytes, bytes]] = asyncio.Queue(
+            maxsize=config.tick_buffer_size,
+        )
+        self._kafka_writer_task: asyncio.Task | None = None
+
+        # Control
+        self._shutdown_event = asyncio.Event()
+
+    # ── Lifecycle ──────────────────────────────────────────────────────
+
+    async def start(self) -> None:
+        """Connect to Redis + Kafka and start background writer loops."""
+        # Redis
+        self._redis = Redis.from_url(
+            self._config.redis_url,
+            decode_responses=False,
+            socket_keepalive=True,
+        )
+        await self._redis.ping()
+        logger.info("Redis connected: %s", self._config.redis_url)
+
+        # Kafka
+        from aiokafka import AIOKafkaProducer
+
+        self._kafka_producer = AIOKafkaProducer(
+            bootstrap_servers=self._config.kafka_bootstrap_servers,
+            linger_ms=self._config.kafka_linger_ms,
+            max_batch_size=self._config.kafka_batch_size,
+            compression_type=self._config.kafka_compression,
+            acks="all",
+            enable_idempotence=True,
+        )
+        await self._kafka_producer.start()
+        logger.info("Kafka producer started: %s", self._config.kafka_bootstrap_servers)
+
+        # Background writers
+        self._redis_writer_task = asyncio.create_task(
+            self._redis_writer_loop(), name="redis-writer"
+        )
+        self._kafka_writer_task = asyncio.create_task(
+            self._kafka_writer_loop(), name="kafka-writer"
+        )
+
+    async def shutdown(self) -> None:
+        """Drain queues and close connections (called during graceful shutdown)."""
+        self._shutdown_event.set()
+
+        # Wait for writer tasks to finish draining
+        for task in (self._redis_writer_task, self._kafka_writer_task):
+            if task is not None:
+                try:
+                    await asyncio.wait_for(task, timeout=20)
+                except (asyncio.TimeoutError, asyncio.CancelledError):
+                    task.cancel()
+
+        # Flush Kafka
+        if self._kafka_producer is not None:
+            try:
+                await asyncio.wait_for(self._kafka_producer.stop(), timeout=60)
+                logger.info("Kafka producer stopped")
+            except asyncio.TimeoutError:
+                logger.error("Kafka stop timed out")
+
+        # Close Redis
+        if self._redis is not None:
+            await self._redis.close()
+            logger.info("Redis connection closed")
+
+    # ── Hot path (called per tick) ─────────────────────────────────────
+
+    async def dispatch(self, tick: NormalizedTick) -> None:
+        """Dispatch a single tick to all three paths.
+
+        This is the **hottest** code path in the feed processor.
+        gRPC is done inline (async broadcast); Redis and Kafka are queued
+        for batched background writes.
+        """
+        # ── Path 1: gRPC (Critical Path, <200 us) ─────────────────────
+        await self._grpc.broadcast_tick(tick)
+
+        # ── Path 2: Redis (Fast Path, queued for batched write) ────────
+        try:
+            self._redis_queue.put_nowait(
+                {
+                    "symbol": tick.symbol,
+                    "timestamp": tick.timestamp,
+                    "price": tick.price,
+                    "volume": tick.volume,
+                    "sequence": tick.sequence,
+                }
+            )
+        except asyncio.QueueFull:
+            REDIS_BACKPRESSURE.inc()
+
+        # ── Path 3: Kafka (Durable Path, queued for batched send) ──────
+        kafka_msg = orjson.dumps(
+            {
+                "s": tick.symbol,
+                "t": tick.timestamp,
+                "p": tick.price,
+                "v": tick.volume,
+                "q": tick.sequence,
+                "b": tick.broker,
+                "bid": tick.bid,
+                "ask": tick.ask,
+                "_v": 1,  # schema version
+            }
+        )
+        try:
+            # Queue (key, value) tuple; key = symbol bytes for deterministic partitioning
+            self._kafka_queue.put_nowait((tick.symbol.encode(), kafka_msg))
+        except asyncio.QueueFull:
+            KAFKA_BACKPRESSURE.inc()
+
+        REDIS_QUEUE_SIZE.set(self._redis_queue.qsize())
+        KAFKA_QUEUE_SIZE.set(self._kafka_queue.qsize())
+
+    # ── Redis batched writer ───────────────────────────────────────────
+
+    async def _redis_writer_loop(self) -> None:
+        """Drain ``_redis_queue`` in micro-batches (5 ms window, max 50 items).
+
+        Uses ``BinaryTickCodec.encode`` → 40-byte binary payloads for Redis
+        Streams via ``XADD``.
+        """
+        batch_size = self._config.redis_batch_size
+        window_sec = self._config.redis_batch_window_ms / 1_000
+
+        while not self._shutdown_event.is_set() or not self._redis_queue.empty():
+            batch: list[dict] = []
+            deadline = time.monotonic() + window_sec
+
+            # Collect items up to batch_size or window expiry
+            while len(batch) < batch_size and time.monotonic() < deadline:
+                try:
+                    item = await asyncio.wait_for(
+                        self._redis_queue.get(),
+                        timeout=max(0.001, deadline - time.monotonic()),
+                    )
+                    batch.append(item)
+                except asyncio.TimeoutError:
+                    break
+
+            if not batch:
+                continue
+
+            try:
+                assert self._redis is not None
+                pipe = self._redis.pipeline(transaction=False)
+                for item in batch:
+                    tick_bytes = BinaryTickCodec.encode(
+                        symbol=item["symbol"],
+                        timestamp=item["timestamp"],
+                        price=item["price"],
+                        volume=item["volume"],
+                        sequence=item["sequence"],
+                    )
+                    pipe.xadd(
+                        f"tick:{item['symbol']}",
+                        {"d": tick_bytes},
+                        maxlen=1_000,
+                        approximate=True,
+                    )
+                await pipe.execute()
+                REDIS_WRITES.inc()
+                REDIS_BATCH_SIZE.observe(len(batch))
+            except Exception:
+                logger.exception("Redis pipeline error (batch=%d)", len(batch))
+                REDIS_WRITE_ERRORS.inc()
+
+            REDIS_QUEUE_SIZE.set(self._redis_queue.qsize())
+
+    # ── Kafka writer ───────────────────────────────────────────────────
+
+    async def _kafka_writer_loop(self) -> None:
+        """Drain ``_kafka_queue`` and send to Kafka.
+
+        ``aiokafka`` handles batching internally (``linger_ms`` + ``batch_size``),
+        so we simply feed it individual messages as fast as possible.
+        """
+        topic = self._config.kafka_topic_ticks
+
+        while not self._shutdown_event.is_set() or not self._kafka_queue.empty():
+            try:
+                key, value = await asyncio.wait_for(
+                    self._kafka_queue.get(), timeout=0.1
+                )
+            except asyncio.TimeoutError:
+                continue
+
+            try:
+                assert self._kafka_producer is not None
+                await self._kafka_producer.send(topic, value=value, key=key)
+                KAFKA_SENDS.inc()
+            except Exception:
+                logger.exception("Kafka send error")
+                KAFKA_SEND_ERRORS.inc()
+
+            KAFKA_QUEUE_SIZE.set(self._kafka_queue.qsize())
+
+    # ── Properties for health checks ───────────────────────────────────
+
+    @property
+    def redis_queue_size(self) -> int:
+        return self._redis_queue.qsize()
+
+    @property
+    def kafka_queue_size(self) -> int:
+        return self._kafka_queue.qsize()

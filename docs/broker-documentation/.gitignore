@@ -1,0 +1,23 @@
+# Ignore downloaded SDK repositories (they can be cloned fresh)
+# But keep tracking file
+!download_tracking.json
+
+# SDK repositories
+zerodha/kiteconnect-sdk/
+fyers/fyers-api-py/
+shoonya/ShonnyAIO/
+upstox/upstox-python-sdk/
+
+# Downloaded HTML documentation (can be large)
+**/api-docs/
+**/*.html
+**/*.pdf
+
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+
+# OS files
+.DS_Store
+Thumbs.db

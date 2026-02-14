@@ -1,0 +1,10 @@
+version: v1
+plugins:
+  - plugin: python
+    out: ../services/feed-processor/src/generated
+  - plugin: grpc_python
+    out: ../services/feed-processor/src/generated
+  - plugin: python
+    out: ../services/backend/src/generated
+  - plugin: grpc_python
+    out: ../services/backend/src/generated

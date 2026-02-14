@@ -1,0 +1,4 @@
+-r base.txt
+fyers-apiv3>=3.0.0
+kiteconnect>=5.0.0
+upstox-python-sdk>=2.0.0

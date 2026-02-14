@@ -1,0 +1,157 @@
+import { Suspense, lazy } from "react";
+import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { useAuthStore, type UserRole } from "@/stores/authStore";
+
+// Layouts
+const AppShell = lazy(() => import("@/layouts/AppShell"));
+
+// Auth pages (no sidebar)
+const LoginPage = lazy(() => import("@/pages/auth/LoginPage"));
+const RegisterPage = lazy(() => import("@/pages/auth/RegisterPage"));
+
+// App pages (with sidebar)
+const DashboardPage = lazy(() => import("@/pages/dashboard/DashboardPage"));
+const StrategiesPage = lazy(() => import("@/pages/strategies/StrategiesPage"));
+const StrategyDetailPage = lazy(() => import("@/pages/strategies/StrategyDetailPage"));
+const TradingPage = lazy(() => import("@/pages/trading/TradingPage"));
+const BrokersPage = lazy(() => import("@/pages/brokers/BrokersPage"));
+const SimulationPage = lazy(() => import("@/pages/simulation/SimulationPage"));
+const OrchestratorPage = lazy(() => import("@/pages/orchestrator/OrchestratorPage"));
+
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      retry: 1,
+      staleTime: 30_000,
+      gcTime: 5 * 60 * 1000,
+      refetchOnWindowFocus: false,
+      refetchOnReconnect: "always",
+    },
+    mutations: {
+      retry: 0,
+    },
+  },
+});
+
+function ProtectedRoute({ children }: { children: React.ReactNode }) {
+  const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
+  if (!isAuthenticated) return <Navigate to="/login" replace />;
+  return <>{children}</>;
+}
+
+function PublicRoute({ children }: { children: React.ReactNode }) {
+  const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
+  if (isAuthenticated) return <Navigate to="/" replace />;
+  return <>{children}</>;
+}
+
+function RequireRole({
+  children,
+  roles,
+}: {
+  children: React.ReactNode;
+  roles: UserRole[];
+}) {
+  const role = useAuthStore((s) => s.role);
+  if (!roles.includes(role)) return <Navigate to="/" replace />;
+  return <>{children}</>;
+}
+
+export default function App() {
+  return (
+    <QueryClientProvider client={queryClient}>
+      <BrowserRouter>
+        <Suspense
+          fallback={
+            <div className="flex min-h-screen items-center justify-center bg-surface-900 text-slate-300">
+              Loading...
+            </div>
+          }
+        >
+          <Routes>
+            {/* Public auth routes — no sidebar */}
+            <Route
+              path="/login"
+              element={
+                <PublicRoute>
+                  <LoginPage />
+                </PublicRoute>
+              }
+            />
+            <Route
+              path="/register"
+              element={
+                <PublicRoute>
+                  <RegisterPage />
+                </PublicRoute>
+              }
+            />
+
+            {/* Protected app routes — with sidebar shell */}
+            <Route
+              element={
+                <ProtectedRoute>
+                  <AppShell />
+                </ProtectedRoute>
+              }
+            >
+              <Route index element={<DashboardPage />} />
+              <Route
+                path="strategies"
+                element={
+                  <RequireRole roles={["admin", "trader"]}>
+                    <StrategiesPage />
+                  </RequireRole>
+                }
+              />
+              <Route
+                path="strategies/:id"
+                element={
+                  <RequireRole roles={["admin", "trader"]}>
+                    <StrategyDetailPage />
+                  </RequireRole>
+                }
+              />
+              <Route
+                path="trading"
+                element={
+                  <RequireRole roles={["admin", "trader"]}>
+                    <TradingPage />
+                  </RequireRole>
+                }
+              />
+              <Route
+                path="brokers"
+                element={
+                  <RequireRole roles={["admin"]}>
+                    <BrokersPage />
+                  </RequireRole>
+                }
+              />
+              <Route
+                path="simulation"
+                element={
+                  <RequireRole roles={["admin", "trader"]}>
+                    <SimulationPage />
+                  </RequireRole>
+                }
+              />
+              <Route
+                path="orchestrator"
+                element={
+                  <RequireRole roles={["admin"]}>
+                    <OrchestratorPage />
+                  </RequireRole>
+                }
+              />
+            </Route>
+
+            {/* Catch-all */}
+            <Route path="*" element={<Navigate to="/" replace />} />
+          </Routes>
+        </Suspense>
+      </BrowserRouter>
+    </QueryClientProvider>
+  );
+}

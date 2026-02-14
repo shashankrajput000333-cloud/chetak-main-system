@@ -1,0 +1,53 @@
+# Chetak Trading Platform -- Prometheus Configuration
+# Scrapes all application pods for metrics
+
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+  scrape_timeout: 10s
+
+# Alert rules
+rule_files:
+  - /etc/prometheus/alert_rules.yml
+
+# AlertManager integration
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ["alertmanager:9093"]
+
+scrape_configs:
+  # Prometheus self-monitoring
+  - job_name: "prometheus"
+    static_configs:
+      - targets: ["localhost:9090"]
+
+  # Pod 4: Market Data Feed
+  - job_name: "feed-processor"
+    static_configs:
+      - targets: ["feed-processor:8001"]
+    metrics_path: /metrics
+
+  # Pod 5: Backend API + Orchestrator + OMS
+  - job_name: "backend"
+    static_configs:
+      - targets: ["backend:8000"]
+    metrics_path: /metrics
+
+  # Pod 6: Strategy Engine + Risk Manager + ML Inference
+  - job_name: "strategy-engine"
+    static_configs:
+      - targets: ["strategy-engine:8002"]
+    metrics_path: /metrics
+
+  # Pod 7: Workers
+  - job_name: "worker"
+    static_configs:
+      - targets: ["worker:9100"]
+    metrics_path: /metrics
+
+  # Pod 8: Simulation
+  - job_name: "simulation"
+    static_configs:
+      - targets: ["simulation:8003"]
+    metrics_path: /metrics

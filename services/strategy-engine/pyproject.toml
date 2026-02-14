@@ -1,0 +1,26 @@
+[project]
+name = "chetak-strategy-engine"
+version = "2.0.0"
+description = "Strategy Engine + Risk Manager + ML Inference - Pod 6"
+requires-python = ">=3.12"
+
+[tool.ruff]
+target-version = "py312"
+line-length = 120
+select = ["E", "F", "W", "I", "N", "UP", "B", "A", "SIM", "ARG", "PLW"]
+
+[tool.ruff.isort]
+known-first-party = ["src"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+warn_return_any = true
+plugins = ["pydantic.mypy"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+markers = [
+    "integration: marks tests requiring Redis/gRPC (deselect with '-m not integration')",
+]

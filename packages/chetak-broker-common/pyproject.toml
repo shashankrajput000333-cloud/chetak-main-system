@@ -1,0 +1,25 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "chetak-broker-common"
+version = "1.0.0"
+description = "Shared broker abstraction: credentials, health, circuit breaker"
+requires-python = ">=3.12"
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest>=7.0"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 120
+select = ["E", "F", "W", "I", "N", "UP", "B", "A", "SIM", "ARG", "PLW"]
+
+[tool.ruff.isort]
+known-first-party = ["chetak_broker_common"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true

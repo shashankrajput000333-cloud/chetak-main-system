@@ -1,0 +1,8 @@
+# Development: install shared packages as editable for hot-reload
+-e ../../../packages/chetak-models
+-e ../../../packages/chetak-config-common
+-e ../../../packages/chetak-risk-common
+-e ../../../packages/chetak-broker-common
+
+# Include all production deps
+-r base.txt

@@ -1,0 +1,66 @@
+# Production override -- no source mounts, restart policies, production images
+# Usage: docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+
+services:
+  timescaledb:
+    restart: always
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+
+  redis:
+    restart: always
+    command: >
+      redis-server
+      --maxmemory 1gb
+      --maxmemory-policy allkeys-lru
+      --appendonly yes
+      --stream-node-max-entries 100
+      --requirepass ${REDIS_PASSWORD:-}
+
+  kafka:
+    restart: always
+
+  feed-processor:
+    restart: always
+    image: chetak/feed-processor:${VERSION:-latest}
+
+  backend:
+    restart: always
+    image: chetak/backend:${VERSION:-latest}
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL}
+      REDIS_URL: ${REDIS_URL:?Set REDIS_URL}
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET}
+
+  strategy-engine:
+    restart: always
+    image: chetak/strategy-engine:${VERSION:-latest}
+
+  worker:
+    restart: always
+    image: chetak/worker:${VERSION:-latest}
+
+  simulation:
+    restart: always
+    image: chetak/simulation:${VERSION:-latest}
+
+  frontend:
+    restart: always
+    image: chetak/frontend:${VERSION:-latest}
+
+  prometheus:
+    restart: always
+
+  grafana:
+    restart: always
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:?Set GRAFANA_PASSWORD}
+
+  loki:
+    restart: always
+
+  alertmanager:
+    restart: always
+
+  promtail:
+    restart: always

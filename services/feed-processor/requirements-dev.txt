@@ -1,0 +1,11 @@
+# Development: install shared packages as editable for hot-reload
+-e ../../packages/chetak-models
+-e ../../packages/chetak-config-common
+-e ../../packages/chetak-broker-common
+
+# Include all production deps
+-r requirements.txt
+
+# Test dependencies
+pytest>=8.0.0
+pytest-asyncio>=0.23.0

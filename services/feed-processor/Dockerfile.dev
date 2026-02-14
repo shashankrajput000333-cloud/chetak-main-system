@@ -1,0 +1,31 @@
+# ── Development Dockerfile (hot-reload) ──────────────────────────
+# Build context: repo root (set in docker-compose.dev.yml)
+FROM python:3.12-slim
+WORKDIR /app
+
+# Install system deps
+RUN apt-get update && apt-get install -y --no-install-recommends curl && rm -rf /var/lib/apt/lists/*
+
+# Install shared packages
+COPY packages/chetak-models /tmp/packages/chetak-models
+COPY packages/chetak-config-common /tmp/packages/chetak-config-common
+COPY packages/chetak-broker-common /tmp/packages/chetak-broker-common
+RUN pip install --no-cache-dir \
+    /tmp/packages/chetak-models \
+    /tmp/packages/chetak-config-common \
+    /tmp/packages/chetak-broker-common
+
+# Install service deps
+COPY services/feed-processor/requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+
+# Source is volume-mounted for hot-reload
+COPY services/feed-processor/src/ ./src/
+
+ENV PYTHONUNBUFFERED=1
+ENV PYTHONPATH=/app
+ENV FEED_ENVIRONMENT=development
+
+EXPOSE 50051 8001
+
+CMD ["python", "-m", "src.main"]

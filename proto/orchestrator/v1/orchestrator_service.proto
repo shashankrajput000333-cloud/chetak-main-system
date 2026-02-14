@@ -1,0 +1,46 @@
+syntax = "proto3";
+
+package orchestrator.v1;
+
+
+import "google/protobuf/timestamp.proto";
+
+message Strategy {
+  string id = 1;
+  string name = 2;
+  string status = 3;
+  repeated string symbols = 4;
+  string broker = 5;
+  google.protobuf.Timestamp created_at = 6;
+}
+
+message StartStrategyRequest {
+  string strategy_id = 1;
+  map<string, string> parameters = 2;
+}
+
+message StopStrategyRequest {
+  string strategy_id = 1;
+  string reason = 2;
+}
+
+message StrategyResponse {
+  bool success = 1;
+  string message = 2;
+  Strategy strategy = 3;
+}
+
+message ListStrategiesRequest {
+  string status_filter = 1;
+}
+
+message ListStrategiesResponse {
+  repeated Strategy strategies = 1;
+}
+
+// Strategy orchestration service
+service OrchestratorService {
+  rpc StartStrategy(StartStrategyRequest) returns (StrategyResponse);
+  rpc StopStrategy(StopStrategyRequest) returns (StrategyResponse);
+  rpc ListStrategies(ListStrategiesRequest) returns (ListStrategiesResponse);
+}
