@@ -1,21 +1,24 @@
 # Chetak Trading Platform -- Implementation Status
 
-> **Last Updated:** 2026-02-10 | **Overall Progress:** 60% (Phases 0-6 of 10 complete)
+> **Last Updated:** 2026-02-14 | **Overall Progress:** ~85% (Phases 0-9 of 10 complete)
 
 ---
 
 ## Test Summary
 
-| Service | Tests | Status |
-|---------|-------|--------|
-| Shared Packages (6 packages) | 32 | PASS |
+| Service (Core `make test`) | Tests | Status |
+|----------------------------|-------|--------|
 | Feed Processor (Pod 4) | 42 | PASS |
 | Strategy Engine (Pod 6) | 42 | PASS |
-| Backend + OMS (Pod 5) | 29 | PASS |
+| Backend + OMS (Pod 5) | 33 | PASS |
 | Simulation (Pod 8) | 9 | PASS |
-| **Total** | **154** | **ALL PASS** |
+| **Core Total** | **126** | **ALL PASS (verified 2026-02-14)** |
 
-Command: `make test` (services) or `make test-packages` (shared packages)
+| Additional Suite | Tests | Status |
+|------------------|-------|--------|
+| Shared Packages (6 packages) | 32 | PASS (last known green) |
+
+Commands: `make test` (core services) and `make test-packages` (shared packages)
 
 ---
 
@@ -77,7 +80,7 @@ Command: `make test` (services) or `make test-packages` (shared packages)
 
 ---
 
-### Phase 4: Backend + OMS (Pod 5) -- DONE (29 tests)
+### Phase 4: Backend + OMS (Pod 5) -- DONE (33 tests)
 
 **4A: Core Infrastructure**
 
@@ -162,18 +165,65 @@ Command: `make test` (services) or `make test-packages` (shared packages)
 
 ---
 
+### Phase 7: Frontend (Pod 9) -- MOSTLY DONE (~95%)
+
+**Completed:**
+- App shell, routing, auth guards, and role handling are in place
+- WebSocket market stream integration is wired (`useWebSocket`, `useMarketData`, stores)
+- Dashboard chart wiring is live for NIFTY (`CandlestickChart`, `VolumeChart`)
+- API layer and endpoint modules are structured and typed
+- Zod request/response schemas added
+- Key pages implemented: `DashboardPage`, `StrategiesPage`, `TradingPage`, `BrokersPage`, `SimulationPage`, `OrchestratorPage`
+
+**Remaining for Phase 10 hardening:**
+- Frontend test coverage (currently 0 frontend tests)
+- UX polish/performance refinements
+
+---
+
+### Phase 8: Docker Integration -- DONE
+
+**Completed (2026-02-14):**
+- Python service Docker builds moved to repo-root context for shared package access
+- Shared packages copied and installed during image build (no failing `-e ../../packages/...` inside Docker)
+- Requirements split into production + development variants across services
+- Compose files aligned for root-context builds (`docker-compose.yml`, `docker-compose.dev.yml`, `docker-compose.prod.yml`)
+- Root `docker-compose.yml` converted to include wrapper
+- `.dockerignore` coverage added to reduce build context size
+- AlertManager host port collision fixed (`9093 -> 9094`)
+- Makefile infra targets corrected to `timescaledb`
+- `.env.example` service naming/port consistency fixed
+
+---
+
+### Phase 9: Monitoring (Pod 10) -- DONE
+
+**Completed (2026-02-14):**
+- Prometheus scrape config and AlertManager integration in place
+- `/metrics` exposure confirmed across all 5 runtime services:
+  - feed-processor `:8001`
+  - backend `:8000`
+  - strategy-engine `:8002`
+  - worker sidecar `:9100`
+  - simulation `:8003`
+- Backend metrics endpoint mounted via Prometheus ASGI app
+- Simulation metrics module registered at startup
+- Worker lightweight metrics/health HTTP server added
+- Prometheus alert rules created at `monitoring/prometheus/alert_rules.yml`
+- Grafana dashboard provisioned at `monitoring/grafana/provisioning/dashboards/json/chetak-overview.json`
+- Promtail pipeline fixed for Docker container logs with corrected host path mount
+
+---
+
 ## Pending Phases
 
 | Phase | Scope | Dependencies | Estimated Hours |
 |-------|-------|-------------|-----------------|
-| 7 | Frontend (Pod 9) | Phase 4 (API ready) | 20 |
-| 8 | Docker Integration | All services | 8 |
-| 9 | Monitoring (Pod 10) | All services | 15 |
 | 10 | Hardening + CI/CD | All above | 25 |
 
 ---
 
-## Architecture Diagram (Current State)
+## Architecture Diagram (Current State: Phases 0-9)
 
 ```
                      ┌──────────────────────────────────────────────┐
@@ -187,18 +237,29 @@ Command: `make test` (services) or `make test-packages` (shared packages)
                      │                   │                   │
               ┌──────▼──────┐    ┌───────▼──────┐    ┌──────▼──────┐
               │  Pod 4: MDF │    │ Pod 6: Engine│    │ Pod 5: OMS  │
-              │  42 tests   │───>│  42 tests    │───>│  29 tests   │
+              │  42 tests   │───>│  42 tests    │───>│  33 tests   │
               │  gRPC/Redis │    │  Strategies  │    │  API/Orch   │
               │  Kafka      │    │  Risk/ML     │    │  Gateway    │
-              └─────────────┘    └──────────────┘    └─────────────┘
+              └─────────────┘    └──────────────┘    └──────┬──────┘
                      │                                       │
               ┌──────▼──────┐                        ┌───────▼──────┐
-              │  Pod 7:     │                        │ Pod 8:       │
-              │  Worker     │                        │ Simulation   │
-              │  Writer/ML  │                        │ 9 tests      │
-              │  Celery     │                        │ Backtest/    │
-              └─────────────┘                        │ Paper/Scan   │
-                                                     └──────────────┘
+              │  Pod 7:     │                        │ Pod 9:       │
+              │  Worker     │                        │ Frontend UI  │
+              │  Celery +   │                        │ React/Vite   │
+              │  :9100 met. │                        │ WebSocket    │
+              └──────┬──────┘                        └───────▲──────┘
+                     │                                       │
+              ┌──────▼──────┐                               │
+              │ Pod 8:      │-------------------------------┘
+              │ Simulation  │
+              │ 9 tests     │
+              └──────┬──────┘
+                     │
+              ┌──────▼────────────────────────────────────────┐
+              │ Pod 10: Monitoring                            │
+              │ Prometheus + Grafana + Loki + AlertManager    │
+              │ (scrapes Pods 4/5/6/7/8 metrics)              │
+              └───────────────────────────────────────────────┘
 ```
 
 ---
@@ -206,7 +267,7 @@ Command: `make test` (services) or `make test-packages` (shared packages)
 ## How to Run
 
 ```bash
-# All service tests (122 tests)
+# All service tests (126 tests)
 cd main-system && make test
 
 # Shared package tests (32 tests)
