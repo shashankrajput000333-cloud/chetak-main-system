@@ -219,7 +219,7 @@ Commands: `make test` (core services) and `make test-packages` (shared packages)
 
 | Phase | Scope | Dependencies | Estimated Hours |
 |-------|-------|-------------|-----------------|
-| 10 | Hardening + CI/CD | All above | 25 |
+| 10 | Local hardening (CI/CD deferred) | All above | 20 |
 
 ---
 

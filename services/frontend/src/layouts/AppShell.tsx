@@ -11,7 +11,7 @@ import {
 } from "lucide-react";
 import { useAuthStore } from "@/stores/authStore";
 import { ConnectionStatus } from "@/components/feedback/ConnectionStatus";
-import { ErrorBoundary } from "@/components/feedback/ErrorBoundary";
+import ErrorBoundary from "@/components/feedback/ErrorBoundary";
 
 const NAV_ITEMS = [
   { icon: <LayoutDashboard />, label: "Dashboard", path: "/" },

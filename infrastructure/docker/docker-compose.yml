@@ -31,9 +31,9 @@ services:
     ports:
       - "5432:5432"
     environment:
-      POSTGRES_USER: chetak
-      POSTGRES_PASSWORD: chetak_dev
-      POSTGRES_DB: trading_db
+      POSTGRES_USER: ${POSTGRES_USER:-chetak}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me-local}
+      POSTGRES_DB: ${POSTGRES_DB:-trading_db}
     volumes:
       - timescaledb-data:/var/lib/postgresql/data
       - ../../infrastructure/timescaledb/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
@@ -122,24 +122,12 @@ services:
     command: >
       bash -c "
         echo 'Creating Kafka topics...' &&
-        kafka-topics --create --if-not-exists --bootstrap-server kafka:9092
-          --topic market-data.ticks --partitions 6 --replication-factor 1
-          --config compression.type=lz4 --config retention.ms=604800000 &&
-        kafka-topics --create --if-not-exists --bootstrap-server kafka:9092
-          --topic market-data.dlq --partitions 1 --replication-factor 1
-          --config retention.ms=2592000000 &&
-        kafka-topics --create --if-not-exists --bootstrap-server kafka:9092
-          --topic strategy.signals --partitions 3 --replication-factor 1
-          --config compression.type=lz4 --config retention.ms=2592000000 &&
-        kafka-topics --create --if-not-exists --bootstrap-server kafka:9092
-          --topic strategy.events --partitions 3 --replication-factor 1
-          --config compression.type=lz4 --config retention.ms=2592000000 &&
-        kafka-topics --create --if-not-exists --bootstrap-server kafka:9092
-          --topic order.events --partitions 3 --replication-factor 1
-          --config compression.type=lz4 --config retention.ms=7776000000 &&
-        kafka-topics --create --if-not-exists --bootstrap-server kafka:9092
-          --topic risk.events --partitions 1 --replication-factor 1
-          --config compression.type=lz4 --config retention.ms=7776000000 &&
+        kafka-topics --create --if-not-exists --bootstrap-server kafka:9092 --topic market-data.ticks --partitions 6 --replication-factor 1 --config compression.type=lz4 --config retention.ms=604800000 &&
+        kafka-topics --create --if-not-exists --bootstrap-server kafka:9092 --topic market-data.dlq --partitions 1 --replication-factor 1 --config retention.ms=2592000000 &&
+        kafka-topics --create --if-not-exists --bootstrap-server kafka:9092 --topic strategy.signals --partitions 3 --replication-factor 1 --config compression.type=lz4 --config retention.ms=2592000000 &&
+        kafka-topics --create --if-not-exists --bootstrap-server kafka:9092 --topic strategy.events --partitions 3 --replication-factor 1 --config compression.type=lz4 --config retention.ms=2592000000 &&
+        kafka-topics --create --if-not-exists --bootstrap-server kafka:9092 --topic order.events --partitions 3 --replication-factor 1 --config compression.type=lz4 --config retention.ms=7776000000 &&
+        kafka-topics --create --if-not-exists --bootstrap-server kafka:9092 --topic risk.events --partitions 1 --replication-factor 1 --config compression.type=lz4 --config retention.ms=7776000000 &&
         echo 'All topics created successfully.'
       "
     restart: "no"
@@ -158,17 +146,16 @@ services:
       - "50051:50051"
       - "8001:8001"
     environment:
-      REDIS_URL: redis://redis:6379/1
-      KAFKA_BOOTSTRAP: kafka:9092
-      KAFKA_TOPIC: market-data.ticks
-      KAFKA_PARTITIONS: 6
-      GRPC_PORT: 50051
-      METRICS_PORT: 8001
-      FEED_MODE: single
-      FYERS_ENABLED: "true"
-      ZERODHA_ENABLED: "true"
-      UPSTOX_ENABLED: "true"
-      SHOONYA_ENABLED: "true"
+      FEED_REDIS_URL: redis://redis:6379/1
+      FEED_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      FEED_KAFKA_TOPIC_TICKS: market-data.ticks
+      FEED_KAFKA_PARTITIONS: 6
+      FEED_GRPC_PORT: 50051
+      FEED_METRICS_PORT: 8001
+      FEED_FYERS_ENABLED: "true"
+      FEED_ZERODHA_ENABLED: "true"
+      FEED_UPSTOX_ENABLED: "true"
+      FEED_SHOONYA_ENABLED: "true"
     depends_on:
       redis:
         condition: service_healthy
@@ -200,14 +187,14 @@ services:
     ports:
       - "8000:8000"
     environment:
-      DATABASE_URL: postgresql+asyncpg://chetak:chetak_dev@timescaledb:5432/trading_db
-      REDIS_URL: redis://redis:6379/0
-      KAFKA_BOOTSTRAP: kafka:9092
-      FEED_GRPC_HOST: feed-processor
-      FEED_GRPC_PORT: 50051
-      ENGINE_REDIS_CHANNEL: orders:new
-      JWT_SECRET: dev-secret-change-in-production
-      CORS_ORIGINS: http://localhost:3000,http://localhost:5173
+      BACKEND_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-chetak}:${POSTGRES_PASSWORD:-change-me-local}@timescaledb:5432/${POSTGRES_DB:-trading_db}
+      BACKEND_REDIS_URL: redis://redis:6379/0
+      BACKEND_FEED_GRPC_HOST: feed-processor
+      BACKEND_FEED_GRPC_PORT: 50051
+      BACKEND_ENGINE_REDIS_CHANNEL: orders:new
+      BACKEND_JWT_SECRET: ${BACKEND_JWT_SECRET:-change-me-local-jwt}
+      BACKEND_TRADING_PIN: ${BACKEND_TRADING_PIN:-1234}
+      BACKEND_CORS_ORIGINS: http://localhost:3000,http://localhost:5173
     depends_on:
       timescaledb:
         condition: service_healthy
@@ -269,9 +256,10 @@ services:
       dockerfile: services/worker/Dockerfile
     container_name: chetak-worker
     environment:
-      DATABASE_URL: postgresql+asyncpg://chetak:chetak_dev@timescaledb:5432/trading_db
-      REDIS_URL: redis://redis:6379/0
-      KAFKA_BOOTSTRAP: kafka:9092
+      WORKER_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-chetak}:${POSTGRES_PASSWORD:-change-me-local}@timescaledb:5432/${POSTGRES_DB:-trading_db}
+      WORKER_REDIS_URL: redis://redis:6379/0
+      WORKER_KAFKA_BOOTSTRAP: kafka:9092
+      WORKER_METRICS_PORT: 9100
       CELERY_BROKER_URL: redis://redis:6379/0
       CELERY_RESULT_BACKEND: redis://redis:6379/0
       ML_TRAINING_ENABLED: "true"
@@ -298,7 +286,7 @@ services:
     ports:
       - "8003:8003"
     environment:
-      SIM_DATABASE_URL: postgresql+asyncpg://chetak:chetak_dev@timescaledb:5432/trading_db
+      SIM_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-chetak}:${POSTGRES_PASSWORD:-change-me-local}@timescaledb:5432/${POSTGRES_DB:-trading_db}
       SIM_REDIS_URL: redis://redis:6379
       SIM_API_PORT: 8003
       SIM_EXECUTION_MODE: paper
@@ -368,7 +356,7 @@ services:
     ports:
       - "3001:3000"
     environment:
-      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-change-me-local}
       GF_USERS_ALLOW_SIGN_UP: "false"
     volumes:
       - ../../monitoring/grafana/provisioning:/etc/grafana/provisioning:ro

@@ -5,6 +5,8 @@ Extends ChetakBaseSettings for shared Redis/Kafka/Postgres config.
 """
 from __future__ import annotations
 
+from pydantic import model_validator
+
 from chetak_config_common.base import ChetakBaseSettings
 
 
@@ -39,5 +41,14 @@ class BackendConfig(ChetakBaseSettings):
     # Environment
     environment: str = "development"
     log_level: str = "INFO"
+
+    @model_validator(mode="after")
+    def _validate_production_secrets(self) -> "BackendConfig":
+        if self.environment.lower() == "production":
+            if self.jwt_secret in {"change-me-in-production", "change-me-local-jwt"}:
+                raise ValueError("BACKEND_JWT_SECRET must be set to a strong value in production")
+            if self.trading_pin == "1234":
+                raise ValueError("BACKEND_TRADING_PIN must not use default value in production")
+        return self
 
     model_config = {"env_prefix": "BACKEND_", "env_file": ".env", "extra": "ignore"}
