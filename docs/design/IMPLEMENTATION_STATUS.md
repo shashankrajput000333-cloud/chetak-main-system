@@ -1,6 +1,6 @@
 # Chetak Trading Platform -- Implementation Status
 
-> **Last Updated:** 2026-02-14 | **Overall Progress:** ~85% (Phases 0-9 of 10 complete)
+> **Last Updated:** 2026-02-14 | **Overall Progress:** ~90% (Phases 0-9 complete, Phase 10 local hardening done)
 
 ---
 
@@ -215,15 +215,37 @@ Commands: `make test` (core services) and `make test-packages` (shared packages)
 
 ---
 
-## Pending Phases
+### Phase 10: Local Hardening -- MOSTLY DONE (CI/CD deferred)
 
-| Phase | Scope | Dependencies | Estimated Hours |
-|-------|-------|-------------|-----------------|
-| 10 | Local hardening (CI/CD deferred) | All above | 20 |
+**Completed (2026-02-14):**
+- Env var normalization in docker-compose.yml (BACKEND_/FEED_/WORKER_/SIM_ prefixes)
+- Production secret guards in backend config (rejects weak JWT/PIN in production mode)
+- `.env.example` updated with aligned prefixes and safe local defaults
+- Frontend build fix (ErrorBoundary default import in AppShell.tsx)
+- Docker runtime smoke: kafka-init command flattened to fix exit 127; infra up/ps/down verified
+- Local load probe script created (`scripts/local_load_probe.py`)
+- Local failure injection script created (`scripts/local_failure_injection.ps1`)
+- Reproducible verification sequence documented in `docs/LOCAL_PHASE10_HARDENING_CHECKLIST.md`
+
+**Remaining (deferred):**
+- Frontend test coverage (currently 0 frontend tests)
+- Optional: live load probe and failure injection execution outputs
+- CI/CD pipeline setup (intentionally deferred for local-only development)
+- UX polish / performance refinements
 
 ---
 
-## Architecture Diagram (Current State: Phases 0-9)
+## Remaining Work
+
+| Item | Scope | Priority |
+|------|-------|----------|
+| Frontend tests | Unit/integration tests for React components | Medium |
+| CI/CD pipeline | GitHub Actions or equivalent | Deferred |
+| UX polish | Performance refinements, accessibility | Low |
+
+---
+
+## Architecture Diagram (Current State: Phases 0-10)
 
 ```
                      ┌──────────────────────────────────────────────┐
