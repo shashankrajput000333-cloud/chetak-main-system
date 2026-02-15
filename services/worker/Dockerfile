@@ -24,6 +24,9 @@ WORKDIR /app
 COPY --from=builder /install /usr/local
 COPY services/worker/src/ ./src/
 ENV PYTHONUNBUFFERED=1
+ENV PYTHONPATH=/app
 HEALTHCHECK --interval=30s --timeout=10s --retries=3 \
     CMD celery -A src.celery_app inspect ping -d celery@$HOSTNAME
+RUN groupadd -r appuser && useradd -r -g appuser -d /app -s /sbin/nologin appuser && chown -R appuser:appuser /app
+USER appuser
 CMD ["celery", "-A", "src.celery_app", "worker", "--loglevel=info", "--concurrency=4"]

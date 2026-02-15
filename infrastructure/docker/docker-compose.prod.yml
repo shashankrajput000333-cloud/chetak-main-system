@@ -22,11 +22,11 @@ services:
 
   feed-processor:
     restart: always
-    image: chetak/feed-processor:${VERSION:-latest}
+    image: chetak/feed-processor:${VERSION:?VERSION must be set}
 
   backend:
     restart: always
-    image: chetak/backend:${VERSION:-latest}
+    image: chetak/backend:${VERSION:?VERSION must be set}
     environment:
       DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL}
       REDIS_URL: ${REDIS_URL:?Set REDIS_URL}
@@ -34,19 +34,19 @@ services:
 
   strategy-engine:
     restart: always
-    image: chetak/strategy-engine:${VERSION:-latest}
+    image: chetak/strategy-engine:${VERSION:?VERSION must be set}
 
   worker:
     restart: always
-    image: chetak/worker:${VERSION:-latest}
+    image: chetak/worker:${VERSION:?VERSION must be set}
 
   simulation:
     restart: always
-    image: chetak/simulation:${VERSION:-latest}
+    image: chetak/simulation:${VERSION:?VERSION must be set}
 
   frontend:
     restart: always
-    image: chetak/frontend:${VERSION:-latest}
+    image: chetak/frontend:${VERSION:?VERSION must be set}
 
   prometheus:
     restart: always

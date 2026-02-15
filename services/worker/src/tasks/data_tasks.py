@@ -40,31 +40,32 @@ async def _async_aggregate_ohlcv(symbol: str | None, timeframe: str) -> dict:
             # Aggregate ticks into OHLCV candles using TimescaleDB time_bucket
             # DB schema: ohlcv_1m(ts, symbol, o, h, l, c, v)
             # DB schema: historical_ticks(timestamp, symbol, price, volume, ...)
-            result = await conn.execute(
-                f"""
-                INSERT INTO market_data.ohlcv_1m (
-                    ts, symbol, o, h, l, c, v
+            async with conn.transaction():
+                result = await conn.execute(
+                    f"""
+                    INSERT INTO market_data.ohlcv_1m (
+                        ts, symbol, o, h, l, c, v
+                    )
+                    SELECT
+                        time_bucket($1::interval, timestamp) AS ts,
+                        symbol,
+                        FIRST(price, timestamp) AS o,
+                        MAX(price) AS h,
+                        MIN(price) AS l,
+                        LAST(price, timestamp) AS c,
+                        SUM(volume)::bigint AS v
+                    FROM market_data.historical_ticks
+                    WHERE timestamp >= NOW() - INTERVAL '2 hours'
+                      {symbol_filter}
+                    GROUP BY ts, symbol
+                    ON CONFLICT (ts, symbol) DO UPDATE SET
+                        h = GREATEST(market_data.ohlcv_1m.h, EXCLUDED.h),
+                        l = LEAST(market_data.ohlcv_1m.l, EXCLUDED.l),
+                        c = EXCLUDED.c,
+                        v = EXCLUDED.v
+                    """,
+                    *params,
                 )
-                SELECT
-                    time_bucket($1::interval, timestamp) AS ts,
-                    symbol,
-                    FIRST(price, timestamp) AS o,
-                    MAX(price) AS h,
-                    MIN(price) AS l,
-                    LAST(price, timestamp) AS c,
-                    SUM(volume)::bigint AS v
-                FROM market_data.historical_ticks
-                WHERE timestamp >= NOW() - INTERVAL '2 hours'
-                  {symbol_filter}
-                GROUP BY ts, symbol
-                ON CONFLICT (ts, symbol) DO UPDATE SET
-                    h = GREATEST(market_data.ohlcv_1m.h, EXCLUDED.h),
-                    l = LEAST(market_data.ohlcv_1m.l, EXCLUDED.l),
-                    c = EXCLUDED.c,
-                    v = EXCLUDED.v
-                """,
-                *params,
-            )
             # Parse INSERT count from result string
             if result and "INSERT" in result:
                 parts = result.split()

@@ -12,7 +12,7 @@
 services:
   # ── Pod 1: TimescaleDB (test) ─────────────────────────────────────
   timescaledb-test:
-    image: timescale/timescaledb:latest-pg16
+    image: timescale/timescaledb:2.17.2-pg14
     container_name: chetak-timescaledb-test
     environment:
       POSTGRES_DB: chetak_test

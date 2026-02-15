@@ -60,7 +60,7 @@ CREATE TABLE IF NOT EXISTS strategy_sessions (
 CREATE TABLE IF NOT EXISTS orders (
     id SERIAL PRIMARY KEY,
     order_id VARCHAR(100) UNIQUE NOT NULL,
-    strategy_id VARCHAR(100),
+    strategy_id VARCHAR(100) REFERENCES strategies(strategy_id) ON DELETE SET NULL,
     symbol VARCHAR(50) NOT NULL,
     side VARCHAR(10) NOT NULL,            -- 'buy' or 'sell'
     order_type VARCHAR(20) NOT NULL,      -- 'MARKET','LIMIT','SL','SL_M'
@@ -86,13 +86,14 @@ CREATE TABLE IF NOT EXISTS orders (
 CREATE INDEX IF NOT EXISTS idx_orders_strategy ON orders (strategy_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_orders_symbol ON orders (symbol, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_orders_status ON orders (status) WHERE status NOT IN ('filled', 'cancelled', 'rejected');
+CREATE INDEX IF NOT EXISTS idx_orders_broker_broker_order_id ON orders(broker, broker_order_id);
 
 -- Fills (immutable fill records from broker -- see OMS_ARCHITECTURE.md Section 10)
 CREATE TABLE IF NOT EXISTS fills (
     id SERIAL PRIMARY KEY,
     fill_id VARCHAR(100) UNIQUE NOT NULL,
-    order_id VARCHAR(100) NOT NULL REFERENCES orders(order_id),
-    strategy_id VARCHAR(100),
+    order_id VARCHAR(100) NOT NULL REFERENCES orders(order_id) ON DELETE RESTRICT,
+    strategy_id VARCHAR(100) REFERENCES strategies(strategy_id) ON DELETE SET NULL,
     symbol VARCHAR(50) NOT NULL,
     side VARCHAR(10) NOT NULL,
     quantity INTEGER NOT NULL,
@@ -110,13 +111,14 @@ CREATE INDEX IF NOT EXISTS idx_fills_strategy ON fills (strategy_id, timestamp D
 -- Positions (Engine position snapshots for recovery -- see STRATEGY_ENGINE_ARCHITECTURE.md Section 8)
 CREATE TABLE IF NOT EXISTS positions (
     id SERIAL PRIMARY KEY,
-    strategy_id VARCHAR(100) NOT NULL,
+    strategy_id VARCHAR(100) NOT NULL REFERENCES strategies(strategy_id) ON DELETE CASCADE,
     symbol VARCHAR(50) NOT NULL,
     side VARCHAR(10) NOT NULL,
     current_qty INTEGER DEFAULT 0,
-    avg_entry_price DOUBLE PRECISION DEFAULT 0,
+    avg_entry_price_paisa BIGINT DEFAULT 0,
     realized_pnl DOUBLE PRECISION DEFAULT 0,
     unrealized_pnl DOUBLE PRECISION DEFAULT 0,
+    created_at TIMESTAMPTZ DEFAULT NOW(),
     updated_at TIMESTAMPTZ DEFAULT NOW(),
     UNIQUE (strategy_id, symbol)
 );
@@ -141,7 +143,7 @@ CREATE INDEX IF NOT EXISTS idx_corp_actions_date ON corporate_actions (ex_date, 
 -- Broker credentials (encrypted -- see Security Architecture)
 CREATE TABLE IF NOT EXISTS broker_credentials (
     id SERIAL PRIMARY KEY,
-    user_id INTEGER REFERENCES users(id),
+    user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
     broker_name VARCHAR(50) NOT NULL,
     credentials_encrypted BYTEA NOT NULL, -- AES-256-GCM encrypted JSON
     is_active BOOLEAN DEFAULT TRUE,
@@ -309,6 +311,8 @@ SELECT create_hypertable(
     chunk_time_interval => INTERVAL '7 days',
     if_not_exists => TRUE
 );
+
+CREATE INDEX IF NOT EXISTS idx_ml_features_symbol ON ml_features.feature_vectors(symbol);
 
 SELECT add_retention_policy(
     'ml_features.feature_vectors',

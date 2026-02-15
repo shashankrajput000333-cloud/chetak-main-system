@@ -236,11 +236,11 @@ class WebSocketClient {
 
         case "strategy_status":
           // Could dispatch to a strategy store if needed
-          console.log("Strategy status:", message.data);
+          if (import.meta.env.DEV) console.log("Strategy status:", message.data);
           break;
 
         default:
-          console.warn("Unknown message type:", message);
+          if (import.meta.env.DEV) console.warn("Unknown message type:", message);
       }
     } catch (error) {
       console.error("Failed to parse WebSocket message:", error);
@@ -282,7 +282,7 @@ class WebSocketClient {
 
       // Expect pong within 10 seconds
       this.pongTimeout = setTimeout(() => {
-        console.warn("Pong timeout - reconnecting");
+        if (import.meta.env.DEV) console.warn("Pong timeout - reconnecting");
         this.ws?.close();
       }, 10000);
     }, 30000);
@@ -323,7 +323,7 @@ class WebSocketClient {
     const jitter = Math.random() * 500;
     const delay = baseDelay + jitter;
 
-    console.log(`Reconnecting in ${Math.round(delay / 1000)}s (attempt ${this.reconnectAttempts})`);
+    if (import.meta.env.DEV) console.log(`Reconnecting in ${Math.round(delay / 1000)}s (attempt ${this.reconnectAttempts})`);
 
     this.reconnectTimeout = setTimeout(() => {
       if (this.token && this.shouldReconnect) {

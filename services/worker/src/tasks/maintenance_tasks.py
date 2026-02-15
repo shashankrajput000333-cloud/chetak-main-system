@@ -140,7 +140,7 @@ def trigger_compression() -> dict:
     import asyncio
 
     logger.info("Triggering TimescaleDB compression...")
-    return asyncio.get_event_loop().run_until_complete(_async_trigger_compression())
+    return asyncio.run(_async_trigger_compression())
 
 
 @app.task(name="worker.retention_cleanup")
@@ -149,7 +149,7 @@ def retention_cleanup() -> dict:
     import asyncio
 
     logger.info("Running retention cleanup...")
-    return asyncio.get_event_loop().run_until_complete(_async_retention_cleanup())
+    return asyncio.run(_async_retention_cleanup())
 
 
 @app.task(name="worker.health_check")
@@ -157,4 +157,4 @@ def health_check() -> dict:
     """Periodic health check of worker dependencies."""
     import asyncio
 
-    return asyncio.get_event_loop().run_until_complete(_async_health_check())
+    return asyncio.run(_async_health_check())

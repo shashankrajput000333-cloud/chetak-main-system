@@ -24,7 +24,10 @@ WORKDIR /app
 COPY --from=builder /install /usr/local
 COPY services/simulation/src/ ./src/
 ENV PYTHONUNBUFFERED=1
+ENV PYTHONPATH=/app
 EXPOSE 8003
 HEALTHCHECK --interval=10s --timeout=3s --retries=3 \
     CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8003/health')"
+RUN groupadd -r appuser && useradd -r -g appuser -d /app -s /sbin/nologin appuser && chown -R appuser:appuser /app
+USER appuser
 CMD ["python", "-m", "src.main"]

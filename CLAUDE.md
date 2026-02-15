@@ -8,7 +8,7 @@
 This project auto-detects and adapts to:
 - **OS**: Windows/Linux/macOS (commands adjust automatically)
 - **Environment**: Development/Staging/Production/CI
-- **Languages**: Python 3.11+, TypeScript 5.x
+- **Languages**: Python 3.12+, TypeScript 5.x
 - **Frameworks**: FastAPI, React, Celery
 - **Tools**: ruff, mypy, pytest, eslint, vitest
 
@@ -88,7 +88,7 @@ mypy services/backend/src/
 
 ## Code Standards
 
-- Python 3.11+, `from __future__ import annotations` in every file
+- Python 3.12+, `from __future__ import annotations` in every file
 - Type hints on ALL function signatures
 - Pydantic v2 for data models (never raw `dict`)
 - Async-first: all I/O must be `async def`

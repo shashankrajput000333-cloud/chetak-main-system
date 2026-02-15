@@ -24,6 +24,16 @@ api.interceptors.request.use((config) => {
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
   }
+
+  // CSRF protection: read csrf_token cookie and attach as header
+  const csrfMatch = document.cookie.match(/(?:^|;\s*)csrf_token=([^;]*)/);
+  if (csrfMatch) {
+    config.headers["X-CSRF-Token"] = decodeURIComponent(csrfMatch[1]);
+  }
+
+  // Mark as AJAX request for server-side origin checks
+  config.headers["X-Requested-With"] = "XMLHttpRequest";
+
   return config;
 });
 

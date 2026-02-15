@@ -1,6 +1,5 @@
 """Auth endpoints -- login, register, refresh."""
 from __future__ import annotations
-import json
 import secrets
 from fastapi import APIRouter, Depends, Request, Response, status
 from pydantic import BaseModel
@@ -15,7 +14,9 @@ from ....core.auth import (
     verify_trading_pin,
 )
 from ....core.rate_limit import rate_limiter
-from ....notifications.in_app_notifier import in_app_notifier
+from ....core.security import verify_password
+from ....core.session_revocation import revoke_session
+from ...deps import get_user_repo
 
 router = APIRouter()
 
@@ -56,11 +57,31 @@ class CsrfTokenResponse(BaseModel):
 @router.post("/login", response_model=TokenResponse)
 async def login(
     req: LoginRequest,
+    request: Request,
     response: Response,
     _: None = Depends(login_limiter),
 ):
-    # TODO: Look up user from DB, verify password via ....core.security.verify_password
-    role = resolve_user_role(req.username)
+    from fastapi import HTTPException
+
+    # Look up user from DB and verify password
+    try:
+        user_repo = get_user_repo(request)
+        user_record = await user_repo.get_by_username(req.username)
+    except HTTPException:
+        # DB unavailable -- fall through to denial
+        user_record = None
+
+    if user_record is None or not user_record.hashed_password:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid username or password",
+        )
+    if not verify_password(req.password, user_record.hashed_password):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid username or password",
+        )
+    role = user_record.role or resolve_user_role(req.username)
     access_token = create_access_token({"sub": req.username, "role": role})
     refresh_token = create_refresh_token({"sub": req.username, "role": role})
     response.set_cookie(
@@ -140,33 +161,12 @@ async def logout(
     if logout_username:
         redis_manager = getattr(request.app.state, "redis_manager", None)
         revoke_channel = str(getattr(request.app.state, "session_revoke_channel", "auth:session_revoked"))
-        published_to_cluster = False
-        if redis_manager is not None:
-            sessions_redis = await redis_manager.get(2)
-            await sessions_redis.publish(
-                revoke_channel,
-                json.dumps(
-                    {
-                        "event": "session_revoked",
-                        "username": logout_username,
-                        "request_id": request_id,
-                    }
-                ),
-            )
-            published_to_cluster = True
-
-        # Degraded-mode fallback when Redis is unavailable.
-        if not published_to_cluster:
-            await in_app_notifier.broadcast_user(
-                logout_username,
-                {
-                    "type": "session_revoked",
-                    "schema_version": "1.1",
-                    "request_id": request_id,
-                    "message": "Logged out. Please sign in again.",
-                },
-            )
-            await in_app_notifier.disconnect_user(logout_username, code=4001, reason="session_revoked")
+        await revoke_session(
+            username=logout_username,
+            request_id=request_id,
+            redis_manager=redis_manager,
+            revoke_channel=revoke_channel,
+        )
     response.delete_cookie("access_token", path="/")
     response.delete_cookie("refresh_token", path="/")
     return Response(status_code=status.HTTP_204_NO_CONTENT)
@@ -175,11 +175,30 @@ async def logout(
 @router.post("/register", status_code=status.HTTP_201_CREATED)
 async def register(
     req: RegisterRequest,
+    request: Request,
     _: None = Depends(register_limiter),
 ):
+    from fastapi import HTTPException
     from ....core.security import hash_password
+    from ....repositories.base import UserRecord
+
+    user_repo = get_user_repo(request)
+    existing = await user_repo.get_by_username(req.username)
+    if existing is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Username already taken",
+        )
     hashed = hash_password(req.password)
-    # TODO: Insert into DB
+    import uuid
+    user_record = UserRecord(
+        user_id=str(uuid.uuid4()),
+        username=req.username,
+        email=req.email,
+        role="trader",
+        hashed_password=hashed,
+    )
+    await user_repo.insert(user_record)
     return {"message": "User registered", "username": req.username}
 
 

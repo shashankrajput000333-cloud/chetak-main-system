@@ -76,3 +76,40 @@ groups:
         annotations:
           summary: "Worker task failures detected"
           description: "One or more worker tasks failed in the last 10 minutes."
+
+  - name: chetak_http_errors
+    rules:
+      - alert: HighErrorRate
+        expr: >
+          sum(rate(http_requests_total{status=~"5.."}[5m]))
+          / clamp_min(sum(rate(http_requests_total[5m])), 1)
+          > 0.01
+        for: 5m
+        labels:
+          severity: critical
+          team: platform
+        annotations:
+          summary: "HTTP 5xx error rate exceeds 1%"
+          description: "More than 1% of HTTP requests are returning 5xx status codes over the last 5 minutes."
+
+  - name: chetak_infrastructure
+    rules:
+      - alert: ServiceDown
+        expr: up == 0
+        for: 1m
+        labels:
+          severity: critical
+          team: platform
+        annotations:
+          summary: "Service {{ $labels.job }} is down"
+          description: "Prometheus target {{ $labels.instance }} (job {{ $labels.job }}) has been unreachable for more than 1 minute."
+
+      - alert: HighMemoryUsage
+        expr: process_resident_memory_bytes > 1e+09
+        for: 5m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "High memory usage on {{ $labels.job }}"
+          description: "Process {{ $labels.instance }} (job {{ $labels.job }}) is using more than 1GB of resident memory for over 5 minutes."

@@ -26,7 +26,7 @@ services:
 
   # Pod 1: TimescaleDB (PostgreSQL 14 + TimescaleDB)
   timescaledb:
-    image: timescale/timescaledb:latest-pg14
+    image: timescale/timescaledb:2.17.2-pg14
     container_name: chetak-timescaledb
     ports:
       - "5432:5432"
@@ -42,6 +42,8 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
+    networks:
+      - chetak-infra
     deploy:
       resources:
         limits:
@@ -67,6 +69,8 @@ services:
       interval: 10s
       timeout: 3s
       retries: 5
+    networks:
+      - chetak-infra
     deploy:
       resources:
         limits:
@@ -79,7 +83,6 @@ services:
     container_name: chetak-kafka
     ports:
       - "9092:9092"
-      - "9093:9093"
     environment:
       KAFKA_NODE_ID: 0
       KAFKA_PROCESS_ROLES: broker,controller
@@ -106,6 +109,8 @@ services:
       timeout: 10s
       retries: 5
       start_period: 30s
+    networks:
+      - chetak-infra
     deploy:
       resources:
         limits:
@@ -131,6 +136,8 @@ services:
         echo 'All topics created successfully.'
       "
     restart: "no"
+    networks:
+      - chetak-infra
 
   # ============================================================
   # TIER 2: DATA PLANE (Pod 4)
@@ -142,6 +149,7 @@ services:
       context: ../..
       dockerfile: services/feed-processor/Dockerfile
     container_name: chetak-feed-processor
+    restart: unless-stopped
     ports:
       - "50051:50051"
       - "8001:8001"
@@ -168,6 +176,9 @@ services:
       interval: 10s
       timeout: 5s
       retries: 3
+    networks:
+      - chetak-infra
+      - chetak-app
     deploy:
       resources:
         limits:
@@ -184,6 +195,7 @@ services:
       context: ../..
       dockerfile: services/backend/Dockerfile
     container_name: chetak-backend
+    restart: unless-stopped
     ports:
       - "8000:8000"
     environment:
@@ -197,6 +209,7 @@ services:
       BACKEND_CORS_ORIGINS: http://localhost:3000,http://localhost:5173
       BACKEND_OTLP_ENDPOINT: http://tempo:4317
       BACKEND_TRACING_ENABLED: "true"
+      OMS_REDIS_URL: redis://redis:6379/5
     depends_on:
       timescaledb:
         condition: service_healthy
@@ -204,11 +217,18 @@ services:
         condition: service_healthy
       kafka:
         condition: service_healthy
+      feed-processor:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
       interval: 10s
       timeout: 5s
       retries: 3
+    networks:
+      - chetak-infra
+      - chetak-app
     deploy:
       resources:
         limits:
@@ -221,6 +241,7 @@ services:
       context: ../..
       dockerfile: services/strategy-engine/Dockerfile
     container_name: chetak-strategy-engine
+    restart: unless-stopped
     ports:
       - "8002:8002"
     environment:
@@ -240,11 +261,16 @@ services:
         condition: service_healthy
       feed-processor:
         condition: service_healthy
+      backend:
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8002/health')"]
       interval: 10s
       timeout: 5s
       retries: 3
+    networks:
+      - chetak-infra
+      - chetak-app
     deploy:
       resources:
         limits:
@@ -257,6 +283,7 @@ services:
       context: ../..
       dockerfile: services/worker/Dockerfile
     container_name: chetak-worker
+    restart: unless-stopped
     environment:
       WORKER_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-chetak}:${POSTGRES_PASSWORD:-change-me-local}@timescaledb:5432/${POSTGRES_DB:-trading_db}
       WORKER_REDIS_URL: redis://redis:6379/0
@@ -273,6 +300,11 @@ services:
         condition: service_healthy
       kafka:
         condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+    networks:
+      - chetak-infra
+      - chetak-app
     deploy:
       resources:
         limits:
@@ -285,6 +317,7 @@ services:
       context: ../..
       dockerfile: services/simulation/Dockerfile
     container_name: chetak-simulation
+    restart: unless-stopped
     ports:
       - "8003:8003"
     environment:
@@ -302,6 +335,9 @@ services:
       interval: 10s
       timeout: 5s
       retries: 3
+    networks:
+      - chetak-infra
+      - chetak-app
     deploy:
       resources:
         limits:
@@ -314,6 +350,7 @@ services:
       context: ../../services/frontend
       dockerfile: Dockerfile  # frontend stays self-contained (no shared packages)
     container_name: chetak-frontend
+    restart: unless-stopped
     ports:
       - "3000:80"
     environment:
@@ -322,6 +359,14 @@ services:
     depends_on:
       backend:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://localhost:80/ || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+    networks:
+      - chetak-app
+      - chetak-edge
     deploy:
       resources:
         limits:
@@ -345,6 +390,9 @@ services:
       - "--config.file=/etc/prometheus/prometheus.yml"
       - "--storage.tsdb.retention.time=7d"
       - "--web.enable-lifecycle"
+    networks:
+      - chetak-infra
+      - chetak-app
     deploy:
       resources:
         limits:
@@ -365,6 +413,9 @@ services:
       - grafana-data:/var/lib/grafana
     depends_on:
       - prometheus
+    networks:
+      - chetak-infra
+      - chetak-app
     deploy:
       resources:
         limits:
@@ -381,6 +432,14 @@ services:
       - ../../monitoring/loki/loki-config.yml:/etc/loki/local-config.yaml:ro
       - loki-data:/loki
     command: -config.file=/etc/loki/local-config.yaml
+    healthcheck:
+      test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://localhost:3100/ready || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - chetak-infra
+      - chetak-app
     deploy:
       resources:
         limits:
@@ -395,6 +454,9 @@ services:
       - "9094:9093"
     volumes:
       - ../../monitoring/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+    networks:
+      - chetak-infra
+      - chetak-app
     deploy:
       resources:
         limits:
@@ -410,7 +472,11 @@ services:
       - /var/lib/docker/containers:/var/lib/docker/containers:ro
     command: -config.file=/etc/promtail/config.yml
     depends_on:
-      - loki
+      loki:
+        condition: service_healthy
+    networks:
+      - chetak-infra
+      - chetak-app
     deploy:
       resources:
         limits:
@@ -434,6 +500,9 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
+    networks:
+      - chetak-infra
+      - chetak-app
     deploy:
       resources:
         limits:
@@ -456,6 +525,8 @@ services:
       GITHUB_TOKEN: ${GITHUB_TOKEN:-}
       GITHUB_REPO: ${GITHUB_REPO:-}
     restart: unless-stopped
+    networks:
+      - chetak-app
     deploy:
       resources:
         limits:
@@ -472,5 +543,9 @@ volumes:
   tempo-data:
 
 networks:
-  default:
-    name: chetak-network
+  chetak-infra:
+    driver: bridge
+  chetak-app:
+    driver: bridge
+  chetak-edge:
+    driver: bridge

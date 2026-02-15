@@ -1,40 +1,28 @@
-"""BookPublisher -- publishes order book state to Redis for Pod 6.
+"""BookPublisher -- abstract interface for publishing order book state.
 
-Maintains a snapshot of open orders per symbol in Redis hash.
+Logic layer uses BookPublisher ABC only.  Concrete RedisBookPublisher
+lives in the adapter layer and is injected at startup.
+
 Key pattern: oms:book:{symbol}
 """
 from __future__ import annotations
 
-import logging
-
-import orjson
-from redis.asyncio import Redis
+from abc import ABC, abstractmethod
 
 from .models import ManagedOrder
-
-logger = logging.getLogger(__name__)
 
 __all__ = ["BookPublisher"]
 
 
-class BookPublisher:
-    def __init__(self, redis: Redis) -> None:
-        self._redis = redis
+class BookPublisher(ABC):
+    """Abstract interface for order book publication (CLAW Logic layer)."""
 
+    @abstractmethod
     async def publish_order(self, order: ManagedOrder) -> None:
-        key = f"oms:book:{order.request.symbol}"
-        data = orjson.dumps(
-            {
-                "order_id": order.order_id,
-                "status": order.status.value,
-                "side": order.request.side.value,
-                "quantity": order.request.quantity,
-                "price": order.request.price,
-                "filled_qty": order.filled_qty,
-            }
-        )
-        await self._redis.hset(key, order.order_id, data)
+        """Publish/update an order in the book."""
+        ...
 
+    @abstractmethod
     async def remove_order(self, symbol: str, order_id: str) -> None:
-        key = f"oms:book:{symbol}"
-        await self._redis.hdel(key, order_id)
+        """Remove an order from the book."""
+        ...

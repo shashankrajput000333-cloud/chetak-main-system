@@ -32,3 +32,15 @@ Thumbs.db
 # ── Env files (secrets) ─────────────────────────────────────────
 .env
 .env.local
+
+# ── CI / tooling ───────────────────────────────────────────────
+.claude/
+.github/
+scripts/
+CHANGELOG.md
+CONTRIBUTING.md
+.gitleaks.toml
+.pre-commit-config.yaml
+nul
+alembic/
+*.md

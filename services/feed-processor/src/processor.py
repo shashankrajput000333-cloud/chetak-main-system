@@ -57,7 +57,7 @@ class OptimizedFeedProcessor:
 
     def __init__(self, config: FeedConfig) -> None:
         self._config = config
-        self._loop = asyncio.get_event_loop()
+        self._loop = asyncio.get_running_loop()
 
         # Components (initialised in start())
         self._grpc_servicer = TickServicer()

@@ -18,18 +18,22 @@ from collections import defaultdict
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta, timezone
 from typing import Any
-from jose import JWTError, jwt
+import jwt
+from jwt.exceptions import InvalidTokenError
 from fastapi import Depends, Header, HTTPException, Request, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 
 logger = logging.getLogger(__name__)
 
-# Module-level config (set during app startup)
-_jwt_secret: str = "change-me"
+# Module-level config (set during app startup via configure())
+# SAFETY: These defaults are intentionally invalid so the app cannot
+# issue valid tokens unless configure() is called with real values.
+_jwt_secret: str = ""
 _jwt_algorithm: str = "HS256"
 _jwt_expire_minutes: int = 60
 _jwt_refresh_days: int = 7
-_trading_pin: str = "1234"
+_trading_pin: str = ""
+_configured: bool = False
 _revoked_refresh_jti: set[str] = set()
 _refresh_is_revoked_cb: Callable[[str], Awaitable[bool]] | None = None
 _refresh_revoke_cb: Callable[[str, int], Awaitable[None]] | None = None
@@ -55,7 +59,7 @@ def configure(
     algorithm: str = "HS256",
     expire_minutes: int = 60,
     refresh_days: int = 7,
-    trading_pin: str = "1234",
+    trading_pin: str = "",
     admin_users_csv: str = "admin",
     viewer_users_csv: str = "viewer",
     refresh_is_revoked_cb: Callable[[str], Awaitable[bool]] | None = None,
@@ -64,8 +68,11 @@ def configure(
 ) -> None:
     global _jwt_secret, _jwt_algorithm, _jwt_expire_minutes, _jwt_refresh_days, _trading_pin
     global _refresh_is_revoked_cb, _refresh_revoke_cb, _admin_users, _viewer_users
-    global _admin_ip_whitelist
+    global _admin_ip_whitelist, _configured
+    if not secret or secret in {"change-me", "change-me-in-production", "change-me-local-jwt"}:
+        raise ValueError("JWT secret must be set to a strong, unique value")
     _jwt_secret = secret
+    _configured = True
     _jwt_algorithm = algorithm
     _jwt_expire_minutes = expire_minutes
     _jwt_refresh_days = refresh_days
@@ -187,7 +194,7 @@ def create_refresh_token(
 def verify_token(token: str) -> dict[str, Any]:
     try:
         return jwt.decode(token, _jwt_secret, algorithms=[_jwt_algorithm])
-    except JWTError as e:
+    except InvalidTokenError as e:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=f"Invalid token: {e}")
 
 

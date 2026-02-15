@@ -104,3 +104,6 @@ inhibit_rules:
 
 templates:
   - "/etc/alertmanager/templates/*.tmpl"
+
+# NOTE: Template files are located in monitoring/alertmanager/templates/
+# and mounted into the container at /etc/alertmanager/templates/

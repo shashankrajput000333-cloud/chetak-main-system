@@ -35,4 +35,6 @@ EXPOSE 50051 8001
 HEALTHCHECK --interval=10s --timeout=5s --retries=3 \
     CMD curl -f http://localhost:8001/health || exit 1
 
+RUN groupadd -r appuser && useradd -r -g appuser -d /app -s /sbin/nologin appuser && chown -R appuser:appuser /app
+USER appuser
 CMD ["python", "-m", "src.main"]
