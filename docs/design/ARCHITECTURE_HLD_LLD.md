@@ -1,6 +1,6 @@
 # Chetak Trading Platform — Architecture (HLD + LLD)
 
-> **Version:** 3.1 | **Date:** 2026-02-14 | **Scope:** Frontend → Backend → Persistence (all layers, including Options, Risk, Analytics, Monte Carlo, Walk-Forward, Reporting, Audit, Advanced Orders, DI Layer, Application Cache, Connection Pool Tuning, Testing Infrastructure)
+> **Version:** 4.0 | **Date:** 2026-02-16 | **Scope:** Frontend → Backend → Persistence (all layers, including Options, Risk, Analytics, Monte Carlo, Walk-Forward, Reporting, Audit, Advanced Orders, DI Layer, Application Cache, Connection Pool Tuning, Testing Infrastructure, ML Training Pipeline, ChartInk Scanner, gRPC Feed Adapter, Indian Market Calendar, Position Sizing, IV Surface)
 
 ---
 
@@ -167,7 +167,7 @@ Pod 7   ──► Redis DB4 (ML model publish)
 | **State** | Zustand + React Query | 4.5 + 5.17 |
 | **Validation** | Zod | 4.3 |
 | **Backend** | FastAPI + Uvicorn | Latest |
-| **Auth** | JWT (HS256) + bcrypt | python-jose |
+| **Auth** | JWT (HS256) + bcrypt | PyJWT |
 | **ORM/DB** | asyncpg (raw SQL) | Latest |
 | **Task Queue** | Celery + Redis | Latest |
 | **Messaging** | aiokafka | Latest |
@@ -434,8 +434,9 @@ Message Types (Incoming):
   │  │    └─ TaxSummaryPanel (FY-based STCG/LTCG)
   │  │
   │  └─ AuditPage
-  │       ├─ AuditLogTable (paginated, filterable by event type)
-  │       └─ Filters (date range, entity type, user)
+  │       ├─ AuditLogTable (paginated, wired to GET /api/v1/audit-log)
+  │       ├─ SearchInput (ILIKE across user, action, resource)
+  │       └─ ActionFilter (LOGIN, LOGOUT, ORDER_PLACED, KILL_SWITCH, etc.)
 ```
 
 ### 2.6 Design System
@@ -706,6 +707,21 @@ Connection Pool Tuning (core/database.py):
 │   ├── GET  /export/pnl     [admin]
 │   └── GET  /tax-summary    [admin]
 │
+├── audit-log/
+│   └── GET  /               [admin, paginated, filterable]
+│
+├── market-data/
+│   ├── GET  /candles        [admin, trader]
+│   ├── POST /download       [admin]
+│   ├── GET  /gaps           [admin]
+│   └── GET  /status         [admin]
+│
+├── options/  (additional)
+│   └── POST /iv-surface     [admin, trader, 60/min]
+│
+├── trading/  (additional)
+│   └── GET  /orders/{id}/latency  [admin, trader]
+│
 └── advanced-orders/
     ├── POST /bracket        [admin, trader, PIN, 30/min]
     ├── POST /trailing-stop  [admin, trader, PIN, 30/min]
@@ -787,7 +803,8 @@ Connection Pool Tuning (core/database.py):
 │    2. BrokerSelector scores available brokers                │
 │    │   └─ Score = latency×0.4 + errorRate×0.4 + cost×0.2   │
 │    3. SubscriptionCoordinator tracks symbol→strategy refs    │
-│    │   └─ Sends gRPC Subscribe to Feed Processor             │
+│    │   └─ FeedAdapter ABC: LoggingFeedAdapter (dev),         │
+│    │      GrpcFeedAdapter (prod, gRPC Subscribe/Unsubscribe) │
 │    4. State → DEPLOYING → ACTIVE                             │
 │                                                              │
 │  Conflict Resolution:                                        │
@@ -866,6 +883,8 @@ Queue → for each tick:
 │   • Daily order count: ≤ 1,000                              │
 │   • Max single order value: ₹500,000                        │
 │   • Duplicate order prevention                              │
+│   • LotSizeCheck (F&O lot size validation via instruments)   │
+│   • CircuitLimitCheck (circuit limit detection)              │
 └─────────────────────────────────────────────────────────────┘
 ```
 
@@ -877,11 +896,22 @@ Model Server (Pod 6):
   ├─ Supported Formats: XGBoost, LightGBM, ONNX
   ├─ Feature Computation:
   │   └─ Technical indicators → feature vectors
-  │      (RSI, MACD, MA, volume patterns)
+  │      (RSI, MACD, MA, volume patterns, ATR)
   ├─ Inference: <1ms per tick
   ├─ Confidence threshold: 0.6
   ├─ Ensemble support: multi-model averaging
-  └─ Training: Worker Pod 7, nightly at 16:00 IST
+  └─ Training: Worker Pod 7, Celery task `worker.train_model`
+
+Training Pipeline (Worker Pod 7, ModelTrainer):
+  1. Fetch OHLCV from TimescaleDB `market_data.ohlcv_1m`
+  2. OfflineFeatureEngineer.compute_from_candles() → feature matrix
+     (RSI, MACD, MA crossovers, volume ratios, ATR, Bollinger)
+  3. Generate labels: forward returns → buy/sell/hold
+     (thresholds: ±0.2%, 5-bar lookahead)
+  4. 80/20 temporal train/test split (no data leakage)
+  5. Train XGBClassifier (max_depth=6, n_estimators=200, scale_pos_weight)
+  6. ModelValidator: accuracy threshold + PSI drift check
+  7. ModelPublisher: serialize to Redis DB 4 (pickle)
 
 ML Strategy Flow:
   tick → feature_compute() → model.predict() → confidence score
@@ -959,28 +989,50 @@ Thread Safety:
 Task Categories:
   ├─ Order Tasks
   │   ├─ worker.reconcile_orders — OMS vs broker reconciliation
-  │   └─ worker.eod_settlement — End-of-day settlement
+  │   ├─ worker.eod_settlement — End-of-day settlement
+  │   └─ worker.sync_positions — 5-min interval during market hours
   │
   ├─ Data Tasks
   │   ├─ worker.aggregate_ohlcv — Ticks → 1m candles
-  │   └─ worker.cleanup_old_data — Retention cleanup (90 days)
+  │   ├─ worker.cleanup_old_data — Retention cleanup (90 days)
+  │   ├─ worker.download_historical_data — Daily at 16:30 IST
+  │   ├─ worker.detect_data_gaps — Daily at 17:00 IST (auto_fill)
+  │   └─ worker.apply_corporate_actions — Weekly Sun 04:00 IST
   │
   ├─ ML Tasks
-  │   └─ Model Trainer — Nightly at 16:00 IST
-  │       ├─ Read OHLCV from TimescaleDB
-  │       ├─ Feature engineering (RSI, MACD, MA, volume)
-  │       ├─ Train XGBoost/LightGBM
-  │       ├─ Walk-forward validation
-  │       └─ Publish model → Redis DB 4
+  │   └─ worker.train_model — XGBoost training pipeline
+  │       ├─ Fetch OHLCV from TimescaleDB ohlcv_1m
+  │       ├─ OfflineFeatureEngineer (RSI, MACD, MA, volume, ATR)
+  │       ├─ Label generation (forward returns ±0.2%, 5-bar)
+  │       ├─ Train XGBClassifier (temporal 80/20 split)
+  │       ├─ ModelValidator (accuracy + PSI drift)
+  │       └─ ModelPublisher → Redis DB 4 (pickle)
+  │
+  ├─ Simulation Tasks
+  │   └─ worker.run_walk_forward — Delegated from Backend API
+  │       ├─ WalkForwardOptimizer (services/simulation)
+  │       └─ Persists results to walk_forward_results table
   │
   ├─ Notification Tasks
   │   ├─ worker.send_telegram — Telegram alerts
   │   ├─ worker.send_email — Email alerts
-  │   └─ worker.alert_risk_breach — Multi-channel urgent alert
+  │   ├─ worker.alert_risk_breach — Multi-channel urgent alert
+  │   └─ worker.send_eod_summary — Daily at 15:45 IST
   │
   └─ Maintenance Tasks
       ├─ worker.trigger_compression — TimescaleDB compression
       └─ worker.health_check — Dependency health
+
+Celery Beat Schedule:
+  sync-positions-5m         — every 5 min (market hours)
+  eod-summary-report        — daily at 15:45 IST
+  auto-gap-backfill-daily   — daily at 17:00 IST
+  download-historical-daily — daily at 16:30 IST
+  apply-corp-actions-weekly — Sunday 04:00 IST
+
+Task Routing:
+  worker.train_model        → ml queue
+  worker.run_walk_forward   → data queue
 ```
 
 ### Simulation Pod 8 (FastAPI)
@@ -1013,7 +1065,14 @@ Paper Trading Engine:
   └─ Same strategy logic as live
 
 Scanner:
-  ├─ RSI, MACD, MA, volume filters
+  ├─ ChartinkScanner (live HTTP integration):
+  │   ├─ CSRF token fetch from chartink.com meta tag
+  │   ├─ POST to /screener/process with scan_clause
+  │   ├─ Rate limiting: 1 req/sec, retry on 429/5xx
+  │   └─ JSON response → ScanResult dataclass list
+  ├─ TechnicalScreener (pre-built scan clauses):
+  │   ├─ screen_breakouts(): volume breakout + price > 20-day high
+  │   └─ screen_volume_spikes(): volume > 2x 20-day average
   ├─ Universe filtering (NIFTY 50, NIFTY 500, etc.)
   └─ Scoring and ranking
 ```
@@ -1135,10 +1194,28 @@ corporate_actions
   ├─ action_type      VARCHAR(20) NOT NULL             -- split, dividend, merger, rights
   ├─ ex_date          DATE NOT NULL
   ├─ ratio            DOUBLE PRECISION NOT NULL
+  ├─ ratio_numerator  INTEGER                          -- e.g., 2 for 2:1 split
+  ├─ ratio_denominator INTEGER                         -- e.g., 1 for 2:1 split
+  ├─ applied          BOOLEAN DEFAULT FALSE            -- whether adjustment applied
   ├─ source           VARCHAR(50)                      -- fyers_api, zerodha_api, nse_feed, manual
   ├─ verified         BOOLEAN DEFAULT FALSE
   └─ created_at       TIMESTAMPTZ DEFAULT NOW()
   Indexes: idx_corp_actions_date (ex_date, symbol)
+
+instruments
+  ├─ id               SERIAL PRIMARY KEY
+  ├─ symbol           VARCHAR(50) NOT NULL
+  ├─ exchange         VARCHAR(10) NOT NULL DEFAULT 'NSE'
+  ├─ segment          VARCHAR(20) DEFAULT 'EQ'         -- EQ, FO, CD
+  ├─ lot_size         INTEGER DEFAULT 1
+  ├─ tick_size        DOUBLE PRECISION DEFAULT 0.05
+  ├─ circuit_limit_pct DOUBLE PRECISION DEFAULT 20.0
+  ├─ expiry_date      DATE
+  ├─ strike_price     DOUBLE PRECISION
+  ├─ option_type      VARCHAR(2)                       -- CE, PE
+  ├─ created_at       TIMESTAMPTZ DEFAULT NOW()
+  └─ updated_at       TIMESTAMPTZ DEFAULT NOW()
+  Constraints: UNIQUE (symbol, exchange)
 
 broker_credentials
   ├─ id               SERIAL PRIMARY KEY
@@ -1185,12 +1262,23 @@ risk_policies
 
 audit_log
   ├─ id               SERIAL PRIMARY KEY
-  ├─ event_type       VARCHAR(50) NOT NULL
-  ├─ entity_type      VARCHAR(50)
-  ├─ entity_id        VARCHAR(100)
+  ├─ action           VARCHAR(50) NOT NULL
   ├─ user_id          INTEGER REFERENCES users(id)
+  ├─ username         VARCHAR(100) DEFAULT ''
+  ├─ ip_address       VARCHAR(45) DEFAULT ''
+  ├─ resource_type    VARCHAR(50) DEFAULT ''
+  ├─ resource_id      VARCHAR(100) DEFAULT ''
+  ├─ old_value        TEXT DEFAULT ''
+  ├─ new_value        TEXT DEFAULT ''
+  ├─ result           VARCHAR(20) DEFAULT 'success'
   ├─ details          JSONB DEFAULT '{}'
+  ├─ request_id       VARCHAR(100) DEFAULT ''
   └─ created_at       TIMESTAMPTZ DEFAULT NOW()
+  Indexes:
+    idx_audit_action    (action)
+    idx_audit_user      (user_id)
+    idx_audit_created   (created_at DESC)
+  Trigger: prevent_audit_update (append-only, SEBI compliance)
 
 ══════════════════════════════════════════════════════════
   RESULT & ANALYSIS TABLES (Migration 003)
@@ -1273,6 +1361,9 @@ market_data.historical_ticks
   ├─ symbol           VARCHAR(50) NOT NULL
   ├─ price            DOUBLE PRECISION NOT NULL
   ├─ volume           DOUBLE PRECISION DEFAULT 0
+  ├─ bid              DOUBLE PRECISION
+  ├─ ask              DOUBLE PRECISION
+  ├─ broker           VARCHAR(50)
   └─ sequence         BIGINT DEFAULT 0
   Chunk: 1 hour
   Compress: segmentby=symbol, orderby=timestamp DESC, after 1 hour
@@ -1290,6 +1381,7 @@ market_data.ohlcv_1m
   Chunk: 1 day
   Compress: segmentby=symbol, orderby=ts DESC, after 7 days
   Indexes: idx_ohlcv_symbol_time (symbol, ts DESC)
+  Constraints: UNIQUE (ts, symbol)
 
 ml_features.feature_vectors
   ├─ ts               TIMESTAMPTZ NOT NULL
@@ -1527,3 +1619,15 @@ Secret Storage:
 > Advanced Orders (bracket, trailing stop, iceberg, TWAP),
 > and the corresponding 7 new database tables, 9 API endpoint groups,
 > 7 frontend pages, 4 Zustand stores, and comprehensive test suites.
+>
+> **v4.0 additions**: Full XGBoost ML training pipeline (ModelTrainer with
+> OfflineFeatureEngineer, ModelValidator, ModelPublisher), ChartInk scanner
+> HTTP integration (CSRF token, rate limiting, retry), GrpcFeedAdapter for
+> feed-processor Subscribe/Unsubscribe RPCs, audit-log REST API with pagination
+> and filtering, walk-forward Celery task delegation, async Alembic configuration,
+> Indian Market Calendar (NSE holidays, expiry detection), position sizing
+> (Kelly, risk parity, volatility-adjusted), IV surface (Newton-Raphson BSM),
+> slippage models (volume-adjusted, Almgren-Chriss market impact), instruments
+> table for F&O lot/tick/circuit data, LotSizeCheck and CircuitLimitCheck
+> in Risk Layer 3, order latency waterfall, and historical data pipeline
+> (download, gap detection, corporate action adjustment).
