@@ -5,6 +5,22 @@ All notable changes to the Chetak Trading Platform will be documented in this fi
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.0] - 2026-02-16 (QCLAW Architecture)
+
+### Major Architecture Upgrade
+- **Event Sourcing Framework**: Implemented `chetak-events` with Protobuf schemas and Kafka persistence.
+- **CQRS Pattern**: Separated Write (OMS) and Read (Redis/TimescaleDB) paths using `chetak-projections`.
+- **High Performance**: Switched serialization to `orjson`, optimized Kafka producer settings (5ms linger, LZ4).
+
+### SEBI Compliance Features
+- **Algo Registry**: Centralized registry for approved algorithms linked to Exchange Ref IDs.
+- **Order Tagging**: Enfaced `algo_id` requirement on all `OrderRequest` objects.
+- **OTR Monitoring**: Real-time `OTRCalculator` in `worker-compliance` service to track Order-to-Trade ratios.
+
+### Docker Infrastructure
+- Added `worker-projection` and `worker-compliance` services.
+- Configured Kafka in KRaft mode with 4 core topics (`orders`, `positions`, `signals`, `risk`).
+
 ## [Unreleased]
 
 ### Stub Completion: All Remaining TODOs Resolved (2026-02-16)

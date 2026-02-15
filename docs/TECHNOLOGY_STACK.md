@@ -53,7 +53,7 @@ This document discusses the technology choices for each component, focusing on:
 - **Mature**: Battle-tested in production
 
 **For Time-Series Data:**
-- **PostgreSQL + TimescaleDB**: Extension for time-series (optional)
+- **PostgreSQL + TimescaleDB**: Extension for time-series (in use)
 - **InfluxDB**: Specialized time-series (for high-frequency data)
 
 **Caching Layer: Redis** ✅
@@ -61,6 +61,7 @@ This document discusses the technology choices for each component, focusing on:
 - **Data Structures**: Lists, sets, sorted sets
 - **Pub/Sub**: For real-time updates
 - **Persistence**: Optional disk persistence
+- **DB Allocation**: 0=Celery, 1=Feed, 2=Sessions, 3=Cache, 4=ML, 5=OMS
 
 ### 3. Frontend Framework
 
@@ -85,9 +86,9 @@ This document discusses the technology choices for each component, focusing on:
 - **Chart.js**: Simple but slower
 
 **State Management:**
+- **Zustand**: Lighter alternative (in use)
+- **React Query**: For server state (in use)
 - **Redux Toolkit**: For complex state
-- **Zustand**: Lighter alternative
-- **React Query**: For server state
 
 ### 4. Real-Time Communication
 
@@ -151,24 +152,25 @@ data/historical/
 ```
 
 **Alternative:**
-- **TimescaleDB**: For very large datasets
+- **TimescaleDB**: For very large datasets (in use)
 - **ClickHouse**: For analytics workloads
 - **S3**: For cloud storage
 
 ### 7. Message Queue
 
-#### Choice: **RabbitMQ** ✅ (Optional)
+#### Choice: **Celery + Redis** ✅
 
-**Why RabbitMQ?**
+**Why Celery + Redis?**
 - **Reliability**: Message persistence
 - **Routing**: Flexible routing patterns
 - **Scalability**: Handles high throughput
 - **Mature**: Battle-tested
+- **Redis Integration**: Uses Redis DB 0 as broker
 
-**Alternative: Redis Streams**
-- Simpler, already using Redis
-- Good for simple use cases
-- Less features than RabbitMQ
+**Alternative: RabbitMQ**
+- More features than Redis
+- Heavier infrastructure
+- Good for complex routing
 
 **Use Cases:**
 - Async order processing
@@ -207,7 +209,7 @@ data/historical/
 
 **For Trading:**
 - **Feature Engineering**: Pandas, NumPy
-- **Model Training**: TensorFlow/PyTorch
+- **Model Training**: XGBoost (in use)
 - **Inference**: Fast inference with TensorFlow Lite
 - **Optimization**: Optuna for hyperparameter tuning
 
@@ -229,7 +231,7 @@ data/historical/
 
 **Alternative: Docker Compose**
 - Simpler for small deployments
-- Good for development
+- Good for development (in use locally)
 - Not for production scale
 
 ### 11. Cloud Provider
@@ -275,8 +277,8 @@ data/historical/
 - **Async Support**: Built-in async support
 - **Plugins**: Rich plugin ecosystem
 
-**Frontend: Jest + React Testing Library** ✅
-- **Jest**: Fast test runner
+**Frontend: Vitest** ✅
+- **Vitest**: Fast test runner (Vite-native)
 - **React Testing Library**: Component testing
 - **Coverage**: Built-in coverage reports
 
@@ -290,9 +292,9 @@ data/historical/
 - **Compatible**: Drop-in replacement for flake8, isort
 
 **Alternative:**
-- **Black**: Code formatter
-- **mypy**: Type checking
-- **pylint**: Linting
+- **Black**: Code formatter (replaced by ruff format)
+- **mypy**: Type checking (in use)
+- **pylint**: Linting (replaced by ruff)
 
 **Frontend: ESLint + Prettier** ✅
 - **ESLint**: Code linting
@@ -386,11 +388,13 @@ data/historical/
 
 ### Backend
 ```
-Language: Python 3.11+
+Language: Python 3.12+
 Framework: FastAPI
-Database: PostgreSQL + Redis
-ORM: SQLAlchemy (async)
-Message Queue: RabbitMQ (optional)
+Database: asyncpg (raw SQL, no ORM)
+Cache: Redis 7.2
+Message Queue: Celery + Redis (Broker DB 0)
+Auth: PyJWT[crypto] (JWT HS256, replaces deprecated python-jose)
+Financial Math: Python Decimal (all money calculations)
 Monitoring: Prometheus + Grafana
 Logging: structlog
 ```
@@ -399,28 +403,32 @@ Logging: structlog
 ```
 Framework: React.js
 Build Tool: Vite
-State Management: Redux Toolkit / Zustand
+State Management: Zustand + React Query
 Charts: TradingView Lightweight Charts
-UI Library: Material-UI / Ant Design
+UI Library: Tailwind CSS
 Styling: Tailwind CSS
 ```
 
 ### Infrastructure
 ```
 Containers: Docker
-Orchestration: Kubernetes (EKS)
+Orchestration: Docker Compose (local), Kubernetes/ECS (production)
 Cloud: AWS
-Database: RDS PostgreSQL
-Cache: ElastiCache Redis
+Database: TimescaleDB (PostgreSQL + time-series extension)
+Cache: Redis 7.2
 Storage: S3
+Message Queue: Kafka 3.6 KRaft
 Monitoring: CloudWatch
+Event Sourcing: chetak-events (Protobuf schemas, EventPublisher)
+CQRS: chetak-projections (Redis DB 5 read model)
+Serialization: orjson (high-performance JSON)
 ```
 
 ### Development Tools
 ```
-Testing: pytest (backend), Jest (frontend)
+Testing: pytest (backend), Vitest (frontend)
 Linting: Ruff (Python), ESLint (JavaScript)
-Formatting: Black (Python), Prettier (JavaScript)
+Formatting: ruff format (Python), Prettier (JavaScript)
 Type Checking: mypy (Python), TypeScript (JavaScript)
 CI/CD: GitHub Actions
 ```

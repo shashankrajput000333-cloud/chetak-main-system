@@ -4,19 +4,22 @@
 
 Comprehensive reporting system following **Indian financial standards** and **SEBI regulations** for trading systems. Includes daily summaries, trade reports, P&L statements, and compliance reports.
 
+**Implementation Location**: `services/backend/src/api/v1/endpoints/reporting.py`
+
 ## Financial Standards Compliance
 
 ### 1. SEBI Regulations
 - **Trade Reporting**: All trades must be reported
-- **P&L Calculation**: Accurate profit/loss calculation
+- **P&L Calculation**: Accurate profit/loss calculation using `Decimal` type
 - **Tax Compliance**: Tax reporting (STT, stamp duty, etc.)
-- **Audit Trail**: Complete audit trail for all transactions
+- **Audit Trail**: Complete audit trail via append-only `audit_log` table
 
 ### 2. Accounting Standards (Ind AS)
 - **Realized P&L**: Only closed trades
-- **Unrealized P&L**: Open positions
-- **Cost Basis**: FIFO/LIFO methods
+- **Unrealized P&L**: Open positions marked-to-market
+- **Cost Basis**: FIFO method
 - **Commission & Charges**: Proper allocation
+- **Decimal Precision**: All financial calculations use `Decimal` type (not `float`)
 
 ### 3. Tax Compliance
 - **STT (Securities Transaction Tax)**: 0.025% on delivery, 0.1% on intraday
@@ -24,6 +27,22 @@ Comprehensive reporting system following **Indian financial standards** and **SE
 - **Brokerage**: As per broker
 - **GST**: 18% on brokerage
 - **Capital Gains**: Short-term vs Long-term
+
+## Implementation Architecture
+
+### Data Sources
+- **Trade Data**: `PgTradeLogRepository`
+  - Method: `aggregate_monthly_pnl()` for monthly P&L aggregation
+  - Method: `aggregate_by_strategy()` for strategy-wise breakdown
+- **Audit Trail**: `audit_log` table (append-only, SEBI-compliant)
+- **Position Data**: Real-time positions from OMS
+- **Order Data**: Order execution logs
+
+### Calculation Methods
+- **All money calculations**: Use `Decimal` type (enforced)
+- **P&L aggregation**: Via repository methods
+- **Charge calculation**: Includes commission, STT, stamp duty, GST
+- **Net P&L**: Gross P&L minus all charges
 
 ## Report Types
 
@@ -63,8 +82,8 @@ Comprehensive reporting system following **Indian financial standards** and **SE
 **Purpose**: Profit & Loss statement
 
 **Sections:**
-- Realized P&L
-- Unrealized P&L
+- Realized P&L (using `Decimal`)
+- Unrealized P&L (using `Decimal`)
 - Total P&L
 - P&L by Instrument
 - P&L by Strategy
@@ -98,7 +117,7 @@ Comprehensive reporting system following **Indian financial standards** and **SE
 - Trade Reporting
 - Position Limits
 - Risk Limits
-- Audit Trail
+- Audit Trail (from `audit_log` table)
 - Error Logs
 
 **Format**: PDF
@@ -116,7 +135,7 @@ Comprehensive reporting system following **Indian financial standards** and **SE
     "total_trades": 45,
     "winning_trades": 28,
     "losing_trades": 17,
-    "win_rate": 62.22,
+    "win_rate": "62.22",
     "total_orders": 67,
     "filled_orders": 45,
     "rejected_orders": 2,
@@ -126,37 +145,37 @@ Comprehensive reporting system following **Indian financial standards** and **SE
     "total_orders": 67,
     "market_orders": 40,
     "limit_orders": 27,
-    "avg_execution_time_ms": 45.2,
-    "avg_slippage": 0.05
+    "avg_execution_time_ms": "45.2",
+    "avg_slippage": "0.05"
   },
   "position_summary": {
     "open_positions": 3,
     "closed_positions": 42,
-    "total_exposure": 150000.0,
-    "margin_used": 75000.0
+    "total_exposure": "150000.00",
+    "margin_used": "75000.00"
   },
   "pnl_summary": {
-    "realized_pnl": 12500.0,
-    "unrealized_pnl": 2500.0,
-    "total_pnl": 15000.0,
-    "realized_pnl_percent": 12.5,
-    "total_pnl_percent": 15.0,
-    "commission": 450.0,
-    "stt": 125.0,
-    "stamp_duty": 50.0,
-    "gst": 81.0,
-    "net_pnl": 13794.0
+    "realized_pnl": "12500.00",
+    "unrealized_pnl": "2500.00",
+    "total_pnl": "15000.00",
+    "realized_pnl_percent": "12.50",
+    "total_pnl_percent": "15.00",
+    "commission": "450.00",
+    "stt": "125.00",
+    "stamp_duty": "50.00",
+    "gst": "81.00",
+    "net_pnl": "13794.00"
   },
   "broker_performance": {
     "zerodha": {
       "orders": 35,
-      "avg_latency_ms": 42.0,
-      "success_rate": 98.5
+      "avg_latency_ms": "42.0",
+      "success_rate": "98.50"
     },
     "fyers": {
       "orders": 32,
-      "avg_latency_ms": 48.0,
-      "success_rate": 97.0
+      "avg_latency_ms": "48.0",
+      "success_rate": "97.00"
     }
   },
   "error_summary": {
@@ -167,6 +186,8 @@ Comprehensive reporting system following **Indian financial standards** and **SE
   }
 }
 ```
+
+**Note**: All monetary values are `Decimal` type, represented as strings in JSON.
 
 ### Trade Summary Report
 
@@ -180,12 +201,12 @@ Comprehensive reporting system following **Indian financial standards** and **SE
     "total_trades": 45,
     "winning_trades": 28,
     "losing_trades": 17,
-    "win_rate": 62.22,
-    "profit_factor": 1.85,
-    "avg_win": 1250.0,
-    "avg_loss": -675.0,
-    "largest_win": 5000.0,
-    "largest_loss": -2000.0,
+    "win_rate": "62.22",
+    "profit_factor": "1.85",
+    "avg_win": "1250.00",
+    "avg_loss": "-675.00",
+    "largest_win": "5000.00",
+    "largest_loss": "-2000.00",
     "avg_trade_duration_minutes": 45
   },
   "trades": [
@@ -195,11 +216,11 @@ Comprehensive reporting system following **Indian financial standards** and **SE
       "side": "BUY",
       "entry_time": "2024-01-15T09:30:00",
       "exit_time": "2024-01-15T10:15:00",
-      "entry_price": 19500.0,
-      "exit_price": 19600.0,
+      "entry_price": "19500.00",
+      "exit_price": "19600.00",
       "quantity": 50,
-      "pnl": 5000.0,
-      "pnl_percent": 5.13,
+      "pnl": "5000.00",
+      "pnl_percent": "5.13",
       "duration_minutes": 45,
       "exit_reason": "TARGET"
     }
@@ -218,44 +239,46 @@ Comprehensive reporting system following **Indian financial standards** and **SE
     "end": "2024-01-15"
   },
   "realized_pnl": {
-    "total": 12500.0,
+    "total": "12500.00",
     "by_instrument": {
-      "NSE:NIFTY 50": 8000.0,
-      "NSE:BANKNIFTY": 4500.0
+      "NSE:NIFTY 50": "8000.00",
+      "NSE:BANKNIFTY": "4500.00"
     },
     "by_strategy": {
-      "EMA Crossover": 10000.0,
-      "Momentum": 2500.0
+      "EMA Crossover": "10000.00",
+      "Momentum": "2500.00"
     },
     "by_broker": {
-      "zerodha": 7000.0,
-      "fyers": 5500.0
+      "zerodha": "7000.00",
+      "fyers": "5500.00"
     }
   },
   "unrealized_pnl": {
-    "total": 2500.0,
+    "total": "2500.00",
     "open_positions": 3,
     "by_instrument": {...}
   },
   "charges": {
-    "commission": 450.0,
-    "stt": 125.0,
-    "stamp_duty": 50.0,
-    "gst": 81.0,
-    "total_charges": 706.0
+    "commission": "450.00",
+    "stt": "125.00",
+    "stamp_duty": "50.00",
+    "gst": "81.00",
+    "total_charges": "706.00"
   },
   "net_pnl": {
-    "realized": 11794.0,
-    "unrealized": 2500.0,
-    "total": 14294.0
+    "realized": "11794.00",
+    "unrealized": "2500.00",
+    "total": "14294.00"
   },
   "tax_summary": {
-    "short_term_capital_gains": 12500.0,
-    "long_term_capital_gains": 0.0,
-    "taxable_amount": 12500.0
+    "short_term_capital_gains": "12500.00",
+    "long_term_capital_gains": "0.00",
+    "taxable_amount": "12500.00"
   }
 }
 ```
+
+**All values are `Decimal` type for financial accuracy.**
 
 ## Report Generation System
 
@@ -264,64 +287,36 @@ Comprehensive reporting system following **Indian financial standards** and **SE
 ```
 Report Request
     ↓
-Report Generator
-    ├─→ Data Aggregator
-    ├─→ Calculator (P&L, Metrics)
+Report Generator (services/backend/src/api/v1/endpoints/reporting.py)
+    ├─→ Data Aggregator (PgTradeLogRepository)
+    ├─→ Calculator (P&L, Metrics) - uses Decimal
     ├─→ Formatter (PDF/Excel/JSON)
-    └─→ Scheduler (Auto-generation)
+    └─→ Scheduler (Auto-generation via Celery Beat)
 ```
 
 ### Components
 
-1. **Data Aggregator**: Collects data from database
+1. **Data Aggregator**: Collects data from `PgTradeLogRepository`
+   - `aggregate_monthly_pnl()` - Monthly P&L aggregation
+   - `aggregate_by_strategy()` - Strategy-wise breakdown
+
 2. **P&L Calculator**: Calculates profit/loss with charges
+   - **Critical**: Uses `Decimal` type for all money calculations
+   - Includes commission, STT, stamp duty, GST
+
 3. **Metrics Calculator**: Calculates performance metrics
+   - Sharpe ratio, Sortino ratio, max drawdown
+   - Win rate, profit factor
+
 4. **Formatter**: Formats reports (PDF, Excel, JSON)
-5. **Scheduler**: Auto-generates reports
+   - PDF: Professional formatting with charts
+   - Excel: Detailed data with formulas
+   - JSON: API consumption
 
-## Implementation
-
-### Report Generator
-
-```python
-class ReportGenerator:
-    """Generate various reports"""
-    
-    async def generate_day_end_summary(self, date: datetime) -> DayEndSummary:
-        """Generate day end summary"""
-        pass
-    
-    async def generate_trade_summary(self, start: datetime, end: datetime) -> TradeSummary:
-        """Generate trade summary"""
-        pass
-    
-    async def generate_pnl_summary(self, start: datetime, end: datetime) -> PnLSummary:
-        """Generate P&L summary"""
-        pass
-    
-    async def generate_performance_report(self, period: str) -> PerformanceReport:
-        """Generate performance report"""
-        pass
-```
-
-### P&L Calculator
-
-```python
-class PnLCalculator:
-    """Calculate P&L with charges"""
-    
-    def calculate_realized_pnl(self, trades: List[Trade]) -> float:
-        """Calculate realized P&L"""
-        pass
-    
-    def calculate_charges(self, trades: List[Trade]) -> Dict:
-        """Calculate charges (STT, stamp duty, etc.)"""
-        pass
-    
-    def calculate_net_pnl(self, gross_pnl: float, charges: Dict) -> float:
-        """Calculate net P&L"""
-        pass
-```
+5. **Scheduler**: Auto-generates reports via Celery Beat
+   - Daily EOD summary
+   - Weekly performance
+   - Monthly compliance
 
 ## Financial Standards Implementation
 
@@ -331,10 +326,12 @@ class PnLCalculator:
 - Only closed trades
 - FIFO method for cost basis
 - Include all charges
+- **Use `Decimal` type** (enforced)
 
 **Unrealized P&L:**
 - Mark-to-market for open positions
 - Based on last traded price
+- **Use `Decimal` type** (enforced)
 
 ### 2. Charge Calculation
 
@@ -362,6 +359,14 @@ class PnLCalculator:
 **Long-term Capital Gains:**
 - Holding >= 1 year
 - 10% tax (if > ₹1L exemption)
+
+### 4. Audit Trail
+
+**SEBI-Compliant Audit Log:**
+- Location: `audit_log` table in PostgreSQL
+- Type: Append-only (no updates/deletes)
+- Records: All order placements, modifications, cancellations
+- Retention: 7 years (regulatory requirement)
 
 ## Report Formats
 
@@ -400,6 +405,8 @@ class PnLCalculator:
 
 ## API Endpoints
 
+Endpoints in `services/backend/src/api/v1/endpoints/reporting.py`:
+
 ```
 GET /api/v1/reports/day-end/{date}
 GET /api/v1/reports/trades?start={start}&end={end}
@@ -413,9 +420,23 @@ GET /api/v1/reports/download/{report_id}
 ## Report Storage
 
 - Store reports in database
-- Archive to S3 (AWS)
-- Retention: 7 years (compliance)
+- Archive to S3 (AWS) for long-term storage
+- Retention: 7 years (SEBI compliance)
 - Indexed for quick retrieval
+
+## Data Integrity
+
+### Decimal Type Enforcement
+- **All money calculations**: `Decimal` type
+- **No `float` usage**: Financial accuracy guaranteed
+- **Repository methods**: Return `Decimal` values
+- **JSON serialization**: Decimals converted to strings
+
+### Audit Trail
+- **Append-only log**: No modifications allowed
+- **Every order action**: Logged with timestamp
+- **User attribution**: Who placed/modified/cancelled
+- **SEBI compliance**: 7-year retention
 
 ## Conclusion
 
@@ -425,6 +446,8 @@ Comprehensive reporting system with:
 - ✅ P&L Summary
 - ✅ Performance Reports
 - ✅ Compliance Reports
-- ✅ Financial Standards Compliance
-- ✅ SEBI Regulations Compliance
+- ✅ Financial Standards Compliance (`Decimal` type)
+- ✅ SEBI Regulations Compliance (audit trail)
 - ✅ Tax Reporting
+- ✅ Data aggregation via `PgTradeLogRepository`
+- ✅ Append-only `audit_log` table

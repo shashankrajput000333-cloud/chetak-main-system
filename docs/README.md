@@ -1,6 +1,6 @@
 # Chetak HFT Algo - Documentation
 
-**Last Updated:** 2026-01-24
+**Last Updated:** 2026-02-16 · **QCLAW v2.0**
 
 ## Quick Links
 
@@ -14,11 +14,22 @@
 | [MOCK_DATA_GUIDE.md](MOCK_DATA_GUIDE.md) | Mock data setup |
 | [PAPER_TRADING_QUICK_START.md](PAPER_TRADING_QUICK_START.md) | Paper trading guide |
 
+### QCLAW v2.0 Architecture Docs
+
+| Document | Description |
+|----------|-------------|
+| [design/SYSTEM_ARCHITECTURE.md](design/SYSTEM_ARCHITECTURE.md) | v3.0 — 10-pod topology + Event Sourcing |
+| [design/OMS_ARCHITECTURE.md](design/OMS_ARCHITECTURE.md) | v2.0 — OMS + EventPublisher + CQRS |
+| [design/WORKER_ARCHITECTURE.md](design/WORKER_ARCHITECTURE.md) | v2.0 — projection + compliance workers |
+| [../CHANGELOG.md](../CHANGELOG.md) | v2.0.0 release notes |
+
 ---
 
 ## System Overview
 
 Chetak HFT Algo is a comprehensive trading platform for the Indian stock market (NSE/BSE) featuring:
+
+- **QCLAW Architecture**: Event Sourcing (Kafka) + CQRS (Redis) + SEBI Compliance
 
 - **Bot Management**: Create, deploy, and monitor multiple trading bots
 - **Strategy Marketplace**: Pre-built strategies for easy deployment

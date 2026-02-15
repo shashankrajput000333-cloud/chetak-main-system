@@ -1,6 +1,9 @@
 # Chetak Trading Platform -- DDD Strategic Design Analysis
 
-> **Version 1.0** | Domain-Driven Design | Subdomain Identification & Bounded Context Mapping | 2026-02-10
+> **Version 1.1 (QCLAW)** | Domain-Driven Design | Subdomain Identification & Bounded Context Mapping | 2026-02-16
+
+> [!NOTE]
+> **QCLAW v2.0 Addendum**: Two new shared packages added as DDD Shared Kernels: `chetak-events` (Event Sourcing write model) and `chetak-projections` (CQRS read model). These introduce a new `EventSourcingContext` bounded context spanning Pod 5 (OMS) and Pod 7 (Workers). See `SYSTEM_ARCHITECTURE.md` v3.0 for details.
 
 ---
 

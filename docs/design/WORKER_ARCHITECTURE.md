@@ -1,8 +1,14 @@
 # Worker & ML Training Architecture -- Pod 7
 
-> **Implementation Status (2026-02-10):** Pod 7 (Worker) is **DONE**. Historical writer, 4 Celery task modules, ML pipeline (feature_engineering, model_publisher, validation), health, metrics all implemented.
+> **Implementation Status (2026-02-16):** Pod 7 (Worker) is **DONE**. Historical writer, 4 Celery task modules, ML pipeline (feature_engineering, model_publisher, validation), health, metrics all implemented. **QCLAW v2.0:** Added `worker-projection` and `worker-compliance` services.
 
-> **Version 1.0** | **Pod 7 in the 10-Pod Topology** | **Status: Design Complete**
+> **Version 2.0 (QCLAW)** | **Pod 7 in the 10-Pod Topology** | **Status: Design Complete + QCLAW Workers**
+
+> [!IMPORTANT]
+> **QCLAW v2.0 Upgrade (Feb 2026)**: Pod 7 now includes two additional worker services:
+> - **`worker-projection`**: Kafka event consumer that maintains CQRS read models. Consumes from `trading.events.orders` and `trading.events.positions`, writes to Redis DB 5 (`PositionView`, `OrderBookView`) and TimescaleDB (`PnLView`). See `packages/chetak-projections/`.
+> - **`worker-compliance`**: SEBI compliance monitor. Runs `OTRCalculator` every 60 seconds to check Order-to-Trade Ratio per `algo_id`. Alerts if OTR > 50. See `services/worker/src/compliance/otr_calculator.py`.
+> - Both services are configured in `docker-compose.yml` as standalone containers.
 
 ## Document Control
 

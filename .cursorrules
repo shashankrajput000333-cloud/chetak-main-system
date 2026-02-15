@@ -39,11 +39,16 @@ Logic -> Adapter interfaces only (Protocol/ABC)
 Worker -> Logic, Adapter (allowed)
 ```
 
-### Forbidden in Logic Layer
+### Forbidden in Logic Layer (STRICT)
 Never import these in Logic layer files:
 - `asyncpg`, `redis`, `aiokafka`
 - `grpc`, `httpx`, `requests`
 - Any broker SDK
+
+### QCLAW Mandates
+- **Event Sourcing**: NEVER write to `orders` table directly. Publish to `EventPublisher`.
+- **Compliance**: ALWAYS validate `algo_id` in OrderRequest.
+- **Views**: Read from `chetak-projections` (Redis views), not raw Event Stores.
 
 ## Extension Points
 

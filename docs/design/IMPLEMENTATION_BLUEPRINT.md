@@ -1,6 +1,9 @@
 # Chetak Trading Platform -- Implementation Blueprint
 
-> **Version 1.0** | 10-Pod Production System | 2026-02-10
+> **Version 1.1 (QCLAW)** | 10-Pod Production System | 2026-02-16
+
+> [!NOTE]
+> **QCLAW v2.0**: This blueprint now includes two additional shared packages: `packages/chetak-events/` (Event definitions + `EventPublisher`) and `packages/chetak-projections/` (CQRS read model projections). Pod 7 now includes `worker-projection` and `worker-compliance` containers. See `WORKER_ARCHITECTURE.md` v2.0.
 
 ---
 

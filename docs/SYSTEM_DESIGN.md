@@ -1,12 +1,14 @@
 # System Design Documentation
 
+> **QCLAW v2.0** (Feb 2026): This document is supplemented by the QCLAW architecture. See `SYSTEM_ARCHITECTURE.md` v3.0 for Event Sourcing, CQRS, and SEBI compliance details.
+
 ## High Level Design (HLD)
 
 ### System Overview
 Cloud-native, microservices-based trading platform for Indian stock market (NSE/BSE) with horizontal scalability, fault tolerance, and high availability.
 
 ### Architecture Pattern
-**Microservices + Event-Driven Architecture**
+**Microservices + Event-Driven + Event Sourcing (QCLAW v2.0)**
 
 ```
 ┌─────────────────────────────────────────────────────────────────┐
@@ -23,7 +25,7 @@ Cloud-native, microservices-based trading platform for Indian stock market (NSE/
 │                    Application Services Layer                   │
 │  ┌──────────────┐  ┌──────────────┐  ┌──────────────┐        │
 │  │  API Service │  │ Auth Service │  │  WebSocket   │        │
-│  │  (FastAPI)   │  │  (JWT)       │  │  Service    │        │
+│  │  (FastAPI)   │  │  (PyJWT)     │  │  Service    │        │
 │  └──────┬───────┘  └──────┬───────┘  └──────┬───────┘        │
 │         │                 │                 │                 │
 └─────────┼─────────────────┼─────────────────┼─────────────────┘
@@ -67,7 +69,7 @@ Cloud-native, microservices-based trading platform for Indian stock market (NSE/
 ### Key Design Decisions
 
 #### 1. Microservices Architecture
-**Rationale:** 
+**Rationale:**
 - Independent scaling of components
 - Fault isolation
 - Technology diversity
@@ -76,7 +78,7 @@ Cloud-native, microservices-based trading platform for Indian stock market (NSE/
 **Services:**
 - API Service (FastAPI)
 - Worker Services (Celery)
-- Auth Service (JWT)
+- Auth Service (PyJWT)
 - WebSocket Service (Real-time updates)
 
 #### 2. Event-Driven Communication
@@ -101,16 +103,37 @@ Cloud-native, microservices-based trading platform for Indian stock market (NSE/
 - **Service Discovery**: Docker DNS for container networking
 
 #### 4. Data Architecture
-**Pattern:** CQRS (Command Query Responsibility Segregation)
-- **Commands**: Write operations (orders, positions) → PostgreSQL
-- **Queries**: Read operations → Redis cache + PostgreSQL
-- **Events**: State changes → Redis Pub/Sub → Workers
+**Pattern:** QCLAW + Event Sourcing + CQRS
+
+**QCLAW Layers** (Quantitative Command-Logic-Adapter-Worker):
+- **Q-Command**: Market Interface (gRPC, FIX, WebSocket, compliance checks)
+- **Q-Logic**: Alpha Generation & Risk (pure functions, no I/O)
+- **Q-Adapter**: Market Connectivity (broker SDKs, execution, persistence)
+- **Q-Worker**: Analytics & Compliance (async tasks, regulatory reporting)
+
+**Event Sourcing**:
+- **Event Store**: Kafka (immutable event log)
+- **Events**: OrderPlaced, OrderFilled, SignalGenerated, RiskCheckExecuted
+- **Benefits**: Complete audit trail, time travel, reproducibility
+
+**CQRS** (Command Query Responsibility Segregation):
+- **Commands**: Write operations (orders, positions) → PostgreSQL + Kafka events
+- **Queries**: Read operations → Redis cache + TimescaleDB (optimized projections)
+- **Projections**: OrderBookView, PositionView, P&LView, RiskMetricsView
+
+**Redis DB Allocation:**
+- DB 0: Celery/Worker
+- DB 1: Feed/Ticks
+- DB 2: Sessions/Engine
+- DB 3: Cache/Sim
+- DB 4: ML
+- DB 5: OMS
 
 #### 5. Security Architecture
 **Layers:**
 1. **Network**: Docker networks, firewall rules
 2. **Transport**: HTTPS/TLS encryption
-3. **Authentication**: JWT tokens with refresh mechanism
+3. **Authentication**: JWT tokens (PyJWT) with refresh mechanism
 4. **Authorization**: Role-based access control
 5. **Data**: Encryption at rest, secure credential storage
 
@@ -162,33 +185,43 @@ Cloud-native, microservices-based trading platform for Indian stock market (NSE/
 
 **Structure:**
 ```
-app/
+services/backend/src/
 ├── api/v1/
-│   ├── endpoints/          # REST endpoints
+│   ├── endpoints/          # Q-Command layer (REST endpoints)
 │   │   ├── auth.py         # Authentication
 │   │   ├── orders.py       # Order management
 │   │   ├── strategies.py   # Strategy management
+│   │   ├── analytics.py    # Analytics endpoints
+│   │   ├── risk.py         # Risk management
+│   │   ├── options.py      # Options pricing
 │   │   └── ...
 │   └── router.py           # Route aggregation
 ├── core/
 │   ├── config.py           # Configuration (Pydantic Settings)
-│   ├── database.py         # Database connection (SQLAlchemy)
-│   ├── security.py         # Auth utilities (JWT, bcrypt)
-│   └── auth.py             # Auth dependencies
-├── brokers/                # Broker abstraction
-│   ├── base.py             # BaseBroker interface
-│   ├── factory.py         # Broker factory
-│   └── implementations/   # Specific brokers
-├── strategies/              # Strategy engine
-├── order_management/       # Order lifecycle
-└── tasks/                  # Celery task definitions
+│   ├── auth.py             # Auth dependencies (PyJWT)
+│   ├── tracing.py          # OpenTelemetry tracing
+│   └── broker_auth.py      # Broker authentication
+├── oms/                    # Q-Logic layer (pure business logic)
+│   ├── gateway.py          # OMSGateway ABC
+│   ├── models.py           # OMS data models
+│   ├── risk_layer3.py      # Risk management
+│   ├── kill_switch.py      # Emergency kill switch
+│   └── reconciliation.py   # Position reconciliation
+├── repositories/            # Q-Adapter layer (external systems)
+│   ├── base.py             # Base repository
+│   ├── postgres.py         # PostgreSQL adapter
+│   └── ...
+├── orchestrator/           # Q-Logic layer (strategy lifecycle)
+│   ├── strategy_manager.py
+│   └── subscription_coordinator.py
+└── tasks/                  # Q-Worker layer (async tasks)
 ```
 
 **Key Classes:**
-- `BaseBroker`: Abstract base for all brokers
-- `OrderRequest`: Standardized order model
+- `OMSGateway`: Abstract base for OMS implementations
+- `OrderRequest`: Standardized order model (Decimal-based)
 - `StrategyEngine`: Strategy execution engine
-- `OrderManager`: Order lifecycle management
+- `RiskLayer3`: Portfolio risk management
 
 #### 2. Authentication System
 
@@ -200,13 +233,13 @@ POST /api/v1/auth/login-pin
     ↓
 Verify username == ADMIN_USERNAME
     ↓
-Get user from database
+Get user from database (UserRepository.get_by_username())
     ↓
 Verify PIN with bcrypt
     ↓
-Generate JWT tokens (access + refresh)
+Generate JWT tokens (PyJWT HS256, access + refresh)
     ↓
-Return tokens
+Return tokens (access: 15 min, refresh: 7 days with JTI)
     ↓
 Frontend stores in localStorage
     ↓
@@ -217,7 +250,7 @@ API validates token via get_current_user()
 
 **Components:**
 - `init_admin.py`: Admin user initialization
-- `security.py`: Password hashing (bcrypt), JWT generation
+- `security.py`: Password hashing (bcrypt), JWT generation (PyJWT)
 - `auth.py`: Token validation, user retrieval
 - `auth.py` (endpoints): Login/logout endpoints
 
@@ -235,7 +268,7 @@ API Endpoint
     ↓
 Create task (Celery)
     ↓
-Queue in Redis
+Queue in Redis (DB 0)
     ↓
 Celery Worker picks up
     ↓
@@ -267,17 +300,28 @@ WebSocket notification
 **Schema:**
 - `users`: User accounts
 - `strategies`: Trading strategies
-- `orders`: Order records
-- `positions`: Position tracking
+- `orders`: Order records (Decimal for prices/quantities)
+- `positions`: Position tracking (Decimal for quantities/P&L)
 - `trades`: Trade history
 - `backtests`: Backtest results
 - `instruments`: Market instruments
+- `audit_log`: Comprehensive audit trail (action, username, ip_address, resource_type, resource_id, old_value, new_value, result, request_id)
 
 **Relationships:**
 - User → Strategies (1:N)
 - Strategy → Orders (1:N)
 - Order → Trades (1:N)
 - User → Positions (1:N)
+
+**Financial Data:**
+- All money calculations use Python `Decimal` type
+- No floating-point arithmetic for prices, quantities, or P&L
+- Database stores NUMERIC type for financial fields
+
+**Security:**
+- SQL injection prevention via frozenset allowlists in repositories
+- Append-only audit_log table (trigger-enforced for SEBI compliance)
+- Prepared statements for all queries
 
 #### 5. Frontend Architecture
 
@@ -334,7 +378,7 @@ src/
 1. User → Enter username + PIN
 2. Frontend → POST /api/v1/auth/login-pin
 3. Backend → Verify credentials
-4. Backend → Generate JWT tokens
+4. Backend → Generate JWT tokens (PyJWT)
 5. Backend → Return tokens
 6. Frontend → Store tokens in Zustand store
 7. Frontend → Set isAuthenticated = true
@@ -392,7 +436,7 @@ src/
 ### Security Design
 
 #### Authentication
-- **JWT Tokens**: Access token (30 min) + Refresh token (7 days)
+- **JWT Tokens**: Access token (15 min) + Refresh token (7 days with JTI for revocation)
 - **PIN Authentication**: Single-user mode with bcrypt hashing
 - **Token Storage**: HttpOnly cookies (future) or localStorage
 
@@ -404,6 +448,7 @@ src/
 - **Encryption at Rest**: Database encryption
 - **Encryption in Transit**: TLS/HTTPS
 - **Credential Storage**: Environment variables, secrets manager
+- **Non-Root Containers**: All Dockerfiles run as appuser/nginx
 
 ### Deployment Architecture
 
@@ -411,6 +456,7 @@ src/
 - **Multi-stage Builds**: Optimized image sizes
 - **Layer Caching**: Faster rebuilds
 - **Health Checks**: Container health monitoring
+- **Non-Root Users**: Security hardening
 
 #### Orchestration
 - **Docker Compose**: Local development
@@ -440,8 +486,9 @@ Rollback on Failure
 
 #### Configuration Management
 - **Environment Variables**: 12-factor app principle
-- **Config Files**: Fallback for local development
+- **Pydantic Settings**: Type-safe configuration
 - **Secrets Management**: AWS Secrets Manager / Parameter Store
+- **Production Guards**: Validators prevent default secrets in production
 
 #### Service Discovery
 - **Docker DNS**: Container name resolution
@@ -467,11 +514,11 @@ Rollback on Failure
 #### Code Quality
 - **Type Hints**: Full type annotation (Python)
 - **TypeScript**: Strict type checking (Frontend)
-- **Linting**: flake8, mypy, ESLint
-- **Formatting**: black, isort, Prettier
+- **Linting**: ruff, mypy, ESLint
+- **Formatting**: ruff format, Prettier
 
 #### Testing
-- **Unit Tests**: pytest for backend, Jest for frontend
+- **Unit Tests**: pytest for backend, Vitest for frontend
 - **Integration Tests**: API endpoint testing
 - **E2E Tests**: Playwright / Cypress (future)
 
@@ -491,6 +538,31 @@ Rollback on Failure
 
 All changes are tracked here. This replaces individual fix documentation files.
 
+### 2026-02-14 - Decimal Migration & Security Hardening
+
+#### Decimal Migration ✅
+- **Migrated all financial calculations to Python Decimal**
+  - Orders, positions, trades now use Decimal for prices/quantities
+  - Database schema updated to NUMERIC type
+  - Zero floating-point arithmetic for money calculations
+
+#### Security Improvements ✅
+- **PyJWT Migration**: Replaced deprecated python-jose with PyJWT[crypto]>=2.8.0
+  - JWT HS256 algorithm
+  - JTI claim for refresh token revocation
+  - Access token: 15 minutes
+  - Refresh token: 7 days
+- **Docker Hardening**: All containers run as non-root users (appuser/nginx)
+- **Audit Log**: Comprehensive audit_log table with SEBI compliance
+  - Append-only trigger for data integrity
+  - Tracks action, username, ip_address, resource_type, resource_id, old_value, new_value, result, request_id
+- **SQL Injection Prevention**: Frozenset allowlists in repositories
+
+#### Architecture Improvements ✅
+- **OMSGateway ABC**: Defined abstract base class for OMS implementations
+- **IndicatorEngine Consolidation**: Single source of truth in chetak-strategies package
+- **Worker Split**: Separated ML and notification workers for better scaling
+
 ### 2026-01-18 - Comprehensive Security & Authentication Fixes
 
 #### Critical Token Validation Fix ✅
@@ -499,6 +571,7 @@ All changes are tracked here. This replaces individual fix documentation files.
   - Convert `sub` back to int when querying database
   - Token creation and validation now work correctly
   - Verified with test: Token created → Decoded → Verified ✅
+  - **Note**: This issue is now obsolete as the codebase has migrated to PyJWT
 
 #### Authentication System
 - **Fixed**: PIN authentication implementation

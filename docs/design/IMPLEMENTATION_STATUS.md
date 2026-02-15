@@ -1,6 +1,23 @@
 # Chetak Trading Platform -- Implementation Status
 
-> **Last Updated:** 2026-02-16 | **Overall Progress:** 100% (Phases 0-10 complete, Hardening Waves 1-5 complete, Enhancement Phases E-I complete, All stubs resolved, Integration Test Harness complete, Historical Data Pipeline fixed)
+> **Last Updated:** 2026-02-16 | **Overall Progress:** 100% (QCLAW Refactor Complete)
+
+---
+
+## 🚀 QCLAW v2.0 Architecture (Completed Feb 2026)
+
+**Major Refactor**: Transitioned to Event Sourcing & CQRS.
+
+| Component | Status | Details |
+|-----------|--------|---------|
+| **Event Sourcing** | ✅ DONE | `chetak-events` package, Kafka `orders`/`positions` topics |
+| **CQRS** | ✅ DONE | `chetak-projections` package, Redis/TimescaleDB views |
+| **SEBI Compliance** | ✅ DONE | Algo Registry, Order Tagging, OTR Monitoring |
+| **Performance** | ✅ DONE | `orjson` serialization, 5ms linger, LZ4 compression |
+
+**New Documentation**:
+- [System Technical Reference](file:///C:/Users/shash/.gemini/antigravity/brain/05fad0ae-ff78-40ff-8e8d-876d084d7079/system_technical_reference.md)
+- [SEBI Compliance Spec](file:///C:/Users/shash/.gemini/antigravity/brain/05fad0ae-ff78-40ff-8e8d-876d084d7079/sebi_compliance_specification.md)
 
 ---
 

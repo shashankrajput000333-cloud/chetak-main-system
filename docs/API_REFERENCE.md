@@ -143,6 +143,8 @@ Issue a CSRF token for state-changing requests.
 
 Place a new order.
 
+> **QCLAW v2.0**: Orders are now published as `OrderPlacedEvent` to Kafka via `EventPublisher`. All orders **must** include `algo_id` for SEBI compliance. Position updates come from CQRS projections (Redis DB 5), not direct DB queries.
+
 **Request Body:** `OrderCreate`
 ```json
 {
@@ -151,6 +153,7 @@ Place a new order.
   "quantity": 10,
   "order_type": "LIMIT",
   "price": 2500.0,
+  "algo_id": "ALGO-001",
   "strategy_id": "optional-uuid",
   "pin": "1234"
 }
@@ -163,6 +166,7 @@ Place a new order.
   "symbol": "RELIANCE",
   "side": "BUY",
   "quantity": 10,
+  "algo_id": "ALGO-001",
   "status": "accepted",
   "created_at": "2025-02-14T10:00:00Z"
 }

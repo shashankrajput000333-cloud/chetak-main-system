@@ -10,52 +10,55 @@ Accepted
 
 ## Context
 
-The Chetak Trading Platform is a complex system with multiple services (Backend, Strategy Engine, Feed Processor, Worker, Simulation). Each service needs to:
-
-- Handle external requests (APIs, gRPC, WebSocket)
-- Implement business logic (trading rules, risk checks, strategy evaluation)
-- Integrate with external systems (databases, Redis, Kafka, broker APIs)
-- Run background tasks (Celery, event loops)
-
-Without a clear separation, code becomes tangled with infrastructure concerns bleeding into business logic, making testing difficult and changes risky.
+We need a consistent architectural pattern across all microservices that:
+- Enforces separation of concerns
+- Supports quantitative trading requirements (low latency, event sourcing)
+- Enables independent testing of business logic
+- Facilitates SEBI compliance and regulatory reporting
+- Supports event sourcing and CQRS patterns
 
 ## Decision
 
-Adopt the **CLAW (Command-Logic-Adapter-Worker)** layering pattern across all services:
+Adopt **QCLAW** (Quantitative Command-Logic-Adapter-Worker) as the standard layering pattern for all services.:
 
-### Command Layer
-- Entry points: API endpoints, gRPC handlers, WebSocket handlers, CLI
-- Responsibility: Parse input, validate schema, delegate to Logic, format response
-- Rule: Maximum 15 lines of business logic per handler
+### QCLAW Layers
 
-### Logic Layer
-- Pure business rules: Strategy evaluation, risk checking, order state machines
-- Responsibility: All business decisions and domain logic
-- **Critical Rule**: Zero imports from infrastructure (asyncpg, redis, aiokafka, grpc, httpx, broker SDKs)
-- Testable with plain pytest assertions (no mocks for infrastructure)
+1. **Q-Command Layer** (Market Interface)
+   - API endpoints, gRPC handlers, FIX gateway
+   - Pre-trade compliance checks
+   - Input validation, output formatting
+   - Algo ID tagging (SEBI requirement)
 
-### Adapter Layer
-- External integrations: Database repositories, Redis clients, Kafka producers, broker SDK wrappers
-- Responsibility: Translate between Logic layer types and external systems
-- Implements interfaces defined by Logic layer (dependency inversion)
+2. **Q-Logic Layer** (Alpha Generation & Risk)
+   - Pure business logic (strategy signals, risk calculations)
+   - NO infrastructure imports
+   - Testable without I/O
+   - Event sourcing state management
 
-### Worker Layer
-- Async processing: Celery tasks, background loops, event handlers
-- Responsibility: Orchestrate long-running or scheduled operations
-- Must delegate heavy logic to Logic layer
+3. **Q-Adapter Layer** (Market Connectivity)
+   - Database repositories (PostgreSQL, TimescaleDB)
+   - Broker execution adapters
+   - Event store (Kafka)
+   - Market data feeds
+
+4. **Q-Worker Layer** (Analytics & Compliance)
+   - Background tasks (Celery)
+   - Regulatory reporting (SEBI, OTR)
+   - ML model training
+   - Post-trade analytics
 
 ## Consequences
 
 ### Positive
-
-- **Testability**: Logic layer can be tested without mocking infrastructure
-- **Maintainability**: Clear boundaries make changes predictable
-- **Flexibility**: Adapters can be swapped without changing business logic
-- **Onboarding**: New developers understand where code belongs
-- **AI-Friendly**: Agents can follow clear rules without ambiguity
+- Clear separation of concerns for quant trading
+- Testable business logic (strategies, risk models)
+- Event sourcing enables complete audit trail (SEBI compliance)
+- CQRS optimizes read/write performance
+- Low-latency critical path (< 2ms tick-to-trade)
+- Easy to mock dependencies for backtesting
+- Consistent structure across services
 
 ### Negative
-
 - **Initial overhead**: More files and indirection than monolithic approach
 - **Learning curve**: Team must understand and follow layering rules
 - **Boilerplate**: Some patterns require explicit interface definitions

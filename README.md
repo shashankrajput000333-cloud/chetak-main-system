@@ -1,17 +1,17 @@
 # Chetak Trading Platform
 
-**10-Pod Algorithmic Trading System** for Indian Markets (NSE/BSE)
+**10-Pod Algorithmic Trading System** for Indian Markets (NSE/BSE) · **QCLAW v2.0** (Event Sourcing + CQRS + SEBI Compliance)
 
 ## Architecture
 
 | Pod | Service | Purpose |
 |-----|---------|---------|
 | 1 | PostgreSQL + TimescaleDB | Persistent storage, time-series data |
-| 2 | Redis 7.2 | Tick cache, session store, pub/sub |
-| 3 | Kafka (KRaft) | Event streaming, historical ingest |
+| 2 | Redis 7.2 | Tick cache, session store, pub/sub, **CQRS projections (DB 5)** |
+| 3 | Kafka (KRaft) | Event streaming, historical ingest, **Event Sourcing topics** |
 | 4-5 | Feed Processor | Market data normalization, tiered dispatch |
-| 6 | Backend API | REST/WebSocket API, Strategy Orchestrator |
-| 7 | Celery Worker | Async tasks, backtest engine |
+| 6 | Backend API (OMS) | REST/WebSocket API, **EventPublisher**, Strategy Orchestrator |
+| 7 | Workers | Celery tasks, backtest engine, **projection-worker, compliance-worker** |
 | 8 | Frontend | React dashboard, real-time charts |
 | 9 | Monitoring | Prometheus + Grafana + Loki + AlertManager |
 | 10 | Nginx | Reverse proxy, TLS termination |
@@ -19,6 +19,7 @@
 ## Data Paths
 
 - **Critical Path** (<200us): gRPC binary stream for live strategy execution
+- **Event Path** (<5ms): Kafka Event Sourcing topics for order/position state changes
 - **Fast Path** (<500ms): Redis Streams with binary protocol for UI/caching
 - **Slow Path** (<10ms): Kafka with LZ4 batching for historical storage
 
@@ -45,10 +46,15 @@ make test
 main-system/
 ├── docs/              Architecture & reference documentation
 ├── proto/             Shared gRPC protobuf definitions
+├── packages/          Shared QCLAW packages
+│   ├── chetak-events/     Event Sourcing (EventPublisher, Protobuf schemas)
+│   └── chetak-projections/ CQRS read-model projections
 ├── services/
 │   ├── feed-processor/   Market data feed (Pods 4-5)
-│   ├── backend/          API + Orchestrator (Pod 6)
+│   ├── backend/          API + OMS + EventPublisher (Pod 6)
 │   ├── worker/           Celery tasks (Pod 7)
+│   ├── worker-projection/ CQRS projection consumer (Pod 7)
+│   ├── worker-compliance/ SEBI OTR monitor (Pod 7)
 │   └── frontend/         React dashboard (Pod 8)
 ├── infrastructure/
 │   ├── docker/           Docker Compose configs

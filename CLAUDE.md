@@ -25,18 +25,27 @@ Run `/auto-configure` to see detected profile or refresh detection.
 | 8 | Simulation | 8003 | `services/simulation/src/` |
 | 9 | Frontend | 3000 | `services/frontend/src/` |
 
-## Architecture: CLAW Layering
+## Architecture: QCLAW (Quantitative CLAW)
 
-Every service follows **CLAW** (Command-Logic-Adapter-Worker):
+**System Technical Reference**: [View Technical Reference](file:///C:/Users/shash/.gemini/antigravity/brain/05fad0ae-ff78-40ff-8e8d-876d084d7079/system_technical_reference.md)  
+**SEBI Compliance**: [View Compliance Specs](file:///C:/Users/shash/.gemini/antigravity/brain/05fad0ae-ff78-40ff-8e8d-876d084d7079/sebi_compliance_specification.md)
+
+Every service follows **QCLAW** (Quantitative Command-Logic-Adapter-Worker):
 
 ```
-Command  -> API endpoints, gRPC handlers (parse input, delegate, format response)
-Logic    -> Business rules, pure functions (NO infrastructure imports)
-Adapter  -> DB repos, Redis, Kafka, broker SDKs (translate between Logic and external)
-Worker   -> Celery tasks, background loops (orchestrate long-running ops)
+Q-Command  → Market Interface (API endpoints, gRPC handlers, FIX gateway)
+Q-Logic    → Alpha Generation & Risk (Pure functions, Algo ID validation)
+Q-Adapter  → Connectivity (EventPublisher, Redis, TimescaleDB)
+Q-Worker   → Projections & Compliance (EventConsumer, OTRCalculator)
 ```
 
-**Critical Rule**: Logic layer must have ZERO imports from `asyncpg`, `redis`, `aiokafka`, `grpc`, `httpx`, or broker SDKs.
+**Critical Rule**: Q-Logic layer must have ZERO imports from `asyncpg`, `redis`, `aiokafka`, `grpc`, `httpx`, or broker SDKs.
+
+**QCLAW Implementation Details**:
+- **Event Sourcing**: Source of Truth is Kafka (`chetak-events`). DB is a projection.
+- **CQRS**: Writes -> Kafka. Reads -> Redis/TimescaleDB Projections (`chetak-projections`).
+- **SEBI Compliance**: `algo_id` mandatory on all orders. OTR < 50 monitored by worker.
+- **Low Latency**: `orjson` serialization, `lz4` compression, batched producers.
 
 ## Extension Points (Registry Pattern)
 
@@ -78,13 +87,13 @@ mypy services/backend/src/
 
 | Pattern | Description |
 |---------|-------------|
-| `src/api/v1/endpoints/*.py` | API routes (Command layer) |
-| `src/oms/*.py` | Order Management System (Logic layer) |
-| `src/repositories/*.py` | Database access (Adapter layer) |
-| `src/tasks/*.py` | Celery tasks (Worker layer) |
-| `packages/chetak-strategies/` | Shared strategy library |
-| `tests/unit/` | Unit tests (Logic layer) |
-| `tests/integration/` | Integration tests (Adapter layer) |
+| `src/api/v1/endpoints/*.py` | API routes (Q-Command layer) |
+| `src/oms/*.py` | Order Management System (Q-Logic layer) |
+| `src/repositories/*.py` | Database access (Q-Adapter layer) |
+| `src/tasks/*.py` | Celery tasks (Q-Worker layer) |
+| `packages/chetak-strategies/` | Shared strategy library (Q-Logic) |
+| `tests/unit/` | Unit tests (Q-Logic layer) |
+| `tests/integration/` | Integration tests (Q-Adapter layer) |
 
 ## Code Standards
 
@@ -268,3 +277,75 @@ Haiku (quick):
 - Use synchronous I/O in async code
 - Create files > 300 lines
 - Use Opus for simple searches (waste of resources)
+
+## Real-World Examples
+
+### Example 1: Adding a New Trading Strategy
+
+```bash
+# Step 1: Use strategy-scaffold skill
+/strategy-scaffold
+
+# Step 2: Agent creates files:
+# - packages/chetak-strategies/src/chetak_strategies/builtin/my_strategy.py
+# - tests/unit/test_my_strategy.py
+
+# Step 3: Implement strategy logic (pure functions, no infra imports)
+# Step 4: Register with @register_strategy("my_strategy")
+# Step 5: Run tests: pytest tests/unit/test_my_strategy.py -v
+# Step 6: Document in CHANGELOG.md
+```
+
+### Example 2: Debugging a CLAW Violation
+
+```python
+# ❌ WRONG: Logic layer importing infrastructure
+# File: services/backend/src/services/order_service.py
+from asyncpg import Connection  # ❌ Infrastructure import in Logic layer
+
+async def create_order(order_data: dict) -> Order:
+    conn = await get_connection()  # ❌ Direct DB access
+    ...
+
+# ✅ CORRECT: Use dependency injection
+# File: services/backend/src/services/order_service.py
+async def create_order(order_data: dict, repo: OrderRepository) -> Order:
+    # Pure business logic, repo is injected from Command layer
+    validated = validate_order(order_data)
+    return await repo.save(validated)
+```
+
+### Example 3: Adding a New API Endpoint
+
+```bash
+# Step 1: Create endpoint file
+# services/backend/src/api/v1/endpoints/my_feature.py
+
+# Step 2: Add route to router
+# services/backend/src/api/v1/router.py
+
+# Step 3: Implement Logic layer service
+# services/backend/src/services/my_feature_service.py
+
+# Step 4: Create Adapter layer repository
+# services/backend/src/repositories/my_feature_repo.py
+
+# Step 5: Add tests for each layer
+# Step 6: Run /code-review skill
+# Step 7: Update CHANGELOG.md
+```
+
+## Performance Benchmarks
+
+Expected latencies for production HFT system:
+
+| Operation | Target (p95) | Target (p99) | Notes |
+|-----------|--------------|--------------|-------|
+| API Endpoint Response | < 100ms | < 200ms | FastAPI overhead |
+| Strategy Signal Generation | < 50ms | < 100ms | Pure Python logic |
+| Order Placement | < 200ms | < 500ms | Includes broker API |
+| Market Data Tick Processing | < 10ms | < 20ms | Redis Streams |
+| Risk Check Execution | < 5ms | < 10ms | In-memory validation |
+
+**Monitoring**: Use Prometheus metrics to track these in production.
+

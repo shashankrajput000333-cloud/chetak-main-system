@@ -3,7 +3,7 @@
 ## Overview
 This document outlines the comprehensive security measures implemented in the HFT Trading System.
 
-**Last Updated**: 2026-01-18
+**Last Updated**: 2026-02-16
 **Status**: ✅ Production-Ready (HTTPS configuration included)
 
 ## Critical Security Fixes Applied
@@ -11,10 +11,12 @@ This document outlines the comprehensive security measures implemented in the HF
 ### Token Validation Fix (2026-01-18)
 **Issue**: Token validation was failing - tokens created but validation returned None
 **Root Cause**: `python-jose` library requires `sub` (subject) claim to be a **string**, not integer
-**Fix**: 
+**Fix**:
 - Convert `sub` to string when creating tokens
 - Convert `sub` back to int when querying database
 - Verified: Token creation → Decoding → Validation now works correctly ✅
+
+**Update (2026-02-14):** Codebase migrated from python-jose to PyJWT[crypto]>=2.8.0, resolving this issue permanently.
 
 ## Authentication Security
 
@@ -27,8 +29,9 @@ This document outlines the comprehensive security measures implemented in the HF
 
 ### JWT Token Security
 - **Algorithm**: HS256 (HMAC-SHA256)
-- **Access Token**: 30-minute expiration
-- **Refresh Token**: 7-day expiration
+- **Library**: PyJWT[crypto]>=2.8.0 (replaces deprecated python-jose)
+- **Access Token**: 15-minute expiration
+- **Refresh Token**: 7-day expiration with JTI (JWT ID) for revocation
 - **Token Type**: Explicit type checking (access/refresh)
 - **Issued At**: Timestamp included for token age tracking
 - **Secure Storage**: Tokens stored in localStorage (consider HttpOnly cookies for production)
@@ -51,7 +54,7 @@ This document outlines the comprehensive security measures implemented in the HF
 
 ### Security Checks
 - **Length Limits**: Maximum input length validation
-- **SQL Injection**: Pattern detection for dangerous SQL patterns
+- **SQL Injection**: Pattern detection for dangerous SQL patterns via frozenset allowlists
 - **XSS Prevention**: Input sanitization
 - **Type Validation**: Strict type checking
 
@@ -91,6 +94,7 @@ This document outlines the comprehensive security measures implemented in the HF
 - Services communicate via internal Docker network
 - No direct external access to backend
 - Nginx as reverse proxy
+- All Dockerfiles run as `appuser` (Python services) or `nginx` (frontend). No containers run as root.
 
 ### Firewall Recommendations
 - Only expose ports 80 (HTTP) and 443 (HTTPS)
@@ -108,6 +112,10 @@ This document outlines the comprehensive security measures implemented in the HF
 - **Password Hashing**: Bcrypt with salt
 - **Sensitive Data**: Encrypt sensitive fields
 - **Backup Encryption**: Encrypt database backups
+- **Audit Logging**: Comprehensive audit_log table with append-only trigger for SEBI compliance
+  - Tracks: action, username, ip_address, resource_type, resource_id, old_value, new_value, result, request_id
+  - Append-only enforced by database trigger
+  - SQL injection prevention via frozenset allowlists in repositories
 
 ## API Security
 

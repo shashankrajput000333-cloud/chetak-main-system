@@ -1,8 +1,17 @@
 # Chetak Order Management System -- Detailed Architecture Document
 
-> **Implementation Status (2026-02-14):** OMS is implemented in Pod 5 (Backend). Modules: gateway, models, redis_subscriber, book_publisher, slippage_monitor, risk_layer3, health, metrics. 10 OMS-specific tests + 15 endpoint unit tests + 13 integration tests passing. **Hardened (Wave 1):** fill_tracker wrapped in atomic transaction with row-level locking; idempotency_key deduplication active in gateway; SQL injection prevented via column allowlists.
+> **Implementation Status (2026-02-16):** OMS is implemented in Pod 5 (Backend). Modules: gateway, models, redis_subscriber, book_publisher, slippage_monitor, risk_layer3, health, metrics. 10 OMS-specific tests + 15 endpoint unit tests + 13 integration tests passing. **Hardened (Wave 1):** fill_tracker wrapped in atomic transaction with row-level locking; idempotency_key deduplication active in gateway; SQL injection prevented via column allowlists.
 
-> **Version 1.1** | Pod 5 (co-located, separable) | Order Routing + Lifecycle + Fill Tracking + Book State | 2026-02-14
+> **Version 2.0 (QCLAW)** | Pod 5 (co-located, separable) | Event-Sourced Order Lifecycle | 2026-02-16
+
+> [!IMPORTANT]
+> **QCLAW v2.0 Upgrade (Feb 2026)**: The OMS has been upgraded with Event Sourcing and SEBI Compliance:
+> - **Event Publishing**: `OMSGateway.place_order()` now publishes `OrderPlacedEvent` to Kafka via `EventPublisher` from `chetak-events`. All state changes (fill, cancel, reject) emit corresponding events. **No direct DB writes for order state.**
+> - **Algo ID Enforcement**: Every `OrderRequest` MUST include a valid `algo_id`. Orders without `algo_id` are rejected with `ComplianceError`.
+> - **CQRS Queries**: Order/position queries now read from Redis DB 5 projections (real-time) or TimescaleDB (historical), maintained by `worker-projection`.
+> - **OTR Monitoring**: The `worker-compliance` service monitors Order-to-Trade Ratio per algo_id. Alert threshold: OTR > 50.
+>
+> **Design Principle P3 Updated**: Order state source of truth is now **Kafka event log**, not in-memory `order_map`. Redis projections serve as the fast read model.
 
 ---
 

@@ -15,12 +15,34 @@ Telegram bot integration for real-time notifications, P&L updates, and trading s
 ### 2. Scheduled Updates
 - ✅ P&L summary (every 30 minutes)
 - ✅ Ongoing trades summary (every hour)
-- ✅ Daily summary (3:30 PM IST)
+- ✅ Daily summary (3:45 PM IST)
 
 ### 3. On-Demand Reports
 - ✅ Current P&L summary
 - ✅ Ongoing trades
 - ✅ Daily summary
+
+## Architecture
+
+### Implementation Locations
+
+**Notification Channel Registration:**
+- Location: `services/worker/src/notifications/channels/builtin_channels.py`
+- Registry: `@register_channel("telegram")` decorator
+- Telegram integration implemented as a pluggable notification channel
+
+**Notification Tasks:**
+- Location: `services/worker/src/tasks/notification_tasks.py`
+- Celery tasks for async notification delivery
+- Queue: `notifications` (low priority)
+
+**Configuration:**
+- Location: `services/backend/src/core/config.py`
+- Environment variables for bot token and chat ID
+
+**Celery Beat Schedule:**
+- Location: `services/worker/src/celery_app.py`
+- EOD summary at 15:45 IST (task: `eod-summary-report`)
 
 ## Setup
 
@@ -166,96 +188,55 @@ TELEGRAM_ENABLED=true
 ⏰ Generated: 2024-01-15 15:30:00
 ```
 
-## API Endpoints
-
-### Test Telegram
-```
-POST /api/v1/notifications/telegram/test?message=Test
-```
-
-### Send P&L Summary
-```
-POST /api/v1/notifications/pnl-summary?force=true
-```
-
-### Send Ongoing Trades
-```
-POST /api/v1/notifications/ongoing-trades
-```
-
-### Send Daily Summary
-```
-POST /api/v1/notifications/daily-summary/2024-01-15
-```
-
-### Get Status
-```
-GET /api/v1/notifications/status
-```
-
-## Scheduled Tasks
-
-### Automatic Updates
-
-1. **P&L Updates**: Every 30 minutes
-   - Realized and unrealized P&L
-   - Charges breakdown
-   - Net P&L
-
-2. **Ongoing Trades**: Every hour
-   - List of open positions
-   - Current P&L for each position
-
-3. **Daily Summary**: 3:30 PM IST
-   - Complete trading day summary
-   - All statistics
-   - P&L breakdown
-
 ## Integration Points
 
-### Order Fill Notification
-```python
-from app.core.telegram_integration import notify_order_filled
+### Notification Channel
 
-# When order is filled
-await notify_order_filled({
-    "instrument": "NSE:NIFTY 50",
-    "side": "BUY",
-    "filled_quantity": 50,
-    "average_price": 19500.0,
-    "execution_latency_ms": 45.2,
-    "broker": "zerodha"
-})
+The Telegram channel is registered using the registry pattern:
+
+```python
+# services/worker/src/notifications/channels/builtin_channels.py
+from chetak_notifications import register_channel
+
+@register_channel("telegram")
+class TelegramChannel:
+    async def send(self, message: str) -> None:
+        # Send message via Telegram API
+        pass
 ```
 
-### Trade Notification
+### Celery Tasks
+
+Notification tasks are queued via Celery:
+
 ```python
-from app.core.telegram_integration import notify_trade_opened, notify_trade_closed
+# services/worker/src/tasks/notification_tasks.py
+from celery import shared_task
 
-# When trade opens
-await notify_trade_opened({
-    "instrument": "NSE:NIFTY 50",
-    "side": "BUY",
-    "quantity": 50,
-    "entry_price": 19500.0,
-    "stop_loss": 19110.0,
-    "target": 20280.0,
-    "broker": "zerodha"
-})
+@shared_task
+def send_telegram(message: str):
+    # Send Telegram notification
+    pass
 
-# When trade closes
-await notify_trade_closed({
-    "instrument": "NSE:NIFTY 50",
-    "side": "BUY",
-    "quantity": 50,
-    "entry_price": 19500.0,
-    "exit_price": 19600.0,
-    "pnl": 5000.0,
-    "pnl_percent": 5.13,
-    "duration_minutes": 45,
-    "exit_reason": "TARGET",
-    "broker": "zerodha"
-})
+@shared_task
+def send_eod_summary():
+    # Generate and send EOD summary
+    pass
+```
+
+### Scheduled Tasks
+
+EOD summary is scheduled in Celery Beat:
+
+```python
+# From services/worker/src/celery_app.py
+beat_schedule = {
+    "eod-summary-report": {
+        "task": "worker.send_eod_summary",
+        "schedule": crontab(hour=15, minute=45),  # 3:45 PM IST
+        "options": {"queue": "notifications"},
+    },
+}
 ```
 
 ## Configuration
@@ -271,8 +252,9 @@ TELEGRAM_ENABLED=true
 
 ### Settings
 
+Configuration is in `services/backend/src/core/config.py`:
+
 ```python
-# app/core/config.py
 TELEGRAM_BOT_TOKEN: str = os.getenv("TELEGRAM_BOT_TOKEN", "")
 TELEGRAM_CHAT_ID: str = os.getenv("TELEGRAM_CHAT_ID", "")
 TELEGRAM_ENABLED: bool = os.getenv("TELEGRAM_ENABLED", "false").lower() == "true"
@@ -302,34 +284,59 @@ TELEGRAM_ENABLED: bool = os.getenv("TELEGRAM_ENABLED", "false").lower() == "true
 - Graceful failure if Telegram unavailable
 - Logs errors without breaking system
 - Continues operation if notifications fail
-- Retry logic for failed messages
+- Retry logic for failed messages (via Celery)
 
 ## Security
 
 - Bot token stored in environment variables
 - Chat ID validation
-- Rate limiting (Telegram API limits)
-- No sensitive data in messages
+- Rate limiting (Telegram API limits: 30 messages/second)
+- No sensitive data in messages (no API keys, passwords)
 
 ## Usage Examples
 
-### Manual P&L Update
-```bash
-curl -X POST "http://localhost:8000/api/v1/notifications/pnl-summary?force=true" \
-  -H "Authorization: Bearer YOUR_TOKEN"
-```
+### Manual Notification via API
 
-### Get Ongoing Trades
 ```bash
-curl -X POST "http://localhost:8000/api/v1/notifications/ongoing-trades" \
-  -H "Authorization: Bearer YOUR_TOKEN"
-```
-
-### Test Notification
-```bash
+# Test Telegram connection
 curl -X POST "http://localhost:8000/api/v1/notifications/telegram/test?message=Hello" \
   -H "Authorization: Bearer YOUR_TOKEN"
+
+# Send P&L summary
+curl -X POST "http://localhost:8000/api/v1/notifications/pnl-summary?force=true" \
+  -H "Authorization: Bearer YOUR_TOKEN"
+
+# Send ongoing trades
+curl -X POST "http://localhost:8000/api/v1/notifications/ongoing-trades" \
+  -H "Authorization: Bearer YOUR_TOKEN"
+
+# Send daily summary
+curl -X POST "http://localhost:8000/api/v1/notifications/daily-summary/2024-01-15" \
+  -H "Authorization: Bearer YOUR_TOKEN"
+
+# Get notification status
+curl -X GET "http://localhost:8000/api/v1/notifications/status" \
+  -H "Authorization: Bearer YOUR_TOKEN"
 ```
+
+## Troubleshooting
+
+### Messages Not Sending
+1. Check `TELEGRAM_ENABLED=true` in config
+2. Verify bot token is correct
+3. Verify chat ID is correct
+4. Check Celery worker is running
+5. Review worker logs for errors
+
+### Wrong Chat Receiving Messages
+1. Verify `TELEGRAM_CHAT_ID` in environment
+2. Use `/getUpdates` API to confirm chat ID
+3. Check for multiple bot instances
+
+### Rate Limiting
+1. Telegram limit: 30 messages/second
+2. Implement message batching if needed
+3. Use exponential backoff for retries
 
 ## Conclusion
 
@@ -337,8 +344,10 @@ Telegram integration provides:
 - ✅ Real-time trade alerts
 - ✅ P&L updates
 - ✅ Ongoing trades summary
-- ✅ Daily summaries
+- ✅ Daily summaries (3:45 PM IST)
 - ✅ Error notifications
 - ✅ Easy monitoring on mobile
+- ✅ Registry-based extensibility
+- ✅ Celery async delivery
 
 Perfect for staying updated on trading activities!

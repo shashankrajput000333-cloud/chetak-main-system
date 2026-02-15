@@ -1,8 +1,11 @@
 # Chetak Strategy Engine -- Detailed Architecture Document
 
-> **Implementation Status (2026-02-10):** Pod 6 (Strategy Engine) is **DONE**. 42 tests passing. All types migrated to chetak-* packages. gRPC stubs generated. Gap-fill complete (kafka_producer, db_reader, control_plane, eod_manager, custom strategy loader).
+> **Implementation Status (2026-02-16):** Pod 6 (Strategy Engine) is **DONE**. 42 tests passing. All types migrated to chetak-* packages. gRPC stubs generated. Gap-fill complete (kafka_producer, db_reader, control_plane, eod_manager, custom strategy loader). **QCLAW v2.0:** Order publishing now uses `EventPublisher` → Kafka; position queries read from Redis DB 5 CQRS projections.
 
-> **Version 3.1** | Pod 6 | Strategy Execution + Risk Management + ML Inference | 2026-02-10
+> **Version 3.2 (QCLAW)** | Pod 6 | Strategy Execution + Risk Management + ML Inference | 2026-02-16
+
+> [!NOTE]
+> **QCLAW v2.0**: `OrderPublisher` now wraps `EventPublisher` from `chetak-events`, publishing `OrderPlacedEvent` to Kafka instead of direct Redis pub/sub for state changes. All `OrderRequest` objects must include `algo_id` per SEBI mandate. See `OMS_ARCHITECTURE.md` and `CLAUDE.md` for full mandate.
 
 ---
 

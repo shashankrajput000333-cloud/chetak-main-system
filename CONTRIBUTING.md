@@ -25,15 +25,23 @@ other extensions without modifying core code.
 
 ## Architecture Overview
 
-Chetak follows a **10-pod microservice architecture** with shared packages:
+Chetak follows a **10-pod microservice architecture** with shared packages.
+As of **QCLAW v2.0**, all order/position state changes flow through Event Sourcing
+(Kafka) and CQRS projections (Redis DB 5).
 
 ```
-packages/              Shared libraries (chetak-models, chetak-strategies, ...)
+packages/              Shared libraries
+  chetak-models/       Domain models, DTOs
+  chetak-strategies/   Strategy base classes
+  chetak-events/       Event Sourcing (EventPublisher, Protobuf schemas)
+  chetak-projections/  CQRS read-model projections
 services/
-  backend/             Pod 5 -- REST API, OMS, orchestrator
+  backend/             Pod 5 -- REST API, OMS, EventPublisher, orchestrator
   strategy-engine/     Pod 6 -- Tick evaluation, signal generation
   feed-processor/      Pod 4 -- Broker WebSocket adapters, tick normalization
   worker/              Pod 7 -- Celery async tasks (EOD, ML, notifications)
+  worker-projection/   Pod 7 -- CQRS projection consumer
+  worker-compliance/   Pod 7 -- SEBI OTR monitor
   simulation/          Pod 8 -- Backtesting, paper trading, scanner
   frontend/            Pod 9 -- React + TypeScript SPA
   monitoring/          Pod 10 -- Prometheus, Grafana, Loki, AlertManager
@@ -59,6 +67,9 @@ non-adjacent layer's internals.**
 - Command handlers must be < 15 lines of business logic (parse + delegate + format).
 - Logic layer must have **zero** imports from `asyncpg`, `redis`, `kafka`, `grpc`,
   `requests`, or any SDK.
+- **Event Sourcing Mandate**: Logic layer MUST NOT write to `orders` table directly.
+  Use `EventPublisher` via injected dependency.
+- **Compliance Mandate**: All `OrderRequest` objects MUST have a valid `algo_id`.
 - Adapter layer implements **interfaces defined by Logic** (dependency inversion).
 - Logic layer is testable with plain `pytest` assertions (no infrastructure mocks).
 

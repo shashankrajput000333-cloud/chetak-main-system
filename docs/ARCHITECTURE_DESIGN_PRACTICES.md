@@ -43,6 +43,46 @@
 └─────────────────────────────────────┘
 ```
 
+### 3a. QCLAW Architecture
+
+**QCLAW (Quantitative Command-Logic-Adapter-Worker)** is our implementation of Clean Architecture for quantitative trading systems:
+
+```
+Q-Command  → Market Interface (API, gRPC, FIX gateway, compliance)
+Q-Logic    → Alpha Generation & Risk (pure functions, event sourcing)
+Q-Adapter  → Market Connectivity (brokers, databases, event store)
+Q-Worker   → Analytics & Compliance (async tasks, regulatory reporting)
+```
+
+**Critical Rule**: Q-Logic layer has ZERO infrastructure imports.
+
+**Enhancements**:
+- Event Sourcing (Kafka event store, complete audit trail)
+- CQRS (optimized read/write separation)
+- SEBI Compliance (algo ID tagging, OTR monitoring)
+- Low Latency (< 2ms tick-to-trade target)
+
+```
+Command  → API endpoints, gRPC handlers
+           Parse input, delegate to Logic, format response
+           Keep handlers thin (< 15 lines of business logic)
+
+Logic    → Business rules, pure functions
+           ZERO infrastructure imports (no asyncpg, redis, aiokafka, grpc, httpx)
+           All core domain logic lives here
+           Examples: oms/*.py, risk/*.py, *engine.py
+
+Adapter  → DB repos, Redis, Kafka, broker SDKs
+           Translate between Logic layer and external systems
+           Examples: repositories/*.py, broker_adapters/*.py
+
+Worker   → Celery tasks, background loops
+           Orchestrate long-running operations
+           Examples: tasks/*.py, background jobs
+```
+
+**Critical Rule**: Logic layer must have ZERO imports from infrastructure packages.
+
 ### 4. SOLID Principles
 
 #### Single Responsibility Principle
@@ -81,10 +121,11 @@
 - Backtesting engine accepts any strategy function
 - Easy to add new strategies
 
-#### Factory Pattern
-- `BrokerFactory` creates broker instances
-- Version-aware broker creation
-- Centralized broker management
+#### Registry Pattern
+- **Extension mechanism**: Add new capabilities without modifying core code
+- **Decorator-based registration**: `@register_strategy("name")`, `@register_indicator("name")`, `@register_execution_adapter("name")`, `@register_channel("name")`
+- **Centralized discovery**: All registered components discoverable at runtime
+- **No manual factory editing**: Registries auto-populate on import
 
 #### Observer Pattern
 - WebSocket streams for real-time updates
@@ -121,12 +162,14 @@ Monitoring Update
 
 ### 7. CQRS (Command Query Responsibility Segregation)
 
-**Commands (Write)**
+**Note**: CQRS is NOT currently implemented. The system uses standard REST CRUD patterns. CQRS is a future consideration for read/write optimization.
+
+**Commands (Write)** - Future:
 - Place Order
 - Cancel Order
 - Update Strategy
 
-**Queries (Read)**
+**Queries (Read)** - Future:
 - Get Positions
 - Get Orders
 - Get Performance Metrics
@@ -269,9 +312,9 @@ BaseException
 ```
         /\
        /  \     E2E Tests (Few)
-      /____\    
+      /____\
      /      \   Integration Tests (Some)
-    /________\  
+    /________\
    /          \ Unit Tests (Many)
   /____________\
 ```
@@ -285,13 +328,15 @@ BaseException
 ## Indian Market Specific Customizations
 
 ### 1. Broker Integration
-- Support for Indian brokers (Zerodha, Fyers, Shoonya, etc.)
+- Support for Indian brokers (Zerodha, Fyers, Upstox, Shoonya)
+- 4 broker adapters implemented in `services/feed-processor/src/broker_adapters/`
 - NSE/BSE exchange support
 - Indian market timings (9:15 AM - 3:30 PM IST)
 - Expiry date handling for F&O
 
 ### 2. Instrument Handling
-- NSE/BSE symbol formats
+- `IndianMarketCalendar` implementation at `packages/chetak-models/src/chetak_models/market_calendar.py`
+- `instruments` table in TimescaleDB with NSE/BSE symbols
 - F&O contract naming conventions
 - Index spot prices
 - Option strike selection (ATM, ITM, OTM)
@@ -318,62 +363,50 @@ BaseException
 
 ### Inspiration Sources
 
+These open-source projects inspired our design but were adapted for Indian markets:
+
 #### Freqtrade
-- **Learned**: Strategy framework, backtesting engine
-- **Adopted**: Event-driven architecture, plugin system
-- **Customized**: For Indian brokers and markets
+- **Inspiration**: Strategy framework, backtesting engine, event-driven architecture
 
 #### Jesse
-- **Learned**: Clean strategy interface, performance metrics
-- **Adopted**: Strategy base class pattern
-- **Customized**: Multi-broker support, Indian market data
+- **Inspiration**: Clean strategy interface, performance metrics
 
 #### Hummingbot
-- **Learned**: Market making strategies, order book handling
-- **Adopted**: Real-time data processing
-- **Customized**: For Indian market microstructure
+- **Inspiration**: Market making strategies, order book handling
 
 #### Backtrader
-- **Learned**: Backtesting framework design
-- **Adopted**: Historical data replay
-- **Customized**: For Indian market instruments
+- **Inspiration**: Backtesting framework design
 
-### Adoption Strategy
-
-1. **Analyze**: Study open-source projects
-2. **Extract**: Identify best practices
-3. **Adapt**: Customize for Indian markets
-4. **Integrate**: Add to our system
-5. **Improve**: Enhance based on our needs
-
-### Continuous Learning
-
-- Regular updates from repos
-- Feature extraction
-- Best practice adoption
-- Architecture refinement
+**Note**: These are reference inspirations only. All implementations are custom-built for Chetak's Indian market requirements.
 
 ## Architecture Decision Records (ADRs)
 
-### ADR-001: Microservices vs Monolith
-**Decision**: Microservices
-**Rationale**: Scalability, independent deployment, technology diversity
+ADRs are stored in `docs/adr/` directory.
 
-### ADR-002: FastAPI vs Django
-**Decision**: FastAPI
-**Rationale**: Performance, async support, modern Python features
+### ADR-001: QCLAW Architecture
+**Decision**: QCLAW (Quantitative Command-Logic-Adapter-Worker) layering
+**Rationale**: Clear separation of concerns, testability, maintainability
+**File**: `docs/adr/ADR-001-claw-architecture.md`
 
-### ADR-003: PostgreSQL vs MongoDB
+### ADR-002: Registry Pattern
+**Decision**: Registry pattern for extensibility
+**Rationale**: Add strategies, indicators, brokers without modifying core
+**File**: `docs/adr/ADR-002-registry-pattern.md`
+
+### ADR-003: PostgreSQL vs MongoDB (Reference)
 **Decision**: PostgreSQL
 **Rationale**: ACID compliance, relational data, proven reliability
+**Status**: File does not exist yet
 
-### ADR-004: Redis vs Memcached
+### ADR-004: Redis vs Memcached (Reference)
 **Decision**: Redis
 **Rationale**: Rich data structures, pub/sub, persistence
+**Status**: File does not exist yet
 
-### ADR-005: Broker Abstraction Layer
+### ADR-005: Broker Abstraction Layer (Reference)
 **Decision**: Adapter pattern with unified interface
 **Rationale**: Easy to add brokers, maintainable, testable
+**Status**: File does not exist yet
 
 ## Performance Targets
 
@@ -388,6 +421,23 @@ BaseException
 1. **Event Sourcing**: For audit trail
 2. **CQRS**: Separate read/write models
 3. **GraphQL**: Flexible API queries
-4. **gRPC**: High-performance inter-service communication
+4. **Service Mesh**: Istio for microservices
 5. **Kubernetes**: Container orchestration
-6. **Service Mesh**: Istio for microservices
+
+## Current Implementation Status
+
+### Implemented
+- ✅ Microservices architecture (9 pods/services)
+- ✅ QCLAW layering
+- ✅ Registry pattern
+- ✅ gRPC inter-service communication (feed-processor ↔ strategy-engine)
+- ✅ Prometheus + Grafana monitoring
+- ✅ OpenTelemetry tracing
+- ✅ Indian market calendar and instruments
+
+### Planned
+- ⏳ CQRS implementation
+- ⏳ Event Sourcing
+- ⏳ GraphQL API
+- ⏳ Kubernetes orchestration
+- ⏳ Service Mesh (Istio)

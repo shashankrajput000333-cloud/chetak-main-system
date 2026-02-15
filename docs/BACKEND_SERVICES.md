@@ -1,6 +1,8 @@
 # Backend Services Documentation
 
-**Last Updated:** 2026-01-24
+**Last Updated:** 2026-02-16
+
+> **QCLAW v2.0**: The OMS gateway now publishes order state changes via `EventPublisher` (from `chetak-events`) to Kafka. Position queries read from CQRS projections in Redis DB 5. All `OrderRequest` objects must include `algo_id`. See `docs/design/OMS_ARCHITECTURE.md` v2.0 for full details.
 
 This document provides detailed documentation for all backend services in the Chetak HFT Algo trading platform.
 

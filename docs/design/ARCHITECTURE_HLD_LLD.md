@@ -1,6 +1,14 @@
 # Chetak Trading Platform — Architecture (HLD + LLD)
 
-> **Version:** 4.0 | **Date:** 2026-02-16 | **Scope:** Frontend → Backend → Persistence (all layers, including Options, Risk, Analytics, Monte Carlo, Walk-Forward, Reporting, Audit, Advanced Orders, DI Layer, Application Cache, Connection Pool Tuning, Testing Infrastructure, ML Training Pipeline, ChartInk Scanner, gRPC Feed Adapter, Indian Market Calendar, Position Sizing, IV Surface)
+> **Version:** 5.0 (QCLAW) | **Date:** 2026-02-16 | **Scope:** Frontend → Backend → Persistence (all layers, including Options, Risk, Analytics, Monte Carlo, Walk-Forward, Reporting, Audit, Advanced Orders, DI Layer, Application Cache, Connection Pool Tuning, Testing Infrastructure, ML Training Pipeline, ChartInk Scanner, gRPC Feed Adapter, Indian Market Calendar, Position Sizing, IV Surface)
+
+> [!IMPORTANT]
+> **QCLAW v2.0 Upgrade (Feb 2026)**: Backend LLD (Section 3) now follows Event Sourcing. Key additions:
+> - **Write Path**: `OMSGateway` → `EventPublisher` → Kafka (`trading.events.orders`). No direct DB writes for order state.
+> - **Read Path**: CQRS projections. Real-time: Redis DB 5 (`PositionView`, `OrderBookView`). Historical: TimescaleDB.
+> - **SEBI Compliance**: `algo_id` mandatory on all `OrderRequest`. OTR monitoring via `worker-compliance`.
+> - **New Packages**: `chetak-events` (event definitions + publisher), `chetak-projections` (read model logic).
+> - **New Workers**: `worker-projection`, `worker-compliance` in Pod 7.
 
 ---
 

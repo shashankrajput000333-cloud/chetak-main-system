@@ -1,5 +1,12 @@
 # Production Deployment Checklist
 
+> **QCLAW v2.0 Addendum** (Feb 2026): Additional SEBI compliance checks required before production deployment:
+> - [ ] **Algo Registry**: Verify all algorithms are registered with Exchange Ref IDs in `SEBI_ALGO_REGISTRY`
+> - [ ] **OTR Monitoring**: Confirm `worker-compliance` is running and `SEBI_OTR_THRESHOLD` is set
+> - [ ] **Event Sourcing**: Verify Kafka topics (`chetak.events.orders`, `.positions`, `.trades`) are created
+> - [ ] **CQRS Projections**: Confirm `worker-projection` is consuming events and writing to Redis DB 5
+> - [ ] **algo_id Enforcement**: Verify all `OrderRequest` payloads include `algo_id` field
+
 ## Pre-Deployment Checklist
 
 ### 1. Security Configuration ✅

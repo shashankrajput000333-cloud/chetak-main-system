@@ -1,6 +1,17 @@
 # Chetak Trading Platform -- Unified System Architecture
 
-> **Version 2.1** | 10-Pod Production Topology | 2026-02-14
+> **Version 3.0 (QCLAW)** | 10-Pod Production Topology | 2026-02-16
+
+> [!IMPORTANT]
+> **QCLAW v2.0 Upgrade (Feb 2026)**: This document has been updated to reflect the QCLAW (Quantitative Command-Logic-Adapter-Worker) architecture. Key changes:
+> - **Event Sourcing**: All order/position state changes flow through Kafka event topics (see Pod 3 topics below). The `chetak-events` package provides `EventPublisher`.
+> - **CQRS**: Read models (Redis DB 5 + TimescaleDB) are maintained by projection workers. The `chetak-projections` package provides read model logic.
+> - **SEBI Compliance**: Algo Registry, mandatory `algo_id` tagging on all orders, OTR monitoring via `compliance-worker`.
+> - **New Kafka Topics**: `trading.events.orders`, `trading.events.positions`, `trading.events.signals`, `trading.events.risk` (90-day retention, Protobuf schemas).
+> - **New Workers**: `worker-projection` (event → Redis/TimescaleDB views) and `worker-compliance` (OTR monitoring) added to Pod 7.
+> - **Performance**: `orjson` serialization, Kafka producer tuning (`linger_ms=5`, `batch_size=16384`, `compression_type=lz4`).
+>
+> **Reference Docs**: See `CLAUDE.md` Section "Architecture", `CONTRIBUTING.md` Section "CLAW Layer Rules" for developer mandates.
 
 ---
 
