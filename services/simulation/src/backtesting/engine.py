@@ -22,6 +22,7 @@ import math
 import time
 from dataclasses import dataclass, field
 from datetime import datetime
+from decimal import Decimal
 
 from chetak_models.enums import OrderSide, SignalType
 from chetak_strategies import STRATEGY_REGISTRY
@@ -197,12 +198,12 @@ class BacktestEngine:
         cost_model = IndianTransactionCostModel() if config.use_indian_cost_model else None
 
         # ── 4. Replay loop ────────────────────────────────────────────
-        capital = config.initial_capital
-        equity_curve: list[float] = [capital]
+        capital = Decimal(str(config.initial_capital))
+        equity_curve: list[float] = [float(capital)]
         open_positions: dict[str, _OpenPosition] = {}
         trades: list[Trade] = []
-        total_commission = 0.0
-        total_slippage = 0.0
+        total_commission = Decimal("0")
+        total_slippage = Decimal("0")
 
         from chetak_models import NormalizedTick
 
@@ -231,19 +232,23 @@ class BacktestEngine:
                     )
                     if should_close:
                         fill = sim_exec.execute(sym, "sell" if pos.side == "BUY" else "buy", pos.quantity, candle.close, candle.timestamp)
-                        fees = cost_model.calculate(fill.fill_price, pos.quantity, pos.side) if cost_model else fill.fees
-                        gross = (fill.fill_price - pos.entry_price) * pos.quantity * (1 if pos.side == "BUY" else -1)
-                        net = gross - fees
+                        d_fill_price = Decimal(str(fill.fill_price))
+                        d_entry_price = Decimal(str(pos.entry_price))
+                        d_qty = Decimal(str(pos.quantity))
+                        d_fees = Decimal(str(cost_model.calculate(fill.fill_price, pos.quantity, pos.side))) if cost_model else Decimal(str(fill.fees))
+                        d_direction = Decimal("1") if pos.side == "BUY" else Decimal("-1")
+                        gross = (d_fill_price - d_entry_price) * d_qty * d_direction
+                        net = gross - d_fees
                         capital += net
-                        total_commission += fees
-                        total_slippage += fill.slippage * pos.quantity
+                        total_commission += d_fees
+                        total_slippage += Decimal(str(fill.slippage)) * d_qty
 
                         trades.append(Trade(
                             entry_time=pos.entry_time, exit_time=candle.timestamp,
                             symbol=sym, side=pos.side, quantity=pos.quantity,
                             entry_price=pos.entry_price, exit_price=fill.fill_price,
-                            pnl=round(net, 2), gross_pnl=round(gross, 2),
-                            commission=round(fees, 2), slippage=round(fill.slippage, 4),
+                            pnl=float(round(net, 2)), gross_pnl=float(round(gross, 2)),
+                            commission=float(round(d_fees, 2)), slippage=round(fill.slippage, 4),
                             hold_bars=bar_idx - pos.entry_bar,
                         ))
                         del open_positions[sym]
@@ -254,12 +259,12 @@ class BacktestEngine:
                     if side == "SELL" and not config.allow_short:
                         pass  # skip short
                     else:
-                        qty = min(config.max_position_size, int(capital * 0.1 / max(candle.close, 1)))
+                        qty = min(config.max_position_size, int(float(capital) * 0.1 / max(candle.close, 1)))
                         if qty > 0:
                             fill = sim_exec.execute(sym, side.lower(), qty, candle.close, candle.timestamp)
-                            entry_fee = cost_model.calculate(fill.fill_price, qty, side) if cost_model else fill.fees
-                            capital -= entry_fee
-                            total_commission += entry_fee
+                            d_entry_fee = Decimal(str(cost_model.calculate(fill.fill_price, qty, side))) if cost_model else Decimal(str(fill.fees))
+                            capital -= d_entry_fee
+                            total_commission += d_entry_fee
 
                             open_positions[sym] = _OpenPosition(
                                 symbol=sym, side=side, quantity=qty,
@@ -267,33 +272,37 @@ class BacktestEngine:
                                 entry_time=candle.timestamp, entry_bar=bar_idx,
                             )
 
-            # Mark to market for equity curve
+            # Mark to market for equity curve (float for charting)
             mtm_value = capital
             for pos in open_positions.values():
                 if pos.symbol == candle.symbol:
-                    unrealized = (candle.close - pos.entry_price) * pos.quantity * (1 if pos.side == "BUY" else -1)
+                    unrealized = (Decimal(str(candle.close)) - Decimal(str(pos.entry_price))) * Decimal(str(pos.quantity)) * (Decimal("1") if pos.side == "BUY" else Decimal("-1"))
                     mtm_value += unrealized
-            equity_curve.append(mtm_value)
+            equity_curve.append(float(mtm_value))
 
         # ── Force close remaining positions ───────────────────────────
         last_candle = all_candles[-1] if all_candles else None
         for sym, pos in list(open_positions.items()):
             if last_candle:
                 price = last_candle.close
-                gross = (price - pos.entry_price) * pos.quantity * (1 if pos.side == "BUY" else -1)
-                fees = cost_model.calculate(price, pos.quantity, pos.side) if cost_model else price * pos.quantity * 0.0003
-                net = gross - fees
+                d_price = Decimal(str(price))
+                d_entry = Decimal(str(pos.entry_price))
+                d_qty = Decimal(str(pos.quantity))
+                d_direction = Decimal("1") if pos.side == "BUY" else Decimal("-1")
+                gross = (d_price - d_entry) * d_qty * d_direction
+                d_fees = Decimal(str(cost_model.calculate(price, pos.quantity, pos.side))) if cost_model else d_price * d_qty * Decimal("0.0003")
+                net = gross - d_fees
                 capital += net
-                total_commission += fees
+                total_commission += d_fees
                 trades.append(Trade(
                     entry_time=pos.entry_time, exit_time=last_candle.timestamp,
                     symbol=sym, side=pos.side, quantity=pos.quantity,
                     entry_price=pos.entry_price, exit_price=price,
-                    pnl=round(net, 2), gross_pnl=round(gross, 2),
-                    commission=round(fees, 2), slippage=0.0,
+                    pnl=float(round(net, 2)), gross_pnl=float(round(gross, 2)),
+                    commission=float(round(d_fees, 2)), slippage=0.0,
                     hold_bars=len(all_candles) - pos.entry_bar,
                 ))
-        equity_curve.append(capital)
+        equity_curve.append(float(capital))
 
         # ── 5. Compute metrics ────────────────────────────────────────
         trade_dicts = [{"pnl": t.pnl} for t in trades]
@@ -312,7 +321,7 @@ class BacktestEngine:
 
         result = BacktestResult(
             config=config,
-            total_pnl=round(capital - config.initial_capital, 2),
+            total_pnl=float(round(capital - Decimal(str(config.initial_capital)), 2)),
             total_trades=len(trades),
             win_rate=perf.win_rate,
             sharpe_ratio=perf.sharpe_ratio,
@@ -324,8 +333,8 @@ class BacktestEngine:
             avg_win=perf.avg_win,
             avg_loss=perf.avg_loss,
             avg_hold_bars=round(sum(t.hold_bars for t in trades) / max(len(trades), 1), 1),
-            total_commission=round(total_commission, 2),
-            total_slippage=round(total_slippage, 2),
+            total_commission=float(round(total_commission, 2)),
+            total_slippage=float(round(total_slippage, 2)),
             equity_curve=equity_curve,
             drawdown_curve=dd_curve,
             trades=trades,

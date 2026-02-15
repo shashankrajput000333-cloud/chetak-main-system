@@ -12,6 +12,7 @@ from __future__ import annotations
 import logging
 import math
 from dataclasses import dataclass, field
+from decimal import Decimal
 
 import numpy as np
 
@@ -29,17 +30,17 @@ class PortfolioPosition:
     symbol: str
     sector: str = ""
     quantity: int = 0
-    avg_price: float = 0.0
-    current_price: float = 0.0
-    weight: float = 0.0  # portfolio weight (0-1)
+    avg_price: Decimal = Decimal("0")
+    current_price: Decimal = Decimal("0")
+    weight: float = 0.0  # portfolio weight (0-1), float for numpy compat
 
     @property
-    def market_value(self) -> float:
-        return self.current_price * abs(self.quantity)
+    def market_value(self) -> Decimal:
+        return self.current_price * Decimal(str(abs(self.quantity)))
 
     @property
-    def pnl(self) -> float:
-        return (self.current_price - self.avg_price) * self.quantity
+    def pnl(self) -> Decimal:
+        return (self.current_price - self.avg_price) * Decimal(str(self.quantity))
 
 
 @dataclass
@@ -124,7 +125,7 @@ class PortfolioRiskEngine:
         self._positions = positions
         total_value = sum(p.market_value for p in positions)
         for p in self._positions:
-            p.weight = p.market_value / total_value if total_value > 0 else 0
+            p.weight = float(p.market_value / total_value) if total_value > 0 else 0.0
 
     def update_returns(self, returns: dict[str, list[float]]) -> None:
         """Update historical daily returns per symbol."""
@@ -132,7 +133,7 @@ class PortfolioRiskEngine:
 
     @property
     def portfolio_value(self) -> float:
-        return sum(p.market_value for p in self._positions)
+        return float(sum(p.market_value for p in self._positions))
 
     # ── VaR ───────────────────────────────────────────────────────────
 
@@ -184,11 +185,12 @@ class PortfolioRiskEngine:
         ]
         results = []
         for name, desc, shock in scenarios:
-            total_pnl = 0.0
+            d_shock = Decimal(str(shock))
+            total_pnl = Decimal("0")
             worst_sym = ""
-            worst_pnl = 0.0
+            worst_pnl = Decimal("0")
             for pos in self._positions:
-                pos_pnl = pos.market_value * shock
+                pos_pnl = pos.market_value * d_shock
                 total_pnl += pos_pnl
                 if pos_pnl < worst_pnl:
                     worst_pnl = pos_pnl
@@ -197,10 +199,10 @@ class PortfolioRiskEngine:
             results.append(StressTestResult(
                 scenario_name=name,
                 description=desc,
-                portfolio_pnl=round(total_pnl, 2),
-                portfolio_pnl_pct=round(total_pnl / pv * 100 if pv > 0 else 0, 2),
+                portfolio_pnl=float(round(total_pnl, 2)),
+                portfolio_pnl_pct=round(float(total_pnl) / pv * 100 if pv > 0 else 0, 2),
                 worst_position=worst_sym,
-                worst_position_pnl=round(worst_pnl, 2),
+                worst_position_pnl=float(round(worst_pnl, 2)),
             ))
         return results
 
@@ -208,13 +210,13 @@ class PortfolioRiskEngine:
 
     def check_concentration(self) -> ConcentrationReport:
         """Check sector and position concentration limits."""
-        sector_values: dict[str, float] = {}
+        sector_values: dict[str, Decimal] = {}
         for p in self._positions:
             sector = p.sector or "Unknown"
-            sector_values[sector] = sector_values.get(sector, 0) + p.market_value
+            sector_values[sector] = sector_values.get(sector, Decimal("0")) + p.market_value
 
         pv = self.portfolio_value
-        sector_weights = {s: round(v / pv * 100, 2) if pv > 0 else 0 for s, v in sector_values.items()}
+        sector_weights = {s: round(float(v) / pv * 100, 2) if pv > 0 else 0 for s, v in sector_values.items()}
 
         position_weights = sorted(
             [(p.symbol, round(p.weight * 100, 2)) for p in self._positions],

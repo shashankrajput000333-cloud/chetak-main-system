@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import time
+from decimal import Decimal
 from typing import Any
 
 import orjson
@@ -64,37 +65,41 @@ class FillTracker:
         5. Publish to Redis ``orders:fill``
         6. Publish to Kafka ``order-events``
         """
+        # Convert float inputs to Decimal at system boundary
+        d_fill_price = Decimal(str(fill_price))
+        d_fees = Decimal(str(fees))
+
         ts = int(time.time() * 1000)
         record = FillRecord(
             order_id=order_id,
-            fill_price=fill_price,
+            fill_price=d_fill_price,
             fill_qty=fill_qty,
             timestamp=ts,
             broker_fill_id=broker_fill_id,
-            fees=fees,
+            fees=d_fees,
         )
 
         # Store in memory
         self._fills.setdefault(order_id, []).append(record)
 
-        # Compute aggregates
+        # Compute aggregates using Decimal arithmetic
         fills = self._fills[order_id]
         total_qty = sum(f.fill_qty for f in fills)
-        total_cost = sum(f.fill_price * f.fill_qty for f in fills)
-        avg_price = total_cost / total_qty if total_qty > 0 else 0.0
+        total_cost = sum(f.fill_price * Decimal(str(f.fill_qty)) for f in fills)
+        avg_price = total_cost / Decimal(str(total_qty)) if total_qty > 0 else Decimal("0")
         total_fees = sum(f.fees for f in fills)
 
         # Compute slippage if we have the managed order
-        expected_price = managed_order.request.price if managed_order else 0.0
-        slippage_bps = 0.0
+        expected_price = Decimal(str(managed_order.request.price)) if managed_order else Decimal("0")
+        slippage_bps = Decimal("0")
         if expected_price > 0:
-            slippage_bps = ((avg_price - expected_price) / expected_price) * 10000
+            slippage_bps = ((avg_price - expected_price) / expected_price) * Decimal("10000")
 
         logger.info(
-            "Fill recorded: order=%s qty=%d price=%.2f avg=%.2f total_qty=%d slippage=%.1fbps fees=%.2f",
+            "Fill recorded: order=%s qty=%d price=%s avg=%s total_qty=%d slippage=%sbps fees=%s",
             order_id,
             fill_qty,
-            fill_price,
+            d_fill_price,
             avg_price,
             total_qty,
             slippage_bps,
@@ -104,16 +109,16 @@ class FillTracker:
         # ── DB persistence ────────────────────────────────────────────
         await self._persist_fill(record, avg_price, total_qty, slippage_bps)
 
-        # ── Event payload ─────────────────────────────────────────────
+        # ── Event payload (convert Decimal to float at output boundary) ──
         event = {
             "event": "order_fill",
             "order_id": order_id,
             "fill_qty": fill_qty,
-            "fill_price": fill_price,
-            "avg_fill_price": round(avg_price, 4),
+            "fill_price": float(d_fill_price),
+            "avg_fill_price": float(round(avg_price, 4)),
             "total_filled_qty": total_qty,
-            "slippage_bps": round(slippage_bps, 2),
-            "fees": fees,
+            "slippage_bps": float(round(slippage_bps, 2)),
+            "fees": float(d_fees),
             "broker_fill_id": broker_fill_id,
             "timestamp": ts,
         }
@@ -137,9 +142,9 @@ class FillTracker:
     async def _persist_fill(
         self,
         record: FillRecord,
-        avg_price: float,
+        avg_price: Decimal,
         total_qty: int,
-        slippage_bps: float,
+        slippage_bps: Decimal,
     ) -> None:
         if self._db_pool is None:
             return
@@ -166,9 +171,9 @@ class FillTracker:
                         )
                         """,
                         record.order_id,
-                        int(record.fill_price * 100),  # convert to paisa
+                        int(record.fill_price * Decimal("100")),  # convert to paisa
                         record.fill_qty,
-                        int(record.fees * 100),
+                        int(record.fees * Decimal("100")),
                         record.broker_fill_id,
                     )
 
@@ -183,8 +188,8 @@ class FillTracker:
                         WHERE id = $4::uuid
                         """,
                         total_qty,
-                        int(avg_price * 100),
-                        slippage_bps,
+                        int(avg_price * Decimal("100")),
+                        float(slippage_bps),
                         record.order_id,
                     )
         except Exception:

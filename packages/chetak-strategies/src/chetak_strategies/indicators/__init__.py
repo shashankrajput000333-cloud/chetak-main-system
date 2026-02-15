@@ -25,7 +25,14 @@ from .registry import (
 
 # Re-export core engine classes previously defined in indicators.py
 # (now renamed to indicator_engine.py to avoid name collision with this package).
-from ..indicator_engine import Candle, IndicatorEngine, SymbolState
+from ..indicator_engine import (
+    Candle,
+    IndicatorEngine,
+    SymbolState,
+    TimeframeState,
+    TIMEFRAME_MS,
+    MAX_CANDLE_HISTORY,
+)
 
 __all__ = [
     "BaseIndicator",
@@ -36,4 +43,7 @@ __all__ = [
     "Candle",
     "IndicatorEngine",
     "SymbolState",
+    "TimeframeState",
+    "TIMEFRAME_MS",
+    "MAX_CANDLE_HISTORY",
 ]

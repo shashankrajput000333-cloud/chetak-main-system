@@ -1,6 +1,6 @@
 """Tests for OMS Gateway -- idempotency, submission, cancellation.
 
-Tests the in-process OMSGateway directly (no HTTP, no DB).
+Tests the in-process LocalOMSGateway directly (no HTTP, no DB).
 """
 from __future__ import annotations
 
@@ -9,12 +9,12 @@ import pytest
 from chetak_models.enums import OrderSide, OrderType
 from chetak_models.order import OrderRequest
 
-from src.oms.gateway import OMSGateway
+from src.oms.gateway import LocalOMSGateway
 
 
 @pytest.fixture()
 def gateway():
-    return OMSGateway()
+    return LocalOMSGateway()
 
 
 @pytest.fixture()

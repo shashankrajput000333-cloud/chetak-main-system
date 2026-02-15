@@ -6,14 +6,14 @@ import pytest
 from chetak_models.enums import OrderSide, OrderType
 from chetak_models.order import OrderRequest
 
-from src.oms.gateway import OMSGateway
+from src.oms.gateway import LocalOMSGateway
 from src.oms.risk_layer3 import RiskLayer3
 from src.oms.slippage_monitor import SlippageMonitor
 
 
 @pytest.fixture
 def gateway():
-    return OMSGateway()
+    return LocalOMSGateway()
 
 
 @pytest.fixture

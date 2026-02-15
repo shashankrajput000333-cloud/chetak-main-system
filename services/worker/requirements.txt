@@ -7,14 +7,9 @@ asyncpg>=0.29.0
 sqlalchemy[asyncio]>=2.0.25
 aiokafka>=0.10.0
 
-# ML training pipeline
-xgboost>=2.0.0
-lightgbm>=4.0.0
-scikit-learn>=1.4.0
+# Data processing
 pandas>=2.2.0
 numpy>=1.26.0
-onnx>=1.15.0
-torch>=2.2.0; sys_platform != "win32"
 
 # Validation & config
 pydantic>=2.5.0

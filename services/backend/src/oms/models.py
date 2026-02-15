@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass, field
+from decimal import Decimal
 from enum import Enum
 
 from chetak_models.order import OrderFill, OrderRequest
@@ -32,7 +33,7 @@ class ManagedOrder:
     broker_order_id: str = ""
     submitted_at: int = 0
     filled_qty: int = 0
-    avg_fill_price: float = 0.0
+    avg_fill_price: Decimal = Decimal("0")
     fills: list[OrderFill] = field(default_factory=list)
     rejection_reason: str = ""
     created_at: int = field(default_factory=lambda: int(time.time() * 1000))
@@ -43,11 +44,11 @@ class FillRecord:
     """Immutable record of a single fill event."""
 
     order_id: str
-    fill_price: float
+    fill_price: Decimal
     fill_qty: int
     timestamp: int
     broker_fill_id: str = ""
-    fees: float = 0.0
+    fees: Decimal = Decimal("0")
 
 
 @dataclass(slots=True)
@@ -57,4 +58,4 @@ class OrderBook:
     symbol: str
     open_orders: dict[str, ManagedOrder] = field(default_factory=dict)
     total_fills: int = 0
-    total_value: float = 0.0
+    total_value: Decimal = Decimal("0")

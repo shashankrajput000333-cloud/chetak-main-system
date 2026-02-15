@@ -5,6 +5,8 @@ These checks auto-register via the ``@register_risk_check`` decorator.
 
 from __future__ import annotations
 
+from decimal import Decimal
+
 from chetak_models.order import OrderRequest
 from chetak_risk_common.result import RiskCheckResult
 
@@ -54,10 +56,12 @@ class MaxOrderValueCheck(RiskCheck):
     cost = 5
 
     def __init__(self, max_value: float = 500_000.0) -> None:
-        self._max_value = max_value
+        self._max_value = Decimal(str(max_value))
 
     def check(self, order: OrderRequest, context: RiskContext) -> RiskCheckResult:
-        value = order.quantity * (order.price or 0.0)
+        d_price = Decimal(str(order.price or 0))
+        d_qty = Decimal(str(order.quantity))
+        value = d_qty * d_price
         if value > self._max_value:
             return RiskCheckResult(
                 approved=False,
@@ -104,8 +108,11 @@ class PositionConcentrationCheck(RiskCheck):
         if context.capital <= 0:
             return RiskCheckResult(approved=True, check_name=self.name)
 
-        order_value = order.quantity * (order.price or 0.0)
-        pct = (order_value / context.capital) * 100
+        d_price = Decimal(str(order.price or 0))
+        d_qty = Decimal(str(order.quantity))
+        d_capital = Decimal(str(context.capital))
+        order_value = d_qty * d_price
+        pct = float((order_value / d_capital) * Decimal("100"))
         if pct > context.max_capital_per_order_pct:
             return RiskCheckResult(
                 approved=False,

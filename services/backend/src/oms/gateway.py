@@ -1,29 +1,33 @@
-"""OMSGateway -- public facade for the Order Management System.
+"""LocalOMSGateway -- in-process OMS implementation.
 
-All external interactions with OMS go through this gateway.
-Internally delegates to OrderRouter, OrderLifecycle, FillTracker,
-and publishes events to Redis + Kafka.
+All external interactions with OMS go through the OMSGateway ABC
+(defined in gateway_abc.py).  This module provides the default
+in-process implementation that delegates to OrderRouter,
+OrderLifecycle, FillTracker, and publishes events to Redis + Kafka.
 """
 from __future__ import annotations
 
 import logging
 import uuid
+from decimal import Decimal
 
 from chetak_models.order import OrderAck, OrderRequest
 
 from .fill_tracker import FillTracker
+from .gateway_abc import OMSGateway
 from .models import ManagedOrder, OrderStatus
 from .order_lifecycle import OrderLifecycle, OrderState
 from .order_router import OrderRouter
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["OMSGateway"]
+__all__ = ["LocalOMSGateway", "OMSGateway"]
 
 
-class OMSGateway:
-    """Orchestrates order submission, routing, fills, and lifecycle.
+class LocalOMSGateway(OMSGateway):
+    """In-process OMS gateway (default, OMS_MODE=local).
 
+    Orchestrates order submission, routing, fills, and lifecycle.
     Dependencies are injected via ``configure()`` -- keeps __init__
     lightweight and testable.
     """
@@ -52,7 +56,7 @@ class OMSGateway:
         self._router = router
         self._lifecycle = lifecycle
         self._fill_tracker = fill_tracker
-        logger.info("OMSGateway configured with router + lifecycle + fill_tracker")
+        logger.info("LocalOMSGateway configured with router + lifecycle + fill_tracker")
 
     # ── Order submission ──────────────────────────────────────────────
 
@@ -188,6 +192,10 @@ class OMSGateway:
         broker_fill_id: str = "", fees: float = 0.0,
     ) -> None:
         """Record a fill event and delegate to FillTracker."""
+        # Convert float inputs to Decimal at system boundary
+        d_fill_price = Decimal(str(fill_price))
+        d_fees = Decimal(str(fees))
+
         if self._fill_tracker:
             await self._fill_tracker.record_fill(
                 order_id=order_id,
@@ -197,12 +205,13 @@ class OMSGateway:
                 fees=fees,
             )
 
-        # Update local order state
+        # Update local order state using Decimal arithmetic
         managed = self._orders.get(order_id)
         if managed:
             managed.filled_qty += fill_qty
-            total_cost = managed.avg_fill_price * (managed.filled_qty - fill_qty) + fill_price * fill_qty
-            managed.avg_fill_price = total_cost / managed.filled_qty if managed.filled_qty else 0.0
+            prev_qty = managed.filled_qty - fill_qty
+            total_cost = managed.avg_fill_price * Decimal(str(prev_qty)) + d_fill_price * Decimal(str(fill_qty))
+            managed.avg_fill_price = total_cost / Decimal(str(managed.filled_qty)) if managed.filled_qty else Decimal("0")
             if managed.filled_qty >= managed.request.quantity:
                 managed.status = OrderStatus.FILLED
                 if self._lifecycle:
