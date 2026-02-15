@@ -194,16 +194,82 @@ INSERT INTO risk_policies (scope, scope_id)
 SELECT 'global', NULL
 WHERE NOT EXISTS (SELECT 1 FROM risk_policies WHERE scope = 'global' AND scope_id IS NULL);
 
+-- Strategy parameter versions (immutable history of config changes)
+CREATE TABLE IF NOT EXISTS strategy_versions (
+    id SERIAL PRIMARY KEY,
+    strategy_id VARCHAR(100) NOT NULL REFERENCES strategies(strategy_id) ON DELETE CASCADE,
+    version INTEGER NOT NULL DEFAULT 1,
+    parameters JSONB NOT NULL DEFAULT '{}',
+    constraints JSONB DEFAULT '{}',
+    change_reason TEXT,
+    created_by INTEGER REFERENCES users(id),
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    UNIQUE (strategy_id, version)
+);
+
+CREATE INDEX IF NOT EXISTS idx_strategy_versions_strategy
+    ON strategy_versions (strategy_id, version DESC);
+
+-- Trade journal (trader annotations linked to orders/strategies)
+CREATE TABLE IF NOT EXISTS trade_journal (
+    id SERIAL PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    order_id VARCHAR(100) REFERENCES orders(order_id) ON DELETE SET NULL,
+    strategy_id VARCHAR(100) REFERENCES strategies(strategy_id) ON DELETE SET NULL,
+    title VARCHAR(255) NOT NULL,
+    body TEXT NOT NULL DEFAULT '',
+    tags TEXT[] DEFAULT '{}',
+    sentiment VARCHAR(20) DEFAULT 'neutral',  -- 'bullish', 'bearish', 'neutral'
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_trade_journal_user ON trade_journal (user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_trade_journal_order ON trade_journal (order_id) WHERE order_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_trade_journal_strategy ON trade_journal (strategy_id) WHERE strategy_id IS NOT NULL;
+
+-- Instrument master (NSE equity + F&O)
+CREATE TABLE IF NOT EXISTS instruments (
+    instrument_id SERIAL PRIMARY KEY,
+    symbol VARCHAR(50) NOT NULL,
+    exchange VARCHAR(10) NOT NULL DEFAULT 'NSE',
+    segment VARCHAR(20) NOT NULL DEFAULT 'EQ',  -- EQ, FO, CD
+    lot_size INTEGER NOT NULL DEFAULT 1,
+    tick_size NUMERIC(10,2) NOT NULL DEFAULT 0.05,
+    circuit_limit_pct NUMERIC(5,2) DEFAULT 20.0,
+    expiry_date DATE,           -- NULL for equity
+    strike_price NUMERIC(12,2), -- NULL for equity/futures
+    option_type VARCHAR(2),     -- CE/PE, NULL for equity/futures
+    sector VARCHAR(50),
+    isin VARCHAR(12),
+    is_active BOOLEAN DEFAULT TRUE,
+    updated_at TIMESTAMPTZ DEFAULT NOW(),
+    UNIQUE (symbol, exchange, segment, expiry_date, strike_price, option_type)
+);
+
+CREATE INDEX IF NOT EXISTS idx_instruments_symbol ON instruments (symbol, exchange);
+CREATE INDEX IF NOT EXISTS idx_instruments_expiry ON instruments (expiry_date) WHERE expiry_date IS NOT NULL;
+
 -- Audit log
 CREATE TABLE IF NOT EXISTS audit_log (
     id SERIAL PRIMARY KEY,
-    event_type VARCHAR(50) NOT NULL,
-    entity_type VARCHAR(50),
-    entity_id VARCHAR(100),
+    action VARCHAR(50) NOT NULL,
     user_id INTEGER REFERENCES users(id),
-    details JSONB DEFAULT '{}',
+    username VARCHAR(100) DEFAULT '',
+    ip_address VARCHAR(45) DEFAULT '',
+    resource_type VARCHAR(50) DEFAULT '',
+    resource_id VARCHAR(100) DEFAULT '',
+    old_value TEXT,
+    new_value TEXT,
+    result VARCHAR(20) DEFAULT 'success',
+    details TEXT DEFAULT '',
+    request_id VARCHAR(100) DEFAULT '',
     created_at TIMESTAMPTZ DEFAULT NOW()
 );
+
+CREATE INDEX IF NOT EXISTS idx_audit_log_action ON audit_log (action);
+CREATE INDEX IF NOT EXISTS idx_audit_log_user ON audit_log (user_id);
+CREATE INDEX IF NOT EXISTS idx_audit_log_created ON audit_log (created_at);
 
 -- =============================================================================
 -- Schema: market_data (TimescaleDB hypertables)

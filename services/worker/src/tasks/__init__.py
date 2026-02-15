@@ -6,3 +6,5 @@ from . import historical_data  # noqa: F401
 from . import maintenance_tasks  # noqa: F401
 from . import notification_tasks  # noqa: F401
 from . import order_tasks  # noqa: F401
+from . import ml_tasks  # noqa: F401
+from . import simulation_tasks  # noqa: F401

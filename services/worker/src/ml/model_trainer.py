@@ -10,32 +10,204 @@ Schedule: nightly at 16:00 IST (after market close + 30min buffer).
 from __future__ import annotations
 
 import logging
+from datetime import datetime, timezone
+from typing import Any
+
+import asyncpg
+import numpy as np
 
 from .feature_engineering import OfflineFeatureEngineer
+from .model_publisher import ModelPublisher
+from .validation import ModelValidator
 
 logger = logging.getLogger(__name__)
+
+# Forward return thresholds for label generation
+_LABEL_UP_THRESHOLD = 0.002  # +0.2% => buy
+_LABEL_DOWN_THRESHOLD = -0.002  # -0.2% => sell
+_FORWARD_BARS = 5  # look 5 bars ahead for return
+
+
+def _generate_labels(closes: np.ndarray, forward_bars: int = _FORWARD_BARS) -> np.ndarray:
+    """Generate buy/sell/hold labels from forward returns.
+
+    Labels: 0=hold, 1=buy, 2=sell.
+    Last `forward_bars` rows get label 0 (hold) since we can't see forward.
+    """
+    n = len(closes)
+    labels = np.zeros(n, dtype=np.int32)
+    for i in range(n - forward_bars):
+        future_price = closes[i + forward_bars]
+        ret = (future_price - closes[i]) / closes[i] if closes[i] > 0 else 0.0
+        if ret > _LABEL_UP_THRESHOLD:
+            labels[i] = 1  # buy
+        elif ret < _LABEL_DOWN_THRESHOLD:
+            labels[i] = 2  # sell
+        # else: hold (0)
+    return labels
 
 
 class ModelTrainer:
     """Offline ML model training pipeline."""
 
-    async def train(self, symbol: str, lookback_days: int = 90) -> str:
+    def __init__(self, database_url: str = "", redis_url: str = "redis://redis:6379/4") -> None:
+        self._database_url = database_url
+        self._redis_url = redis_url
+        self._feature_engineer = OfflineFeatureEngineer()
+        self._validator = ModelValidator()
+        self._publisher = ModelPublisher(redis_url=redis_url)
+
+    async def train(self, symbol: str, lookback_days: int = 90) -> dict[str, Any]:
         """Train a model for the given symbol.
 
         Steps:
         1. Read historical OHLCV from TimescaleDB
         2. Compute features (RSI, MACD, MA, volume, patterns)
-        3. Train XGBoost/LightGBM model
-        4. Walk-forward validation
-        5. If improved, serialize and publish to Redis DB 4
-        6. Return model version tag
+        3. Train XGBoost classifier
+        4. Validate with accuracy + PSI drift check
+        5. If valid, serialize and publish to Redis DB 4
+        6. Return model metadata dict
 
         Returns:
-            Model version tag (e.g., "RELIANCE-xgb-v3-20260210")
+            Model metadata dict with version tag, metrics, and status.
         """
         logger.info("Training model for %s with %d days lookback", symbol, lookback_days)
-        # TODO: Phase 5 implementation
-        return f"{symbol}-xgb-v1"
+        timestamp = datetime.now(timezone.utc).strftime("%Y%m%d")
+
+        # Step 1: Fetch OHLCV candles from TimescaleDB
+        candles = await self._fetch_candles(symbol, lookback_days)
+        if not candles or len(candles) < 100:
+            logger.warning("Insufficient data for %s: %d candles", symbol, len(candles) if candles else 0)
+            return {
+                "symbol": symbol,
+                "status": "skipped",
+                "reason": "insufficient_data",
+                "candle_count": len(candles) if candles else 0,
+            }
+
+        # Step 2: Compute feature matrix
+        feature_matrix = self._feature_engineer.compute_from_candles(candles)
+        if feature_matrix is None or len(feature_matrix) < 50:
+            logger.warning("Feature computation failed for %s", symbol)
+            return {"symbol": symbol, "status": "skipped", "reason": "feature_computation_failed"}
+
+        # Step 3: Generate labels from close prices
+        closes = np.array([c.get("close", 0.0) for c in candles], dtype=np.float64)
+        # Trim closes to match feature_matrix length (some candles may fail feature computation)
+        closes = closes[-len(feature_matrix):]
+        labels = _generate_labels(closes)
+
+        # Step 4: Train/test split (80/20 temporal)
+        split_idx = int(len(feature_matrix) * 0.8)
+        train_x, test_x = feature_matrix[:split_idx], feature_matrix[split_idx:]
+        train_y, test_y = labels[:split_idx], labels[split_idx:]
+
+        if len(train_x) < 30 or len(test_x) < 10:
+            return {"symbol": symbol, "status": "skipped", "reason": "insufficient_samples"}
+
+        # Step 5: Train XGBoost
+        try:
+            import xgboost as xgb
+        except ImportError:
+            logger.error("xgboost not installed, cannot train model")
+            return {"symbol": symbol, "status": "error", "reason": "xgboost_not_installed"}
+
+        model = xgb.XGBClassifier(
+            n_estimators=100,
+            max_depth=5,
+            learning_rate=0.1,
+            objective="multi:softmax",
+            num_class=3,
+            use_label_encoder=False,
+            eval_metric="mlogloss",
+            verbosity=0,
+        )
+        model.fit(train_x, train_y, eval_set=[(test_x, test_y)], verbose=False)
+
+        # Step 6: Validate
+        validation = self._validator.validate_model(model, test_x, test_y)
+        drift = self._validator.check_drift(train_x, test_x)
+
+        version_tag = f"{symbol}-xgb-v1-{timestamp}"
+        metadata = {
+            "symbol": symbol,
+            "version": version_tag,
+            "status": "trained",
+            "lookback_days": lookback_days,
+            "train_samples": len(train_x),
+            "test_samples": len(test_x),
+            "feature_count": feature_matrix.shape[1],
+            "accuracy": validation.get("accuracy", 0.0),
+            "valid": validation.get("valid", False),
+            "drift_detected": drift.get("drift_detected", False),
+            "max_psi": drift.get("max_psi", 0.0),
+            "trained_at": datetime.now(timezone.utc).isoformat(),
+        }
+
+        # Step 7: Publish if validation passes
+        if validation.get("valid", False):
+            try:
+                await self._publisher.connect()
+                model_type = f"xgboost_signal_{symbol.lower()}"
+                await self._publisher.publish_model(
+                    model_type=model_type,
+                    model=model,
+                    metadata=metadata,
+                )
+                metadata["status"] = "published"
+                metadata["redis_key"] = f"ml:model:{model_type}:champion"
+                logger.info("Model %s published successfully (accuracy=%.3f)", version_tag, validation["accuracy"])
+            except Exception:
+                logger.exception("Failed to publish model %s", version_tag)
+                metadata["status"] = "publish_failed"
+            finally:
+                await self._publisher.close()
+        else:
+            reason = validation.get("reason", "accuracy below threshold")
+            metadata["status"] = "rejected"
+            metadata["reject_reason"] = reason
+            logger.warning("Model %s rejected: %s", version_tag, reason)
+
+        return metadata
+
+    async def _fetch_candles(self, symbol: str, lookback_days: int) -> list[dict[str, Any]]:
+        """Fetch OHLCV candles from TimescaleDB ohlcv_1m table."""
+        if not self._database_url:
+            from ..config import WorkerConfig
+            self._database_url = WorkerConfig().database_url
+
+        pool = await asyncpg.create_pool(self._database_url, min_size=1, max_size=3)
+        try:
+            async with pool.acquire() as conn:
+                rows = await conn.fetch(
+                    """
+                    SELECT
+                        bucket AS timestamp,
+                        open, high, low, close, volume
+                    FROM market_data.ohlcv_1m
+                    WHERE symbol = $1
+                      AND bucket >= NOW() - ($2 || ' days')::INTERVAL
+                    ORDER BY bucket ASC
+                    """,
+                    symbol,
+                    str(lookback_days),
+                )
+                return [
+                    {
+                        "timestamp": row["timestamp"],
+                        "open": float(row["open"]),
+                        "high": float(row["high"]),
+                        "low": float(row["low"]),
+                        "close": float(row["close"]),
+                        "volume": int(row["volume"]),
+                    }
+                    for row in rows
+                ]
+        except Exception:
+            logger.exception("Failed to fetch candles for %s", symbol)
+            return []
+        finally:
+            await pool.close()
 
 
 # Alias for backward compatibility; use OfflineFeatureEngineer from feature_engineering

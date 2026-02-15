@@ -1,6 +1,7 @@
 """API v1 router -- mounts all endpoint routers."""
 from fastapi import APIRouter
 from .endpoints import (
+    audit,
     auth,
     strategies,
     trading,
@@ -16,6 +17,7 @@ from .endpoints import (
     reporting,
     advanced_orders,
     market_data,
+    journal,
 )
 
 api_router = APIRouter(prefix="/api/v1")
@@ -38,3 +40,5 @@ api_router.include_router(monte_carlo.router, prefix="/monte-carlo", tags=["mont
 api_router.include_router(reporting.router, prefix="/reports", tags=["reports"])
 api_router.include_router(advanced_orders.router, prefix="/advanced-orders", tags=["advanced-orders"])
 api_router.include_router(market_data.router, prefix="/market-data", tags=["market-data"])
+api_router.include_router(journal.router, prefix="/journal", tags=["journal"])
+api_router.include_router(audit.router, prefix="/audit-log", tags=["audit"])

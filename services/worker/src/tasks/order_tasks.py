@@ -249,6 +249,72 @@ async def _async_eod_settlement() -> dict:
     return {"status": "completed", "strategies_settled": settled}
 
 
+async def _async_sync_positions() -> dict:
+    """Sync positions with broker and log discrepancies to audit_log."""
+    config = _get_config()
+    discrepancies = 0
+
+    pool = await asyncpg.create_pool(config.database_url, min_size=1, max_size=3)
+    try:
+        async with pool.acquire() as conn:
+            # Batch-fetch all OMS positions in a single query (avoids N+1)
+            oms_positions = await conn.fetch(
+                """SELECT strategy_id, symbol, side, current_qty, avg_entry_price_paisa
+                   FROM positions WHERE current_qty != 0"""
+            )
+
+            # Fetch broker positions via backend internal API
+            async with httpx.AsyncClient() as client:
+                try:
+                    resp = await client.get(
+                        f"{_BACKEND_BASE_URL}/internal/positions",
+                        timeout=15.0,
+                    )
+                    broker_positions = resp.json() if resp.status_code == 200 else []
+                except httpx.HTTPError:
+                    logger.warning("Cannot reach backend for position sync")
+                    broker_positions = []
+
+            # Compare
+            oms_by_symbol: dict[str, int] = {}
+            for row in oms_positions:
+                sym = row["symbol"]
+                oms_by_symbol[sym] = oms_by_symbol.get(sym, 0) + row["current_qty"]
+
+            broker_by_symbol: dict[str, int] = {}
+            for bp in broker_positions:
+                sym = bp.get("symbol", "")
+                broker_by_symbol[sym] = broker_by_symbol.get(sym, 0) + int(bp.get("quantity", 0))
+
+            all_symbols = set(oms_by_symbol.keys()) | set(broker_by_symbol.keys())
+            for sym in all_symbols:
+                oms_qty = oms_by_symbol.get(sym, 0)
+                broker_qty = broker_by_symbol.get(sym, 0)
+                if oms_qty != broker_qty:
+                    discrepancies += 1
+                    await conn.execute(
+                        """INSERT INTO audit_log (action, resource_type, resource_id, details)
+                           VALUES ('position_discrepancy', 'position', $1, $2)""",
+                        sym,
+                        f'{{"oms_qty": {oms_qty}, "broker_qty": {broker_qty}}}',
+                    )
+                    logger.warning(
+                        "Position discrepancy %s: OMS=%d broker=%d", sym, oms_qty, broker_qty,
+                    )
+
+            if discrepancies > 3:
+                # Trigger alert for high discrepancy count
+                from .notification_tasks import alert_risk_breach
+                alert_risk_breach.delay("system", "position_sync", f"{discrepancies} position discrepancies detected")
+
+    except Exception:
+        logger.exception("Position sync error")
+    finally:
+        await pool.close()
+
+    return {"status": "completed", "discrepancies": discrepancies}
+
+
 @app.task(name="worker.reconcile_orders")
 def reconcile_orders() -> dict:
     """Reconcile orders between OMS and broker records."""
@@ -256,6 +322,15 @@ def reconcile_orders() -> dict:
 
     logger.info("Running order reconciliation...")
     return asyncio.get_event_loop().run_until_complete(_async_reconcile())
+
+
+@app.task(name="worker.sync_positions")
+def sync_positions() -> dict:
+    """Sync positions with broker, log discrepancies to audit_log."""
+    import asyncio
+
+    logger.info("Running position sync...")
+    return asyncio.get_event_loop().run_until_complete(_async_sync_positions())
 
 
 @app.task(name="worker.eod_settlement")

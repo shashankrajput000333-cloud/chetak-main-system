@@ -2,28 +2,38 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ClipboardList, Search, Filter } from 'lucide-react';
 import { z } from 'zod';
+import api from '@/api/client';
 
 const AuditEntrySchema = z.object({
   id: z.number().optional(),
   action: z.string(),
-  user: z.string(),
+  user_id: z.number().nullable().optional(),
+  username: z.string().default(''),
   ip_address: z.string().default(''),
   resource_type: z.string().default(''),
   resource_id: z.string().default(''),
-  timestamp: z.string().default(''),
-  details: z.record(z.string(), z.unknown()).optional(),
+  result: z.string().default('success'),
+  created_at: z.string().default(''),
 });
-type AuditEntry = z.infer<typeof AuditEntrySchema>;
+type AuditEntry = z.infer<typeof AuditEntrySchema> & { user: string; timestamp: string };
 
 export default function AuditPage() {
   const [search, setSearch] = useState('');
   const [actionFilter, setActionFilter] = useState('');
 
   const { data: entries, isLoading } = useQuery({
-    queryKey: ['audit', 'log'],
+    queryKey: ['audit', 'log', search, actionFilter],
     queryFn: async () => {
-      // TODO: wire to audit API once available
-      return [] as AuditEntry[];
+      const params: Record<string, string> = {};
+      if (search) params.search = search;
+      if (actionFilter) params.action = actionFilter;
+      const resp = await api.get('/api/v1/audit-log', { params });
+      const raw = resp.data.entries ?? [];
+      return raw.map((e: Record<string, unknown>) => ({
+        ...AuditEntrySchema.parse(e),
+        user: (e.username as string) || `user:${e.user_id ?? ''}`,
+        timestamp: (e.created_at as string) || '',
+      })) as AuditEntry[];
     },
   });
 

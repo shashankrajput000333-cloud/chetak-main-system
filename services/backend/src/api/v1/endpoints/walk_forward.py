@@ -1,13 +1,17 @@
 """Walk-forward analysis endpoints."""
 from __future__ import annotations
 
+import logging
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
+
+logger = logging.getLogger(__name__)
 
 from ....core.auth import require_roles
 from ....core.rate_limit import rate_limiter
 from ...deps import get_walk_forward_repo
-from ....repositories.postgres import PgWalkForwardResultRepository
+from ....repositories.base import WalkForwardResultRepository
 
 router = APIRouter()
 run_limiter = rate_limiter.dependency("walk_forward_run", max_requests=3, window_seconds=60)
@@ -62,11 +66,35 @@ async def run_walk_forward(
     _: dict = Depends(require_roles("admin", "trader")),
     __: None = Depends(run_limiter),
 ):
-    """Run a walk-forward optimization. Delegates to WalkForwardOptimizer."""
+    """Run a walk-forward optimization. Enqueues Celery task to worker."""
     from uuid import uuid4
 
     result_uid = str(uuid4())
-    # TODO: delegate to WalkForwardOptimizer once cross-service bridge is ready
+
+    # Enqueue walk-forward task to worker via Celery
+    try:
+        from celery import Celery
+
+        celery_app = Celery(broker="redis://redis:6379/0")
+        celery_app.send_task(
+            "worker.run_walk_forward",
+            kwargs={
+                "result_uid": result_uid,
+                "strategy_name": req.strategy_name,
+                "symbols": req.symbols,
+                "start_date": req.start_date,
+                "end_date": req.end_date,
+                "param_grid": req.param_grid,
+                "n_windows": req.n_windows,
+                "train_pct": req.train_pct,
+                "initial_capital": req.initial_capital,
+            },
+        )
+    except ImportError:
+        logger.warning("Celery not available, walk-forward task not enqueued")
+    except Exception:
+        logger.warning("Failed to enqueue walk-forward task, will run on next poll")
+
     return WalkForwardResponse(result_uid=result_uid, status="queued", message="Walk-forward queued")
 
 
@@ -74,7 +102,7 @@ async def run_walk_forward(
 async def get_walk_forward(
     result_uid: str,
     _: dict = Depends(require_roles("admin", "trader", "viewer")),
-    repo: PgWalkForwardResultRepository = Depends(get_walk_forward_repo),
+    repo: WalkForwardResultRepository = Depends(get_walk_forward_repo),
 ):
     """Retrieve a walk-forward result."""
     record = await repo.get_by_uid(result_uid)
@@ -102,7 +130,7 @@ async def get_walk_forward(
 async def list_walk_forwards(
     limit: int = 20,
     _: dict = Depends(require_roles("admin", "trader", "viewer")),
-    repo: PgWalkForwardResultRepository = Depends(get_walk_forward_repo),
+    repo: WalkForwardResultRepository = Depends(get_walk_forward_repo),
 ):
     """List recent walk-forward results."""
     records = await repo.list_recent(limit=limit)

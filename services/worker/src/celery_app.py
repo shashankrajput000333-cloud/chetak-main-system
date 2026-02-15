@@ -107,6 +107,25 @@ app.conf.update(
             "kwargs": {"symbol": "__ALL__"},
             "options": {"queue": "data"},
         },
+        # Position sync with broker: every 5 min during market hours
+        "sync-positions-5m": {
+            "task": "worker.sync_positions",
+            "schedule": 300.0,
+            "options": {"queue": "orders"},
+        },
+        # EOD summary report: 15:45 IST on trading days
+        "eod-summary-report": {
+            "task": "worker.send_eod_summary",
+            "schedule": crontab(hour=15, minute=45),
+            "options": {"queue": "notifications"},
+        },
+        # Auto gap backfill: 16:00 IST daily
+        "auto-gap-backfill-daily": {
+            "task": "worker.detect_data_gaps",
+            "schedule": crontab(hour=16, minute=0),
+            "kwargs": {"symbol": "__ALL__", "days": 7, "auto_fill": True},
+            "options": {"queue": "data"},
+        },
     },
 
     # Task routing
@@ -121,11 +140,15 @@ app.conf.update(
         "worker.download_historical_data": {"queue": "data"},
         "worker.detect_data_gaps": {"queue": "data"},
         "worker.apply_corporate_actions": {"queue": "data"},
+        "worker.train_model": {"queue": "ml"},
+        "worker.run_walk_forward": {"queue": "data"},
         "worker.send_telegram": {"queue": "notifications"},
         "worker.send_email": {"queue": "notifications"},
         "worker.alert_risk_breach": {"queue": "notifications"},
         "worker.notify_fill": {"queue": "notifications"},
         "worker.notify_signal": {"queue": "notifications"},
+        "worker.sync_positions": {"queue": "orders"},
+        "worker.send_eod_summary": {"queue": "notifications"},
     },
 )
 
