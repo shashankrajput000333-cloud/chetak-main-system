@@ -38,7 +38,7 @@ services:
       - timescaledb-data:/var/lib/postgresql/data
       - ../../infrastructure/timescaledb/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U chetak -d trading_db"]
+      test: [ "CMD-SHELL", "pg_isready -U chetak -d trading_db" ]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -57,15 +57,11 @@ services:
     ports:
       - "6379:6379"
     command: >
-      redis-server
-      --maxmemory 1gb
-      --maxmemory-policy allkeys-lru
-      --appendonly yes
-      --stream-node-max-entries 100
+      redis-server --maxmemory 1gb --maxmemory-policy allkeys-lru --appendonly yes --stream-node-max-entries 100
     volumes:
       - redis-data:/data
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: [ "CMD", "redis-cli", "ping" ]
       interval: 10s
       timeout: 3s
       retries: 5
@@ -104,7 +100,7 @@ services:
     volumes:
       - kafka-data:/var/lib/kafka/data
     healthcheck:
-      test: ["CMD-SHELL", "kafka-broker-api-versions --bootstrap-server localhost:9092 || exit 1"]
+      test: [ "CMD-SHELL", "kafka-broker-api-versions --bootstrap-server localhost:9092 || exit 1" ]
       interval: 15s
       timeout: 10s
       retries: 5
@@ -133,7 +129,11 @@ services:
         kafka-topics --create --if-not-exists --bootstrap-server kafka:9092 --topic strategy.events --partitions 3 --replication-factor 1 --config compression.type=lz4 --config retention.ms=2592000000 &&
         kafka-topics --create --if-not-exists --bootstrap-server kafka:9092 --topic order.events --partitions 3 --replication-factor 1 --config compression.type=lz4 --config retention.ms=7776000000 &&
         kafka-topics --create --if-not-exists --bootstrap-server kafka:9092 --topic risk.events --partitions 1 --replication-factor 1 --config compression.type=lz4 --config retention.ms=7776000000 &&
-        echo 'All topics created successfully.'
+        kafka-topics --create --if-not-exists --bootstrap-server kafka:9092 --topic trading.events.orders --partitions 3 --replication-factor 1 --config compression.type=lz4 --config retention.ms=7776000000 &&
+        kafka-topics --create --if-not-exists --bootstrap-server kafka:9092 --topic trading.events.positions --partitions 3 --replication-factor 1 --config compression.type=lz4 --config retention.ms=7776000000 &&
+        kafka-topics --create --if-not-exists --bootstrap-server kafka:9092 --topic trading.events.signals --partitions 3 --replication-factor 1 --config compression.type=lz4 --config retention.ms=7776000000 &&
+        kafka-topics --create --if-not-exists --bootstrap-server kafka:9092 --topic trading.events.risk --partitions 1 --replication-factor 1 --config compression.type=lz4 --config retention.ms=7776000000 &&
+        echo 'All topics created successfully (including QCLAW event sourcing topics).'
       "
     restart: "no"
     networks:
@@ -172,7 +172,7 @@ services:
       kafka-init:
         condition: service_completed_successfully
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8001/health')"]
+      test: [ "CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8001/health')" ]
       interval: 10s
       timeout: 5s
       retries: 3
@@ -200,7 +200,7 @@ services:
       - "8000:8000"
     environment:
       BACKEND_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-chetak}:${POSTGRES_PASSWORD:-change-me-local}@timescaledb:5432/${POSTGRES_DB:-trading_db}
-      BACKEND_REDIS_URL: redis://redis:6379/0
+      BACKEND_REDIS_URL: redis://redis:6379/5
       BACKEND_FEED_GRPC_HOST: feed-processor
       BACKEND_FEED_GRPC_PORT: 50051
       BACKEND_ENGINE_REDIS_CHANNEL: orders:new
@@ -222,7 +222,7 @@ services:
       kafka-init:
         condition: service_completed_successfully
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      test: [ "CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')" ]
       interval: 10s
       timeout: 5s
       retries: 3
@@ -264,7 +264,7 @@ services:
       backend:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8002/health')"]
+      test: [ "CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8002/health')" ]
       interval: 10s
       timeout: 5s
       retries: 3
@@ -339,6 +339,57 @@ services:
           cpus: "2.0"
           memory: 4G
 
+  # Pod 7c: Workers -- CQRS Projection (Event Consumer)
+  worker-projection:
+    build:
+      context: ../..
+      dockerfile: services/worker/Dockerfile
+    container_name: chetak-worker-projection
+    restart: unless-stopped
+    command: [ "python", "src/projection_worker.py" ]
+    environment:
+      WORKER_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-chetak}:${POSTGRES_PASSWORD:-change-me-local}@timescaledb:5432/${POSTGRES_DB:-trading_db}
+      WORKER_REDIS_URL: redis://redis:6379/5
+      WORKER_KAFKA_BOOTSTRAP: kafka:9092
+    depends_on:
+      timescaledb:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    networks:
+      - chetak-infra
+      - chetak-app
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 1G
+
+  # Pod 7d: Workers -- Compliance (OTR Monitoring)
+  worker-compliance:
+    build:
+      context: ../..
+      dockerfile: services/worker/Dockerfile
+    container_name: chetak-worker-compliance
+    restart: unless-stopped
+    command: [ "python", "src/compliance_worker.py" ]
+    environment:
+      WORKER_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-chetak}:${POSTGRES_PASSWORD:-change-me-local}@timescaledb:5432/${POSTGRES_DB:-trading_db}
+      WORKER_REDIS_URL: redis://redis:6379/0
+    depends_on:
+      timescaledb:
+        condition: service_healthy
+    networks:
+      - chetak-infra
+      - chetak-app
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 512M
+
   # Pod 8: Simulation (Backtester + Paper Trading + Scanner)
   simulation:
     build:
@@ -359,7 +410,7 @@ services:
       redis:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8003/health')"]
+      test: [ "CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8003/health')" ]
       interval: 10s
       timeout: 5s
       retries: 3
@@ -376,7 +427,7 @@ services:
   frontend:
     build:
       context: ../../services/frontend
-      dockerfile: Dockerfile  # frontend stays self-contained (no shared packages)
+      dockerfile: Dockerfile # frontend stays self-contained (no shared packages)
     container_name: chetak-frontend
     restart: unless-stopped
     ports:
@@ -388,7 +439,7 @@ services:
       backend:
         condition: service_healthy
     healthcheck:
-      test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://localhost:80/ || exit 1"]
+      test: [ "CMD-SHELL", "wget --no-verbose --tries=1 --spider http://localhost:80/ || exit 1" ]
       interval: 10s
       timeout: 5s
       retries: 3
@@ -413,6 +464,7 @@ services:
       - "9090:9090"
     volumes:
       - ../../monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ../../monitoring/prometheus/alert_rules.yml:/etc/prometheus/alert_rules.yml:ro
       - prometheus-data:/prometheus
     command:
       - "--config.file=/etc/prometheus/prometheus.yml"
@@ -461,7 +513,7 @@ services:
       - loki-data:/loki
     command: -config.file=/etc/loki/local-config.yaml
     healthcheck:
-      test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://localhost:3100/ready || exit 1"]
+      test: [ "CMD-SHELL", "wget --no-verbose --tries=1 --spider http://localhost:3100/ready || exit 1" ]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -516,15 +568,15 @@ services:
     image: grafana/tempo:2.3.1
     container_name: chetak-tempo
     ports:
-      - "3200:3200"   # Tempo HTTP API
-      - "4317:4317"   # OTLP gRPC receiver
-      - "4318:4318"   # OTLP HTTP receiver
+      - "3200:3200" # Tempo HTTP API
+      - "4317:4317" # OTLP gRPC receiver
+      - "4318:4318" # OTLP HTTP receiver
     volumes:
       - ../../monitoring/tempo/tempo-config.yml:/etc/tempo/config.yml:ro
       - tempo-data:/tmp/tempo
     command: -config.file=/etc/tempo/config.yml
     healthcheck:
-      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:3200/ready"]
+      test: [ "CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:3200/ready" ]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -569,6 +621,7 @@ volumes:
   grafana-data:
   loki-data:
   tempo-data:
+
 
 networks:
   chetak-infra:

@@ -11,7 +11,7 @@ on:
     branches: [main, master]
 
 env:
-  PYTHON_VERSION: "3.11"
+  PYTHON_VERSION: "3.12"
   DOCKER_REGISTRY: ghcr.io
   IMAGE_PREFIX: ${{ github.repository_owner }}/chetak
 
@@ -56,7 +56,7 @@ jobs:
     needs: lint
     services:
       postgres:
-        image: timescale/timescaledb:latest-pg16
+        image: timescale/timescaledb:2.17.2-pg14
         env:
           POSTGRES_USER: chetak
           POSTGRES_PASSWORD: chetak_test
@@ -316,5 +316,5 @@ jobs:
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: |
-          cd alembic
+          cd services/backend
           alembic upgrade head

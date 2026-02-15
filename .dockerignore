@@ -42,5 +42,6 @@ CONTRIBUTING.md
 .gitleaks.toml
 .pre-commit-config.yaml
 nul
-alembic/
-*.md
+CHANGELOG.md
+CLAUDE.md
+README.md

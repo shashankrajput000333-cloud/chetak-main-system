@@ -24,7 +24,7 @@ ENV PYTHONUNBUFFERED=1
 ENV PYTHONPATH=/app
 
 HEALTHCHECK --interval=30s --timeout=5s --retries=3 \
-    CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8080/health')" || exit 1
+    CMD pgrep -f "src.bot" > /dev/null || exit 1
 
 RUN groupadd -r appuser && useradd -r -g appuser -d /app -s /sbin/nologin appuser && chown -R appuser:appuser /app
 USER appuser
