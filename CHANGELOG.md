@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Stub Completion: All Remaining TODOs Resolved (2026-02-16)
+
+#### Added
+- `services/worker/src/ml/model_trainer.py` -- Full XGBoost training pipeline: fetch OHLCV from TimescaleDB, compute features via `OfflineFeatureEngineer`, generate buy/sell/hold labels from forward returns, train XGBClassifier, validate with `ModelValidator` (accuracy + PSI drift), publish to Redis DB 4 via `ModelPublisher`
+- `services/worker/src/tasks/ml_tasks.py` -- `worker.train_model` Celery task wrapping `ModelTrainer.train()`
+- `services/worker/src/tasks/simulation_tasks.py` -- `worker.run_walk_forward` Celery task delegating to `WalkForwardOptimizer` with DB result persistence
+- `services/backend/src/api/v1/endpoints/audit.py` -- `GET /api/v1/audit-log` with pagination, filtering by action/username/resource_type/search, admin-only access
+- `services/backend/src/orchestrator/grpc_feed_adapter.py` -- `GrpcFeedAdapter(FeedAdapter)` wrapping feed-processor's gRPC TickService Subscribe/Unsubscribe RPCs with graceful fallback
+
+#### Changed
+- `services/simulation/src/scanner/chartink_scanner.py` -- Full HTTP implementation: CSRF token fetch from Chartink, POST with scan clause, 1 req/sec rate limiting, retry on 429/5xx, JSON response parsing; `TechnicalScreener` with pre-built breakout and volume-spike scan clauses
+- `services/backend/alembic/env.py` -- Full async Alembic configuration with `create_async_engine`, offline/online modes, `BackendConfig` integration, `postgresql+asyncpg://` driver conversion
+- `services/backend/src/api/v1/endpoints/walk_forward.py` -- POST `/run` now enqueues Celery task to worker with graceful fallback if celery unavailable
+- `services/frontend/src/pages/audit/AuditPage.tsx` -- Wired to `api.get('/api/v1/audit-log')` with search/filter params
+
+#### Fixed
+- `infrastructure/timescaledb/init.sql` -- `audit_log` table schema updated to match `AuditLogger` INSERT columns (action, username, ip_address, resource_type, resource_id, old_value, new_value, result, request_id) with indexes
+- `services/worker/src/tasks/order_tasks.py` -- `_async_sync_positions` audit INSERT uses corrected column name `action` instead of `event_type`
+
 ### Phase E: Memory Safety & Stability Hardening (2026-02-15)
 
 #### Changed
