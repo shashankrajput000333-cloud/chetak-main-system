@@ -39,6 +39,8 @@ from .base import (
     MarginSnapshotRepository,
     FillRecord,
     FillRepository,
+    InstrumentRecord,
+    InstrumentRepository,
 )
 
 logger = logging.getLogger(__name__)
@@ -49,6 +51,7 @@ __all__ = [
     "PgPaperTradingSessionRepository", "PgMonteCarloResultRepository",
     "PgRiskSnapshotRepository", "PgPerformanceReportRepository",
     "PgTradeLogRepository", "PgMarginSnapshotRepository", "PgFillRepository",
+    "PgInstrumentRepository",
 ]
 
 
@@ -234,6 +237,49 @@ class PgStrategyRepository(StrategyRepository):
         await self._pool.execute(
             "DELETE FROM strategies WHERE strategy_id = $1", strategy_id
         )
+
+    async def create_version(
+        self,
+        strategy_id: str,
+        parameters: dict[str, Any],
+        change_reason: str = "",
+        user_id: int | None = None,
+    ) -> int:
+        """Create a new version snapshot for a strategy. Returns the version number."""
+        row = await self._pool.fetchrow(
+            "SELECT COALESCE(MAX(version), 0) AS max_v FROM strategy_versions WHERE strategy_id = $1",
+            strategy_id,
+        )
+        next_version = (row["max_v"] if row else 0) + 1
+        await self._pool.execute(
+            """
+            INSERT INTO strategy_versions (strategy_id, version, parameters, change_reason, created_by)
+            VALUES ($1, $2, $3, $4, $5)
+            """,
+            strategy_id,
+            next_version,
+            json.dumps(parameters),
+            change_reason,
+            user_id,
+        )
+        return next_version
+
+    async def list_versions(self, strategy_id: str) -> list[dict[str, Any]]:
+        """List all parameter versions for a strategy."""
+        rows = await self._pool.fetch(
+            "SELECT version, parameters, change_reason, created_at FROM strategy_versions WHERE strategy_id = $1 ORDER BY version DESC",
+            strategy_id,
+        )
+        results = []
+        for r in rows:
+            params = r["parameters"]
+            results.append({
+                "version": r["version"],
+                "parameters": json.loads(params) if isinstance(params, str) else params,
+                "change_reason": r.get("change_reason", ""),
+                "created_at": str(r["created_at"]) if r.get("created_at") else "",
+            })
+        return results
 
     @staticmethod
     def _to_record(row: asyncpg.Record) -> StrategyRecord:
@@ -752,4 +798,82 @@ class PgFillRepository(FillRepository):
             symbol=r["symbol"], side=r["side"], quantity=r["quantity"],
             price_paisa=r["price_paisa"], timestamp=r.get("timestamp"),
             broker_fill_id=r.get("broker_fill_id", ""),
+        )
+
+
+class PgInstrumentRepository(InstrumentRepository):
+    """asyncpg-backed instrument master repository."""
+
+    def __init__(self, pool: asyncpg.Pool) -> None:
+        self._pool = pool
+
+    async def get_by_symbol(
+        self, symbol: str, exchange: str = "NSE", segment: str = "EQ",
+    ) -> InstrumentRecord | None:
+        row = await self._pool.fetchrow(
+            "SELECT * FROM instruments WHERE symbol=$1 AND exchange=$2 AND segment=$3 AND is_active=TRUE",
+            symbol, exchange, segment,
+        )
+        return self._to_record(row) if row else None
+
+    async def get_fo_instrument(
+        self,
+        symbol: str,
+        expiry_date: Any,
+        strike_price: float | None = None,
+        option_type: str | None = None,
+    ) -> InstrumentRecord | None:
+        if strike_price is not None and option_type is not None:
+            row = await self._pool.fetchrow(
+                "SELECT * FROM instruments WHERE symbol=$1 AND segment='FO' AND expiry_date=$2 AND strike_price=$3 AND option_type=$4 AND is_active=TRUE",
+                symbol, expiry_date, strike_price, option_type,
+            )
+        else:
+            row = await self._pool.fetchrow(
+                "SELECT * FROM instruments WHERE symbol=$1 AND segment='FO' AND expiry_date=$2 AND strike_price IS NULL AND is_active=TRUE",
+                symbol, expiry_date,
+            )
+        return self._to_record(row) if row else None
+
+    async def list_active(
+        self, *, segment: str | None = None, limit: int = 500,
+    ) -> list[InstrumentRecord]:
+        if segment:
+            rows = await self._pool.fetch(
+                "SELECT * FROM instruments WHERE is_active=TRUE AND segment=$1 ORDER BY symbol LIMIT $2",
+                segment, limit,
+            )
+        else:
+            rows = await self._pool.fetch(
+                "SELECT * FROM instruments WHERE is_active=TRUE ORDER BY symbol LIMIT $1",
+                limit,
+            )
+        return [self._to_record(r) for r in rows]
+
+    async def upsert(self, record: InstrumentRecord) -> int:
+        row = await self._pool.fetchrow(
+            """INSERT INTO instruments (symbol, exchange, segment, lot_size, tick_size,
+                circuit_limit_pct, expiry_date, strike_price, option_type, sector, isin, is_active)
+               VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+               ON CONFLICT (symbol, exchange, segment, expiry_date, strike_price, option_type)
+               DO UPDATE SET lot_size=$4, tick_size=$5, circuit_limit_pct=$6,
+                sector=$10, isin=$11, is_active=$12, updated_at=NOW()
+               RETURNING instrument_id""",
+            record.symbol, record.exchange, record.segment, record.lot_size,
+            record.tick_size, record.circuit_limit_pct, record.expiry_date,
+            record.strike_price, record.option_type, record.sector, record.isin,
+            record.is_active,
+        )
+        return row["instrument_id"] if row else 0
+
+    @staticmethod
+    def _to_record(r: asyncpg.Record) -> InstrumentRecord:
+        return InstrumentRecord(
+            instrument_id=r["instrument_id"], symbol=r["symbol"],
+            exchange=r["exchange"], segment=r["segment"],
+            lot_size=r["lot_size"], tick_size=float(r["tick_size"]),
+            circuit_limit_pct=float(r["circuit_limit_pct"]) if r["circuit_limit_pct"] else 20.0,
+            expiry_date=r.get("expiry_date"), strike_price=float(r["strike_price"]) if r.get("strike_price") else None,
+            option_type=r.get("option_type"), sector=r.get("sector", ""),
+            isin=r.get("isin", ""), is_active=r["is_active"],
         )

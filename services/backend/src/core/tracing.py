@@ -174,6 +174,28 @@ class APILatencyMetrics:
         return "/" + "/".join(normalized)
 
 
+def inject_trace_headers(headers: dict[str, str] | None = None) -> dict[str, str]:
+    """Inject W3C traceparent header into outgoing request headers.
+
+    Usage with httpx::
+
+        async with httpx.AsyncClient() as client:
+            resp = await client.get(url, headers=inject_trace_headers())
+    """
+    headers = dict(headers or {})
+    if not _configured:
+        return headers
+    try:
+        from opentelemetry import trace, context
+        from opentelemetry.trace.propagation import TraceContextTextMapPropagator
+
+        propagator = TraceContextTextMapPropagator()
+        propagator.inject(headers)
+    except (ImportError, Exception):
+        pass
+    return headers
+
+
 class TracingMiddleware:
     """ASGI middleware for automatic HTTP span creation.
 

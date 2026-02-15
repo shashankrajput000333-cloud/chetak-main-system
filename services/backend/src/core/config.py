@@ -21,6 +21,7 @@ class BackendConfig(ChetakBaseSettings):
     db_statement_cache_size: int = 100
     # Auth
     jwt_secret: str = "change-me-in-production"
+    jwt_previous_secret: str = ""  # Set during key rotation to accept old tokens
     jwt_algorithm: str = "HS256"
     jwt_expire_minutes: int = 15
     jwt_refresh_days: int = 7

@@ -9,13 +9,18 @@ Each deployment creates a session_id and coordinates with:
   * Conflict Resolver (handle symbol conflicts between strategies)
 """
 from __future__ import annotations
+
 import logging
 import uuid
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any
 
+from .broker_selector import BrokerSelector
+from .subscription_coordinator import SubscriptionCoordinator
+
 logger = logging.getLogger(__name__)
+
 
 class SessionState(str, Enum):
     PENDING = "pending"
@@ -25,6 +30,7 @@ class SessionState(str, Enum):
     STOPPING = "stopping"
     STOPPED = "stopped"
     ERROR = "error"
+
 
 @dataclass(slots=True)
 class StrategySession:
@@ -36,15 +42,28 @@ class StrategySession:
     params: dict[str, Any] = field(default_factory=dict)
     error: str = ""
 
+
 class StrategyManager:
-    def __init__(self):
+    def __init__(
+        self,
+        subscription_coordinator: SubscriptionCoordinator | None = None,
+        broker_selector: BrokerSelector | None = None,
+    ) -> None:
         self._sessions: dict[str, StrategySession] = {}
         self._strategy_sessions: dict[str, str] = {}  # strategy_id -> session_id
-    
-    async def deploy(self, strategy_id: str, symbols: list[str], broker: str = "", params: dict[str, Any] | None = None) -> StrategySession:
+        self._sub_coord = subscription_coordinator or SubscriptionCoordinator()
+        self._broker_sel = broker_selector or BrokerSelector()
+
+    async def deploy(
+        self,
+        strategy_id: str,
+        symbols: list[str],
+        broker: str = "",
+        params: dict[str, Any] | None = None,
+    ) -> StrategySession:
         if strategy_id in self._strategy_sessions:
             raise ValueError(f"Strategy {strategy_id} already deployed")
-        
+
         session_id = str(uuid.uuid4())
         session = StrategySession(
             session_id=session_id,
@@ -56,24 +75,48 @@ class StrategyManager:
         )
         self._sessions[session_id] = session
         self._strategy_sessions[strategy_id] = session_id
-        
-        # TODO: Coordinate with SubscriptionCoordinator and BrokerSelector
-        session.state = SessionState.ACTIVE
-        logger.info("Strategy %s deployed (session=%s)", strategy_id, session_id)
+
+        try:
+            # Subscribe to market data for required symbols
+            await self._sub_coord.subscribe(strategy_id, symbols)
+
+            # Select broker if not explicitly specified
+            if not broker:
+                selected = self._broker_sel.select(strategy_id=strategy_id)
+                session.broker = selected or ""
+            else:
+                session.broker = broker
+
+            session.state = SessionState.ACTIVE
+            logger.info(
+                "Strategy %s deployed (session=%s, broker=%s, symbols=%s)",
+                strategy_id, session_id, session.broker, symbols,
+            )
+        except Exception as exc:
+            session.state = SessionState.ERROR
+            session.error = str(exc)
+            logger.exception("Failed to deploy strategy %s", strategy_id)
+            # Clean up partial subscription
+            await self._sub_coord.unsubscribe(strategy_id)
+            del self._strategy_sessions[strategy_id]
+
         return session
-    
+
     async def undeploy(self, strategy_id: str, reason: str = "") -> StrategySession | None:
         session_id = self._strategy_sessions.get(strategy_id)
         if not session_id:
             return None
         session = self._sessions[session_id]
         session.state = SessionState.STOPPING
-        # TODO: Wait for quiescence, unsubscribe symbols
+
+        # Unsubscribe symbols no longer needed
+        await self._sub_coord.unsubscribe(strategy_id)
+
         session.state = SessionState.STOPPED
         del self._strategy_sessions[strategy_id]
         logger.info("Strategy %s undeployed (reason=%s)", strategy_id, reason)
         return session
-    
+
     async def pause(self, strategy_id: str) -> StrategySession | None:
         session_id = self._strategy_sessions.get(strategy_id)
         if not session_id:
@@ -81,7 +124,7 @@ class StrategyManager:
         session = self._sessions[session_id]
         session.state = SessionState.PAUSED
         return session
-    
+
     async def resume(self, strategy_id: str) -> StrategySession | None:
         session_id = self._strategy_sessions.get(strategy_id)
         if not session_id:
@@ -89,15 +132,15 @@ class StrategyManager:
         session = self._sessions[session_id]
         session.state = SessionState.ACTIVE
         return session
-    
+
     def get_session(self, strategy_id: str) -> StrategySession | None:
         session_id = self._strategy_sessions.get(strategy_id)
         return self._sessions.get(session_id) if session_id else None
-    
+
     @property
     def active_sessions(self) -> list[StrategySession]:
         return [s for s in self._sessions.values() if s.state == SessionState.ACTIVE]
-    
+
     @property
     def total_sessions(self) -> int:
         return len(self._sessions)

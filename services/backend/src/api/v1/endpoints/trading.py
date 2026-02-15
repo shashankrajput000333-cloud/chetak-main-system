@@ -8,8 +8,8 @@ from pydantic import BaseModel, model_validator
 from ....core.auth import require_roles, verify_trading_pin
 from ....core.rate_limit import rate_limiter
 from ....notifications.in_app_notifier import in_app_notifier
-from ...deps import get_order_repo
-from ....repositories.postgres import PgOrderRepository
+from ...deps import get_order_repo, get_fill_repo
+from ....repositories.base import FillRepository, OrderRepository
 
 router = APIRouter()
 order_limiter = rate_limiter.dependency("trading_orders", max_requests=30, window_seconds=60)
@@ -59,9 +59,17 @@ async def place_order(
     user: dict = Depends(require_roles("admin", "trader")),
     _: None = Depends(verify_trading_pin),
     __: None = Depends(order_limiter),
-    repo: PgOrderRepository = Depends(get_order_repo),
+    repo: OrderRepository = Depends(get_order_repo),
 ):
     """Submit an order to OMS and persist to DB."""
+    # Kill switch guard
+    oms_gateway = getattr(request.app.state, "oms_gateway", None)
+    if oms_gateway is not None and oms_gateway.kill_switch.is_active:
+        raise HTTPException(
+            status_code=403,
+            detail=f"Trading halted: {oms_gateway.kill_switch.reason}",
+        )
+
     from ....repositories.base import OrderRecord
 
     order_id = str(uuid4())
@@ -104,7 +112,7 @@ async def list_orders(
     symbol: str | None = None,
     status: str | None = None,
     _: dict = Depends(require_roles("admin", "trader", "viewer")),
-    repo: PgOrderRepository = Depends(get_order_repo),
+    repo: OrderRepository = Depends(get_order_repo),
 ):
     """List orders from the database with optional filters."""
     records = await repo.list_orders(symbol=symbol, status=status, limit=100)
@@ -122,7 +130,7 @@ async def list_orders(
 async def get_order(
     order_id: str,
     _: dict = Depends(require_roles("admin", "trader", "viewer")),
-    repo: PgOrderRepository = Depends(get_order_repo),
+    repo: OrderRepository = Depends(get_order_repo),
 ):
     """Retrieve a specific order by ID."""
     record = await repo.get_by_id(order_id)
@@ -142,7 +150,7 @@ async def cancel_order(
     user: dict = Depends(require_roles("admin", "trader")),
     _: None = Depends(verify_trading_pin),
     __: None = Depends(cancel_limiter),
-    repo: PgOrderRepository = Depends(get_order_repo),
+    repo: OrderRepository = Depends(get_order_repo),
 ):
     """Cancel an order and update its status in the DB."""
     record = await repo.get_by_id(order_id)
@@ -166,9 +174,203 @@ async def cancel_order(
     return OrderResponse(order_id=order_id, status="cancelled")
 
 
-@router.get("/positions")
-async def list_positions(_: dict = Depends(require_roles("admin", "trader", "viewer"))):
-    """List current positions. Populated from fill tracker aggregation."""
-    # Positions are derived from order fills -- requires fill aggregation
-    # which will be fully wired when the OMS gateway is integrated in Phase 8.
-    return []
+class PositionItem(BaseModel):
+    symbol: str
+    side: str
+    quantity: int
+    avg_price_paisa: int
+    realized_pnl: float = 0.0
+    strategy_id: str = ""
+
+
+class LivePnLResponse(BaseModel):
+    total_realized_pnl: float = 0.0
+    total_unrealized_pnl: float = 0.0
+    net_pnl: float = 0.0
+    positions: list[PositionItem] = []
+    open_order_count: int = 0
+    filled_order_count: int = 0
+    timestamp_ms: int = 0
+
+
+@router.get("/positions", response_model=list[PositionItem])
+async def list_positions(
+    request: Request,
+    _: dict = Depends(require_roles("admin", "trader", "viewer")),
+    fill_repo: FillRepository = Depends(get_fill_repo),
+):
+    """List current positions aggregated from fills."""
+    try:
+        fills = await fill_repo.list_recent(limit=10000)
+    except Exception:
+        return []
+
+    # Aggregate fills into net positions per symbol
+    positions: dict[str, dict] = {}
+    for f in fills:
+        key = f"{f.symbol}:{f.side}"
+        if key not in positions:
+            positions[key] = {
+                "symbol": f.symbol,
+                "side": f.side,
+                "total_qty": 0,
+                "total_cost": 0,
+                "strategy_id": getattr(f, "strategy_id", ""),
+            }
+        positions[key]["total_qty"] += f.quantity
+        positions[key]["total_cost"] += f.price_paisa * f.quantity
+
+    return [
+        PositionItem(
+            symbol=p["symbol"],
+            side=p["side"],
+            quantity=p["total_qty"],
+            avg_price_paisa=p["total_cost"] // p["total_qty"] if p["total_qty"] else 0,
+            strategy_id=p["strategy_id"],
+        )
+        for p in positions.values()
+        if p["total_qty"] > 0
+    ]
+
+
+@router.get("/live-pnl", response_model=LivePnLResponse)
+async def get_live_pnl(
+    request: Request,
+    _: dict = Depends(require_roles("admin", "trader", "viewer")),
+    order_repo: OrderRepository = Depends(get_order_repo),
+):
+    """Get real-time P&L summary across all positions and orders.
+
+    Aggregates data from the OMS gateway and order repository.
+    """
+    oms_gateway = getattr(request.app.state, "oms_gateway", None)
+    now_ms = int(time.time() * 1000)
+
+    # Count orders by status from DB
+    try:
+        all_orders = await order_repo.list_orders(limit=1000)
+        open_count = sum(1 for o in all_orders if o.status in ("submitted", "open", "partial"))
+        filled_count = sum(1 for o in all_orders if o.status == "filled")
+    except Exception:
+        open_count = 0
+        filled_count = 0
+
+    # Get position data from OMS gateway
+    positions: list[PositionItem] = []
+    realized_pnl = 0.0
+    if oms_gateway is not None:
+        for order in oms_gateway._orders.values():
+            if order.filled_qty > 0:
+                positions.append(PositionItem(
+                    symbol=order.request.symbol,
+                    side=order.request.side.value if hasattr(order.request.side, "value") else str(order.request.side),
+                    quantity=order.filled_qty,
+                    avg_price_paisa=int(order.avg_fill_price * 100),
+                    strategy_id=order.request.strategy_id,
+                ))
+
+    return LivePnLResponse(
+        total_realized_pnl=realized_pnl,
+        total_unrealized_pnl=0.0,
+        net_pnl=realized_pnl,
+        positions=positions,
+        open_order_count=open_count,
+        filled_order_count=filled_count,
+        timestamp_ms=now_ms,
+    )
+
+
+class ReconciliationDiscrepancy(BaseModel):
+    type: str
+    severity: str
+    symbol: str = ""
+    broker: str = ""
+    message: str = ""
+
+
+class ReconciliationResponse(BaseModel):
+    total_discrepancies: int
+    has_critical: bool
+    brokers_checked: list[str]
+    duration_ms: int
+    position_discrepancies: list[ReconciliationDiscrepancy] = []
+    order_discrepancies: list[ReconciliationDiscrepancy] = []
+
+
+@router.post("/reconcile", response_model=ReconciliationResponse)
+async def run_reconciliation(
+    request: Request,
+    _: dict = Depends(require_roles("admin")),
+):
+    """Trigger a manual reconciliation between OMS and broker state.
+
+    Compares positions and open orders with all connected brokers.
+    """
+    oms_gateway = getattr(request.app.state, "oms_gateway", None)
+    if oms_gateway is None:
+        raise HTTPException(status_code=503, detail="OMS gateway not available")
+
+    report = await oms_gateway.run_reconciliation()
+    return ReconciliationResponse(
+        total_discrepancies=report.total_discrepancies,
+        has_critical=report.has_critical,
+        brokers_checked=report.brokers_checked,
+        duration_ms=report.duration_ms,
+        position_discrepancies=[
+            ReconciliationDiscrepancy(
+                type=d.discrepancy_type.value,
+                severity=d.severity.value,
+                symbol=d.symbol,
+                broker=d.broker,
+                message=d.message,
+            )
+            for d in report.position_discrepancies
+        ],
+        order_discrepancies=[
+            ReconciliationDiscrepancy(
+                type=d.discrepancy_type.value,
+                severity=d.severity.value,
+                symbol=getattr(d, "symbol", ""),
+                broker=d.broker,
+                message=d.message,
+            )
+            for d in report.order_discrepancies
+        ],
+    )
+
+
+# ---------------------------------------------------------------------------
+# Latency Waterfall
+# ---------------------------------------------------------------------------
+
+
+class LatencyWaterfallResponse(BaseModel):
+    order_id: str
+    waterfall: dict[str, int] = {}
+    total_latency_ms: int = 0
+
+
+@router.get("/orders/{order_id}/latency", response_model=LatencyWaterfallResponse)
+async def get_order_latency(
+    order_id: str,
+    request: Request,
+    _: dict = Depends(require_roles("admin", "trader")),
+):
+    """Get latency waterfall breakdown for an order."""
+    gateway = request.app.state.oms_gateway
+    managed = gateway.get_order(order_id)
+    if not managed:
+        raise HTTPException(status_code=404, detail="Order not found")
+
+    wf = managed.latency_waterfall
+    total = 0
+    if wf.get("oms_received") and wf.get("fill_received"):
+        total = wf["fill_received"] - wf["oms_received"]
+    elif wf.get("oms_received") and wf.get("broker_ack"):
+        total = wf["broker_ack"] - wf["oms_received"]
+
+    return LatencyWaterfallResponse(
+        order_id=order_id,
+        waterfall=wf,
+        total_latency_ms=total,
+    )

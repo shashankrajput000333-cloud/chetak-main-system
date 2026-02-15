@@ -12,7 +12,7 @@ from ....reporting.pnl_statement import PnLStatementGenerator
 from ....reporting.tax_computation import TaxComputationHelper
 from ....reporting.margin_report import MarginUtilizationReport
 from ...deps import get_trade_log_repo, get_margin_snapshot_repo
-from ....repositories.postgres import PgTradeLogRepository, PgMarginSnapshotRepository
+from ....repositories.base import TradeLogRepository, MarginSnapshotRepository
 
 router = APIRouter()
 report_limiter = rate_limiter.dependency("reporting_query", max_requests=10, window_seconds=60)
@@ -79,7 +79,7 @@ async def export_trades(
     symbol: str | None = None,
     _: dict = Depends(require_roles("admin")),
     __: None = Depends(report_limiter),
-    trade_repo: PgTradeLogRepository = Depends(get_trade_log_repo),
+    trade_repo: TradeLogRepository = Depends(get_trade_log_repo),
 ):
     """Export trade log as CSV download."""
     trades = await trade_repo.list_trades(
@@ -100,7 +100,7 @@ async def export_trades(
 async def get_pnl(
     _: dict = Depends(require_roles("admin", "trader")),
     __: None = Depends(report_limiter),
-    trade_repo: PgTradeLogRepository = Depends(get_trade_log_repo),
+    trade_repo: TradeLogRepository = Depends(get_trade_log_repo),
 ):
     """Get P&L statement (realized + unrealized)."""
     # PnLStatementGenerator builds via add_buy/add_sell; with no trades
@@ -143,7 +143,7 @@ async def get_tax_summary(
 async def get_margin(
     _: dict = Depends(require_roles("admin", "trader")),
     __: None = Depends(report_limiter),
-    margin_repo: PgMarginSnapshotRepository = Depends(get_margin_snapshot_repo),
+    margin_repo: MarginSnapshotRepository = Depends(get_margin_snapshot_repo),
 ):
     """Get margin utilization report."""
     snapshots = await margin_repo.list_recent(limit=500)

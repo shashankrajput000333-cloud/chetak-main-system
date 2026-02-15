@@ -13,6 +13,7 @@ import logging
 import math
 from dataclasses import dataclass, field
 from decimal import Decimal
+from typing import Any
 
 import numpy as np
 
@@ -171,8 +172,37 @@ class PortfolioRiskEngine:
 
     # ── Stress Testing ────────────────────────────────────────────────
 
-    def run_stress_tests(self) -> list[StressTestResult]:
-        """Run predefined stress test scenarios."""
+    # Sector-specific beta multipliers for Indian equity market.
+    # Beta > 1.0 = more volatile than Nifty 50 in that scenario.
+    SECTOR_BETAS: dict[str, float] = {
+        "IT": 1.2,
+        "Banking": 1.5,
+        "Finance": 1.4,
+        "NBFC": 1.3,
+        "Pharma": 0.8,
+        "FMCG": 0.6,
+        "Auto": 1.1,
+        "Metal": 1.4,
+        "Energy": 1.0,
+        "Infra": 1.2,
+        "Realty": 1.6,
+        "Telecom": 0.9,
+        "Media": 1.1,
+        "Cement": 1.0,
+        "Chemical": 1.0,
+        "Unknown": 1.0,
+    }
+
+    def run_stress_tests(
+        self,
+        sector_betas: dict[str, float] | None = None,
+    ) -> list[StressTestResult]:
+        """Run predefined stress test scenarios with sector-specific betas.
+
+        Each position's shock is scaled by its sector beta multiplier:
+        ``effective_shock = base_shock * sector_beta``.
+        """
+        betas = sector_betas or self.SECTOR_BETAS
         pv = self.portfolio_value
         scenarios = [
             ("Market Crash -10%", "Broad market falls 10%", -0.10),
@@ -185,12 +215,14 @@ class PortfolioRiskEngine:
         ]
         results = []
         for name, desc, shock in scenarios:
-            d_shock = Decimal(str(shock))
             total_pnl = Decimal("0")
             worst_sym = ""
             worst_pnl = Decimal("0")
             for pos in self._positions:
-                pos_pnl = pos.market_value * d_shock
+                sector = pos.sector or "Unknown"
+                beta = Decimal(str(betas.get(sector, 1.0)))
+                effective_shock = Decimal(str(shock)) * beta
+                pos_pnl = pos.market_value * effective_shock
                 total_pnl += pos_pnl
                 if pos_pnl < worst_pnl:
                     worst_pnl = pos_pnl
@@ -282,6 +314,57 @@ class PortfolioRiskEngine:
             high_correlations=high_corrs,
             portfolio_diversification_ratio=round(div_ratio, 3),
         )
+
+    # ── Correlation Alerts ──────────────────────────────────────────
+
+    def check_correlation_spikes(
+        self,
+        lookback_short: int = 20,
+        lookback_long: int = 120,
+        spike_threshold: float = 0.3,
+    ) -> list[dict[str, Any]]:
+        """Detect correlation spikes between strategy/symbol returns.
+
+        Compares short-window correlations vs long-window correlations.
+        A spike is when short-window correlation exceeds long-window by
+        ``spike_threshold`` (strategies converging during drawdowns).
+
+        Returns list of alert dicts with pair, short/long corr, and delta.
+        """
+        symbols = [p.symbol for p in self._positions if p.symbol in self._returns]
+        if len(symbols) < 2:
+            return []
+
+        alerts: list[dict[str, Any]] = []
+        for i in range(len(symbols)):
+            for j in range(i + 1, len(symbols)):
+                si, sj = symbols[i], symbols[j]
+                ri, rj = self._returns[si], self._returns[sj]
+                min_len = min(len(ri), len(rj))
+                if min_len < lookback_long:
+                    continue
+
+                short_i = ri[-lookback_short:]
+                short_j = rj[-lookback_short:]
+                long_i = ri[-lookback_long:]
+                long_j = rj[-lookback_long:]
+
+                short_corr = float(np.corrcoef(short_i, short_j)[0, 1])
+                long_corr = float(np.corrcoef(long_i, long_j)[0, 1])
+                delta = short_corr - long_corr
+
+                if delta >= spike_threshold:
+                    alerts.append({
+                        "pair": (si, sj),
+                        "short_corr": round(short_corr, 3),
+                        "long_corr": round(long_corr, 3),
+                        "delta": round(delta, 3),
+                        "severity": "critical" if delta > 0.5 else "warning",
+                        "message": f"{si}/{sj} correlation spiked from {long_corr:.2f} to {short_corr:.2f} "
+                                   f"(+{delta:.2f}) -- strategies may be converging",
+                    })
+
+        return alerts
 
     # ── Internal helpers ──────────────────────────────────────────────
 

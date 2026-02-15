@@ -1,12 +1,14 @@
-"""Risk management endpoints -- VaR, stress tests, concentration, correlations."""
+"""Risk management endpoints -- VaR, stress tests, concentration, correlations, kill switch."""
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends
+from decimal import Decimal
+
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel
 
-from ....core.auth import require_roles
+from ....core.auth import require_roles, verify_trading_pin
 from ....core.rate_limit import rate_limiter
-from ....risk.portfolio_risk import PortfolioRiskEngine
+from ....risk.portfolio_risk import PortfolioPosition, PortfolioRiskEngine
 
 router = APIRouter()
 risk_limiter = rate_limiter.dependency("risk_query", max_requests=20, window_seconds=60)
@@ -77,15 +79,40 @@ class CorrelationResponse(BaseModel):
 # ---------------------------------------------------------------------------
 
 
+def _load_positions_from_oms(request: Request) -> list[PortfolioPosition]:
+    """Build PortfolioPosition list from OMS gateway filled orders."""
+    gateway = getattr(request.app.state, "oms_gateway", None)
+    if gateway is None:
+        return []
+
+    positions: dict[str, PortfolioPosition] = {}
+    for order in gateway._orders.values():
+        if order.filled_qty <= 0:
+            continue
+        sym = order.request.symbol
+        if sym not in positions:
+            positions[sym] = PortfolioPosition(symbol=sym, quantity=0)
+        p = positions[sym]
+        p.quantity += order.filled_qty
+        # Weighted average price update
+        prev_cost = p.avg_price * Decimal(str(p.quantity - order.filled_qty))
+        new_cost = order.avg_fill_price * Decimal(str(order.filled_qty))
+        p.avg_price = (prev_cost + new_cost) / Decimal(str(p.quantity))
+        p.current_price = order.avg_fill_price  # best available proxy
+
+    return list(positions.values())
+
+
 @router.get("/var", response_model=VaRResponse)
 async def get_var(
+    request: Request,
     lookback_days: int = 252,
     _: dict = Depends(require_roles("admin", "trader")),
     __: None = Depends(risk_limiter),
 ):
     """Compute Value-at-Risk for the current portfolio."""
     engine = PortfolioRiskEngine()
-    # TODO: load positions from DB/OMS once Stream 2 wires repositories
+    engine.update_positions(_load_positions_from_oms(request))
     result = engine.compute_var(lookback_days=lookback_days)
     return VaRResponse(
         var_95=result.var_95_1d, var_99=result.var_99_1d,
@@ -96,12 +123,14 @@ async def get_var(
 
 @router.post("/stress-test", response_model=StressTestResponse)
 async def run_stress_test(
+    request: Request,
     req: StressTestRequest,
     _: dict = Depends(require_roles("admin", "trader")),
     __: None = Depends(risk_limiter),
 ):
     """Run stress test scenarios against the portfolio."""
     engine = PortfolioRiskEngine()
+    engine.update_positions(_load_positions_from_oms(request))
     raw_results = engine.run_stress_tests()
     results = [
         StressTestResult(
@@ -116,11 +145,13 @@ async def run_stress_test(
 
 @router.get("/concentration", response_model=ConcentrationResponse)
 async def get_concentration(
+    request: Request,
     _: dict = Depends(require_roles("admin", "trader")),
     __: None = Depends(risk_limiter),
 ):
     """Check portfolio concentration (HHI index)."""
     engine = PortfolioRiskEngine()
+    engine.update_positions(_load_positions_from_oms(request))
     report = engine.check_concentration()
     entries = [
         ConcentrationEntry(symbol=sym, weight_pct=wt)
@@ -135,11 +166,13 @@ async def get_concentration(
 
 @router.get("/correlations", response_model=CorrelationResponse)
 async def get_correlations(
+    request: Request,
     _: dict = Depends(require_roles("admin", "trader")),
     __: None = Depends(risk_limiter),
 ):
     """Compute pairwise correlations for portfolio symbols."""
     engine = PortfolioRiskEngine()
+    engine.update_positions(_load_positions_from_oms(request))
     result = engine.compute_correlations()
     pairs = [
         CorrelationPair(symbol_a=p.symbol_a, symbol_b=p.symbol_b, correlation=p.correlation)
@@ -147,4 +180,138 @@ async def get_correlations(
     ]
     return CorrelationResponse(
         pairs=pairs, high_correlation_count=getattr(result, "high_correlation_count", 0),
+    )
+
+
+# ---------------------------------------------------------------------------
+# Kill Switch
+# ---------------------------------------------------------------------------
+
+
+class KillSwitchActivateRequest(BaseModel):
+    reason: str = "manual activation"
+
+
+class KillSwitchEventResponse(BaseModel):
+    state: str
+    triggered_by: str
+    reason: str
+    timestamp_ms: int
+    cancelled_orders: int = 0
+
+
+class KillSwitchStatusResponse(BaseModel):
+    is_active: bool
+    state: str
+    triggered_by: str = ""
+    triggered_at_ms: int = 0
+    reason: str = ""
+    history: list[KillSwitchEventResponse] = []
+
+
+def _get_oms_gateway(request: Request):
+    """Resolve the OMS gateway from app state."""
+    gateway = getattr(request.app.state, "oms_gateway", None)
+    if gateway is None:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=503, detail="OMS gateway not available")
+    return gateway
+
+
+@router.post("/kill-switch/activate", response_model=KillSwitchStatusResponse)
+async def activate_kill_switch(
+    request: Request,
+    req: KillSwitchActivateRequest,
+    user: dict = Depends(require_roles("admin")),
+    _: None = Depends(verify_trading_pin),
+):
+    """Activate the global kill switch. Cancels all open orders and halts trading.
+
+    Requires admin role and trading PIN.
+    """
+    gateway = _get_oms_gateway(request)
+    username = user.get("sub", "unknown")
+    cancelled = await gateway.activate_kill_switch(
+        triggered_by=f"api:{username}",
+        reason=req.reason,
+    )
+
+    ks = gateway.kill_switch
+    return KillSwitchStatusResponse(
+        is_active=ks.is_active,
+        state=ks.state.value,
+        triggered_by=ks.triggered_by,
+        triggered_at_ms=ks.triggered_at_ms,
+        reason=ks.reason,
+        history=[
+            KillSwitchEventResponse(
+                state=e.state.value,
+                triggered_by=e.triggered_by,
+                reason=e.reason,
+                timestamp_ms=e.timestamp_ms,
+                cancelled_orders=e.cancelled_orders,
+            )
+            for e in ks.history[-10:]
+        ],
+    )
+
+
+@router.post("/kill-switch/deactivate", response_model=KillSwitchStatusResponse)
+async def deactivate_kill_switch(
+    request: Request,
+    user: dict = Depends(require_roles("admin")),
+    _: None = Depends(verify_trading_pin),
+):
+    """Deactivate the kill switch and resume normal trading.
+
+    Requires admin role and trading PIN.
+    """
+    gateway = _get_oms_gateway(request)
+    username = user.get("sub", "unknown")
+    await gateway.deactivate_kill_switch(reset_by=f"api:{username}")
+
+    ks = gateway.kill_switch
+    return KillSwitchStatusResponse(
+        is_active=ks.is_active,
+        state=ks.state.value,
+        triggered_by=ks.triggered_by,
+        triggered_at_ms=ks.triggered_at_ms,
+        reason=ks.reason,
+        history=[
+            KillSwitchEventResponse(
+                state=e.state.value,
+                triggered_by=e.triggered_by,
+                reason=e.reason,
+                timestamp_ms=e.timestamp_ms,
+                cancelled_orders=e.cancelled_orders,
+            )
+            for e in ks.history[-10:]
+        ],
+    )
+
+
+@router.get("/kill-switch/status", response_model=KillSwitchStatusResponse)
+async def get_kill_switch_status(
+    request: Request,
+    _: dict = Depends(require_roles("admin", "trader")),
+):
+    """Get current kill switch status and recent history."""
+    gateway = _get_oms_gateway(request)
+    ks = gateway.kill_switch
+    return KillSwitchStatusResponse(
+        is_active=ks.is_active,
+        state=ks.state.value,
+        triggered_by=ks.triggered_by,
+        triggered_at_ms=ks.triggered_at_ms,
+        reason=ks.reason,
+        history=[
+            KillSwitchEventResponse(
+                state=e.state.value,
+                triggered_by=e.triggered_by,
+                reason=e.reason,
+                timestamp_ms=e.timestamp_ms,
+                cancelled_orders=e.cancelled_orders,
+            )
+            for e in ks.history[-10:]
+        ],
     )

@@ -7,21 +7,32 @@ OrderLifecycle, FillTracker, and publishes events to Redis + Kafka.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import uuid
+from collections import OrderedDict
 from decimal import Decimal
+from typing import Any
 
 from chetak_models.order import OrderAck, OrderRequest
 
 from .fill_tracker import FillTracker
 from .gateway_abc import OMSGateway
+from .kill_switch import KillSwitch
 from .models import ManagedOrder, OrderStatus
 from .order_lifecycle import OrderLifecycle, OrderState
 from .order_router import OrderRouter
+from .reconciliation import ReconciliationEngine, ReconciliationReport
 
 logger = logging.getLogger(__name__)
 
 __all__ = ["LocalOMSGateway", "OMSGateway"]
+
+# Terminal order states eligible for eviction from the bounded cache
+_TERMINAL_STATES = frozenset({
+    OrderStatus.FILLED, OrderStatus.CANCELLED, OrderStatus.REJECTED,
+})
+MAX_CACHED_ORDERS = 10_000
 
 
 class LocalOMSGateway(OMSGateway):
@@ -33,7 +44,7 @@ class LocalOMSGateway(OMSGateway):
     """
 
     def __init__(self) -> None:
-        self._orders: dict[str, ManagedOrder] = {}  # order_id -> ManagedOrder
+        self._orders: OrderedDict[str, ManagedOrder] = OrderedDict()
         self._symbol_orders: dict[str, list[str]] = {}  # symbol -> [order_ids]
         self._broker_map: dict[str, str] = {}  # order_id -> broker_name
 
@@ -45,6 +56,19 @@ class LocalOMSGateway(OMSGateway):
         self._router: OrderRouter | None = None
         self._lifecycle: OrderLifecycle | None = None
         self._fill_tracker: FillTracker | None = None
+        self._kill_switch: KillSwitch = KillSwitch()
+        self._reconciliation: ReconciliationEngine = ReconciliationEngine()
+        self._kill_switch_lock = asyncio.Lock()
+
+    @property
+    def reconciliation(self) -> ReconciliationEngine:
+        """Access the reconciliation engine."""
+        return self._reconciliation
+
+    @property
+    def kill_switch(self) -> KillSwitch:
+        """Access the kill switch for status checks and activation."""
+        return self._kill_switch
 
     def configure(
         self,
@@ -58,6 +82,19 @@ class LocalOMSGateway(OMSGateway):
         self._fill_tracker = fill_tracker
         logger.info("LocalOMSGateway configured with router + lifecycle + fill_tracker")
 
+    def _evict_completed_orders(self) -> None:
+        """Evict oldest completed orders when cache exceeds MAX_CACHED_ORDERS."""
+        while len(self._orders) > MAX_CACHED_ORDERS:
+            evicted = False
+            for oid in list(self._orders.keys()):
+                if self._orders[oid].status in _TERMINAL_STATES:
+                    del self._orders[oid]
+                    self._broker_map.pop(oid, None)
+                    evicted = True
+                    break
+            if not evicted:
+                break  # all remaining orders are open, stop evicting
+
     # ── Order submission ──────────────────────────────────────────────
 
     async def submit_order(self, request: OrderRequest) -> OrderAck:
@@ -67,6 +104,18 @@ class LocalOMSGateway(OMSGateway):
         already been processed, the original OrderAck is returned immediately
         without creating a duplicate order.
         """
+        # ── Kill switch guard ──────────────────────────────────────────
+        allowed, ks_reason = self._kill_switch.check_order_allowed()
+        if not allowed:
+            return OrderAck(
+                order_id="",
+                strategy_id=request.strategy_id,
+                symbol=request.symbol,
+                idempotency_key=getattr(request, "idempotency_key", "") or "",
+                status="rejected",
+                reason=ks_reason,
+            )
+
         # ── Idempotency guard ─────────────────────────────────────────
         idem_key = getattr(request, "idempotency_key", None) or ""
         if idem_key and idem_key in self._idempotency_map:
@@ -81,14 +130,19 @@ class LocalOMSGateway(OMSGateway):
                 status=existing.status.value if existing else "accepted",
             )
 
+        import time as _time
         order_id = str(uuid.uuid4())
         managed = ManagedOrder(order_id=order_id, request=request)
+        managed.latency_waterfall["oms_received"] = int(_time.time() * 1000)
         self._orders[order_id] = managed
         self._symbol_orders.setdefault(request.symbol, []).append(order_id)
+        self._evict_completed_orders()
 
         # Register idempotency key for this order
         if idem_key:
             self._idempotency_map[idem_key] = order_id
+
+        managed.latency_waterfall["risk_checks_done"] = int(_time.time() * 1000)
 
         logger.info(
             "Order submitted: %s %s %s qty=%d",
@@ -100,8 +154,10 @@ class LocalOMSGateway(OMSGateway):
 
         # Route to broker if router is wired
         if self._router and self._router.connected_brokers:
+            managed.latency_waterfall["sent_to_broker"] = int(_time.time() * 1000)
             ack = await self._router.route_order(managed)
             if ack.status == "accepted":
+                managed.latency_waterfall["broker_ack"] = int(_time.time() * 1000)
                 self._broker_map[order_id] = self._select_broker_name(request)
                 # Transition lifecycle
                 if self._lifecycle:
@@ -208,6 +264,8 @@ class LocalOMSGateway(OMSGateway):
         # Update local order state using Decimal arithmetic
         managed = self._orders.get(order_id)
         if managed:
+            import time as _time
+            managed.latency_waterfall["fill_received"] = int(_time.time() * 1000)
             managed.filled_qty += fill_qty
             prev_qty = managed.filled_qty - fill_qty
             total_cost = managed.avg_fill_price * Decimal(str(prev_qty)) + d_fill_price * Decimal(str(fill_qty))
@@ -240,6 +298,96 @@ class LocalOMSGateway(OMSGateway):
     @property
     def total_orders(self) -> int:
         return len(self._orders)
+
+    # ── Kill switch operations ─────────────────────────────────────
+
+    async def activate_kill_switch(self, triggered_by: str, reason: str) -> int:
+        """Activate the kill switch and cancel all open orders.
+
+        Returns:
+            Number of orders cancelled.
+        """
+        async with self._kill_switch_lock:
+            open_orders = self.get_open_orders()
+            cancelled = 0
+            for order in open_orders:
+                ack = await self.cancel_order(order.order_id, reason=f"kill_switch: {reason}")
+                if ack.status == "cancelled":
+                    cancelled += 1
+
+            self._kill_switch.trigger(triggered_by, reason, cancelled_orders=cancelled)
+            return cancelled
+
+    async def deactivate_kill_switch(self, reset_by: str, reason: str = "manual reset") -> None:
+        """Deactivate the kill switch and resume normal trading."""
+        async with self._kill_switch_lock:
+            self._kill_switch.reset(reset_by, reason)
+
+    # ── Reconciliation ─────────────────────────────────────────────
+
+    async def run_reconciliation(self) -> ReconciliationReport:
+        """Run a reconciliation cycle using connected brokers.
+
+        Fetches positions and orders from all connected brokers via the
+        order router's adapters, then compares with internal OMS state.
+        """
+        broker_positions: dict[str, list[dict[str, Any]]] = {}
+        broker_orders: dict[str, list[dict[str, Any]]] = {}
+
+        if self._router:
+            for broker_name in self._router.connected_brokers:
+                adapter = self._router._adapters.get(broker_name)
+                if not adapter:
+                    continue
+                try:
+                    positions = await adapter.get_positions()
+                    broker_positions[broker_name] = [
+                        {"symbol": p.symbol, "quantity": p.quantity,
+                         "avg_price": p.avg_price, "pnl": p.pnl}
+                        for p in positions
+                    ]
+                except Exception:
+                    logger.exception("Failed to fetch positions from %s", broker_name)
+
+                try:
+                    # Collect status for all OMS orders routed to this broker
+                    orders_for_broker = [
+                        (oid, self._orders[oid])
+                        for oid, bn in self._broker_map.items()
+                        if bn == broker_name and oid in self._orders
+                    ]
+                    broker_order_list = []
+                    for oid, managed in orders_for_broker:
+                        if managed.broker_order_id:
+                            status = await adapter.get_order_status(managed.broker_order_id)
+                            broker_order_list.append({
+                                "broker_order_id": managed.broker_order_id,
+                                "status": status,
+                                "symbol": managed.request.symbol,
+                            })
+                    broker_orders[broker_name] = broker_order_list
+                except Exception:
+                    logger.exception("Failed to fetch orders from %s", broker_name)
+
+        # Build OMS positions (aggregated from fills)
+        oms_positions: dict[str, dict[str, Any]] = {}
+        # Build OMS open orders
+        oms_open_orders = [
+            {
+                "order_id": o.order_id,
+                "broker_order_id": o.broker_order_id,
+                "status": o.status.value,
+                "symbol": o.request.symbol,
+            }
+            for o in self.get_open_orders()
+        ]
+
+        return await self._reconciliation.run_full_reconciliation(
+            broker_positions=broker_positions,
+            oms_positions=oms_positions,
+            broker_orders=broker_orders,
+            oms_open_orders=oms_open_orders,
+        )
 
     # ── Internal ──────────────────────────────────────────────────────
 

@@ -17,6 +17,7 @@ Usage::
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import math
 import time
@@ -154,16 +155,18 @@ class BacktestEngine:
             config.initial_capital,
         )
 
-        # ── 1. Load data ──────────────────────────────────────────────
+        # ── 1. Load data (parallel across symbols) ────────────────────
         loader = DataLoader(dsn=self._dsn)
         await loader.connect()
 
         start_ts = int(datetime.fromisoformat(config.start_date).timestamp() * 1000) if config.start_date else 0
         end_ts = int(datetime.fromisoformat(config.end_date).timestamp() * 1000) if config.end_date else int(time.time() * 1000)
 
+        candle_lists = await asyncio.gather(
+            *[loader.load_candles(sym, start_ts, end_ts, "1m") for sym in config.symbols]
+        )
         all_candles: list[HistoricalCandle] = []
-        for sym in config.symbols:
-            candles = await loader.load_candles(sym, start_ts, end_ts, "1m")
+        for candles in candle_lists:
             all_candles.extend(candles)
         await loader.close()
 
@@ -198,6 +201,8 @@ class BacktestEngine:
         cost_model = IndianTransactionCostModel() if config.use_indian_cost_model else None
 
         # ── 4. Replay loop ────────────────────────────────────────────
+        # Equity curve: ~8 bytes per entry. 1M candles ≈ 8MB -- acceptable
+        # for backtest. For live paper trading, use deque(maxlen=50_000).
         capital = Decimal(str(config.initial_capital))
         equity_curve: list[float] = [float(capital)]
         open_positions: dict[str, _OpenPosition] = {}

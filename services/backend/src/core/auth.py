@@ -29,6 +29,7 @@ logger = logging.getLogger(__name__)
 # SAFETY: These defaults are intentionally invalid so the app cannot
 # issue valid tokens unless configure() is called with real values.
 _jwt_secret: str = ""
+_jwt_previous_secret: str = ""  # For rotation: old key still accepted during transition
 _jwt_algorithm: str = "HS256"
 _jwt_expire_minutes: int = 60
 _jwt_refresh_days: int = 7
@@ -65,13 +66,15 @@ def configure(
     refresh_is_revoked_cb: Callable[[str], Awaitable[bool]] | None = None,
     refresh_revoke_cb: Callable[[str, int], Awaitable[None]] | None = None,
     admin_ip_whitelist_csv: str = "",
+    previous_secret: str = "",
 ) -> None:
-    global _jwt_secret, _jwt_algorithm, _jwt_expire_minutes, _jwt_refresh_days, _trading_pin
+    global _jwt_secret, _jwt_previous_secret, _jwt_algorithm, _jwt_expire_minutes, _jwt_refresh_days, _trading_pin
     global _refresh_is_revoked_cb, _refresh_revoke_cb, _admin_users, _viewer_users
     global _admin_ip_whitelist, _configured
     if not secret or secret in {"change-me", "change-me-in-production", "change-me-local-jwt"}:
         raise ValueError("JWT secret must be set to a strong, unique value")
     _jwt_secret = secret
+    _jwt_previous_secret = previous_secret
     _configured = True
     _jwt_algorithm = algorithm
     _jwt_expire_minutes = expire_minutes
@@ -192,10 +195,21 @@ def create_refresh_token(
 
 
 def verify_token(token: str) -> dict[str, Any]:
+    """Verify a JWT token. Supports dual-key verification for secret rotation.
+
+    Tries the current secret first. If it fails and a previous secret is
+    configured, tries the old key (allows tokens issued before rotation
+    to remain valid until they expire naturally).
+    """
     try:
         return jwt.decode(token, _jwt_secret, algorithms=[_jwt_algorithm])
-    except InvalidTokenError as e:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=f"Invalid token: {e}")
+    except InvalidTokenError:
+        if _jwt_previous_secret:
+            try:
+                return jwt.decode(token, _jwt_previous_secret, algorithms=[_jwt_algorithm])
+            except InvalidTokenError as e:
+                raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=f"Invalid token: {e}")
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token")
 
 
 async def verify_refresh_token(token: str) -> dict[str, Any]:

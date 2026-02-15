@@ -7,7 +7,7 @@ from pydantic import BaseModel
 from ....core.auth import require_roles
 from ....core.rate_limit import rate_limiter
 from ...deps import get_monte_carlo_repo
-from ....repositories.postgres import PgMonteCarloResultRepository
+from ....repositories.base import MonteCarloResultRepository
 
 router = APIRouter()
 mc_limiter = rate_limiter.dependency("monte_carlo_run", max_requests=5, window_seconds=60)
@@ -104,7 +104,7 @@ async def run_monte_carlo(
 async def get_monte_carlo(
     result_uid: str,
     _: dict = Depends(require_roles("admin", "trader", "viewer")),
-    repo: PgMonteCarloResultRepository = Depends(get_monte_carlo_repo),
+    repo: MonteCarloResultRepository = Depends(get_monte_carlo_repo),
 ):
     """Retrieve a Monte Carlo result by UID."""
     record = await repo.get_by_uid(result_uid)

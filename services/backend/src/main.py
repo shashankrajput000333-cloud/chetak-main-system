@@ -32,6 +32,7 @@ from .core.cache import app_cache
 from .core.tracing import configure_tracing, TracingMiddleware
 from .notifications.in_app_notifier import in_app_notifier
 from .oms import metrics as _oms_metrics  # noqa: F401 - register Prometheus collectors
+from .oms.gateway import LocalOMSGateway
 
 logger = logging.getLogger(__name__)
 
@@ -171,6 +172,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         viewer_users_csv=config.auth_viewer_users,
         refresh_is_revoked_cb=refresh_is_revoked,
         refresh_revoke_cb=revoke_refresh,
+        previous_secret=config.jwt_previous_secret,
     )
     rate_limit_module.configure(redis_increment_cb=increment_rate_limit)
 
@@ -188,6 +190,12 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
             service_name="chetak-backend",
             otlp_endpoint=config.otlp_endpoint,
         )
+
+    # 6. OMS Gateway (in-process)
+    oms_gateway = LocalOMSGateway()
+    application.state.oms_gateway = oms_gateway
+    application.state.broker_tokens = {}  # broker_name -> BrokerTokenSet
+    logger.info("OMS gateway initialized (kill switch armed)")
 
     application.state.redis_manager = redis
     application.state.session_revoke_channel = config.session_revoke_channel
@@ -210,16 +218,44 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     logger.info("Backend API ready on :%d", config.api_port)
     yield
 
-    # Cleanup
+    # ── Graceful shutdown ──────────────────────────────────────────────
+    # Order matters: stop accepting new work -> drain in-flight -> close connections
+    logger.info("Backend API shutting down gracefully...")
+
+    # 1. Activate kill switch to reject new orders during shutdown
+    if oms_gateway is not None:
+        try:
+            await oms_gateway.activate_kill_switch(
+                triggered_by="system:shutdown", reason="Service shutting down"
+            )
+        except Exception:
+            logger.warning("Kill switch activation during shutdown failed")
+
+    # 2. Stop reconciliation periodic task
+    if oms_gateway is not None:
+        try:
+            await oms_gateway.reconciliation.stop_periodic()
+        except Exception:
+            logger.warning("Reconciliation stop failed")
+
+    # 3. Cancel session revoke listener
     if session_revoke_listener_task is not None:
         session_revoke_listener_task.cancel()
         with suppress(asyncio.CancelledError):
             await session_revoke_listener_task
         session_revoke_listener_task = None
+
+    # 4. Disconnect all WebSocket clients
+    await in_app_notifier.disconnect_all()
+
+    # 5. Close Redis connections
     if redis is not None:
         await redis.close_all()
+
+    # 6. Close database pool (after Redis so any pending DB-backed ops complete)
     if db is not None:
         await db.close()
+
     logger.info("Backend API stopped")
 
 
@@ -299,7 +335,12 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
         payload = auth_module.verify_token(str(init_message["token"]))
         authed_username = str(payload.get("sub", ""))
         protocol_version = str(init_message.get("protocol_version", "1.1"))
-        await in_app_notifier.connect(websocket, authed_username)
+        try:
+            await in_app_notifier.connect(websocket, authed_username)
+        except ConnectionRefusedError as e:
+            await websocket.send_json(ws_envelope("error", {"message": str(e)}, request_id=init_request_id))
+            await websocket.close(code=1013)  # Try Again Later
+            return
         if redis is not None:
             sessions_redis = await redis.get(2)
             exp_raw = payload.get("exp")

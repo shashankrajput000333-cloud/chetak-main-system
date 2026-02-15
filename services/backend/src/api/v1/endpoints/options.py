@@ -1,4 +1,4 @@
-"""Options endpoints -- Greeks, payoff, multi-leg strategy builder."""
+"""Options endpoints -- Greeks, payoff, multi-leg strategy builder, IV surface."""
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends
@@ -9,6 +9,7 @@ from ....core.rate_limit import rate_limiter
 from ....options.greeks import BlackScholesModel
 from ....options.payoff import PayoffCalculator
 from ....options.multi_leg import MultiLegBuilder
+from ....risk.iv_surface import build_iv_surface, IVPoint as IVPointData
 
 router = APIRouter()
 compute_limiter = rate_limiter.dependency("options_compute", max_requests=30, window_seconds=60)
@@ -169,4 +170,52 @@ async def build_strategy(
             for leg in strategy.legs
         ],
         net_premium=strategy.net_premium,
+    )
+
+
+# ---------------------------------------------------------------------------
+# IV Surface
+# ---------------------------------------------------------------------------
+
+
+class IVChainOption(BaseModel):
+    strike: float
+    expiry_days: int
+    price: float
+    option_type: str = "CE"
+
+
+class IVSurfaceRequest(BaseModel):
+    chain: list[IVChainOption]
+    spot: float
+    risk_free_rate: float = 0.06
+
+
+class IVPoint(BaseModel):
+    strike: float
+    expiry_days: int
+    iv: float
+    option_type: str
+
+
+class IVSurfaceResponse(BaseModel):
+    points: list[IVPoint] = []
+    spot: float = 0.0
+
+
+@router.post("/iv-surface", response_model=IVSurfaceResponse)
+async def compute_iv_surface(
+    req: IVSurfaceRequest,
+    _: dict = Depends(require_roles("admin", "trader")),
+    __: None = Depends(compute_limiter),
+):
+    """Compute IV surface from option chain prices using Newton-Raphson on BSM."""
+    chain_dicts = [opt.model_dump() for opt in req.chain]
+    surface = build_iv_surface(chain_dicts, req.spot, req.risk_free_rate)
+    return IVSurfaceResponse(
+        points=[
+            IVPoint(strike=p.strike, expiry_days=p.expiry_days, iv=p.iv, option_type=p.option_type)
+            for p in surface
+        ],
+        spot=req.spot,
     )

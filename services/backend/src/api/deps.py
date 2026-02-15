@@ -87,3 +87,8 @@ def get_margin_snapshot_repo(request: Request) -> PgMarginSnapshotRepository:
 
 def get_fill_repo(request: Request) -> PgFillRepository:
     return PgFillRepository(_pool(request))
+
+
+def get_db_pool(request: Request):
+    """Return the raw asyncpg pool for direct queries (e.g. journal)."""
+    return _pool(request)

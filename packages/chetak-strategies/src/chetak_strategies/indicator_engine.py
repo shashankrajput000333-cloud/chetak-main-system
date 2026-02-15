@@ -184,7 +184,75 @@ class IndicatorEngine:
             )
         indicators["obv"] = state.obv
 
+        # Add regime detection if sufficient data
+        regime = self.detect_regime(tick.symbol, self._timeframes[0])
+        if regime["regime"] != "unknown":
+            indicators["regime_adx"] = regime["adx"]
+            indicators["regime_atr_pct"] = regime["atr_pct"]
+
         return indicators
+
+    def detect_regime(
+        self, symbol: str, timeframe: str = "1m"
+    ) -> dict[str, str | float]:
+        """Classify current market regime using ADX + ATR + volatility.
+
+        Returns a dict with:
+          - ``regime``: ``"trending"``, ``"ranging"``, or ``"volatile"``
+          - ``adx``: current ADX value (trend strength)
+          - ``atr_pct``: ATR as percentage of price (volatility)
+          - ``trend_direction``: ``"bullish"``, ``"bearish"``, or ``"neutral"``
+
+        ADX thresholds:
+          - >25  → strong trend (trending)
+          - <20  → weak trend (ranging)
+          - 20-25 + high ATR% → volatile/transitional
+        """
+        state = self._states.get(symbol)
+        if state is None:
+            return {"regime": "unknown", "adx": 0.0, "atr_pct": 0.0, "trend_direction": "neutral"}
+
+        tf_state = state.timeframes.get(timeframe)
+        if tf_state is None or len(tf_state.candles) < 28:
+            return {"regime": "unknown", "adx": 0.0, "atr_pct": 0.0, "trend_direction": "neutral"}
+
+        closes = np.array([c.close for c in tf_state.candles], dtype=np.float64)
+        highs = np.array([c.high for c in tf_state.candles], dtype=np.float64)
+        lows = np.array([c.low for c in tf_state.candles], dtype=np.float64)
+
+        adx = self._adx(highs, lows, closes, 14)
+        atr = self._atr(highs, lows, closes, 14)
+        price = closes[-1]
+        atr_pct = (atr / price * 100) if price > 0 else 0.0
+
+        # Trend direction via EMA crossover
+        if len(closes) >= 21:
+            ema_fast = self._ema(closes, 9)
+            ema_slow = self._ema(closes, 21)
+            if ema_fast > ema_slow * 1.001:
+                direction = "bullish"
+            elif ema_fast < ema_slow * 0.999:
+                direction = "bearish"
+            else:
+                direction = "neutral"
+        else:
+            direction = "neutral"
+
+        # Regime classification
+        if adx > 25:
+            regime = "trending"
+        elif adx < 20:
+            regime = "ranging"
+        else:
+            # Transitional zone: high volatility = volatile, else ranging
+            regime = "volatile" if atr_pct > 1.5 else "ranging"
+
+        return {
+            "regime": regime,
+            "adx": round(adx, 2),
+            "atr_pct": round(atr_pct, 3),
+            "trend_direction": direction,
+        }
 
     def get_last_price(self, symbol: str) -> float:
         state = self._states.get(symbol)

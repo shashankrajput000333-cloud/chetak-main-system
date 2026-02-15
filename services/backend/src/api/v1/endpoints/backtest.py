@@ -7,7 +7,7 @@ from pydantic import BaseModel
 from ....core.auth import require_roles
 from ....core.rate_limit import rate_limiter
 from ...deps import get_backtest_repo
-from ....repositories.postgres import PgBacktestResultRepository
+from ....repositories.base import BacktestResultRepository
 
 router = APIRouter()
 run_limiter = rate_limiter.dependency("backtest_run", max_requests=5, window_seconds=60)
@@ -94,7 +94,7 @@ async def run_backtest(
 async def get_backtest(
     result_uid: str,
     _: dict = Depends(require_roles("admin", "trader", "viewer")),
-    repo: PgBacktestResultRepository = Depends(get_backtest_repo),
+    repo: BacktestResultRepository = Depends(get_backtest_repo),
 ):
     """Retrieve a specific backtest result by UID."""
     record = await repo.get_by_uid(result_uid)
@@ -111,7 +111,7 @@ async def get_backtest(
 async def list_backtests(
     limit: int = 20,
     _: dict = Depends(require_roles("admin", "trader", "viewer")),
-    repo: PgBacktestResultRepository = Depends(get_backtest_repo),
+    repo: BacktestResultRepository = Depends(get_backtest_repo),
 ):
     """List recent backtest results."""
     records = await repo.list_recent(limit=limit)

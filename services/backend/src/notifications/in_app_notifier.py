@@ -17,6 +17,10 @@ from fastapi import WebSocket
 
 
 class InAppNotifier:
+    # Connection limits
+    MAX_TOTAL_CONNECTIONS = 500
+    MAX_CONNECTIONS_PER_USER = 5
+
     def __init__(self) -> None:
         self._connections: dict[WebSocket, str] = {}
         self._channel_subscribers: dict[str, set[WebSocket]] = defaultdict(set)
@@ -25,6 +29,17 @@ class InAppNotifier:
 
     async def connect(self, websocket: WebSocket, username: str) -> None:
         async with self._lock:
+            # Enforce total connection limit
+            if len(self._connections) >= self.MAX_TOTAL_CONNECTIONS:
+                raise ConnectionRefusedError(
+                    f"Max total connections ({self.MAX_TOTAL_CONNECTIONS}) reached"
+                )
+            # Enforce per-user connection limit
+            user_count = sum(1 for u in self._connections.values() if u == username)
+            if user_count >= self.MAX_CONNECTIONS_PER_USER:
+                raise ConnectionRefusedError(
+                    f"Max connections per user ({self.MAX_CONNECTIONS_PER_USER}) reached"
+                )
             self._connections[websocket] = username
 
     async def disconnect(self, websocket: WebSocket) -> None:
@@ -110,6 +125,22 @@ class InAppNotifier:
                         subscribers.discard(ws)
                     for subscribers in self._symbol_subscribers.values():
                         subscribers.discard(ws)
+
+
+    async def disconnect_all(self, code: int = 1001, reason: str = "server_shutdown") -> int:
+        """Disconnect all active WebSocket connections. Returns count."""
+        async with self._lock:
+            connections = list(self._connections.keys())
+
+        count = 0
+        for ws in connections:
+            try:
+                await ws.close(code=code, reason=reason)
+                count += 1
+            except Exception:
+                pass
+            await self.disconnect(ws)
+        return count
 
 
 in_app_notifier = InAppNotifier()

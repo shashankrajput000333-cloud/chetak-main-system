@@ -37,6 +37,8 @@ class ManagedOrder:
     fills: list[OrderFill] = field(default_factory=list)
     rejection_reason: str = ""
     created_at: int = field(default_factory=lambda: int(time.time() * 1000))
+    # Latency waterfall: timestamps (epoch ms) at each stage
+    latency_waterfall: dict[str, int] = field(default_factory=dict)
 
 
 @dataclass(slots=True)

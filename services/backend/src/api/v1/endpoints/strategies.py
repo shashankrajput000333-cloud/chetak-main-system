@@ -7,7 +7,7 @@ from pydantic import BaseModel
 from typing import Any
 from ....core.auth import require_roles
 from ...deps import get_strategy_repo
-from ....repositories.postgres import PgStrategyRepository
+from ....repositories.base import StrategyRepository
 from ....repositories.base import StrategyRecord
 
 router = APIRouter()
@@ -52,7 +52,7 @@ def _to_response(r: StrategyRecord) -> StrategyResponse:
 @router.get("/", response_model=list[StrategyResponse])
 async def list_strategies(
     _: dict = Depends(require_roles("admin", "trader", "viewer")),
-    repo: PgStrategyRepository = Depends(get_strategy_repo),
+    repo: StrategyRepository = Depends(get_strategy_repo),
 ):
     """List all strategies from the database."""
     records = await repo.list_strategies()
@@ -63,7 +63,7 @@ async def list_strategies(
 async def create_strategy(
     req: StrategyCreate,
     _: dict = Depends(require_roles("admin", "trader")),
-    repo: PgStrategyRepository = Depends(get_strategy_repo),
+    repo: StrategyRepository = Depends(get_strategy_repo),
 ):
     """Create a new strategy and persist to DB."""
     record = StrategyRecord(
@@ -84,7 +84,7 @@ async def create_strategy(
 async def get_strategy(
     strategy_id: str,
     _: dict = Depends(require_roles("admin", "trader", "viewer")),
-    repo: PgStrategyRepository = Depends(get_strategy_repo),
+    repo: StrategyRepository = Depends(get_strategy_repo),
 ):
     """Retrieve a specific strategy by ID."""
     record = await repo.get_by_id(strategy_id)
@@ -93,31 +93,63 @@ async def get_strategy(
     return _to_response(record)
 
 
+class StrategyVersionResponse(BaseModel):
+    version: int
+    parameters: dict[str, Any]
+    change_reason: str = ""
+    created_at: str = ""
+
+
 @router.patch("/{strategy_id}", response_model=StrategyResponse)
 async def update_strategy(
     strategy_id: str,
     req: StrategyUpdate,
-    _: dict = Depends(require_roles("admin", "trader")),
-    repo: PgStrategyRepository = Depends(get_strategy_repo),
+    user: dict = Depends(require_roles("admin", "trader")),
+    repo: StrategyRepository = Depends(get_strategy_repo),
 ):
-    """Partially update a strategy's configuration."""
+    """Partially update a strategy's configuration.
+
+    When params are updated, a new version record is created for audit trail.
+    """
     record = await repo.get_by_id(strategy_id)
     if not record:
         raise HTTPException(status_code=404, detail="Strategy not found")
 
     update_fields = {k: v for k, v in req.model_dump(exclude_unset=True).items() if v is not None}
     if update_fields:
+        # Create version snapshot if params changed
+        if "params" in update_fields:
+            await repo.create_version(
+                strategy_id=strategy_id,
+                parameters=update_fields["params"],
+                change_reason=f"Updated by {user.get('sub', 'unknown')}",
+                user_id=None,
+            )
         await repo.update(strategy_id, **update_fields)
 
     updated = await repo.get_by_id(strategy_id)
     return _to_response(updated)  # type: ignore[arg-type]
 
 
+@router.get("/{strategy_id}/versions", response_model=list[StrategyVersionResponse])
+async def list_strategy_versions(
+    strategy_id: str,
+    _: dict = Depends(require_roles("admin", "trader", "viewer")),
+    repo: StrategyRepository = Depends(get_strategy_repo),
+):
+    """List all parameter versions for a strategy."""
+    record = await repo.get_by_id(strategy_id)
+    if not record:
+        raise HTTPException(status_code=404, detail="Strategy not found")
+    versions = await repo.list_versions(strategy_id)
+    return versions
+
+
 @router.delete("/{strategy_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_strategy(
     strategy_id: str,
     _: dict = Depends(require_roles("admin", "trader")),
-    repo: PgStrategyRepository = Depends(get_strategy_repo),
+    repo: StrategyRepository = Depends(get_strategy_repo),
 ):
     """Delete a strategy from the database."""
     record = await repo.get_by_id(strategy_id)

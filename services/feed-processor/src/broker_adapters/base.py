@@ -46,6 +46,11 @@ class BrokerAdapterBase(ABC):
 
     broker_name: str = "unknown"
 
+    # Reconnection parameters
+    RECONNECT_BASE_DELAY: float = 1.0     # seconds
+    RECONNECT_MAX_DELAY: float = 60.0     # seconds
+    RECONNECT_MAX_ATTEMPTS: int = 20
+
     def __init__(self, loop: asyncio.AbstractEventLoop) -> None:
         self._loop = loop
         self._tick_queue: asyncio.Queue[NormalizedTick] | None = None
@@ -54,6 +59,9 @@ class BrokerAdapterBase(ABC):
         self._ticks_received: int = 0
         self._errors: int = 0
         self._last_tick_at: int = 0
+        self._credentials: dict | None = None
+        self._reconnect_attempts: int = 0
+        self._auto_reconnect: bool = True
 
     # ── Lifecycle ──────────────────────────────────────────────────────
 
@@ -115,6 +123,7 @@ class BrokerAdapterBase(ABC):
         logger.warning("[%s] WebSocket closed", self.broker_name)
         self._state = ConnectionState.DISCONNECTED
         BROKER_CONNECTED.labels(broker=self.broker_name).set(0)
+        self._schedule_reconnect()
 
     def _on_error(self, *args, **kwargs) -> None:
         self._errors += 1
@@ -129,6 +138,69 @@ class BrokerAdapterBase(ABC):
         logger.info("[%s] Reconnecting...", self.broker_name)
         self._state = ConnectionState.RECONNECTING
         BROKER_RECONNECTS.labels(broker=self.broker_name).inc()
+
+    # ── Reconnection with exponential backoff ────────────────────────
+
+    def _schedule_reconnect(self) -> None:
+        """Schedule a reconnection attempt with exponential backoff.
+
+        Called from the SDK thread when a disconnect is detected.
+        """
+        if not self._auto_reconnect or self._credentials is None:
+            return
+        if self._reconnect_attempts >= self.RECONNECT_MAX_ATTEMPTS:
+            logger.error(
+                "[%s] Max reconnect attempts (%d) reached, giving up",
+                self.broker_name, self.RECONNECT_MAX_ATTEMPTS,
+            )
+            return
+
+        delay = min(
+            self.RECONNECT_BASE_DELAY * (2 ** self._reconnect_attempts),
+            self.RECONNECT_MAX_DELAY,
+        )
+        self._reconnect_attempts += 1
+        self._state = ConnectionState.RECONNECTING
+        BROKER_RECONNECTS.labels(broker=self.broker_name).inc()
+
+        logger.info(
+            "[%s] Scheduling reconnect attempt %d/%d in %.1fs",
+            self.broker_name, self._reconnect_attempts,
+            self.RECONNECT_MAX_ATTEMPTS, delay,
+        )
+
+        # Schedule reconnect on the event loop
+        self._loop.call_soon_threadsafe(
+            self._loop.call_later,
+            delay,
+            lambda: asyncio.ensure_future(self._do_reconnect()),
+        )
+
+    async def _do_reconnect(self) -> None:
+        """Perform the actual reconnection (runs on the event loop)."""
+        if self._credentials is None:
+            return
+        try:
+            logger.info("[%s] Attempting reconnection...", self.broker_name)
+            await self._loop.run_in_executor(None, self.disconnect)
+            await self._loop.run_in_executor(None, self.connect, self._credentials)
+
+            # Re-subscribe to previously subscribed symbols
+            if self._subscribed_symbols:
+                symbols = list(self._subscribed_symbols)
+                await self._loop.run_in_executor(None, self.subscribe, symbols)
+                logger.info("[%s] Re-subscribed to %d symbols after reconnect",
+                            self.broker_name, len(symbols))
+
+            self._reconnect_attempts = 0  # Reset on success
+            logger.info("[%s] Reconnection successful", self.broker_name)
+        except Exception:
+            logger.exception("[%s] Reconnection failed", self.broker_name)
+            self._schedule_reconnect()
+
+    def store_credentials(self, credentials: dict) -> None:
+        """Store credentials for use during reconnection."""
+        self._credentials = credentials
 
     # ── Health ─────────────────────────────────────────────────────────
 

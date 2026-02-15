@@ -18,6 +18,7 @@ __all__ = [
     "PaperTradingSessionRepository", "MonteCarloResultRepository",
     "RiskSnapshotRepository", "PerformanceReportRepository",
     "TradeLogRepository", "MarginSnapshotRepository", "FillRepository",
+    "InstrumentRecord", "InstrumentRepository",
 ]
 
 
@@ -312,6 +313,25 @@ class FillRecord:
     broker_fill_id: str = ""
 
 
+@dataclass(frozen=True, slots=True)
+class InstrumentRecord:
+    """Instrument master record (NSE equity + F&O)."""
+
+    instrument_id: int = 0
+    symbol: str = ""
+    exchange: str = "NSE"
+    segment: str = "EQ"
+    lot_size: int = 1
+    tick_size: float = 0.05
+    circuit_limit_pct: float = 20.0
+    expiry_date: datetime | None = None
+    strike_price: float | None = None
+    option_type: str | None = None
+    sector: str = ""
+    isin: str = ""
+    is_active: bool = True
+
+
 # ---------------------------------------------------------------------------
 # Stream 2 Repository ABCs
 # ---------------------------------------------------------------------------
@@ -442,3 +462,29 @@ class FillRepository(ABC):
 
     @abstractmethod
     async def list_recent(self, limit: int = 50) -> list[FillRecord]: ...
+
+
+class InstrumentRepository(ABC):
+    """Interface for instrument master data."""
+
+    @abstractmethod
+    async def get_by_symbol(
+        self, symbol: str, exchange: str = "NSE", segment: str = "EQ",
+    ) -> InstrumentRecord | None: ...
+
+    @abstractmethod
+    async def get_fo_instrument(
+        self,
+        symbol: str,
+        expiry_date: datetime,
+        strike_price: float | None = None,
+        option_type: str | None = None,
+    ) -> InstrumentRecord | None: ...
+
+    @abstractmethod
+    async def list_active(
+        self, *, segment: str | None = None, limit: int = 500,
+    ) -> list[InstrumentRecord]: ...
+
+    @abstractmethod
+    async def upsert(self, record: InstrumentRecord) -> int: ...

@@ -289,3 +289,64 @@ def notify_signal(
     )
     send_telegram.delay(msg)
     return {"status": "notified"}
+
+
+# ---------------------------------------------------------------------------
+# EOD Summary Report
+# ---------------------------------------------------------------------------
+
+@app.task(name="worker.send_eod_summary")
+def send_eod_summary() -> dict:
+    """Generate and send end-of-day trading summary."""
+    import asyncio
+
+    import asyncpg
+
+    async def _build_report() -> str:
+        config = _get_config()
+        pool = await asyncpg.create_pool(config.database_url, min_size=1, max_size=2)
+        try:
+            async with pool.acquire() as conn:
+                # Day's P&L
+                pnl_row = await conn.fetchrow(
+                    """SELECT COALESCE(SUM(
+                        CASE WHEN side='SELL' THEN fill_price_paisa * quantity
+                             ELSE -fill_price_paisa * quantity END
+                    ), 0) / 100.0 AS day_pnl,
+                    COUNT(DISTINCT order_id) AS trade_count
+                    FROM fills WHERE timestamp::date = CURRENT_DATE"""
+                )
+                day_pnl = float(pnl_row["day_pnl"]) if pnl_row else 0.0
+                trade_count = int(pnl_row["trade_count"]) if pnl_row else 0
+
+                # Open positions
+                open_pos = await conn.fetch(
+                    """SELECT symbol, current_qty, avg_entry_price_paisa
+                       FROM positions WHERE current_qty != 0"""
+                )
+
+                # Risk breaches today
+                breaches = await conn.fetchval(
+                    """SELECT COUNT(*) FROM audit_log
+                       WHERE event_type LIKE 'risk%' AND created_at::date = CURRENT_DATE"""
+                ) or 0
+
+            lines = [
+                "<b>EOD Trading Summary</b>",
+                "",
+                f"<b>Day P&L:</b> Rs.{day_pnl:,.2f}",
+                f"<b>Trades:</b> {trade_count}",
+                f"<b>Open Positions:</b> {len(open_pos)}",
+            ]
+            for pos in open_pos[:10]:
+                lines.append(f"  - {pos['symbol']}: {pos['current_qty']} qty")
+            if breaches:
+                lines.append(f"\n<b>Risk Breaches:</b> {breaches}")
+            return "\n".join(lines)
+        finally:
+            await pool.close()
+
+    logger.info("Generating EOD summary...")
+    report = asyncio.get_event_loop().run_until_complete(_build_report())
+    send_telegram.delay(report)
+    return {"status": "sent"}

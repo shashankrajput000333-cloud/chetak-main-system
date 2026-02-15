@@ -70,6 +70,8 @@ class StrategyExecutionEngine:
         self._strategies: dict[str, BaseStrategy] = {}
         self._strategy_configs: dict[str, StrategyConfig] = {}
         self._strategy_states: dict[str, StrategyState] = {}
+        # O(1) symbol -> strategy lookup index
+        self._symbol_index: dict[str, list[str]] = {}
 
         # Position management (one per strategy)
         self._position_managers: dict[str, PositionManager] = {}
@@ -115,6 +117,8 @@ class StrategyExecutionEngine:
         # Control
         self._shutdown_event = asyncio.Event()
         self._fill_task: asyncio.Task | None = None
+        # Track background tasks per strategy for clean undeploy
+        self._strategy_tasks: dict[str, list[asyncio.Task]] = {}
 
     # ── Lifecycle ──────────────────────────────────────────────────────
 
@@ -206,16 +210,36 @@ class StrategyExecutionEngine:
         self._exit_managers[sid] = em
         self._portfolio.register(sid, pm)
 
+        self._strategy_tasks[sid] = []
+        # Build symbol -> strategy_id index for O(1) tick dispatch
+        for sym in config.symbols:
+            self._symbol_index.setdefault(sym, []).append(sid)
         ACTIVE_STRATEGIES.inc()
         STRATEGY_STATE.labels(strategy_id=sid).set(1)
         logger.info("Deployed strategy: %s (%s)", sid, strategy_type)
 
     async def undeploy_strategy(self, strategy_id: str) -> None:
-        """Stop and remove a strategy instance."""
+        """Stop and remove a strategy instance, cancelling all background tasks."""
+        # Cancel all background tasks for this strategy
+        tasks = self._strategy_tasks.pop(strategy_id, [])
+        for task in tasks:
+            if not task.done():
+                task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+
         strategy = self._strategies.pop(strategy_id, None)
         if strategy:
             strategy.on_stop()
-        self._strategy_configs.pop(strategy_id, None)
+        # Remove from symbol index
+        config = self._strategy_configs.pop(strategy_id, None)
+        if config:
+            for sym in config.symbols:
+                sids = self._symbol_index.get(sym, [])
+                if strategy_id in sids:
+                    sids.remove(strategy_id)
+                if not sids:
+                    self._symbol_index.pop(sym, None)
         self._strategy_states[strategy_id] = StrategyState.STOPPED
         self._position_managers.pop(strategy_id, None)
         self._trailing_stops.pop(strategy_id, None)
@@ -224,7 +248,7 @@ class StrategyExecutionEngine:
 
         ACTIVE_STRATEGIES.dec()
         STRATEGY_STATE.labels(strategy_id=strategy_id).set(0)
-        logger.info("Undeployed strategy: %s", strategy_id)
+        logger.info("Undeployed strategy: %s (cancelled %d tasks)", strategy_id, len(tasks))
 
     async def start_tick_consumer(self, symbols: list[str]) -> None:
         """Start consuming ticks from Feed Processor (Pod 4)."""
@@ -261,17 +285,19 @@ class StrategyExecutionEngine:
             await self._evaluate_tick(tick)
 
     async def _evaluate_tick(self, tick: NormalizedTick) -> None:
-        """Evaluate all active strategies against a single tick."""
+        """Evaluate strategies subscribed to this tick's symbol (O(1) lookup)."""
         start = time.monotonic()
 
-        for sid, strategy in self._strategies.items():
+        # Use symbol index for O(1) dispatch instead of iterating all strategies
+        candidate_sids = self._symbol_index.get(tick.symbol, [])
+
+        for sid in candidate_sids:
+            strategy = self._strategies.get(sid)
+            if strategy is None:
+                continue
             if self._strategy_states.get(sid) != StrategyState.ACTIVE:
                 continue
             if self._kill_switch.is_strategy_halted(sid):
-                continue
-
-            config = self._strategy_configs.get(sid)
-            if config and tick.symbol not in config.symbols:
                 continue
 
             # Strategy-level risk check
@@ -451,6 +477,51 @@ class StrategyExecutionEngine:
         await self._model_server.close()
 
         logger.info("Engine shutdown complete")
+
+    # ── Config Hot Reload ────────────────────────────────────────────
+
+    async def start_config_listener(self) -> None:
+        """Subscribe to Redis config updates for live strategy param reload."""
+        import json
+
+        try:
+            import redis.asyncio as aioredis
+        except ImportError:
+            logger.warning("redis.asyncio not available; config hot reload disabled")
+            return
+
+        async def _listen() -> None:
+            r = aioredis.from_url(self._config.redis_url, db=self._config.redis_session_db)
+            pubsub = r.pubsub()
+            await pubsub.subscribe("config:strategy_updated")
+            logger.info("Config hot reload listener started")
+            try:
+                async for message in pubsub.listen():
+                    if message["type"] != "message":
+                        continue
+                    try:
+                        data = json.loads(message["data"])
+                        sid = data.get("strategy_id", "")
+                        new_params = data.get("params", {})
+                        if sid in self._strategies:
+                            strategy = self._strategies[sid]
+                            if hasattr(strategy, "on_config_update"):
+                                strategy.on_config_update(new_params)
+                            config = self._strategy_configs.get(sid)
+                            if config:
+                                config.params.update(new_params)
+                            logger.info("Hot-reloaded config for %s", sid)
+                    except Exception:
+                        logger.exception("Config reload parse error")
+            except asyncio.CancelledError:
+                pass
+            finally:
+                await pubsub.unsubscribe("config:strategy_updated")
+                await r.aclose()
+
+        task = asyncio.create_task(_listen(), name="config-hot-reload")
+        # Track for cleanup on shutdown
+        self._strategy_tasks.setdefault("__system__", []).append(task)
 
     # ── Queries ────────────────────────────────────────────────────────
 

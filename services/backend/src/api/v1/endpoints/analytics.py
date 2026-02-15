@@ -8,7 +8,7 @@ from ....core.auth import require_roles
 from ....core.rate_limit import rate_limiter
 from ....analytics.performance_attribution import PerformanceAttributionEngine
 from ...deps import get_trade_log_repo
-from ....repositories.postgres import PgTradeLogRepository
+from ....repositories.base import TradeLogRepository
 
 router = APIRouter()
 analytics_limiter = rate_limiter.dependency("analytics_query", max_requests=20, window_seconds=60)
@@ -79,7 +79,7 @@ async def get_attribution(
     end_date: str | None = None,
     _: dict = Depends(require_roles("admin", "trader")),
     __: None = Depends(analytics_limiter),
-    trade_repo: PgTradeLogRepository = Depends(get_trade_log_repo),
+    trade_repo: TradeLogRepository = Depends(get_trade_log_repo),
 ):
     """Get P&L attribution report grouped by strategy and symbol."""
     trades = await trade_repo.list_trades(limit=10_000)
@@ -115,7 +115,7 @@ async def get_attribution(
 async def get_monthly(
     _: dict = Depends(require_roles("admin", "trader", "viewer")),
     __: None = Depends(analytics_limiter),
-    trade_repo: PgTradeLogRepository = Depends(get_trade_log_repo),
+    trade_repo: TradeLogRepository = Depends(get_trade_log_repo),
 ):
     """Get monthly P&L summary."""
     rows = await trade_repo.aggregate_monthly_pnl()
@@ -139,7 +139,7 @@ async def get_monthly(
 async def get_by_strategy(
     _: dict = Depends(require_roles("admin", "trader", "viewer")),
     __: None = Depends(analytics_limiter),
-    trade_repo: PgTradeLogRepository = Depends(get_trade_log_repo),
+    trade_repo: TradeLogRepository = Depends(get_trade_log_repo),
 ):
     """Get performance breakdown by strategy."""
     rows = await trade_repo.aggregate_by_strategy()

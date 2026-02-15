@@ -81,6 +81,7 @@ class BrokerConnectionManager:
         adapter = self._create_adapter(name)
         adapter.set_tick_queue(self._tick_queue)
         creds = self._load_credentials(name)
+        adapter.store_credentials(creds)
 
         logger.info("Starting %s adapter...", name)
         # SDK connect() is blocking -- run in thread pool

@@ -306,8 +306,8 @@ def download_historical_data(
 
 
 @app.task(name="worker.detect_data_gaps")
-def detect_data_gaps(symbol: str, days: int = 30) -> dict:
-    """Detect gaps in stored historical data."""
+def detect_data_gaps(symbol: str, days: int = 30, auto_fill: bool = True) -> dict:
+    """Detect gaps in stored historical data and optionally auto-fill them."""
     import asyncio
 
     async def _run():
@@ -315,9 +315,29 @@ def detect_data_gaps(symbol: str, days: int = 30) -> dict:
         end = datetime.now(IST)
         start = end - timedelta(days=days)
         pool = await asyncpg.create_pool(config.database_url, min_size=1, max_size=2)
+        filled = 0
         try:
             gaps = await _detect_gaps(pool, symbol, start, end)
-            return {"status": "completed", "symbol": symbol, "gaps": len(gaps)}
+
+            # Auto-fill detected gaps
+            if auto_fill and gaps:
+                logger.info("Auto-filling %d data gaps for %s", len(gaps), symbol)
+                for gap in gaps:
+                    gap_start = gap.get("start")
+                    gap_end = gap.get("end")
+                    gap_symbol = gap.get("symbol", symbol)
+                    if gap_start and gap_end:
+                        download_historical_data.delay(
+                            symbol=gap_symbol, broker="fyers", days=0,
+                        )
+                        filled += 1
+
+            return {
+                "status": "completed",
+                "symbol": symbol,
+                "gaps": len(gaps),
+                "auto_fill_triggered": filled,
+            }
         finally:
             await pool.close()
 
