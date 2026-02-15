@@ -40,6 +40,8 @@ from .ml.model_server import ModelServer
 from .models import NormalizedTick, OrderRequest, StrategyConfig, StrategyState
 from .positions.portfolio_state import PortfolioState
 from .positions.position_manager import PositionManager
+from .positions.eod_handler import EODHandler
+from .positions.exit_manager import ExitConfig, ExitManager
 from .positions.trailing_stop import StopConfig, TrailingStopManager
 from .risk.kill_switch import KillSwitch
 from .risk.pre_trade_validator import PreTradeValidator
@@ -72,7 +74,12 @@ class StrategyExecutionEngine:
         # Position management (one per strategy)
         self._position_managers: dict[str, PositionManager] = {}
         self._trailing_stops: dict[str, TrailingStopManager] = {}
+        self._exit_managers: dict[str, ExitManager] = {}
         self._portfolio = PortfolioState()
+
+        # EOD handler
+        self._eod_handler = EODHandler()
+        self._eod_task: asyncio.Task | None = None
 
         # Risk
         self._kill_switch = KillSwitch(
@@ -148,6 +155,11 @@ class StrategyExecutionEngine:
         )
         await self._position_reporter.start()
 
+        # EOD square-off scheduler
+        self._eod_task = asyncio.create_task(
+            self._eod_handler.schedule(self), name="eod-handler"
+        )
+
         logger.info("Strategy Execution Engine started")
 
     async def deploy_strategy(self, config: StrategyConfig) -> None:
@@ -177,11 +189,21 @@ class StrategyExecutionEngine:
         )
         tsm = TrailingStopManager(StopConfig())
 
+        # Exit manager (target + time exits)
+        exit_cfg = ExitConfig(
+            target_pct=config.params.get("target_pct", 2.0),
+            enable_target=config.params.get("enable_target", True),
+            max_hold_seconds=config.params.get("max_hold_seconds", 0),
+            enable_time_exit=config.params.get("enable_time_exit", False),
+        )
+        em = ExitManager(exit_cfg)
+
         self._strategies[sid] = strategy
         self._strategy_configs[sid] = config
         self._strategy_states[sid] = StrategyState.ACTIVE
         self._position_managers[sid] = pm
         self._trailing_stops[sid] = tsm
+        self._exit_managers[sid] = em
         self._portfolio.register(sid, pm)
 
         ACTIVE_STRATEGIES.inc()
@@ -197,6 +219,7 @@ class StrategyExecutionEngine:
         self._strategy_states[strategy_id] = StrategyState.STOPPED
         self._position_managers.pop(strategy_id, None)
         self._trailing_stops.pop(strategy_id, None)
+        self._exit_managers.pop(strategy_id, None)
         self._portfolio.unregister(strategy_id)
 
         ACTIVE_STRATEGIES.dec()
@@ -264,6 +287,15 @@ class StrategyExecutionEngine:
                     for pos in pm.open_positions:
                         if pos.symbol == tick.symbol:
                             exit_signal = tsm.update(pos, tick)
+                            if exit_signal:
+                                await self._handle_signal(exit_signal, sid)
+
+                # Check target/time exits
+                em = self._exit_managers.get(sid)
+                if em:
+                    for pos in pm.open_positions:
+                        if pos.symbol == tick.symbol:
+                            exit_signal = em.check_exits(pos, tick)
                             if exit_signal:
                                 await self._handle_signal(exit_signal, sid)
 
@@ -389,6 +421,11 @@ class StrategyExecutionEngine:
         """Graceful shutdown: stop all components."""
         logger.info("Engine shutdown initiated")
         self._shutdown_event.set()
+
+        # Stop EOD handler
+        self._eod_handler.cancel()
+        if self._eod_task:
+            self._eod_task.cancel()
 
         # Stop tick consumer
         if self._grpc_consumer:

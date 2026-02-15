@@ -1,13 +1,14 @@
 """Order lifecycle state machine.
 
-States: new -> submitted -> partial -> filled -> cancelled -> rejected
-Tracks order state transitions and publishes events to Kafka.
+States: NEW -> SUBMITTED -> PARTIAL -> FILLED / CANCELLED / REJECTED
+Tracks order state transitions, persists to DB, and publishes events to Kafka.
 """
-
 from __future__ import annotations
 
 import logging
+import time
 from enum import Enum
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -21,21 +22,127 @@ class OrderState(Enum):
     REJECTED = "rejected"
 
 
+# Valid state transitions (from -> {to, ...})
+_VALID_TRANSITIONS: dict[OrderState, set[OrderState]] = {
+    OrderState.NEW: {OrderState.SUBMITTED, OrderState.REJECTED},
+    OrderState.SUBMITTED: {
+        OrderState.PARTIAL,
+        OrderState.FILLED,
+        OrderState.CANCELLED,
+        OrderState.REJECTED,
+    },
+    OrderState.PARTIAL: {OrderState.FILLED, OrderState.CANCELLED},
+}
+
+
 class OrderLifecycle:
-    """Manages order state transitions."""
+    """Manages order state transitions with persistence and event publishing.
 
-    VALID_TRANSITIONS = {
-        OrderState.NEW: {OrderState.SUBMITTED, OrderState.REJECTED},
-        OrderState.SUBMITTED: {OrderState.PARTIAL, OrderState.FILLED, OrderState.CANCELLED, OrderState.REJECTED},
-        OrderState.PARTIAL: {OrderState.FILLED, OrderState.CANCELLED},
-    }
+    Dependencies (db_pool, kafka_client) are injected via ``configure()``.
+    When running without infrastructure (unit tests, paper mode) the lifecycle
+    still works -- it just skips DB writes and Kafka publishes.
+    """
 
-    async def transition(self, order_id: str, from_state: OrderState, to_state: OrderState) -> bool:
-        """Transition order to new state. Returns True if valid transition."""
-        valid = self.VALID_TRANSITIONS.get(from_state, set())
+    def __init__(self) -> None:
+        self._db_pool: Any | None = None  # asyncpg pool
+        self._kafka: Any | None = None  # KafkaClient
+        self._redis: Any | None = None  # Redis (async)
+
+    def configure(
+        self,
+        db_pool: Any | None = None,
+        kafka_client: Any | None = None,
+        redis_client: Any | None = None,
+    ) -> None:
+        """Inject infrastructure dependencies."""
+        self._db_pool = db_pool
+        self._kafka = kafka_client
+        self._redis = redis_client
+
+    async def transition(
+        self,
+        order_id: str,
+        from_state: OrderState,
+        to_state: OrderState,
+        reason: str = "",
+        user_id: int | None = None,
+    ) -> bool:
+        """Transition order to new state.
+
+        1. Validate transition
+        2. Write to ``order_state_log`` table
+        3. Update ``orders.status`` column
+        4. Publish to Kafka ``order-events``
+        5. Publish to Redis ``orders:state`` channel
+
+        Returns True if transition was valid and applied.
+        """
+        valid = _VALID_TRANSITIONS.get(from_state, set())
         if to_state not in valid:
-            logger.warning("Invalid transition: %s -> %s for order %s", from_state, to_state, order_id)
+            logger.warning(
+                "Invalid transition: %s -> %s for order %s",
+                from_state.value,
+                to_state.value,
+                order_id,
+            )
             return False
-        # TODO: Phase 4 -- update DB, publish to Kafka order.events
-        logger.info("Order %s: %s -> %s", order_id, from_state.value, to_state.value)
+
+        ts = int(time.time() * 1000)
+
+        # ── DB persistence ────────────────────────────────────────────
+        if self._db_pool is not None:
+            try:
+                async with self._db_pool.acquire() as conn:
+                    # Log the transition
+                    await conn.execute(
+                        """
+                        INSERT INTO order_state_log (order_id, from_state, to_state, reason, user_id, created_at)
+                        VALUES ($1, $2, $3, $4, $5, NOW())
+                        """,
+                        order_id,
+                        from_state.value,
+                        to_state.value,
+                        reason,
+                        user_id,
+                    )
+                    # Update order status
+                    await conn.execute(
+                        "UPDATE orders SET status = $1, updated_at = NOW() WHERE id = $2::uuid",
+                        to_state.value,
+                        order_id,
+                    )
+            except Exception:
+                logger.exception("DB error recording transition for order %s", order_id)
+                # Non-fatal: proceed with in-memory transition
+
+        # ── Kafka event ───────────────────────────────────────────────
+        event = {
+            "event": "order_state_change",
+            "order_id": order_id,
+            "from_state": from_state.value,
+            "to_state": to_state.value,
+            "reason": reason,
+            "timestamp": ts,
+        }
+        if self._kafka is not None:
+            try:
+                await self._kafka.publish("order-events", event, key=order_id)
+            except Exception:
+                logger.exception("Kafka publish error for order %s", order_id)
+
+        # ── Redis pub/sub ─────────────────────────────────────────────
+        if self._redis is not None:
+            try:
+                import orjson
+                await self._redis.publish("orders:state", orjson.dumps(event))
+            except Exception:
+                logger.exception("Redis publish error for order %s", order_id)
+
+        logger.info(
+            "Order %s: %s -> %s%s",
+            order_id,
+            from_state.value,
+            to_state.value,
+            f" ({reason})" if reason else "",
+        )
         return True

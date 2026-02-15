@@ -1,0 +1,62 @@
+# Chetak Trading Platform -- Tempo Configuration
+# Distributed tracing backend for OpenTelemetry traces
+
+server:
+  http_listen_port: 3200
+  grpc_listen_port: 9095
+
+# Storage configuration for local development
+storage:
+  trace:
+    backend: local
+    wal:
+      path: /tmp/tempo/wal
+    local:
+      path: /tmp/tempo/blocks
+
+# Distributor configuration
+distributor:
+  receivers:
+    otlp:
+      protocols:
+        grpc:
+          endpoint: 0.0.0.0:4317
+        http:
+          endpoint: 0.0.0.0:4318
+
+# Ingester configuration
+ingester:
+  max_block_duration: 5m
+  max_block_bytes: 1073741824  # 1GB
+  complete_block_timeout: 15m
+
+# Compactor configuration
+compactor:
+  compaction:
+    block_retention: 168h  # 7 days
+
+# Metrics generator for span metrics
+metrics_generator:
+  registry:
+    external_labels:
+      source: tempo
+      cluster: chetak-local
+  storage:
+    path: /tmp/tempo/generator/wal
+    remote_write:
+      - url: http://prometheus:9090/api/v1/write
+
+# Query frontend
+query_frontend:
+  search:
+    max_duration: 0s
+  trace_by_id:
+    query_shards: 50
+
+# Override configuration
+overrides:
+  defaults:
+    metrics_generator:
+      processors:
+        - service-graphs
+        - span-metrics

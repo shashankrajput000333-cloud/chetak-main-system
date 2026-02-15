@@ -1,0 +1,176 @@
+# Chetak Trading Platform -- Security Scanning Pipeline
+# Runs: Weekly on Sunday 2am UTC, manual trigger, and on PRs to main
+# Scans: Dependencies (pip-audit, npm audit), Container images (Trivy), SAST (Semgrep)
+
+name: Security Scan
+
+on:
+  schedule:
+    - cron: "0 2 * * 0"  # Weekly on Sunday 2am UTC
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - "**/requirements*.txt"
+      - "**/package*.json"
+      - "**/*.py"
+      - "**/*.ts"
+      - "**/*.tsx"
+
+permissions:
+  contents: read
+  security-events: write
+
+env:
+  PYTHON_VERSION: "3.11"
+
+jobs:
+  # ------------------------------------------------------------------
+  # Dependency Scanning
+  # ------------------------------------------------------------------
+  dependency-scan:
+    name: Dependency Vulnerability Scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install pip-audit
+        run: pip install pip-audit
+
+      - name: Scan Python dependencies (backend)
+        run: |
+          pip-audit -r services/backend/requirements/base.txt \
+            --format=json \
+            --output=pip-audit-backend.json || true
+        continue-on-error: true
+
+      - name: Scan Python dependencies (worker)
+        run: |
+          if [ -f services/worker/requirements.txt ]; then
+            pip-audit -r services/worker/requirements.txt \
+              --format=json \
+              --output=pip-audit-worker.json || true
+          fi
+        continue-on-error: true
+
+      - name: Scan Python dependencies (simulation)
+        run: |
+          if [ -f services/simulation/requirements.txt ]; then
+            pip-audit -r services/simulation/requirements.txt \
+              --format=json \
+              --output=pip-audit-simulation.json || true
+          fi
+        continue-on-error: true
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Scan NPM dependencies (frontend)
+        working-directory: services/frontend
+        run: |
+          npm audit --json > npm-audit-frontend.json 2>&1 || true
+        continue-on-error: true
+
+      - name: Upload audit results
+        uses: actions/upload-artifact@v4
+        with:
+          name: dependency-audit-results
+          path: |
+            pip-audit-*.json
+            services/frontend/npm-audit-*.json
+
+      - name: Summary
+        run: |
+          echo "## Dependency Scan Summary" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "### Python (Backend)" >> $GITHUB_STEP_SUMMARY
+          if [ -f pip-audit-backend.json ]; then
+            cat pip-audit-backend.json | jq -r '.[] | "- \(.name) \(.version): \(.vulns | length) vulnerabilities"' >> $GITHUB_STEP_SUMMARY || echo "No vulnerabilities found" >> $GITHUB_STEP_SUMMARY
+          fi
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "### Node.js (Frontend)" >> $GITHUB_STEP_SUMMARY
+          if [ -f services/frontend/npm-audit-frontend.json ]; then
+            cat services/frontend/npm-audit-frontend.json | jq -r '.metadata.vulnerabilities | "Critical: \(.critical), High: \(.high), Moderate: \(.moderate), Low: \(.low)"' >> $GITHUB_STEP_SUMMARY || echo "Audit results unavailable" >> $GITHUB_STEP_SUMMARY
+          fi
+
+  # ------------------------------------------------------------------
+  # Container Scanning (Trivy)
+  # ------------------------------------------------------------------
+  container-scan:
+    name: Container Vulnerability Scan
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [backend, frontend, worker, simulation]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build image
+        run: |
+          docker build -t chetak-${{ matrix.service }}:scan \
+            -f services/${{ matrix.service }}/Dockerfile \
+            .
+
+      - name: Run Trivy vulnerability scanner
+        uses: aquasecurity/trivy-action@master
+        with:
+          image-ref: chetak-${{ matrix.service }}:scan
+          format: "sarif"
+          output: "trivy-${{ matrix.service }}.sarif"
+          severity: "CRITICAL,HIGH"
+
+      - name: Upload Trivy scan results to GitHub Security
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: "trivy-${{ matrix.service }}.sarif"
+          category: "trivy-${{ matrix.service }}"
+
+  # ------------------------------------------------------------------
+  # SAST Scanning (Semgrep)
+  # ------------------------------------------------------------------
+  sast-scan:
+    name: SAST Scan (Semgrep)
+    runs-on: ubuntu-latest
+    container:
+      image: semgrep/semgrep
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run Semgrep
+        run: |
+          semgrep scan \
+            --config=auto \
+            --sarif \
+            --output=semgrep.sarif \
+            services/
+
+      - name: Upload SARIF file
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: semgrep.sarif
+          category: semgrep
+
+  # ------------------------------------------------------------------
+  # Secret Scanning (Gitleaks)
+  # ------------------------------------------------------------------
+  secret-scan:
+    name: Secret Scan (Gitleaks)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Run Gitleaks
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

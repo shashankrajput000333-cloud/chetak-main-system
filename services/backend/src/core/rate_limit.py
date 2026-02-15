@@ -10,10 +10,19 @@ from fastapi import HTTPException, Request, status
 
 _redis_increment_cb: Callable[[str, int], Awaitable[int]] | None = None
 
+# Test-mode bypass: when True, all rate-limiter dependencies become no-ops.
+_bypass: bool = False
+
 
 def configure(redis_increment_cb: Callable[[str, int], Awaitable[int]] | None = None) -> None:
     global _redis_increment_cb
     _redis_increment_cb = redis_increment_cb
+
+
+def set_bypass(enabled: bool) -> None:
+    """Enable/disable rate-limiter bypass (used in tests)."""
+    global _bypass
+    _bypass = enabled
 
 
 class RateLimiter:
@@ -22,6 +31,10 @@ class RateLimiter:
 
     def dependency(self, key: str, max_requests: int, window_seconds: int) -> Callable[[Request], None]:
         async def limit(request: Request) -> None:
+            # Allow tests to disable rate limiting globally
+            if _bypass:
+                return
+
             client_ip = request.client.host if request.client else "unknown"
             route_key = f"{key}:{client_ip}"
             redis_key = f"ratelimit:{route_key}"

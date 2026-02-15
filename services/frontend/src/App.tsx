@@ -19,6 +19,15 @@ const BrokersPage = lazy(() => import("@/pages/brokers/BrokersPage"));
 const SimulationPage = lazy(() => import("@/pages/simulation/SimulationPage"));
 const OrchestratorPage = lazy(() => import("@/pages/orchestrator/OrchestratorPage"));
 
+// Stream 4: New pages (lazy-loaded)
+const OptionsPage = lazy(() => import("@/pages/options/OptionsPage"));
+const RiskPage = lazy(() => import("@/pages/risk/RiskPage"));
+const AnalyticsPage = lazy(() => import("@/pages/analytics/AnalyticsPage"));
+const MonteCarloPage = lazy(() => import("@/pages/montecarlo/MonteCarloPage"));
+const ReportsPage = lazy(() => import("@/pages/reports/ReportsPage"));
+const WalkForwardPage = lazy(() => import("@/pages/walkforward/WalkForwardPage"));
+const AuditPage = lazy(() => import("@/pages/audit/AuditPage"));
+
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
@@ -142,6 +151,64 @@ export default function App() {
                 element={
                   <RequireRole roles={["admin"]}>
                     <OrchestratorPage />
+                  </RequireRole>
+                }
+              />
+
+              {/* Stream 4: New feature routes */}
+              <Route
+                path="options"
+                element={
+                  <RequireRole roles={["admin", "trader"]}>
+                    <OptionsPage />
+                  </RequireRole>
+                }
+              />
+              <Route
+                path="risk"
+                element={
+                  <RequireRole roles={["admin", "trader"]}>
+                    <RiskPage />
+                  </RequireRole>
+                }
+              />
+              <Route
+                path="analytics"
+                element={
+                  <RequireRole roles={["admin", "trader"]}>
+                    <AnalyticsPage />
+                  </RequireRole>
+                }
+              />
+              <Route
+                path="monte-carlo"
+                element={
+                  <RequireRole roles={["admin", "trader"]}>
+                    <MonteCarloPage />
+                  </RequireRole>
+                }
+              />
+              <Route
+                path="reports"
+                element={
+                  <RequireRole roles={["admin"]}>
+                    <ReportsPage />
+                  </RequireRole>
+                }
+              />
+              <Route
+                path="walk-forward"
+                element={
+                  <RequireRole roles={["admin", "trader"]}>
+                    <WalkForwardPage />
+                  </RequireRole>
+                }
+              />
+              <Route
+                path="audit"
+                element={
+                  <RequireRole roles={["admin"]}>
+                    <AuditPage />
                   </RequireRole>
                 }
               />

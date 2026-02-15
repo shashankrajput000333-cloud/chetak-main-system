@@ -1,8 +1,8 @@
 # Chetak Order Management System -- Detailed Architecture Document
 
-> **Implementation Status (2026-02-10):** OMS is implemented in Pod 5 (Backend). Modules: gateway, models, redis_subscriber, book_publisher, slippage_monitor, risk_layer3, health, metrics. 10 OMS-specific tests passing.
+> **Implementation Status (2026-02-14):** OMS is implemented in Pod 5 (Backend). Modules: gateway, models, redis_subscriber, book_publisher, slippage_monitor, risk_layer3, health, metrics. 10 OMS-specific tests + 15 endpoint unit tests + 13 integration tests passing. **Hardened (Wave 1):** fill_tracker wrapped in atomic transaction with row-level locking; idempotency_key deduplication active in gateway; SQL injection prevented via column allowlists.
 
-> **Version 1.0** | Pod 5 (co-located, separable) | Order Routing + Lifecycle + Fill Tracking + Book State | 2026-02-10
+> **Version 1.1** | Pod 5 (co-located, separable) | Order Routing + Lifecycle + Fill Tracking + Book State | 2026-02-14
 
 ---
 

@@ -17,6 +17,8 @@ class BackendConfig(ChetakBaseSettings):
     database_url: str = "postgresql://chetak:chetak@timescaledb:5432/trading_db"
     db_pool_min: int = 5
     db_pool_max: int = 20
+    db_command_timeout: float = 30.0
+    db_statement_cache_size: int = 100
     # Auth
     jwt_secret: str = "change-me-in-production"
     jwt_algorithm: str = "HS256"
@@ -41,6 +43,11 @@ class BackendConfig(ChetakBaseSettings):
     # Environment
     environment: str = "development"
     log_level: str = "INFO"
+    # OpenTelemetry
+    otlp_endpoint: str = ""
+    otlp_service_name: str = "chetak-backend"
+    otlp_insecure: bool = True
+    tracing_enabled: bool = False
 
     @model_validator(mode="after")
     def _validate_production_secrets(self) -> "BackendConfig":

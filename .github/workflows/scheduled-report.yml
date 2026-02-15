@@ -1,0 +1,318 @@
+# Chetak Trading Platform -- Scheduled Health Check & Report
+# Runs daily checks and reports results to Telegram
+#
+# Required Secrets:
+#   TELEGRAM_BOT_TOKEN: Your Telegram bot token (from @BotFather)
+#   TELEGRAM_CHAT_ID: Chat/Group ID to send messages to
+#
+# Optional Secrets:
+#   STAGING_URL: URL of staging environment for health checks
+
+name: Scheduled Report
+
+on:
+  schedule:
+    # Run daily at 6:00 AM IST (00:30 UTC)
+    - cron: "30 0 * * *"
+    # Run weekly comprehensive report on Sunday 7:00 AM IST (01:30 UTC)
+    - cron: "30 1 * * 0"
+  workflow_dispatch:
+    inputs:
+      report_type:
+        description: "Type of report to generate"
+        required: true
+        default: "daily"
+        type: choice
+        options:
+          - daily
+          - weekly
+          - full
+
+env:
+  PYTHON_VERSION: "3.11"
+  NODE_VERSION: "20"
+
+jobs:
+  # ==================================================================
+  # Daily Health Check
+  # ==================================================================
+  health-check:
+    name: Health Check
+    runs-on: ubuntu-latest
+    outputs:
+      backend_status: ${{ steps.health.outputs.backend }}
+      frontend_status: ${{ steps.health.outputs.frontend }}
+      db_status: ${{ steps.health.outputs.database }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check Backend Health
+        id: backend
+        continue-on-error: true
+        run: |
+          if [ -n "${{ secrets.STAGING_URL }}" ]; then
+            STATUS=$(curl -s -o /dev/null -w "%{http_code}" "${{ secrets.STAGING_URL }}/health" || echo "000")
+            echo "status=$STATUS" >> $GITHUB_OUTPUT
+          else
+            echo "status=skipped" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Aggregate Health Results
+        id: health
+        run: |
+          echo "backend=${{ steps.backend.outputs.status || 'skipped' }}" >> $GITHUB_OUTPUT
+          echo "frontend=skipped" >> $GITHUB_OUTPUT
+          echo "database=skipped" >> $GITHUB_OUTPUT
+
+  # ==================================================================
+  # Run Tests
+  # ==================================================================
+  run-tests:
+    name: Run Tests
+    runs-on: ubuntu-latest
+    outputs:
+      backend_tests: ${{ steps.backend.outputs.result }}
+      backend_count: ${{ steps.backend.outputs.count }}
+      frontend_tests: ${{ steps.frontend.outputs.result }}
+      frontend_count: ${{ steps.frontend.outputs.count }}
+    services:
+      postgres:
+        image: timescale/timescaledb:latest-pg16
+        env:
+          POSTGRES_USER: chetak
+          POSTGRES_PASSWORD: chetak_test
+          POSTGRES_DB: chetak_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Install Python dependencies
+        run: |
+          pip install pytest pytest-asyncio pytest-cov httpx
+          pip install -r requirements.txt 2>/dev/null || true
+
+      - name: Run Backend Tests
+        id: backend
+        continue-on-error: true
+        env:
+          DATABASE_URL: postgresql://chetak:chetak_test@localhost:5432/chetak_test
+          REDIS_URL: redis://localhost:6379/0
+        run: |
+          cd services/backend
+          RESULT=$(pytest tests/ -v --tb=short 2>&1) || true
+          PASSED=$(echo "$RESULT" | grep -oP '\d+(?= passed)' | head -1 || echo "0")
+          FAILED=$(echo "$RESULT" | grep -oP '\d+(?= failed)' | head -1 || echo "0")
+
+          if [ "$FAILED" = "0" ] && [ "$PASSED" != "0" ]; then
+            echo "result=passed" >> $GITHUB_OUTPUT
+          elif [ "$PASSED" = "0" ] && [ "$FAILED" = "0" ]; then
+            echo "result=skipped" >> $GITHUB_OUTPUT
+          else
+            echo "result=failed" >> $GITHUB_OUTPUT
+          fi
+          echo "count=$PASSED passed, $FAILED failed" >> $GITHUB_OUTPUT
+
+      - name: Install Frontend dependencies
+        working-directory: services/frontend
+        run: npm ci 2>/dev/null || npm install
+
+      - name: Run Frontend Tests
+        id: frontend
+        continue-on-error: true
+        working-directory: services/frontend
+        run: |
+          RESULT=$(npm test -- --run 2>&1) || true
+          PASSED=$(echo "$RESULT" | grep -oP '\d+(?= passed)' | head -1 || echo "0")
+          FAILED=$(echo "$RESULT" | grep -oP '\d+(?= failed)' | head -1 || echo "0")
+
+          if [ "$FAILED" = "0" ] && [ "$PASSED" != "0" ]; then
+            echo "result=passed" >> $GITHUB_OUTPUT
+          elif [ "$PASSED" = "0" ] && [ "$FAILED" = "0" ]; then
+            echo "result=skipped" >> $GITHUB_OUTPUT
+          else
+            echo "result=failed" >> $GITHUB_OUTPUT
+          fi
+          echo "count=$PASSED passed, $FAILED failed" >> $GITHUB_OUTPUT
+
+  # ==================================================================
+  # Security Scan (Weekly only)
+  # ==================================================================
+  security-scan:
+    name: Security Scan
+    runs-on: ubuntu-latest
+    if: github.event.schedule == '30 1 * * 0' || github.event.inputs.report_type == 'weekly' || github.event.inputs.report_type == 'full'
+    outputs:
+      vulnerabilities: ${{ steps.scan.outputs.vulns }}
+      critical: ${{ steps.scan.outputs.critical }}
+      high: ${{ steps.scan.outputs.high }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Run pip-audit
+        id: scan
+        continue-on-error: true
+        run: |
+          pip install pip-audit
+          RESULT=$(pip-audit -r services/backend/requirements/base.txt --format json 2>/dev/null || echo '[]')
+          TOTAL=$(echo "$RESULT" | jq 'length' 2>/dev/null || echo "0")
+          CRITICAL=$(echo "$RESULT" | jq '[.[] | select(.vulns[]?.fix_versions != null)] | length' 2>/dev/null || echo "0")
+
+          echo "vulns=$TOTAL" >> $GITHUB_OUTPUT
+          echo "critical=$CRITICAL" >> $GITHUB_OUTPUT
+          echo "high=0" >> $GITHUB_OUTPUT
+
+  # ==================================================================
+  # Generate and Send Report
+  # ==================================================================
+  send-report:
+    name: Send Telegram Report
+    runs-on: ubuntu-latest
+    needs: [health-check, run-tests, security-scan]
+    if: always()
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Determine Report Type
+        id: report-type
+        run: |
+          if [ "${{ github.event.schedule }}" = "30 1 * * 0" ] || [ "${{ github.event.inputs.report_type }}" = "weekly" ]; then
+            echo "type=weekly" >> $GITHUB_OUTPUT
+            echo "emoji=📊" >> $GITHUB_OUTPUT
+          else
+            echo "type=daily" >> $GITHUB_OUTPUT
+            echo "emoji=📋" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Generate Report Message
+        id: message
+        run: |
+          # Determine overall status
+          BACKEND_TESTS="${{ needs.run-tests.outputs.backend_tests }}"
+          FRONTEND_TESTS="${{ needs.run-tests.outputs.frontend_tests }}"
+
+          if [ "$BACKEND_TESTS" = "passed" ] && [ "$FRONTEND_TESTS" = "passed" ]; then
+            STATUS="✅ All Checks Passed"
+            STATUS_EMOJI="✅"
+          elif [ "$BACKEND_TESTS" = "failed" ] || [ "$FRONTEND_TESTS" = "failed" ]; then
+            STATUS="❌ Some Checks Failed"
+            STATUS_EMOJI="❌"
+          else
+            STATUS="⚠️ Partial Results"
+            STATUS_EMOJI="⚠️"
+          fi
+
+          # Build message
+          cat << 'EOF' > /tmp/message.txt
+          ${{ steps.report-type.outputs.emoji }} *Chetak Trading Platform*
+          ${{ steps.report-type.outputs.type == 'weekly' && '📅 Weekly Report' || '📅 Daily Health Check' }}
+
+          *Status:* $STATUS
+          ━━━━━━━━━━━━━━━━━━━━━
+
+          *🧪 Test Results*
+          • Backend: ${{ needs.run-tests.outputs.backend_tests == 'passed' && '✅' || needs.run-tests.outputs.backend_tests == 'failed' && '❌' || '⏭️' }} ${{ needs.run-tests.outputs.backend_count || 'N/A' }}
+          • Frontend: ${{ needs.run-tests.outputs.frontend_tests == 'passed' && '✅' || needs.run-tests.outputs.frontend_tests == 'failed' && '❌' || '⏭️' }} ${{ needs.run-tests.outputs.frontend_count || 'N/A' }}
+          EOF
+
+          # Add security section for weekly reports
+          if [ "${{ steps.report-type.outputs.type }}" = "weekly" ]; then
+            cat << 'EOF' >> /tmp/message.txt
+
+          *🔒 Security Scan*
+          • Vulnerabilities: ${{ needs.security-scan.outputs.vulnerabilities || '0' }}
+          • Critical: ${{ needs.security-scan.outputs.critical || '0' }}
+          EOF
+          fi
+
+          # Add footer
+          cat << 'EOF' >> /tmp/message.txt
+
+          ━━━━━━━━━━━━━━━━━━━━━
+          🔗 [View Details](https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }})
+          EOF
+
+          # Replace variables in message
+          sed -i "s/\$STATUS/$STATUS/g" /tmp/message.txt
+
+          # URL encode the message for Telegram API
+          MESSAGE=$(cat /tmp/message.txt)
+          echo "message<<EOFMSG" >> $GITHUB_OUTPUT
+          echo "$MESSAGE" >> $GITHUB_OUTPUT
+          echo "EOFMSG" >> $GITHUB_OUTPUT
+
+      - name: Send to Telegram
+        if: ${{ secrets.TELEGRAM_BOT_TOKEN != '' && secrets.TELEGRAM_CHAT_ID != '' }}
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          MESSAGE='${{ steps.message.outputs.message }}'
+
+          curl -s -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+            -H "Content-Type: application/json" \
+            -d @- << EOF
+          {
+            "chat_id": "${TELEGRAM_CHAT_ID}",
+            "text": $(echo "$MESSAGE" | jq -Rs .),
+            "parse_mode": "Markdown",
+            "disable_web_page_preview": true
+          }
+          EOF
+
+      - name: Log Report (if Telegram not configured)
+        if: ${{ secrets.TELEGRAM_BOT_TOKEN == '' || secrets.TELEGRAM_CHAT_ID == '' }}
+        run: |
+          echo "::warning::Telegram not configured. Set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID secrets."
+          echo "Report that would be sent:"
+          echo "${{ steps.message.outputs.message }}"
+
+  # ==================================================================
+  # Alert on Critical Failures
+  # ==================================================================
+  alert-failures:
+    name: Alert on Failures
+    runs-on: ubuntu-latest
+    needs: [run-tests]
+    if: failure() && (secrets.TELEGRAM_BOT_TOKEN != '' && secrets.TELEGRAM_CHAT_ID != '')
+    steps:
+      - name: Send Alert
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          curl -s -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+            -H "Content-Type: application/json" \
+            -d @- << EOF
+          {
+            "chat_id": "${TELEGRAM_CHAT_ID}",
+            "text": "🚨 *ALERT: Chetak CI Failure*\n\nScheduled tests have failed!\n\n🔗 [View Logs](https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }})",
+            "parse_mode": "Markdown",
+            "disable_web_page_preview": true
+          }
+          EOF

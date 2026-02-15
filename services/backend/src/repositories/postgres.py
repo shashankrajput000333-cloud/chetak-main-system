@@ -1,0 +1,755 @@
+"""PostgreSQL (asyncpg) implementations of repository interfaces.
+
+These are the Adapter-layer concrete classes that the application wires at
+startup.  Logic-layer code never imports from this module directly -- it
+depends on the ABCs in ``base.py``.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import time
+from typing import Any
+
+import asyncpg
+
+from .base import (
+    OrderRecord,
+    OrderRepository,
+    StrategyRecord,
+    StrategyRepository,
+    UserRecord,
+    UserRepository,
+    BacktestResultRecord,
+    BacktestResultRepository,
+    WalkForwardResultRecord,
+    WalkForwardResultRepository,
+    PaperTradingSessionRecord,
+    PaperTradingSessionRepository,
+    MonteCarloResultRecord,
+    MonteCarloResultRepository,
+    RiskSnapshotRecord,
+    RiskSnapshotRepository,
+    PerformanceReportRecord,
+    PerformanceReportRepository,
+    TradeLogRecord,
+    TradeLogRepository,
+    MarginSnapshotRecord,
+    MarginSnapshotRepository,
+    FillRecord,
+    FillRepository,
+)
+
+logger = logging.getLogger(__name__)
+
+__all__ = [
+    "PgOrderRepository", "PgStrategyRepository", "PgUserRepository",
+    "PgBacktestResultRepository", "PgWalkForwardResultRepository",
+    "PgPaperTradingSessionRepository", "PgMonteCarloResultRepository",
+    "PgRiskSnapshotRepository", "PgPerformanceReportRepository",
+    "PgTradeLogRepository", "PgMarginSnapshotRepository", "PgFillRepository",
+]
+
+
+class PgOrderRepository(OrderRepository):
+    """asyncpg-backed order repository."""
+
+    def __init__(self, pool: asyncpg.Pool) -> None:
+        self._pool = pool
+
+    async def insert(self, order: OrderRecord) -> None:
+        await self._pool.execute(
+            """
+            INSERT INTO orders
+                (order_id, symbol, side, quantity, price_paisa, order_type,
+                 status, user_id, strategy_id, broker_order_id, created_at)
+            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+            """,
+            order.order_id,
+            order.symbol,
+            order.side,
+            order.quantity,
+            order.price_paisa,
+            order.order_type,
+            order.status,
+            order.user_id,
+            order.strategy_id,
+            order.broker_order_id,
+            order.created_at or int(time.time() * 1000),
+        )
+
+    async def get_by_id(self, order_id: str) -> OrderRecord | None:
+        row = await self._pool.fetchrow(
+            "SELECT * FROM orders WHERE order_id = $1", order_id
+        )
+        return self._to_record(row) if row else None
+
+    # Allowlist of filterable columns -- guards against SQL injection in
+    # dynamic WHERE clause construction.
+    _ORDER_FILTER_COLS = frozenset({"symbol", "status", "user_id"})
+
+    async def list_orders(
+        self,
+        *,
+        symbol: str | None = None,
+        status: str | None = None,
+        user_id: str | None = None,
+        limit: int = 100,
+    ) -> list[OrderRecord]:
+        clauses: list[str] = []
+        args: list[Any] = []
+        idx = 1
+
+        for col, val in [("symbol", symbol), ("status", status), ("user_id", user_id)]:
+            if val is not None and col in self._ORDER_FILTER_COLS:
+                clauses.append(f"{col} = ${idx}")
+                args.append(val)
+                idx += 1
+
+        where_sql = (" WHERE " + " AND ".join(clauses)) if clauses else ""
+        query = f"SELECT * FROM orders{where_sql} ORDER BY created_at DESC LIMIT ${idx}"
+        args.append(limit)
+
+        rows = await self._pool.fetch(query, *args)
+        return [self._to_record(r) for r in rows]
+
+    async def update_status(self, order_id: str, status: str) -> None:
+        await self._pool.execute(
+            "UPDATE orders SET status = $1, updated_at = $2 WHERE order_id = $3",
+            status,
+            int(time.time() * 1000),
+            order_id,
+        )
+
+    async def get_by_ids(self, order_ids: list[str]) -> list[OrderRecord]:
+        """Batch-fetch orders -- single round-trip for N order IDs."""
+        if not order_ids:
+            return []
+        rows = await self._pool.fetch(
+            "SELECT * FROM orders WHERE order_id = ANY($1::text[]) ORDER BY created_at DESC",
+            order_ids,
+        )
+        return [self._to_record(r) for r in rows]
+
+    async def count_active_by_symbol(self, symbol: str) -> int:
+        """Count active orders for risk pre-trade check (uses partial index)."""
+        row = await self._pool.fetchrow(
+            """SELECT COUNT(*) AS cnt FROM orders
+               WHERE symbol = $1
+                 AND status NOT IN ('filled','cancelled','rejected','expired','error')""",
+            symbol,
+        )
+        return int(row["cnt"]) if row else 0
+
+    @staticmethod
+    def _to_record(row: asyncpg.Record) -> OrderRecord:
+        return OrderRecord(
+            order_id=row["order_id"],
+            symbol=row["symbol"],
+            side=row["side"],
+            quantity=row["quantity"],
+            price_paisa=row["price_paisa"],
+            order_type=row.get("order_type", "MARKET"),
+            status=row.get("status", "new"),
+            user_id=row.get("user_id", ""),
+            strategy_id=row.get("strategy_id", ""),
+            broker_order_id=row.get("broker_order_id", ""),
+            created_at=row.get("created_at", 0),
+            updated_at=row.get("updated_at", 0),
+        )
+
+
+class PgStrategyRepository(StrategyRepository):
+    """asyncpg-backed strategy repository."""
+
+    def __init__(self, pool: asyncpg.Pool) -> None:
+        self._pool = pool
+
+    async def insert(self, strategy: StrategyRecord) -> None:
+        await self._pool.execute(
+            """
+            INSERT INTO strategies
+                (strategy_id, name, strategy_type, symbols, params,
+                 enabled, risk_budget, max_position_size, created_at)
+            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+            """,
+            strategy.strategy_id,
+            strategy.name,
+            strategy.strategy_type,
+            json.dumps(strategy.symbols),
+            json.dumps(strategy.params),
+            strategy.enabled,
+            strategy.risk_budget,
+            strategy.max_position_size,
+            strategy.created_at or int(time.time() * 1000),
+        )
+
+    async def get_by_id(self, strategy_id: str) -> StrategyRecord | None:
+        row = await self._pool.fetchrow(
+            "SELECT * FROM strategies WHERE strategy_id = $1", strategy_id
+        )
+        return self._to_record(row) if row else None
+
+    async def list_strategies(self, *, enabled: bool | None = None) -> list[StrategyRecord]:
+        if enabled is not None:
+            rows = await self._pool.fetch(
+                "SELECT * FROM strategies WHERE enabled = $1 ORDER BY created_at DESC",
+                enabled,
+            )
+        else:
+            rows = await self._pool.fetch(
+                "SELECT * FROM strategies ORDER BY created_at DESC"
+            )
+        return [self._to_record(r) for r in rows]
+
+    # Allowlist of columns that can be updated dynamically.
+    _STRATEGY_UPDATABLE = frozenset({
+        "name", "strategy_type", "symbols", "params",
+        "enabled", "risk_budget", "max_position_size",
+    })
+
+    async def update(self, strategy_id: str, **fields: Any) -> None:
+        if not fields:
+            return
+        sets: list[str] = []
+        args: list[Any] = []
+        idx = 1
+        for key, val in fields.items():
+            if key not in self._STRATEGY_UPDATABLE:
+                raise ValueError(f"Column '{key}' is not updatable on strategies")
+            if key in ("symbols", "params"):
+                val = json.dumps(val)
+            sets.append(f"{key} = ${idx}")
+            args.append(val)
+            idx += 1
+        sets.append(f"updated_at = ${idx}")
+        args.append(int(time.time() * 1000))
+        idx += 1
+        args.append(strategy_id)
+        query = f"UPDATE strategies SET {', '.join(sets)} WHERE strategy_id = ${idx}"
+        await self._pool.execute(query, *args)
+
+    async def delete(self, strategy_id: str) -> None:
+        await self._pool.execute(
+            "DELETE FROM strategies WHERE strategy_id = $1", strategy_id
+        )
+
+    @staticmethod
+    def _to_record(row: asyncpg.Record) -> StrategyRecord:
+        symbols = row.get("symbols", "[]")
+        params = row.get("params", "{}")
+        return StrategyRecord(
+            strategy_id=row["strategy_id"],
+            name=row["name"],
+            strategy_type=row["strategy_type"],
+            symbols=json.loads(symbols) if isinstance(symbols, str) else symbols,
+            params=json.loads(params) if isinstance(params, str) else params,
+            enabled=row.get("enabled", True),
+            risk_budget=float(row.get("risk_budget", 50_000)),
+            max_position_size=int(row.get("max_position_size", 100)),
+            created_at=row.get("created_at", 0),
+            updated_at=row.get("updated_at", 0),
+        )
+
+
+class PgUserRepository(UserRepository):
+    """asyncpg-backed user repository."""
+
+    def __init__(self, pool: asyncpg.Pool) -> None:
+        self._pool = pool
+
+    async def insert(self, user: UserRecord) -> None:
+        await self._pool.execute(
+            """
+            INSERT INTO users (user_id, username, email, role, hashed_password, trading_pin_hash, created_at)
+            VALUES ($1,$2,$3,$4,$5,$6,$7)
+            """,
+            user.user_id,
+            user.username,
+            user.email,
+            user.role,
+            user.hashed_password,
+            user.trading_pin_hash,
+            user.created_at or int(time.time() * 1000),
+        )
+
+    async def get_by_id(self, user_id: str) -> UserRecord | None:
+        row = await self._pool.fetchrow(
+            "SELECT * FROM users WHERE user_id = $1", user_id
+        )
+        return self._to_record(row) if row else None
+
+    async def get_by_username(self, username: str) -> UserRecord | None:
+        row = await self._pool.fetchrow(
+            "SELECT * FROM users WHERE username = $1", username
+        )
+        return self._to_record(row) if row else None
+
+    # Allowlist of columns that can be updated dynamically.
+    _USER_UPDATABLE = frozenset({
+        "email", "role", "hashed_password", "trading_pin_hash",
+    })
+
+    async def update(self, user_id: str, **fields: Any) -> None:
+        if not fields:
+            return
+        sets: list[str] = []
+        args: list[Any] = []
+        idx = 1
+        for key, val in fields.items():
+            if key not in self._USER_UPDATABLE:
+                raise ValueError(f"Column '{key}' is not updatable on users")
+            sets.append(f"{key} = ${idx}")
+            args.append(val)
+            idx += 1
+        args.append(user_id)
+        query = f"UPDATE users SET {', '.join(sets)} WHERE user_id = ${idx}"
+        await self._pool.execute(query, *args)
+
+    @staticmethod
+    def _to_record(row: asyncpg.Record) -> UserRecord:
+        return UserRecord(
+            user_id=row["user_id"],
+            username=row["username"],
+            email=row.get("email", ""),
+            role=row.get("role", "trader"),
+            hashed_password=row.get("hashed_password", ""),
+            trading_pin_hash=row.get("trading_pin_hash", ""),
+            created_at=row.get("created_at", 0),
+        )
+
+
+# ---------------------------------------------------------------------------
+# Stream 2: New repository implementations
+# ---------------------------------------------------------------------------
+
+
+class PgBacktestResultRepository(BacktestResultRepository):
+    """asyncpg-backed backtest result repository."""
+
+    def __init__(self, pool: asyncpg.Pool) -> None:
+        self._pool = pool
+
+    async def save(self, dto: BacktestResultRecord) -> int:
+        row = await self._pool.fetchrow(
+            """INSERT INTO backtest_results (result_uid, strategy_name, config, metrics, equity_curve, trades, status)
+               VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id""",
+            dto.result_uid, dto.strategy_name, json.dumps(dto.config),
+            json.dumps(dto.metrics), json.dumps(dto.equity_curve),
+            json.dumps(dto.trades), dto.status,
+        )
+        return int(row["id"])
+
+    async def get_by_uid(self, uid: str) -> BacktestResultRecord | None:
+        row = await self._pool.fetchrow("SELECT * FROM backtest_results WHERE result_uid = $1", uid)
+        if not row:
+            return None
+        return self._to_record(row)
+
+    async def list_recent(self, limit: int = 20) -> list[BacktestResultRecord]:
+        rows = await self._pool.fetch("SELECT * FROM backtest_results ORDER BY created_at DESC LIMIT $1", limit)
+        return [self._to_record(r) for r in rows]
+
+    @staticmethod
+    def _to_record(row: asyncpg.Record) -> BacktestResultRecord:
+        return BacktestResultRecord(
+            id=row["id"],
+            result_uid=row["result_uid"],
+            strategy_name=row.get("strategy_name", ""),
+            config=json.loads(row["config"]) if isinstance(row.get("config"), str) else (row.get("config") or {}),
+            metrics=json.loads(row["metrics"]) if isinstance(row.get("metrics"), str) else (row.get("metrics") or {}),
+            equity_curve=json.loads(row["equity_curve"]) if isinstance(row.get("equity_curve"), str) else (row.get("equity_curve") or []),
+            trades=json.loads(row["trades"]) if isinstance(row.get("trades"), str) else (row.get("trades") or []),
+            status=row["status"],
+            created_at=row.get("created_at"),
+        )
+
+
+class PgWalkForwardResultRepository(WalkForwardResultRepository):
+    """asyncpg-backed walk-forward result repository."""
+
+    def __init__(self, pool: asyncpg.Pool) -> None:
+        self._pool = pool
+
+    async def save(self, dto: WalkForwardResultRecord) -> int:
+        row = await self._pool.fetchrow(
+            """INSERT INTO walk_forward_results (result_uid, strategy_name, config, windows, aggregated_metrics, status)
+               VALUES ($1,$2,$3,$4,$5,$6) RETURNING id""",
+            dto.result_uid, dto.strategy_name, json.dumps(dto.config),
+            json.dumps(dto.windows), json.dumps(dto.aggregated_metrics), dto.status,
+        )
+        return int(row["id"])
+
+    async def get_by_uid(self, uid: str) -> WalkForwardResultRecord | None:
+        row = await self._pool.fetchrow("SELECT * FROM walk_forward_results WHERE result_uid = $1", uid)
+        if not row:
+            return None
+        return self._to_record(row)
+
+    async def list_recent(self, limit: int = 20) -> list[WalkForwardResultRecord]:
+        rows = await self._pool.fetch("SELECT * FROM walk_forward_results ORDER BY created_at DESC LIMIT $1", limit)
+        return [self._to_record(r) for r in rows]
+
+    @staticmethod
+    def _to_record(row: asyncpg.Record) -> WalkForwardResultRecord:
+        return WalkForwardResultRecord(
+            id=row["id"],
+            result_uid=row["result_uid"],
+            strategy_name=row.get("strategy_name", ""),
+            config=json.loads(row["config"]) if isinstance(row.get("config"), str) else (row.get("config") or {}),
+            windows=json.loads(row["windows"]) if isinstance(row.get("windows"), str) else (row.get("windows") or []),
+            aggregated_metrics=json.loads(row["aggregated_metrics"]) if isinstance(row.get("aggregated_metrics"), str) else (row.get("aggregated_metrics") or {}),
+            status=row["status"],
+            created_at=row.get("created_at"),
+        )
+
+
+class PgPaperTradingSessionRepository(PaperTradingSessionRepository):
+    """asyncpg-backed paper trading session repository."""
+
+    def __init__(self, pool: asyncpg.Pool) -> None:
+        self._pool = pool
+
+    async def save(self, dto: PaperTradingSessionRecord) -> int:
+        row = await self._pool.fetchrow(
+            """INSERT INTO paper_trading_sessions (session_uid, strategy_name, symbols, status, portfolio, initial_capital)
+               VALUES ($1,$2,$3,$4,$5,$6) RETURNING id""",
+            dto.session_uid, dto.strategy_name, json.dumps(dto.symbols),
+            dto.status, json.dumps(dto.portfolio), dto.initial_capital,
+        )
+        return int(row["id"])
+
+    async def get_by_uid(self, uid: str) -> PaperTradingSessionRecord | None:
+        row = await self._pool.fetchrow("SELECT * FROM paper_trading_sessions WHERE session_uid = $1", uid)
+        if not row:
+            return None
+        return self._to_record(row)
+
+    async def update_status(self, session_uid: str, status: str, portfolio: dict | None = None) -> None:
+        if portfolio is not None:
+            await self._pool.execute(
+                "UPDATE paper_trading_sessions SET status=$1, portfolio=$2, stopped_at=NOW() WHERE session_uid=$3",
+                status, json.dumps(portfolio), session_uid,
+            )
+        else:
+            await self._pool.execute(
+                "UPDATE paper_trading_sessions SET status=$1, stopped_at=NOW() WHERE session_uid=$2",
+                status, session_uid,
+            )
+
+    async def list_sessions(self, status: str | None = None, limit: int = 20) -> list[PaperTradingSessionRecord]:
+        if status:
+            rows = await self._pool.fetch(
+                "SELECT * FROM paper_trading_sessions WHERE status=$1 ORDER BY started_at DESC LIMIT $2", status, limit,
+            )
+        else:
+            rows = await self._pool.fetch(
+                "SELECT * FROM paper_trading_sessions ORDER BY started_at DESC LIMIT $1", limit,
+            )
+        return [self._to_record(r) for r in rows]
+
+    @staticmethod
+    def _to_record(row: asyncpg.Record) -> PaperTradingSessionRecord:
+        return PaperTradingSessionRecord(
+            id=row["id"],
+            session_uid=row["session_uid"],
+            strategy_name=row.get("strategy_name", ""),
+            symbols=json.loads(row["symbols"]) if isinstance(row.get("symbols"), str) else (row.get("symbols") or []),
+            status=row["status"],
+            portfolio=json.loads(row["portfolio"]) if isinstance(row.get("portfolio"), str) else (row.get("portfolio") or {}),
+            initial_capital=float(row.get("initial_capital", 1_000_000.0)),
+            started_at=row.get("started_at"),
+            stopped_at=row.get("stopped_at"),
+        )
+
+
+class PgMonteCarloResultRepository(MonteCarloResultRepository):
+    """asyncpg-backed Monte Carlo result repository."""
+
+    def __init__(self, pool: asyncpg.Pool) -> None:
+        self._pool = pool
+
+    async def save(self, dto: MonteCarloResultRecord) -> int:
+        row = await self._pool.fetchrow(
+            """INSERT INTO monte_carlo_results (result_uid, backtest_id, config, result, status)
+               VALUES ($1,$2,$3,$4,$5) RETURNING id""",
+            dto.result_uid, dto.backtest_id, json.dumps(dto.config), json.dumps(dto.result), dto.status,
+        )
+        return int(row["id"])
+
+    async def get_by_uid(self, uid: str) -> MonteCarloResultRecord | None:
+        row = await self._pool.fetchrow("SELECT * FROM monte_carlo_results WHERE result_uid = $1", uid)
+        if not row:
+            return None
+        return self._to_record(row)
+
+    async def list_recent(self, limit: int = 20) -> list[MonteCarloResultRecord]:
+        rows = await self._pool.fetch("SELECT * FROM monte_carlo_results ORDER BY created_at DESC LIMIT $1", limit)
+        return [self._to_record(r) for r in rows]
+
+    @staticmethod
+    def _to_record(row: asyncpg.Record) -> MonteCarloResultRecord:
+        return MonteCarloResultRecord(
+            id=row["id"],
+            result_uid=row["result_uid"],
+            backtest_id=row.get("backtest_id"),
+            config=json.loads(row["config"]) if isinstance(row.get("config"), str) else (row.get("config") or {}),
+            result=json.loads(row["result"]) if isinstance(row.get("result"), str) else (row.get("result") or {}),
+            status=row["status"],
+            created_at=row.get("created_at"),
+        )
+
+
+class PgRiskSnapshotRepository(RiskSnapshotRepository):
+    """asyncpg-backed risk snapshot repository."""
+
+    def __init__(self, pool: asyncpg.Pool) -> None:
+        self._pool = pool
+
+    async def save(self, dto: RiskSnapshotRecord) -> int:
+        row = await self._pool.fetchrow(
+            """INSERT INTO risk_snapshots (snapshot_uid, var_result, stress_result, concentration, correlations)
+               VALUES ($1,$2,$3,$4,$5) RETURNING id""",
+            dto.snapshot_uid, json.dumps(dto.var_result), json.dumps(dto.stress_result),
+            json.dumps(dto.concentration), json.dumps(dto.correlations),
+        )
+        return int(row["id"])
+
+    async def get_by_uid(self, uid: str) -> RiskSnapshotRecord | None:
+        row = await self._pool.fetchrow("SELECT * FROM risk_snapshots WHERE snapshot_uid = $1", uid)
+        if not row:
+            return None
+        return self._to_record(row)
+
+    async def list_recent(self, limit: int = 20) -> list[RiskSnapshotRecord]:
+        rows = await self._pool.fetch("SELECT * FROM risk_snapshots ORDER BY timestamp DESC LIMIT $1", limit)
+        return [self._to_record(r) for r in rows]
+
+    @staticmethod
+    def _to_record(row: asyncpg.Record) -> RiskSnapshotRecord:
+        return RiskSnapshotRecord(
+            id=row["id"],
+            snapshot_uid=row["snapshot_uid"],
+            timestamp=row.get("timestamp"),
+            var_result=json.loads(row["var_result"]) if isinstance(row.get("var_result"), str) else (row.get("var_result") or {}),
+            stress_result=json.loads(row["stress_result"]) if isinstance(row.get("stress_result"), str) else (row.get("stress_result") or {}),
+            concentration=json.loads(row["concentration"]) if isinstance(row.get("concentration"), str) else (row.get("concentration") or {}),
+            correlations=json.loads(row["correlations"]) if isinstance(row.get("correlations"), str) else (row.get("correlations") or {}),
+        )
+
+
+class PgPerformanceReportRepository(PerformanceReportRepository):
+    """asyncpg-backed performance report repository."""
+
+    def __init__(self, pool: asyncpg.Pool) -> None:
+        self._pool = pool
+
+    async def save(self, dto: PerformanceReportRecord) -> int:
+        row = await self._pool.fetchrow(
+            """INSERT INTO performance_reports (report_uid, period, attribution, monthly, by_strategy)
+               VALUES ($1,$2,$3,$4,$5) RETURNING id""",
+            dto.report_uid, dto.period, json.dumps(dto.attribution),
+            json.dumps(dto.monthly), json.dumps(dto.by_strategy),
+        )
+        return int(row["id"])
+
+    async def get_by_uid(self, uid: str) -> PerformanceReportRecord | None:
+        row = await self._pool.fetchrow("SELECT * FROM performance_reports WHERE report_uid = $1", uid)
+        if not row:
+            return None
+        return self._to_record(row)
+
+    async def list_recent(self, limit: int = 20) -> list[PerformanceReportRecord]:
+        rows = await self._pool.fetch("SELECT * FROM performance_reports ORDER BY created_at DESC LIMIT $1", limit)
+        return [self._to_record(r) for r in rows]
+
+    @staticmethod
+    def _to_record(row: asyncpg.Record) -> PerformanceReportRecord:
+        return PerformanceReportRecord(
+            id=row["id"],
+            report_uid=row["report_uid"],
+            period=row.get("period", ""),
+            attribution=json.loads(row["attribution"]) if isinstance(row.get("attribution"), str) else (row.get("attribution") or {}),
+            monthly=json.loads(row["monthly"]) if isinstance(row.get("monthly"), str) else (row.get("monthly") or {}),
+            by_strategy=json.loads(row["by_strategy"]) if isinstance(row.get("by_strategy"), str) else (row.get("by_strategy") or {}),
+            created_at=row.get("created_at"),
+        )
+
+
+class PgTradeLogRepository(TradeLogRepository):
+    """asyncpg-backed trade log repository."""
+
+    def __init__(self, pool: asyncpg.Pool) -> None:
+        self._pool = pool
+
+    async def insert(self, dto: TradeLogRecord) -> int:
+        row = await self._pool.fetchrow(
+            """INSERT INTO trade_log (order_id, trade_id, timestamp, symbol, exchange, segment, side, quantity,
+                fill_price, order_type, status, strategy_id, strategy_name, total_charges, net_value)
+               VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING id""",
+            dto.order_id, dto.trade_id, dto.timestamp, dto.symbol, dto.exchange,
+            dto.segment, dto.side, dto.quantity, dto.fill_price, dto.order_type,
+            dto.status, dto.strategy_id, dto.strategy_name, dto.total_charges, dto.net_value,
+        )
+        return int(row["id"])
+
+    # Allowlist of filterable columns for trade_log queries.
+    _TRADE_FILTER_COLS = frozenset({"symbol", "strategy_id"})
+
+    async def list_trades(
+        self, *, symbol: str | None = None, strategy_id: str | None = None, limit: int = 100,
+    ) -> list[TradeLogRecord]:
+        clauses: list[str] = []
+        args: list[Any] = []
+        idx = 1
+        for col, val in [("symbol", symbol), ("strategy_id", strategy_id)]:
+            if val is not None and col in self._TRADE_FILTER_COLS:
+                clauses.append(f"{col} = ${idx}")
+                args.append(val)
+                idx += 1
+        where_sql = (" WHERE " + " AND ".join(clauses)) if clauses else ""
+        query = f"SELECT * FROM trade_log{where_sql} ORDER BY timestamp DESC LIMIT ${idx}"
+        args.append(limit)
+        rows = await self._pool.fetch(query, *args)
+        return [self._to_record(r) for r in rows]
+
+    async def aggregate_monthly_pnl(self) -> list[dict]:
+        """Return monthly P&L aggregation from the trade_log table."""
+        rows = await self._pool.fetch(
+            """
+            SELECT
+                EXTRACT(YEAR  FROM timestamp)::int AS year,
+                EXTRACT(MONTH FROM timestamp)::int AS month,
+                COALESCE(SUM(net_value), 0)         AS pnl,
+                COUNT(*)::int                       AS trade_count
+            FROM trade_log
+            GROUP BY year, month
+            ORDER BY year, month
+            """
+        )
+        return [dict(r) for r in rows]
+
+    async def aggregate_by_strategy(self) -> list[dict]:
+        """Return per-strategy P&L summary from the trade_log table."""
+        rows = await self._pool.fetch(
+            """
+            SELECT
+                strategy_id,
+                COALESCE(SUM(net_value), 0)   AS total_pnl,
+                COUNT(*)::int                 AS trade_count,
+                ROUND(
+                    CAST(
+                        SUM(CASE WHEN net_value > 0 THEN 1 ELSE 0 END)::float /
+                        NULLIF(COUNT(*), 0)
+                    AS numeric), 4
+                )                             AS win_rate
+            FROM trade_log
+            GROUP BY strategy_id
+            ORDER BY total_pnl DESC
+            """
+        )
+        return [dict(r) for r in rows]
+
+    @staticmethod
+    def _to_record(row: asyncpg.Record) -> TradeLogRecord:
+        return TradeLogRecord(
+            id=row["id"],
+            order_id=row.get("order_id", ""),
+            trade_id=row.get("trade_id", ""),
+            timestamp=row.get("timestamp"),
+            symbol=row.get("symbol", ""),
+            exchange=row.get("exchange", "NSE"),
+            segment=row.get("segment", "EQ"),
+            side=row.get("side", ""),
+            quantity=int(row.get("quantity", 0)),
+            fill_price=float(row.get("fill_price", 0.0)),
+            order_type=row.get("order_type", "MARKET"),
+            status=row.get("status", ""),
+            strategy_id=row.get("strategy_id", ""),
+            strategy_name=row.get("strategy_name", ""),
+            total_charges=float(row.get("total_charges", 0.0)),
+            net_value=float(row.get("net_value", 0.0)),
+            created_at=row.get("created_at"),
+        )
+
+
+class PgMarginSnapshotRepository(MarginSnapshotRepository):
+    """asyncpg-backed margin snapshot repository."""
+
+    def __init__(self, pool: asyncpg.Pool) -> None:
+        self._pool = pool
+
+    async def insert(self, dto: MarginSnapshotRecord) -> int:
+        row = await self._pool.fetchrow(
+            """INSERT INTO margin_snapshot (broker, total_available, total_used, utilization_pct, by_strategy, by_segment)
+               VALUES ($1,$2,$3,$4,$5,$6) RETURNING id""",
+            dto.broker, dto.total_available, dto.total_used,
+            dto.utilization_pct, json.dumps(dto.by_strategy), json.dumps(dto.by_segment),
+        )
+        return int(row["id"])
+
+    async def list_recent(self, limit: int = 20) -> list[MarginSnapshotRecord]:
+        rows = await self._pool.fetch("SELECT * FROM margin_snapshot ORDER BY timestamp DESC LIMIT $1", limit)
+        return [self._to_record(r) for r in rows]
+
+    @staticmethod
+    def _to_record(row: asyncpg.Record) -> MarginSnapshotRecord:
+        return MarginSnapshotRecord(
+            id=row["id"],
+            timestamp=row.get("timestamp"),
+            broker=row.get("broker", ""),
+            total_available=float(row.get("total_available", 0.0)),
+            total_used=float(row.get("total_used", 0.0)),
+            utilization_pct=float(row.get("utilization_pct", 0.0)),
+            by_strategy=json.loads(row["by_strategy"]) if isinstance(row.get("by_strategy"), str) else (row.get("by_strategy") or {}),
+            by_segment=json.loads(row["by_segment"]) if isinstance(row.get("by_segment"), str) else (row.get("by_segment") or {}),
+        )
+
+
+class PgFillRepository(FillRepository):
+    """asyncpg-backed fill repository."""
+
+    def __init__(self, pool: asyncpg.Pool) -> None:
+        self._pool = pool
+
+    async def insert(self, dto: FillRecord) -> int:
+        row = await self._pool.fetchrow(
+            """INSERT INTO fills (fill_id, order_id, symbol, side, quantity, price_paisa, timestamp, broker_fill_id)
+               VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id""",
+            dto.fill_id, dto.order_id, dto.symbol, dto.side,
+            dto.quantity, dto.price_paisa, dto.timestamp, dto.broker_fill_id,
+        )
+        return int(row["id"])
+
+    async def get_by_order_id(self, order_id: str) -> list[FillRecord]:
+        rows = await self._pool.fetch("SELECT * FROM fills WHERE order_id = $1 ORDER BY timestamp", order_id)
+        return [self._to_fill(r) for r in rows]
+
+    async def get_by_order_ids(self, order_ids: list[str]) -> dict[str, list[FillRecord]]:
+        """Batch-fetch fills for multiple orders -- single round-trip."""
+        if not order_ids:
+            return {}
+        rows = await self._pool.fetch(
+            "SELECT * FROM fills WHERE order_id = ANY($1::text[]) ORDER BY timestamp",
+            order_ids,
+        )
+        result: dict[str, list[FillRecord]] = {oid: [] for oid in order_ids}
+        for r in rows:
+            oid = r["order_id"]
+            if oid in result:
+                result[oid].append(self._to_fill(r))
+        return result
+
+    async def list_recent(self, limit: int = 50) -> list[FillRecord]:
+        rows = await self._pool.fetch("SELECT * FROM fills ORDER BY timestamp DESC LIMIT $1", limit)
+        return [self._to_fill(r) for r in rows]
+
+    @staticmethod
+    def _to_fill(r: asyncpg.Record) -> FillRecord:
+        return FillRecord(
+            id=r["id"], fill_id=r["fill_id"], order_id=r["order_id"],
+            symbol=r["symbol"], side=r["side"], quantity=r["quantity"],
+            price_paisa=r["price_paisa"], timestamp=r.get("timestamp"),
+            broker_fill_id=r.get("broker_fill_id", ""),
+        )

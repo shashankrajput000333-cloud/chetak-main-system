@@ -1,0 +1,12 @@
+# Chetak Trading Platform - Load Testing Dependencies
+
+# Locust load testing framework
+locust>=2.20.0
+
+# WebSocket support for Locust
+websocket-client>=1.7.0
+gevent-websocket>=0.10.1
+
+# Utilities
+faker>=22.0.0
+numpy>=1.26.0

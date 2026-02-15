@@ -1,24 +1,40 @@
 """Orchestrator endpoints -- deploy/undeploy/pause strategies."""
 from __future__ import annotations
+import logging
 import time
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 from typing import Any
 from ....core.auth import require_roles, verify_trading_pin
 from ....core.rate_limit import rate_limiter
 from ....notifications.in_app_notifier import in_app_notifier
+from ....orchestrator.strategy_manager import StrategyManager
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
 deploy_limiter = rate_limiter.dependency("orchestrator_deploy", max_requests=10, window_seconds=60)
 undeploy_limiter = rate_limiter.dependency("orchestrator_undeploy", max_requests=10, window_seconds=60)
 pause_limiter = rate_limiter.dependency("orchestrator_pause", max_requests=30, window_seconds=60)
 resume_limiter = rate_limiter.dependency("orchestrator_resume", max_requests=30, window_seconds=60)
 
+# Singleton strategy manager -- application-level lifecycle
+_strategy_manager: StrategyManager | None = None
+
+
+def get_strategy_manager() -> StrategyManager:
+    """Return the global StrategyManager, creating one lazily if needed."""
+    global _strategy_manager  # noqa: PLW0603
+    if _strategy_manager is None:
+        _strategy_manager = StrategyManager()
+    return _strategy_manager
+
 
 class DeployRequest(BaseModel):
     strategy_id: str
+    symbols: list[str] = []
+    broker: str = ""
     params: dict[str, Any] = {}
 
 
@@ -26,6 +42,14 @@ class DeployResponse(BaseModel):
     session_id: str
     status: str
     message: str = ""
+
+
+class SessionStatusResponse(BaseModel):
+    session_id: str
+    strategy_id: str
+    state: str
+    symbols: list[str] = []
+    broker: str = ""
 
 
 @router.post("/deploy", response_model=DeployResponse)
@@ -36,8 +60,18 @@ async def deploy_strategy(
     __: None = Depends(verify_trading_pin),
     ___: None = Depends(deploy_limiter),
 ):
-    # TODO: Delegate to Orchestrator strategy_manager
-    session_id = str(uuid4())
+    """Deploy a strategy via the StrategyManager."""
+    mgr = get_strategy_manager()
+    try:
+        session = await mgr.deploy(
+            strategy_id=req.strategy_id,
+            symbols=req.symbols,
+            broker=req.broker,
+            params=req.params,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
     await in_app_notifier.broadcast_channel(
         "strategy_status",
         {
@@ -46,11 +80,15 @@ async def deploy_strategy(
             "request_id": request.headers.get("X-Request-ID", str(uuid4())),
             "ts_ms": int(time.time() * 1000),
             "strategy_id": req.strategy_id,
-            "session_id": session_id,
-            "state": "deploying",
+            "session_id": session.session_id,
+            "state": session.state.value,
         },
     )
-    return DeployResponse(session_id=session_id, status="deploying", message="Strategy deployment queued")
+    return DeployResponse(
+        session_id=session.session_id,
+        status=session.state.value,
+        message="Strategy deployed",
+    )
 
 
 @router.post("/undeploy")
@@ -61,6 +99,12 @@ async def undeploy_strategy(
     __: None = Depends(verify_trading_pin),
     ___: None = Depends(undeploy_limiter),
 ):
+    """Undeploy a running strategy."""
+    mgr = get_strategy_manager()
+    session = await mgr.undeploy(strategy_id, reason="user_request")
+    if session is None:
+        raise HTTPException(status_code=404, detail="Strategy not currently deployed")
+
     await in_app_notifier.broadcast_channel(
         "strategy_status",
         {
@@ -69,10 +113,10 @@ async def undeploy_strategy(
             "request_id": request.headers.get("X-Request-ID", str(uuid4())),
             "ts_ms": int(time.time() * 1000),
             "strategy_id": strategy_id,
-            "state": "stopping",
+            "state": session.state.value,
         },
     )
-    return {"status": "stopping", "strategy_id": strategy_id}
+    return {"status": session.state.value, "strategy_id": strategy_id}
 
 
 @router.post("/pause")
@@ -82,6 +126,12 @@ async def pause_strategy(
     _: dict = Depends(require_roles("admin", "trader")),
     __: None = Depends(pause_limiter),
 ):
+    """Pause a running strategy."""
+    mgr = get_strategy_manager()
+    session = await mgr.pause(strategy_id)
+    if session is None:
+        raise HTTPException(status_code=404, detail="Strategy not currently deployed")
+
     await in_app_notifier.broadcast_channel(
         "strategy_status",
         {
@@ -90,10 +140,10 @@ async def pause_strategy(
             "request_id": request.headers.get("X-Request-ID", str(uuid4())),
             "ts_ms": int(time.time() * 1000),
             "strategy_id": strategy_id,
-            "state": "paused",
+            "state": session.state.value,
         },
     )
-    return {"status": "paused", "strategy_id": strategy_id}
+    return {"status": session.state.value, "strategy_id": strategy_id}
 
 
 @router.post("/resume")
@@ -103,6 +153,12 @@ async def resume_strategy(
     _: dict = Depends(require_roles("admin", "trader")),
     __: None = Depends(resume_limiter),
 ):
+    """Resume a paused strategy."""
+    mgr = get_strategy_manager()
+    session = await mgr.resume(strategy_id)
+    if session is None:
+        raise HTTPException(status_code=404, detail="Strategy not currently deployed")
+
     await in_app_notifier.broadcast_channel(
         "strategy_status",
         {
@@ -111,12 +167,28 @@ async def resume_strategy(
             "request_id": request.headers.get("X-Request-ID", str(uuid4())),
             "ts_ms": int(time.time() * 1000),
             "strategy_id": strategy_id,
-            "state": "active",
+            "state": session.state.value,
         },
     )
-    return {"status": "active", "strategy_id": strategy_id}
+    return {"status": session.state.value, "strategy_id": strategy_id}
 
 
 @router.get("/status")
 async def orchestrator_status(_: dict = Depends(require_roles("admin", "trader", "viewer"))):
-    return {"active_sessions": 0, "total_strategies": 0}
+    """Get overall orchestrator status."""
+    mgr = get_strategy_manager()
+    active = mgr.active_sessions
+    return {
+        "active_sessions": len(active),
+        "total_sessions": mgr.total_sessions,
+        "sessions": [
+            SessionStatusResponse(
+                session_id=s.session_id,
+                strategy_id=s.strategy_id,
+                state=s.state.value,
+                symbols=s.symbols,
+                broker=s.broker,
+            ).model_dump()
+            for s in active
+        ],
+    }

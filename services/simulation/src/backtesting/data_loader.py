@@ -34,33 +34,71 @@ class DataLoader:
     
     async def load_candles(self, symbol: str, start_ts: int, end_ts: int, timeframe: str = "1m") -> list[HistoricalCandle]:
         """Load OHLCV candles from TimescaleDB.
-        
-        Falls back to empty list if DB not available (for testing).
+
+        Strategy:
+            1. Primary -- read pre-aggregated ``market_data.ohlcv_1m`` (fast, no
+               on-the-fly aggregation).
+            2. Fallback -- aggregate from ``market_data.historical_ticks`` if the
+               ohlcv table has no data for the requested range.
+            3. Returns empty list when no DB connection (unit-test mode).
         """
         if not self._pool:
             logger.warning("No database connection; returning empty candles")
             return []
-        
-        query = """
-            SELECT symbol, time_bucket($1, timestamp) AS ts,
-                   first(price, timestamp) AS open,
-                   max(price) AS high,
-                   min(price) AS low,
-                   last(price, timestamp) AS close,
-                   sum(volume)::bigint AS volume
+
+        # --- Primary: pre-aggregated ohlcv_1m ---------------------
+        ohlcv_query = """
+            SELECT symbol, ts, o, h, l, c, v
+            FROM market_data.ohlcv_1m
+            WHERE symbol = $1
+              AND ts >= to_timestamp($2 / 1000.0)
+              AND ts <  to_timestamp($3 / 1000.0)
+            ORDER BY ts
+        """
+        rows = await self._pool.fetch(ohlcv_query, symbol, start_ts, end_ts)
+
+        if rows:
+            return [
+                HistoricalCandle(
+                    symbol=r["symbol"],
+                    timestamp=int(r["ts"].timestamp() * 1000),
+                    open=float(r["o"]),
+                    high=float(r["h"]),
+                    low=float(r["l"]),
+                    close=float(r["c"]),
+                    volume=int(r["v"]),
+                )
+                for r in rows
+            ]
+
+        # --- Fallback: aggregate from raw ticks -------------------
+        logger.info("ohlcv_1m empty for %s; falling back to tick aggregation", symbol)
+        tick_query = """
+            SELECT symbol,
+                   time_bucket($1::interval, timestamp) AS ts,
+                   FIRST(price, timestamp) AS o,
+                   MAX(price) AS h,
+                   MIN(price) AS l,
+                   LAST(price, timestamp) AS c,
+                   SUM(volume)::bigint AS v
             FROM market_data.historical_ticks
-            WHERE symbol = $2 AND timestamp >= to_timestamp($3/1000.0) AND timestamp < to_timestamp($4/1000.0)
+            WHERE symbol = $2
+              AND timestamp >= to_timestamp($3 / 1000.0)
+              AND timestamp <  to_timestamp($4 / 1000.0)
             GROUP BY symbol, ts
             ORDER BY ts
         """
         interval = _timeframe_to_interval(timeframe)
-        rows = await self._pool.fetch(query, interval, symbol, start_ts, end_ts)
+        rows = await self._pool.fetch(tick_query, interval, symbol, start_ts, end_ts)
         return [
             HistoricalCandle(
-                symbol=r["symbol"], timestamp=int(r["ts"].timestamp() * 1000),
-                open=float(r["open"]), high=float(r["high"]),
-                low=float(r["low"]), close=float(r["close"]),
-                volume=int(r["volume"]),
+                symbol=r["symbol"],
+                timestamp=int(r["ts"].timestamp() * 1000),
+                open=float(r["o"]),
+                high=float(r["h"]),
+                low=float(r["l"]),
+                close=float(r["c"]),
+                volume=int(r["v"]),
             )
             for r in rows
         ]

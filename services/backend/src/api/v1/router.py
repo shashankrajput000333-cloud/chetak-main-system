@@ -1,10 +1,40 @@
 """API v1 router -- mounts all endpoint routers."""
 from fastapi import APIRouter
-from .endpoints import auth, strategies, trading, brokers, orchestrator
+from .endpoints import (
+    auth,
+    strategies,
+    trading,
+    brokers,
+    orchestrator,
+    backtest,
+    paper_trading,
+    walk_forward,
+    options,
+    risk,
+    analytics,
+    monte_carlo,
+    reporting,
+    advanced_orders,
+    market_data,
+)
 
 api_router = APIRouter(prefix="/api/v1")
+
+# --- Original routes ---
 api_router.include_router(auth.router, prefix="/auth", tags=["auth"])
 api_router.include_router(strategies.router, prefix="/strategies", tags=["strategies"])
 api_router.include_router(trading.router, prefix="/trading", tags=["trading"])
 api_router.include_router(brokers.router, prefix="/brokers", tags=["brokers"])
 api_router.include_router(orchestrator.router, prefix="/orchestrator", tags=["orchestrator"])
+
+# --- Stream 1: New endpoint routes ---
+api_router.include_router(backtest.router, prefix="/backtest", tags=["backtest"])
+api_router.include_router(paper_trading.router, prefix="/paper-trading", tags=["paper-trading"])
+api_router.include_router(walk_forward.router, prefix="/walk-forward", tags=["walk-forward"])
+api_router.include_router(options.router, prefix="/options", tags=["options"])
+api_router.include_router(risk.router, prefix="/risk", tags=["risk"])
+api_router.include_router(analytics.router, prefix="/analytics", tags=["analytics"])
+api_router.include_router(monte_carlo.router, prefix="/monte-carlo", tags=["monte-carlo"])
+api_router.include_router(reporting.router, prefix="/reports", tags=["reports"])
+api_router.include_router(advanced_orders.router, prefix="/advanced-orders", tags=["advanced-orders"])
+api_router.include_router(market_data.router, prefix="/market-data", tags=["market-data"])

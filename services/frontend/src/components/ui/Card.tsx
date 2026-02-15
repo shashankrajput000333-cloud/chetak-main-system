@@ -2,7 +2,7 @@ import { clsx } from "clsx";
 import type { ReactNode } from "react";
 
 export interface CardProps {
-  title?: string;
+  title?: ReactNode;
   children: ReactNode;
   actions?: ReactNode;
   className?: string;

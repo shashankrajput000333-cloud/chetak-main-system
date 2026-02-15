@@ -128,6 +128,9 @@ CREATE TABLE IF NOT EXISTS corporate_actions (
     action_type VARCHAR(20) NOT NULL,     -- 'split','dividend','merger','rights'
     ex_date DATE NOT NULL,
     ratio DOUBLE PRECISION NOT NULL,
+    ratio_numerator DOUBLE PRECISION DEFAULT 1,
+    ratio_denominator DOUBLE PRECISION DEFAULT 1,
+    applied BOOLEAN DEFAULT FALSE,
     source VARCHAR(50),                   -- 'fyers_api','zerodha_api','manual','nse_feed'
     verified BOOLEAN DEFAULT FALSE,
     created_at TIMESTAMPTZ DEFAULT NOW()
@@ -212,6 +215,9 @@ CREATE TABLE IF NOT EXISTS market_data.historical_ticks (
     symbol VARCHAR(50) NOT NULL,
     price DOUBLE PRECISION NOT NULL,
     volume DOUBLE PRECISION DEFAULT 0,
+    bid DOUBLE PRECISION DEFAULT 0,
+    ask DOUBLE PRECISION DEFAULT 0,
+    broker VARCHAR(50) DEFAULT '',
     sequence BIGINT DEFAULT 0
 );
 
@@ -264,6 +270,13 @@ SELECT create_hypertable(
     if_not_exists => TRUE
 );
 
+-- Indexes must be created BEFORE enabling compression on TimescaleDB hypertables
+CREATE INDEX IF NOT EXISTS idx_ohlcv_symbol_time
+    ON market_data.ohlcv_1m (symbol, ts DESC);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_ohlcv_1m_ts_symbol
+    ON market_data.ohlcv_1m (ts, symbol);
+
 ALTER TABLE market_data.ohlcv_1m
     SET (timescaledb.compress,
          timescaledb.compress_segmentby = 'symbol',
@@ -274,9 +287,6 @@ SELECT add_compression_policy(
     compress_after => INTERVAL '7 days',
     if_not_exists => TRUE
 );
-
-CREATE INDEX IF NOT EXISTS idx_ohlcv_symbol_time
-    ON market_data.ohlcv_1m (symbol, ts DESC);
 
 -- =============================================================================
 -- Schema: ml_features (ML training data -- Pod 7 writes, Pod 6 reads)

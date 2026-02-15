@@ -1,13 +1,15 @@
-import { useQuery } from "@tanstack/react-query";
+import { useState, useCallback } from "react";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { orchestratorApi } from "@/lib/api";
 import type {
   OrchestratorSession,
   SubscriptionMapping,
   ConflictLog,
 } from "@/lib/types";
-import { Card, Badge, Table } from "@/components/ui";
+import { Card, Badge, Table, Button } from "@/components/ui";
 import type { BadgeVariant } from "@/components/ui";
-import { Radio, Link2, AlertTriangle } from "lucide-react";
+import { Radio, Link2, AlertTriangle, Pause, Play, Square } from "lucide-react";
+import PinChallenge from "@/components/forms/PinChallenge";
 
 function mapStateBadge(state: string): BadgeVariant {
   const s = state?.toLowerCase() ?? "";
@@ -28,6 +30,15 @@ function formatUptime(seconds: number): string {
 }
 
 export default function OrchestratorPage() {
+  const queryClient = useQueryClient();
+
+  // PIN challenge
+  const [pinOpen, setPinOpen] = useState(false);
+  const [pinAction, setPinAction] = useState<{
+    type: "undeploy";
+    strategyId: string;
+  } | null>(null);
+
   const { data: statusRes } = useQuery({
     queryKey: ["orchestrator-status"],
     queryFn: () => orchestratorApi.status(),
@@ -38,6 +49,38 @@ export default function OrchestratorPage() {
   const subscriptions: SubscriptionMapping[] =
     statusRes?.data?.subscriptions ?? [];
   const conflicts: ConflictLog[] = statusRes?.data?.conflicts ?? [];
+
+  const pauseMutation = useMutation({
+    mutationFn: (sid: string) => orchestratorApi.pause(sid),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["orchestrator-status"] }),
+  });
+
+  const resumeMutation = useMutation({
+    mutationFn: (sid: string) => orchestratorApi.resume(sid),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["orchestrator-status"] }),
+  });
+
+  const undeployMutation = useMutation({
+    mutationFn: ({ id, pin }: { id: string; pin: string }) =>
+      orchestratorApi.undeploy(id, pin),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["orchestrator-status"] }),
+  });
+
+  const requestUndeployPin = useCallback((strategyId: string) => {
+    setPinAction({ type: "undeploy", strategyId });
+    setPinOpen(true);
+  }, []);
+
+  const handlePinSubmit = useCallback(
+    (pin: string) => {
+      setPinOpen(false);
+      if (pinAction?.type === "undeploy") {
+        undeployMutation.mutate({ id: pinAction.strategyId, pin });
+      }
+      setPinAction(null);
+    },
+    [pinAction, undeployMutation],
+  );
 
   const sessionColumns = [
     {
@@ -78,6 +121,50 @@ export default function OrchestratorPage() {
       label: "Uptime",
       render: (r: OrchestratorSession) =>
         formatUptime(r.uptime_seconds ?? 0),
+    },
+    {
+      key: "actions",
+      label: "Actions",
+      render: (r: OrchestratorSession) => {
+        const state = r.state?.toLowerCase() ?? "";
+        return (
+          <div className="flex items-center gap-1">
+            {state === "active" && (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => pauseMutation.mutate(r.strategy_id)}
+                disabled={pauseMutation.isPending}
+                title="Pause"
+              >
+                <Pause className="h-3.5 w-3.5" />
+              </Button>
+            )}
+            {state === "paused" && (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => resumeMutation.mutate(r.strategy_id)}
+                disabled={resumeMutation.isPending}
+                title="Resume"
+              >
+                <Play className="h-3.5 w-3.5 text-emerald-400" />
+              </Button>
+            )}
+            {(state === "active" || state === "paused") && (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => requestUndeployPin(r.strategy_id)}
+                disabled={undeployMutation.isPending}
+                title="Undeploy"
+              >
+                <Square className="h-3.5 w-3.5 text-red-400" />
+              </Button>
+            )}
+          </div>
+        );
+      },
     },
   ];
 
@@ -185,6 +272,14 @@ export default function OrchestratorPage() {
           emptyMessage="No conflicts recorded"
         />
       </Card>
+
+      <PinChallenge
+        open={pinOpen}
+        onClose={() => { setPinOpen(false); setPinAction(null); }}
+        onSubmit={handlePinSubmit}
+        title="Enter Trading PIN to Undeploy"
+        length={4}
+      />
     </div>
   );
 }

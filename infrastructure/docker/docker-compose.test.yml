@@ -1,0 +1,44 @@
+# ── Chetak Trading Platform -- Isolated Test Infrastructure ────────
+#
+# Ephemeral Postgres + Redis for integration tests.  Uses a separate
+# database name (`chetak_test`) and non-conflicting host ports so it
+# can run alongside the development stack.
+#
+# Usage:
+#   docker compose -f infrastructure/docker/docker-compose.test.yml up -d
+#   pytest tests/integration/ -v -m integration
+#   docker compose -f infrastructure/docker/docker-compose.test.yml down -v
+
+services:
+  # ── Pod 1: TimescaleDB (test) ─────────────────────────────────────
+  timescaledb-test:
+    image: timescale/timescaledb:latest-pg16
+    container_name: chetak-timescaledb-test
+    environment:
+      POSTGRES_DB: chetak_test
+      POSTGRES_USER: chetak_test
+      POSTGRES_PASSWORD: chetak_test_pw
+    ports:
+      - "15432:5432"          # non-conflicting with dev stack's 5432
+    tmpfs:
+      - /var/lib/postgresql/data   # RAM-backed for speed -- data is disposable
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U chetak_test -d chetak_test"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+      start_period: 5s
+
+  # ── Pod 2: Redis (test) ───────────────────────────────────────────
+  redis-test:
+    image: redis:7-alpine
+    container_name: chetak-redis-test
+    ports:
+      - "16379:6379"          # non-conflicting with dev stack's 6379
+    tmpfs:
+      - /data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 10

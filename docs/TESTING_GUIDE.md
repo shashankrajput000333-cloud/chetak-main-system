@@ -1,27 +1,45 @@
-# 🧪 Testing Guide
+# Testing Guide
 
-**Date**: 2026-01-25  
-**Status**: ✅ **Testing Infrastructure Ready**
-
----
-
-## 📋 Overview
-
-This guide covers the testing infrastructure and how to run tests for the application.
+**Date**: 2026-02-14
+**Status**: Testing Infrastructure Ready
 
 ---
 
-## 🎯 Test Types
+## Overview
 
-### 1. Unit Tests (Jest)
+This guide covers the full testing infrastructure for both frontend and backend, including unit, integration, and E2E tests.
+
+---
+
+## Test Types
+
+### 1. Frontend Unit Tests (Jest)
 - **Location**: `frontend/src/__tests__/`
 - **Framework**: Jest + React Testing Library
 - **Coverage**: Components, hooks, utilities, services
 
-### 2. E2E Tests (Playwright)
+### 2. Frontend E2E Tests (Playwright)
 - **Location**: `frontend/e2e/`
 - **Framework**: Playwright
 - **Coverage**: User flows, navigation, API integration
+
+### 3. Backend Unit Tests (pytest)
+- **Location**: `services/backend/tests/`
+- **Framework**: pytest + pytest-asyncio + httpx
+- **Coverage**: API endpoints, OMS gateway, broker selector, repository contracts
+- **Tests**: 61
+
+### 4. Backend Integration Tests (pytest + Docker)
+- **Location**: `tests/integration/`
+- **Framework**: pytest + pytest-asyncio + asyncpg + Docker Compose
+- **Coverage**: Repository CRUD against real PostgreSQL, schema constraints, triggers, aggregations
+- **Tests**: 50
+
+### 5. Core Service Tests (make test)
+- **Location**: Each service's `tests/` directory
+- **Framework**: pytest
+- **Coverage**: Feed Processor, Strategy Engine, Backend OMS, Simulation
+- **Tests**: 126
 
 ---
 
@@ -227,14 +245,103 @@ npm run test:e2e:debug
 
 ---
 
-## ✅ Status
+---
 
-- ✅ Unit test infrastructure ready
-- ✅ E2E test infrastructure ready
-- ✅ Test files created
-- ✅ Test scenarios documented
-- ⏳ Additional tests can be added as needed
+## Backend Unit Tests (61 Tests)
+
+### Running Backend Unit Tests
+
+```bash
+cd services/backend
+
+# Run all backend unit tests
+python -m pytest tests/ -v
+
+# Run only unit tests (skip integration)
+python -m pytest tests/ -v -m "not integration"
+
+# Run specific test file
+python -m pytest tests/test_trading_endpoints.py -v
+
+# Run with coverage
+python -m pytest tests/ --cov=src --cov-report=term-missing
+```
+
+### Backend Test Files
+
+- `tests/mock_repos.py` -- 12 in-memory repository implementations (OrderRepo, StrategyRepo, FillRepo, TradeLogRepo, etc.)
+- `tests/conftest.py` -- Shared fixtures: httpx.AsyncClient, FastAPI dependency overrides, auth/rate-limit stubs
+- `tests/test_trading_endpoints.py` -- 15 tests: place order, list orders, get order, cancel order
+- `tests/test_strategy_endpoints.py` -- 12 tests: CRUD operations + validation
+- `tests/test_oms_gateway.py` -- 9 tests: order submission, cancellation, idempotency deduplication
+- `tests/test_broker_selector.py` -- 16 tests: scoring, cooldown, affinity, margin checks, preferences
+- `tests/test_mock_repos.py` -- 9 tests: batch fetch, aggregation, repository contract validation
+
+### Test Architecture
+
+The backend unit tests use **dependency injection overrides** to swap real database-backed repositories for in-memory mocks:
+
+```
+FastAPI app  -->  Depends(get_order_repo)  -->  InMemoryOrderRepository
+                  Depends(get_strategy_repo) -->  InMemoryStrategyRepository
+                  require_roles("admin")     -->  _fake_require_roles (stub)
+                  verify_trading_pin         -->  _fake_verify_trading_pin (stub)
+```
 
 ---
 
-**Last Updated**: 2026-01-25
+## Backend Integration Tests (50 Tests, Docker DB)
+
+### Prerequisites
+
+- Docker Desktop running
+- Python 3.10+ with `asyncpg`, `pytest`, `pytest-asyncio`
+
+### Running Integration Tests
+
+```powershell
+# Windows (PowerShell) -- automated Docker lifecycle:
+.\scripts\run-integration-tests.ps1
+
+# Linux/macOS (Bash):
+./scripts/run-integration-tests.sh
+
+# Manual run:
+docker compose -f infrastructure/docker/docker-compose.test.yml up -d --wait
+$env:TEST_DB_DSN = "postgresql://chetak_test:chetak_test_pw@localhost:15432/chetak_test"
+$env:TEST_REDIS_URL = "redis://localhost:16379/0"
+python -m pytest tests/integration/ -v -m integration
+docker compose -f infrastructure/docker/docker-compose.test.yml down -v
+```
+
+### Integration Test Files
+
+- `tests/integration/conftest.py` -- Session-scoped asyncpg pool, auto-applies 9 Alembic migrations, per-test transaction rollback
+- `tests/integration/test_order_repo.py` -- 13 tests: insert, get, list with filters, batch fetch, active counts
+- `tests/integration/test_strategy_repo.py` -- 10 tests: CRUD, list filters, update
+- `tests/integration/test_fill_repo.py` -- 7 tests: insert, single get, batch `get_by_order_ids`
+- `tests/integration/test_trade_log_repo.py` -- 8 tests: `aggregate_monthly_pnl`, `aggregate_by_strategy`, list with filters
+- `tests/integration/test_schema_constraints.py` -- 12 tests: CHECK constraints, `updated_at` triggers, audit_log immutability
+
+### Test Isolation
+
+Each integration test runs inside a **database transaction that is rolled back** after the test completes. This ensures:
+- Complete test isolation (no cross-test contamination)
+- Fast execution (no need to rebuild schema per test)
+- Schema is applied once per session from all 9 Alembic migration files
+
+---
+
+## Status
+
+- Frontend unit test infrastructure ready
+- Frontend E2E test infrastructure ready
+- Backend unit tests: 61 tests (all passing)
+- Backend integration tests: 50 tests (all passing, Docker DB)
+- Core service tests: 126 tests (all passing)
+- Shared package tests: 32 tests (all passing)
+- **Total: 269 tests across all suites**
+
+---
+
+**Last Updated**: 2026-02-14

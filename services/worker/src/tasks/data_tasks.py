@@ -1,22 +1,127 @@
-"""Data tasks -- OHLCV aggregation, data cleanup."""
+"""Data tasks -- OHLCV aggregation, tick cleanup, candle maintenance.
+
+Aggregates raw tick data from ``market_data.historical_ticks`` into
+OHLCV candles in ``market_data.ohlcv_1m``. Supports 1m, 5m, 15m, 1h, 1d.
+"""
 from __future__ import annotations
+
 import logging
+
+import asyncpg
+
 from ..celery_app import app
+from ..config import WorkerConfig
 
 logger = logging.getLogger(__name__)
+
+
+def _get_config() -> WorkerConfig:
+    return WorkerConfig()
+
+
+async def _async_aggregate_ohlcv(symbol: str | None, timeframe: str) -> dict:
+    """Aggregate ticks into OHLCV candles."""
+    config = _get_config()
+    candles_created = 0
+
+    pool = await asyncpg.create_pool(config.database_url, min_size=1, max_size=3)
+    try:
+        async with pool.acquire() as conn:
+            # Build timeframe bucket interval
+            interval_map = {"1m": "1 minute", "5m": "5 minutes", "15m": "15 minutes", "1h": "1 hour", "1d": "1 day"}
+            interval = interval_map.get(timeframe, "1 minute")
+
+            symbol_filter = ""
+            params: list = [interval]
+            if symbol:
+                symbol_filter = "AND symbol = $2"
+                params.append(symbol)
+
+            # Aggregate ticks into OHLCV candles using TimescaleDB time_bucket
+            # DB schema: ohlcv_1m(ts, symbol, o, h, l, c, v)
+            # DB schema: historical_ticks(timestamp, symbol, price, volume, ...)
+            result = await conn.execute(
+                f"""
+                INSERT INTO market_data.ohlcv_1m (
+                    ts, symbol, o, h, l, c, v
+                )
+                SELECT
+                    time_bucket($1::interval, timestamp) AS ts,
+                    symbol,
+                    FIRST(price, timestamp) AS o,
+                    MAX(price) AS h,
+                    MIN(price) AS l,
+                    LAST(price, timestamp) AS c,
+                    SUM(volume)::bigint AS v
+                FROM market_data.historical_ticks
+                WHERE timestamp >= NOW() - INTERVAL '2 hours'
+                  {symbol_filter}
+                GROUP BY ts, symbol
+                ON CONFLICT (ts, symbol) DO UPDATE SET
+                    h = GREATEST(market_data.ohlcv_1m.h, EXCLUDED.h),
+                    l = LEAST(market_data.ohlcv_1m.l, EXCLUDED.l),
+                    c = EXCLUDED.c,
+                    v = EXCLUDED.v
+                """,
+                *params,
+            )
+            # Parse INSERT count from result string
+            if result and "INSERT" in result:
+                parts = result.split()
+                if len(parts) >= 3:
+                    candles_created = int(parts[2]) if parts[2].isdigit() else 0
+
+            logger.info("OHLCV aggregation (%s): %d candles upserted", timeframe, candles_created)
+    except Exception:
+        logger.exception("OHLCV aggregation error")
+    finally:
+        await pool.close()
+
+    return {"status": "completed", "timeframe": timeframe, "candles_created": candles_created}
+
+
+async def _async_cleanup_old_data(days: int) -> dict:
+    """Remove tick data older than retention period."""
+    config = _get_config()
+    rows_deleted = 0
+
+    pool = await asyncpg.create_pool(config.database_url, min_size=1, max_size=3)
+    try:
+        async with pool.acquire() as conn:
+            result = await conn.execute(
+                """
+                DELETE FROM market_data.historical_ticks
+                WHERE timestamp < NOW() - make_interval(days => $1)
+                """,
+                days,
+            )
+            if result and "DELETE" in result:
+                parts = result.split()
+                if len(parts) >= 2:
+                    rows_deleted = int(parts[1]) if parts[1].isdigit() else 0
+
+            logger.info("Cleanup: %d old tick rows deleted (> %d days)", rows_deleted, days)
+    except Exception:
+        logger.exception("Data cleanup error")
+    finally:
+        await pool.close()
+
+    return {"status": "completed", "rows_deleted": rows_deleted}
 
 
 @app.task(name="worker.aggregate_ohlcv")
 def aggregate_ohlcv(symbol: str | None = None, timeframe: str = "1m") -> dict:
     """Aggregate tick data into OHLCV candles."""
+    import asyncio
+
     logger.info("Aggregating OHLCV (%s, %s)...", symbol or "all", timeframe)
-    # TODO: Query historical_ticks, compute OHLCV, insert into ohlcv_candles
-    return {"status": "completed", "timeframe": timeframe, "candles_created": 0}
+    return asyncio.get_event_loop().run_until_complete(_async_aggregate_ohlcv(symbol, timeframe))
 
 
 @app.task(name="worker.cleanup_old_data")
 def cleanup_old_data(days: int = 90) -> dict:
     """Remove data older than retention period."""
+    import asyncio
+
     logger.info("Cleaning up data older than %d days...", days)
-    # TODO: Delete from historical_ticks where timestamp < threshold
-    return {"status": "completed", "rows_deleted": 0}
+    return asyncio.get_event_loop().run_until_complete(_async_cleanup_old_data(days))

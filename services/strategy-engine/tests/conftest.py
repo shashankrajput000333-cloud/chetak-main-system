@@ -1,74 +1,45 @@
-"""Shared fixtures for strategy-engine tests."""
+"""Shared fixtures for strategy-engine tests.
 
+Ensures that shared packages (chetak-strategies, chetak-models, chetak-risk-common)
+are importable when running pytest locally without a full ``pip install -e``.
+"""
 from __future__ import annotations
+
+import sys
+from pathlib import Path
 
 import pytest
 
-from src.config import EngineConfig
-from src.models import NormalizedTick, OrderFill, OrderRequest, OrderSide, StrategyConfig
+# ── Make shared packages importable ───────────────────────────────────
+_repo_root = Path(__file__).resolve().parents[3]  # chetak-main-system/
+
+_PACKAGE_SRC_DIRS = [
+    _repo_root / "packages" / "chetak-strategies" / "src",
+    _repo_root / "packages" / "chetak-models" / "src",
+    _repo_root / "packages" / "chetak-risk-common" / "src",
+    _repo_root / "packages" / "chetak-broker-common" / "src",
+    _repo_root / "packages" / "chetak-config-common" / "src",
+]
+
+for pkg_dir in _PACKAGE_SRC_DIRS:
+    _dir_str = str(pkg_dir)
+    if pkg_dir.exists() and _dir_str not in sys.path:
+        sys.path.insert(0, _dir_str)
 
 
-@pytest.fixture
-def engine_config() -> EngineConfig:
-    return EngineConfig(
-        feed_grpc_host="localhost",
-        feed_grpc_port=50051,
-        redis_url="redis://localhost:6379/15",
-        max_position_size=100,
-        max_order_value=100_000.0,
-        daily_loss_limit=10_000.0,
-        max_drawdown_pct=10.0,
-        max_exposure=500_000.0,
-        ml_inference_enabled=False,
-    )
-
-
-@pytest.fixture
-def sample_tick() -> NormalizedTick:
-    return NormalizedTick(
-        symbol="NSE:RELIANCE-EQ",
-        timestamp=1707580800000,
-        price=2456.75,
-        volume=1234567,
-        bid=2456.50,
-        ask=2457.00,
-        broker="fyers",
-        sequence=1,
-    )
-
+# ── Fixtures ──────────────────────────────────────────────────────────
 
 @pytest.fixture
-def ema_config() -> StrategyConfig:
-    return StrategyConfig(
-        strategy_id="test_ema",
-        name="Test EMA",
-        strategy_type="ema_crossover",
-        symbols=["NSE:RELIANCE-EQ"],
-        params={"fast_period": 9, "slow_period": 21},
-        max_position_size=100,
-        risk_budget=50_000.0,
-    )
+def sample_fill():
+    """Provide a sample OrderFill for position management tests."""
+    from src.models import OrderFill, OrderSide
 
-
-@pytest.fixture
-def sample_order() -> OrderRequest:
-    return OrderRequest(
-        strategy_id="test_ema",
-        symbol="NSE:RELIANCE-EQ",
-        side=OrderSide.BUY,
-        quantity=10,
-        price=2456.75,
-    )
-
-
-@pytest.fixture
-def sample_fill() -> OrderFill:
     return OrderFill(
-        order_id="ORD001",
-        strategy_id="test_ema",
+        order_id="test-order-1",
+        strategy_id="test",
         symbol="NSE:RELIANCE-EQ",
         side=OrderSide.BUY,
         quantity=10,
         fill_price=2456.75,
-        timestamp=1707580800000,
+        timestamp=1700000000000,
     )

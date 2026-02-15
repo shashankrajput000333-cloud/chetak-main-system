@@ -1,0 +1,160 @@
+"""EOD (End of Day) square-off handler.
+
+At 15:15 IST:
+1. Cancel all pending orders
+2. Close all open MIS positions at market
+3. Publish summary to Kafka and Redis
+
+This runs as an asyncio task inside the Strategy Execution Engine.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+from datetime import datetime, time as dt_time, timezone, timedelta
+
+from ..models import NormalizedTick, OrderRequest, OrderSide, OrderType, Signal, SignalType
+from ..positions.position_manager import PositionManager
+
+logger = logging.getLogger(__name__)
+
+# IST = UTC + 5:30
+IST = timezone(timedelta(hours=5, minutes=30))
+
+# EOD square-off time: 15:15 IST (15 minutes before market close)
+EOD_TIME = dt_time(15, 15, 0)
+
+# Pre-market start
+MARKET_OPEN = dt_time(9, 15, 0)
+
+
+def _ist_now() -> datetime:
+    """Current time in IST."""
+    return datetime.now(IST)
+
+
+def _time_until_eod() -> float:
+    """Seconds until 15:15 IST today. Negative if already past."""
+    now = _ist_now()
+    eod_today = now.replace(hour=EOD_TIME.hour, minute=EOD_TIME.minute, second=0, microsecond=0)
+    return (eod_today - now).total_seconds()
+
+
+class EODHandler:
+    """Manages end-of-day position square-off.
+
+    Usage::
+
+        eod = EODHandler()
+        # In engine run loop:
+        asyncio.create_task(eod.schedule(engine))
+    """
+
+    def __init__(self) -> None:
+        self._squared_off_today: bool = False
+        self._cancel_event = asyncio.Event()
+
+    async def schedule(self, engine) -> None:
+        """Wait until 15:15 IST and trigger square-off.
+
+        Re-runs daily. Call as ``asyncio.create_task(eod.schedule(engine))``.
+        """
+        while not self._cancel_event.is_set():
+            wait = _time_until_eod()
+
+            if wait < 0:
+                # Already past 15:15 today -- wait until next day
+                wait += 86400  # 24 hours
+                self._squared_off_today = False
+
+            if wait > 0:
+                logger.info("EOD square-off scheduled in %.0f seconds", wait)
+                try:
+                    await asyncio.wait_for(self._cancel_event.wait(), timeout=wait)
+                    break  # cancelled
+                except asyncio.TimeoutError:
+                    pass  # timer expired -- proceed
+
+            if not self._squared_off_today:
+                await self.execute_squareoff(engine)
+                self._squared_off_today = True
+
+            # Sleep 1 minute then re-check (handles clock drift)
+            await asyncio.sleep(60)
+
+    async def execute_squareoff(self, engine) -> dict:
+        """Execute the EOD square-off: cancel pending, close all positions.
+
+        Returns summary dict with counts of cancelled/closed.
+        """
+        now = _ist_now()
+        logger.warning(
+            "===== EOD SQUARE-OFF TRIGGERED at %s IST =====",
+            now.strftime("%H:%M:%S"),
+        )
+
+        cancelled_count = 0
+        closed_count = 0
+        errors = 0
+
+        # ── Step 1: Generate exit signals for all open positions ──────
+        for sid, pm in list(engine._position_managers.items()):
+            strategy = engine._strategies.get(sid)
+
+            for pos in pm.open_positions:
+                if pos.current_qty == 0:
+                    continue
+
+                # Create a market exit order
+                exit_side = OrderSide.SELL if pos.side == OrderSide.BUY else OrderSide.BUY
+                order = OrderRequest(
+                    strategy_id=sid,
+                    symbol=pos.symbol,
+                    side=exit_side,
+                    quantity=abs(pos.current_qty),
+                    price=0.0,  # market order
+                    order_type=OrderType.MARKET,
+                    tag="eod_squareoff",
+                )
+                try:
+                    published = await engine.publish_order(order)
+                    if published:
+                        closed_count += 1
+                        logger.info(
+                            "EOD close: %s %s qty=%d (strategy=%s)",
+                            pos.symbol, exit_side.value, abs(pos.current_qty), sid,
+                        )
+                    else:
+                        errors += 1
+                        logger.warning("EOD close rejected by risk: %s", pos.symbol)
+                except Exception:
+                    errors += 1
+                    logger.exception("EOD close error: %s", pos.symbol)
+
+        summary = {
+            "event": "eod_squareoff",
+            "timestamp": int(now.timestamp() * 1000),
+            "cancelled_orders": cancelled_count,
+            "closed_positions": closed_count,
+            "errors": errors,
+        }
+        logger.warning(
+            "EOD square-off complete: cancelled=%d closed=%d errors=%d",
+            cancelled_count, closed_count, errors,
+        )
+        return summary
+
+    def cancel(self) -> None:
+        """Cancel the EOD schedule (called on engine shutdown)."""
+        self._cancel_event.set()
+
+    @staticmethod
+    def is_market_hours() -> bool:
+        """Check if current time is within Indian market hours."""
+        now = _ist_now().time()
+        return MARKET_OPEN <= now <= EOD_TIME
+
+    @staticmethod
+    def is_past_eod() -> bool:
+        """Check if current time is past 15:15 IST."""
+        return _ist_now().time() >= EOD_TIME

@@ -1,4 +1,5 @@
 # Chetak Trading Platform -- Loki Configuration
+# Enhanced for production: S3 storage support, tiered retention
 auth_enabled: false
 
 server:
@@ -25,8 +26,44 @@ schema_config:
         prefix: index_
         period: 24h
 
+# For production S3 storage (uncomment when ready):
+# storage_config:
+#   aws:
+#     s3: s3://chetak-loki-logs
+#     bucketnames: chetak-loki-chunks
+#     region: ap-south-1
+#     access_key_id: ${AWS_ACCESS_KEY_ID}
+#     secret_access_key: ${AWS_SECRET_ACCESS_KEY}
+#   boltdb_shipper:
+#     active_index_directory: /loki/boltdb-shipper-active
+#     cache_location: /loki/boltdb-shipper-cache
+
 limits_config:
   reject_old_samples: true
   reject_old_samples_max_age: 168h  # 7 days
   ingestion_rate_mb: 10
   ingestion_burst_size_mb: 20
+  max_query_series: 5000
+  max_query_parallelism: 2
+
+# Tiered retention: keep errors 30d, info/debug 7d
+compactor:
+  working_directory: /loki/compactor
+  compaction_interval: 10m
+  retention_enabled: true
+  retention_delete_delay: 2h
+  retention_delete_worker_count: 150
+
+# Retention rules
+table_manager:
+  retention_deletes_enabled: true
+  retention_period: 720h  # 30d default for error/critical logs
+
+# Per-stream retention (applied by Promtail labels)
+# Streams labeled level=error -> 30d
+# Streams labeled level=info  -> 7d
+# Streams labeled level=debug -> 3d
+overrides:
+  defaults:
+    retention_period: 168h  # 7d default
+  per_tenant_override_config: ""

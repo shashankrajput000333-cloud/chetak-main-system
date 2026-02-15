@@ -1,7 +1,14 @@
-"""In-app WebSocket notifier for frontend updates."""
+"""In-app WebSocket notifier for frontend updates.
+
+Performance optimisations (Wave 4):
+  - JSON serialised once, sent to all targets (avoids per-socket re-encode)
+  - asyncio.gather for concurrent sends instead of sequential loop
+  - Lock held only for structure mutations, not during I/O
+"""
 from __future__ import annotations
 
 import asyncio
+import json
 from collections import defaultdict
 from collections.abc import Iterable
 from typing import Any
@@ -78,12 +85,23 @@ class InAppNotifier:
         return len(targets)
 
     async def _send_many(self, targets: list[WebSocket], message: dict[str, Any]) -> None:
-        stale: list[WebSocket] = []
-        for ws in targets:
+        if not targets:
+            return
+
+        # Serialise once, send raw bytes to every socket (avoids N re-encodes)
+        payload = json.dumps(message)
+
+        async def _send(ws: WebSocket) -> WebSocket | None:
             try:
-                await ws.send_json(message)
+                await ws.send_text(payload)
+                return None
             except Exception:
-                stale.append(ws)
+                return ws
+
+        # Concurrent fan-out instead of sequential loop
+        results = await asyncio.gather(*(_send(ws) for ws in targets))
+        stale = [ws for ws in results if ws is not None]
+
         if stale:
             async with self._lock:
                 for ws in stale:

@@ -1,0 +1,341 @@
+"""Historical data pipeline -- download, store, gap-fill, corporate actions.
+
+Downloads historical candle data from broker APIs (Fyers/Zerodha),
+stores in TimescaleDB ``market_data.ohlcv_1m`` hypertable, detects
+gaps, and adjusts for corporate actions.
+"""
+from __future__ import annotations
+
+import logging
+from datetime import datetime, timedelta, timezone
+from typing import Any
+
+import asyncpg
+import httpx
+
+from ..celery_app import app
+from ..config import WorkerConfig
+
+logger = logging.getLogger(__name__)
+
+IST = timezone(timedelta(hours=5, minutes=30))
+
+
+def _get_config() -> WorkerConfig:
+    return WorkerConfig()
+
+
+# ---------------------------------------------------------------------------
+# Fyers Historical API
+# ---------------------------------------------------------------------------
+
+async def _fetch_fyers_candles(
+    symbol: str,
+    start: datetime,
+    end: datetime,
+    resolution: str = "1",
+    app_id: str = "",
+    access_token: str = "",
+) -> list[dict]:
+    """Fetch historical candles from Fyers API v3."""
+    url = "https://api-t1.fyers.in/data/history"
+    params = {
+        "symbol": symbol,
+        "resolution": resolution,
+        "date_format": "1",
+        "range_from": str(int(start.timestamp())),
+        "range_to": str(int(end.timestamp())),
+        "cont_flag": "1",
+    }
+    headers = {"Authorization": f"{app_id}:{access_token}"}
+    async with httpx.AsyncClient(timeout=30.0) as client:
+        resp = await client.get(url, params=params, headers=headers)
+        data = resp.json()
+    candles = data.get("candles", [])
+    # Fyers format: [[timestamp, open, high, low, close, volume], ...]
+    return [
+        {
+            "timestamp": int(c[0]),
+            "open": float(c[1]),
+            "high": float(c[2]),
+            "low": float(c[3]),
+            "close": float(c[4]),
+            "volume": int(c[5]),
+        }
+        for c in candles
+    ]
+
+
+# ---------------------------------------------------------------------------
+# Zerodha Historical API
+# ---------------------------------------------------------------------------
+
+async def _fetch_zerodha_candles(
+    instrument_token: str,
+    start: datetime,
+    end: datetime,
+    interval: str = "minute",
+    api_key: str = "",
+    access_token: str = "",
+) -> list[dict]:
+    """Fetch historical candles from Kite Connect API."""
+    url = f"https://api.kite.trade/instruments/historical/{instrument_token}/{interval}"
+    params = {
+        "from": start.strftime("%Y-%m-%d+%H:%M:%S"),
+        "to": end.strftime("%Y-%m-%d+%H:%M:%S"),
+    }
+    headers = {
+        "X-Kite-Version": "3",
+        "Authorization": f"token {api_key}:{access_token}",
+    }
+    async with httpx.AsyncClient(timeout=30.0) as client:
+        resp = await client.get(url, params=params, headers=headers)
+        data = resp.json()
+    candles = data.get("data", {}).get("candles", [])
+    # Kite format: [[timestamp_iso, open, high, low, close, volume], ...]
+    return [
+        {
+            "timestamp": int(datetime.fromisoformat(c[0]).timestamp()),
+            "open": float(c[1]),
+            "high": float(c[2]),
+            "low": float(c[3]),
+            "close": float(c[4]),
+            "volume": int(c[5]),
+        }
+        for c in candles
+    ]
+
+
+# ---------------------------------------------------------------------------
+# DB storage
+# ---------------------------------------------------------------------------
+
+async def _store_candles(pool: asyncpg.Pool, symbol: str, candles: list[dict]) -> int:
+    """Upsert candles into market_data.ohlcv_1m hypertable.
+
+    DB schema: ohlcv_1m(ts, symbol, o, h, l, c, v)
+    Unique index: idx_ohlcv_1m_ts_symbol ON (ts, symbol)
+    """
+    if not candles:
+        return 0
+    async with pool.acquire() as conn:
+        inserted = 0
+        for batch_start in range(0, len(candles), 500):
+            batch = candles[batch_start:batch_start + 500]
+            values = [
+                (
+                    datetime.fromtimestamp(c["timestamp"], tz=IST),
+                    symbol,
+                    c["open"],
+                    c["high"],
+                    c["low"],
+                    c["close"],
+                    c["volume"],
+                )
+                for c in batch
+            ]
+            await conn.executemany(
+                """
+                INSERT INTO market_data.ohlcv_1m (ts, symbol, o, h, l, c, v)
+                VALUES ($1, $2, $3, $4, $5, $6, $7)
+                ON CONFLICT (ts, symbol) DO UPDATE SET
+                    h = GREATEST(market_data.ohlcv_1m.h, EXCLUDED.h),
+                    l = LEAST(market_data.ohlcv_1m.l, EXCLUDED.l),
+                    c = EXCLUDED.c,
+                    v = EXCLUDED.v
+                """,
+                values,
+            )
+            inserted += len(batch)
+    return inserted
+
+
+# ---------------------------------------------------------------------------
+# Gap detection
+# ---------------------------------------------------------------------------
+
+async def _detect_gaps(pool: asyncpg.Pool, symbol: str, start: datetime, end: datetime) -> list[dict]:
+    """Detect missing candles (gaps) in the stored data.
+
+    DB schema: ohlcv_1m uses column ``ts`` (not ``bucket``).
+    """
+    async with pool.acquire() as conn:
+        rows = await conn.fetch(
+            """
+            WITH expected AS (
+                SELECT generate_series($1::timestamptz, $2::timestamptz, '1 minute'::interval) AS ts
+            ),
+            actual AS (
+                SELECT ts FROM market_data.ohlcv_1m
+                WHERE symbol = $3 AND ts >= $1 AND ts <= $2
+            )
+            SELECT e.ts
+            FROM expected e
+            LEFT JOIN actual a ON e.ts = a.ts
+            WHERE a.ts IS NULL
+              AND EXTRACT(DOW FROM e.ts) NOT IN (0, 6)  -- skip weekends
+              AND EXTRACT(HOUR FROM e.ts AT TIME ZONE 'Asia/Kolkata') >= 9
+              AND EXTRACT(HOUR FROM e.ts AT TIME ZONE 'Asia/Kolkata') < 16
+            ORDER BY e.ts
+            LIMIT 1000
+            """,
+            start,
+            end,
+            symbol,
+        )
+    gaps = [{"ts": str(r["ts"]), "symbol": symbol} for r in rows]
+    return gaps
+
+
+# ---------------------------------------------------------------------------
+# Corporate action adjustment
+# ---------------------------------------------------------------------------
+
+async def _apply_corporate_actions(pool: asyncpg.Pool, symbol: str) -> int:
+    """Adjust historical prices for stock splits and bonuses."""
+    adjusted = 0
+    async with pool.acquire() as conn:
+        # Fetch unapplied corporate actions
+        actions = await conn.fetch(
+            """
+            SELECT id, action_type, ratio_numerator, ratio_denominator, ex_date
+            FROM corporate_actions
+            WHERE symbol = $1 AND applied = FALSE
+            ORDER BY ex_date ASC
+            """,
+            symbol,
+        )
+        for action in actions:
+            ratio = action["ratio_numerator"] / action["ratio_denominator"]
+            ex_date = action["ex_date"]
+            action_type = action["action_type"]
+
+            if action_type in ("split", "bonus"):
+                # Adjust all prices before ex_date
+                # DB schema: ohlcv_1m columns are o, h, l, c, v, ts
+                await conn.execute(
+                    """
+                    UPDATE market_data.ohlcv_1m
+                    SET o = o / $1,
+                        h = h / $1,
+                        l = l / $1,
+                        c = c / $1,
+                        v = (v * $1)::bigint
+                    WHERE symbol = $2 AND ts < $3
+                    """,
+                    ratio,
+                    symbol,
+                    ex_date,
+                )
+                await conn.execute(
+                    "UPDATE corporate_actions SET applied = TRUE WHERE id = $1",
+                    action["id"],
+                )
+                adjusted += 1
+                logger.info(
+                    "Applied %s adjustment for %s: ratio=%.4f, ex_date=%s",
+                    action_type, symbol, ratio, ex_date,
+                )
+    return adjusted
+
+
+# ---------------------------------------------------------------------------
+# Celery tasks
+# ---------------------------------------------------------------------------
+
+async def _async_download_historical(
+    symbol: str, broker: str, days: int, credentials: dict
+) -> dict:
+    """Download and store historical data."""
+    config = _get_config()
+    end = datetime.now(IST)
+    start = end - timedelta(days=days)
+    candles: list[dict] = []
+
+    try:
+        if broker == "fyers":
+            candles = await _fetch_fyers_candles(
+                symbol, start, end,
+                app_id=credentials.get("app_id", ""),
+                access_token=credentials.get("access_token", ""),
+            )
+        elif broker == "zerodha":
+            candles = await _fetch_zerodha_candles(
+                credentials.get("instrument_token", ""),
+                start, end,
+                api_key=credentials.get("api_key", ""),
+                access_token=credentials.get("access_token", ""),
+            )
+        else:
+            return {"status": "failed", "error": f"unsupported broker: {broker}"}
+    except Exception as exc:
+        logger.exception("Failed to fetch historical data from %s", broker)
+        return {"status": "failed", "error": str(exc)}
+
+    # Store in DB
+    pool = await asyncpg.create_pool(config.database_url, min_size=1, max_size=3)
+    try:
+        inserted = await _store_candles(pool, symbol, candles)
+        gaps = await _detect_gaps(pool, symbol, start, end)
+        adjusted = await _apply_corporate_actions(pool, symbol)
+    finally:
+        await pool.close()
+
+    return {
+        "status": "completed",
+        "symbol": symbol,
+        "broker": broker,
+        "candles_fetched": len(candles),
+        "candles_stored": inserted,
+        "gaps_detected": len(gaps),
+        "corporate_actions_applied": adjusted,
+    }
+
+
+@app.task(name="worker.download_historical_data")
+def download_historical_data(
+    symbol: str, broker: str = "fyers", days: int = 365, credentials: dict | None = None
+) -> dict:
+    """Download historical candle data from broker API and store in TimescaleDB."""
+    import asyncio
+
+    logger.info("Downloading %d days of %s data from %s", days, symbol, broker)
+    return asyncio.get_event_loop().run_until_complete(
+        _async_download_historical(symbol, broker, days, credentials or {})
+    )
+
+
+@app.task(name="worker.detect_data_gaps")
+def detect_data_gaps(symbol: str, days: int = 30) -> dict:
+    """Detect gaps in stored historical data."""
+    import asyncio
+
+    async def _run():
+        config = _get_config()
+        end = datetime.now(IST)
+        start = end - timedelta(days=days)
+        pool = await asyncpg.create_pool(config.database_url, min_size=1, max_size=2)
+        try:
+            gaps = await _detect_gaps(pool, symbol, start, end)
+            return {"status": "completed", "symbol": symbol, "gaps": len(gaps)}
+        finally:
+            await pool.close()
+
+    return asyncio.get_event_loop().run_until_complete(_run())
+
+
+@app.task(name="worker.apply_corporate_actions")
+def apply_corporate_actions(symbol: str) -> dict:
+    """Apply pending corporate actions to historical data."""
+    import asyncio
+
+    async def _run():
+        config = _get_config()
+        pool = await asyncpg.create_pool(config.database_url, min_size=1, max_size=2)
+        try:
+            adjusted = await _apply_corporate_actions(pool, symbol)
+            return {"status": "completed", "symbol": symbol, "actions_applied": adjusted}
+        finally:
+            await pool.close()
+
+    return asyncio.get_event_loop().run_until_complete(_run())

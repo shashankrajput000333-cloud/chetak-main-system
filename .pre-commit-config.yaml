@@ -1,0 +1,102 @@
+# Chetak Trading Platform - Pre-commit Configuration
+# Install: pip install pre-commit && pre-commit install
+# Run all: pre-commit run --all-files
+# Update hooks: pre-commit autoupdate
+
+repos:
+  # ================================================================
+  # Python Linting & Formatting
+  # ================================================================
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.2.0
+    hooks:
+      - id: ruff
+        args: [--fix, --exit-non-zero-on-fix]
+        types_or: [python, pyi]
+      - id: ruff-format
+        types_or: [python, pyi]
+
+  # ================================================================
+  # General File Checks
+  # ================================================================
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v4.5.0
+    hooks:
+      - id: check-yaml
+        args: [--unsafe]
+      - id: check-json
+      - id: check-toml
+      - id: check-xml
+      - id: check-added-large-files
+        args: [--maxkb=1000]
+      - id: check-merge-conflict
+      - id: check-case-conflict
+      - id: detect-private-key
+      - id: end-of-file-fixer
+        exclude: ^.*\.(json|lock)$
+      - id: trailing-whitespace
+        exclude: ^.*\.(md|json)$
+      - id: mixed-line-ending
+        args: [--fix=lf]
+
+  # ================================================================
+  # Secret Scanning (Gitleaks)
+  # ================================================================
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.18.1
+    hooks:
+      - id: gitleaks
+        args: [--config=.gitleaks.toml]
+
+  # ================================================================
+  # TypeScript/JavaScript Linting
+  # ================================================================
+  - repo: local
+    hooks:
+      - id: eslint
+        name: ESLint
+        entry: npm run lint
+        language: system
+        types: [javascript, jsx, ts, tsx]
+        pass_filenames: false
+        files: ^services/frontend/
+
+  # ================================================================
+  # Type Checking
+  # ================================================================
+  - repo: local
+    hooks:
+      - id: mypy
+        name: MyPy Type Check
+        entry: mypy
+        language: system
+        types: [python]
+        args: [--ignore-missing-imports, --no-error-summary]
+        pass_filenames: false
+        files: ^services/backend/src/
+        stages: [manual]  # Run manually: pre-commit run mypy --all-files
+
+  # ================================================================
+  # Markdown Linting
+  # ================================================================
+  - repo: https://github.com/igorshubovych/markdownlint-cli
+    rev: v0.39.0
+    hooks:
+      - id: markdownlint
+        args: [--fix, --disable, MD013, MD033, MD041]
+        exclude: ^(CHANGELOG\.md|node_modules/)
+
+  # ================================================================
+  # Docker Linting
+  # ================================================================
+  - repo: https://github.com/hadolint/hadolint
+    rev: v2.12.0
+    hooks:
+      - id: hadolint
+        args: [--ignore, DL3008, --ignore, DL3013]
+
+# Global settings
+ci:
+  autofix_commit_msg: "style: auto-fix by pre-commit [skip ci]"
+  autoupdate_commit_msg: "chore: update pre-commit hooks"
+  skip: [eslint, mypy]  # Skip language-specific hooks in CI (run separately)

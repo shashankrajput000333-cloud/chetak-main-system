@@ -64,7 +64,41 @@ npm run dev
 
 ---
 
-## 📚 Next Steps
+## Developer Quick Start: Running Tests
+
+### Backend Unit Tests (61 tests, no Docker required)
+```bash
+cd services/backend
+python -m pytest tests/ -v
+```
+
+### Integration Tests (50 tests, requires Docker)
+```powershell
+# Windows:
+.\scripts\run-integration-tests.ps1
+
+# Linux/macOS:
+./scripts/run-integration-tests.sh
+```
+
+### Core Service Tests (126 tests)
+```bash
+make test           # All core services
+make test-backend   # Backend only
+```
+
+### System Health Check
+```bash
+# Quick health probe
+curl http://localhost:8000/healthz
+
+# Pool stats (authenticated)
+curl http://localhost:8000/api/v1/debug/pool-stats -H "Authorization: Bearer $TOKEN"
+```
+
+---
+
+## Next Steps
 
 ### Learn More
 - [Creating Bots](CREATING_BOTS.md) - Detailed bot creation guide
@@ -78,15 +112,9 @@ npm run dev
 ### Advanced
 - [API Documentation](../api/API_OVERVIEW.md) - Use the API
 - [Development Guide](../development/SETUP_GUIDE.md) - Develop features
+- [Testing Guide](../TESTING_GUIDE.md) - Full testing infrastructure
+- [Implementation Status](../design/IMPLEMENTATION_STATUS.md) - Build progress
 
 ---
 
-## 🎉 You're Ready!
-
-**Chetak HFT Algo is ready to use!**
-
-**Start trading with the legendary speed of Chetak!** 🏇⚡
-
----
-
-**Last Updated**: 2026-01-24
+**Last Updated**: 2026-02-14

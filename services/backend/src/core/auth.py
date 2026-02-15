@@ -4,10 +4,17 @@ Provides:
   - create_access_token(data, expires_delta)
   - verify_token(token) -> payload dict
   - get_current_user dependency for FastAPI
+  - Service-to-service API key authentication
+  - Token family tracking for refresh tokens
+  - IP whitelisting for admin endpoints
 """
 from __future__ import annotations
+import hashlib
+import hmac
 import logging
+import secrets
 import uuid
+from collections import defaultdict
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -29,6 +36,17 @@ _refresh_revoke_cb: Callable[[str, int], Awaitable[None]] | None = None
 _admin_users: set[str] = {"admin"}
 _viewer_users: set[str] = {"viewer"}
 
+# Service-to-service API keys: {service_name: key_hash}
+_service_api_keys: dict[str, str] = {}
+
+# IP whitelist for admin endpoints (empty = allow all)
+_admin_ip_whitelist: set[str] = set()
+
+# Token family tracking: {family_id: set_of_active_jtis}
+_token_families: dict[str, set[str]] = defaultdict(set)
+# Mapping jti -> family_id
+_jti_to_family: dict[str, str] = {}
+
 security_scheme = HTTPBearer(auto_error=False)
 
 
@@ -42,9 +60,11 @@ def configure(
     viewer_users_csv: str = "viewer",
     refresh_is_revoked_cb: Callable[[str], Awaitable[bool]] | None = None,
     refresh_revoke_cb: Callable[[str, int], Awaitable[None]] | None = None,
+    admin_ip_whitelist_csv: str = "",
 ) -> None:
     global _jwt_secret, _jwt_algorithm, _jwt_expire_minutes, _jwt_refresh_days, _trading_pin
     global _refresh_is_revoked_cb, _refresh_revoke_cb, _admin_users, _viewer_users
+    global _admin_ip_whitelist
     _jwt_secret = secret
     _jwt_algorithm = algorithm
     _jwt_expire_minutes = expire_minutes
@@ -54,6 +74,86 @@ def configure(
     _viewer_users = {u.strip() for u in viewer_users_csv.split(",") if u.strip()}
     _refresh_is_revoked_cb = refresh_is_revoked_cb
     _refresh_revoke_cb = refresh_revoke_cb
+    if admin_ip_whitelist_csv:
+        _admin_ip_whitelist = {ip.strip() for ip in admin_ip_whitelist_csv.split(",") if ip.strip()}
+
+
+# ---------------------------------------------------------------------------
+# Service-to-service API keys
+# ---------------------------------------------------------------------------
+
+def register_service_api_key(service_name: str, api_key: str) -> None:
+    """Register an API key for a service (store hashed)."""
+    key_hash = hashlib.sha256(api_key.encode()).hexdigest()
+    _service_api_keys[service_name] = key_hash
+    logger.info("Registered API key for service: %s", service_name)
+
+
+def generate_service_api_key(service_name: str) -> str:
+    """Generate and register a new API key for a service. Returns the raw key."""
+    raw_key = secrets.token_urlsafe(48)
+    register_service_api_key(service_name, raw_key)
+    return raw_key
+
+
+def verify_service_api_key(api_key: str) -> str | None:
+    """Verify an API key and return the service name, or None if invalid."""
+    key_hash = hashlib.sha256(api_key.encode()).hexdigest()
+    for svc, stored_hash in _service_api_keys.items():
+        if hmac.compare_digest(key_hash, stored_hash):
+            return svc
+    return None
+
+
+async def require_service_auth(
+    request: Request,
+    x_api_key: str = Header(alias="X-API-Key", default=""),
+) -> str:
+    """Dependency: require valid service-to-service API key."""
+    if not x_api_key:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="API key required")
+    svc = verify_service_api_key(x_api_key)
+    if not svc:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid API key")
+    return svc
+
+
+# ---------------------------------------------------------------------------
+# IP whitelisting for admin endpoints
+# ---------------------------------------------------------------------------
+
+async def require_admin_ip(request: Request) -> None:
+    """Dependency: enforce IP whitelist for admin endpoints."""
+    if not _admin_ip_whitelist:
+        return  # No whitelist configured, allow all
+    client_ip = request.client.host if request.client else "unknown"
+    if client_ip not in _admin_ip_whitelist:
+        logger.warning("Admin access denied for IP %s", client_ip)
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="IP not whitelisted")
+
+
+# ---------------------------------------------------------------------------
+# Token family tracking (detect refresh token reuse)
+# ---------------------------------------------------------------------------
+
+def _create_token_family() -> str:
+    """Create a new token family and return the family ID."""
+    return str(uuid.uuid4())
+
+
+def _register_jti_in_family(family_id: str, jti: str) -> None:
+    """Register a JTI in a token family."""
+    _token_families[family_id].add(jti)
+    _jti_to_family[jti] = family_id
+
+
+def _revoke_entire_family(family_id: str) -> None:
+    """Revoke all tokens in a family (token reuse detected)."""
+    jtis = _token_families.pop(family_id, set())
+    for jti in jtis:
+        _revoked_refresh_jti.add(jti)
+        _jti_to_family.pop(jti, None)
+    logger.warning("Revoked entire token family %s (%d tokens) -- possible reuse attack", family_id, len(jtis))
 
 
 def create_access_token(data: dict[str, Any], expires_delta: timedelta | None = None) -> str:
@@ -63,12 +163,24 @@ def create_access_token(data: dict[str, Any], expires_delta: timedelta | None = 
     return jwt.encode(to_encode, _jwt_secret, algorithm=_jwt_algorithm)
 
 
-def create_refresh_token(data: dict[str, Any], expires_delta: timedelta | None = None) -> str:
+def create_refresh_token(
+    data: dict[str, Any],
+    expires_delta: timedelta | None = None,
+    family_id: str | None = None,
+) -> str:
+    """Create a refresh token with token family tracking."""
     to_encode = data.copy()
     expire = datetime.now(timezone.utc) + (expires_delta or timedelta(days=_jwt_refresh_days))
     to_encode["exp"] = expire
     to_encode["type"] = "refresh"
-    to_encode["jti"] = str(uuid.uuid4())
+    jti = str(uuid.uuid4())
+    to_encode["jti"] = jti
+
+    # Token family tracking
+    fam = family_id or _create_token_family()
+    to_encode["fam"] = fam
+    _register_jti_in_family(fam, jti)
+
     return jwt.encode(to_encode, _jwt_secret, algorithm=_jwt_algorithm)
 
 
@@ -86,6 +198,17 @@ async def verify_refresh_token(token: str) -> dict[str, Any]:
     jti = payload.get("jti")
     if not isinstance(jti, str):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid refresh token jti")
+
+    # Token family reuse detection
+    family_id = payload.get("fam")
+    if isinstance(family_id, str) and jti in _revoked_refresh_jti:
+        # Reuse detected -- revoke entire family
+        _revoke_entire_family(family_id)
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Refresh token reuse detected -- all sessions revoked",
+        )
+
     if jti in _revoked_refresh_jti:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Refresh token revoked")
     if _refresh_is_revoked_cb and await _refresh_is_revoked_cb(jti):

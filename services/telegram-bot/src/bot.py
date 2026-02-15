@@ -1,0 +1,482 @@
+#!/usr/bin/env python3
+"""
+Chetak Trading Platform - Telegram Bot
+Local command execution and Claude Code integration.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+from telegram import (
+    BotCommand,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    Update,
+)
+from telegram.ext import (
+    Application,
+    CallbackQueryHandler,
+    CommandHandler,
+    ContextTypes,
+    MessageHandler,
+    filters,
+)
+
+logging.basicConfig(
+    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
+    level=logging.INFO,
+)
+logger = logging.getLogger(__name__)
+
+MAX_MESSAGE_LENGTH = 4000
+
+
+@dataclass
+class Config:
+    telegram_token: str
+    allowed_chat_ids: list[int]
+    working_dir: str
+
+    @classmethod
+    def from_env(cls) -> Config:
+        allowed_ids = os.getenv("TELEGRAM_ALLOWED_CHAT_IDS", "")
+        default_dir = str(Path(__file__).parent.parent.parent.parent)
+        return cls(
+            telegram_token=os.environ["TELEGRAM_BOT_TOKEN"],
+            allowed_chat_ids=[int(x) for x in allowed_ids.split(",") if x.strip()],
+            working_dir=os.getenv("CLAUDE_WORKING_DIR", default_dir),
+        )
+
+
+config: Config | None = None
+
+
+def is_authorized(chat_id: int) -> bool:
+    if not config or not config.allowed_chat_ids:
+        return True
+    return chat_id in config.allowed_chat_ids
+
+
+def truncate_message(text: str, max_length: int = MAX_MESSAGE_LENGTH) -> str:
+    if len(text) <= max_length:
+        return text
+    return text[:max_length - 100] + "\n\n... (truncated)"
+
+
+async def run_shell_command(command: str, working_dir: str, timeout: int = 300) -> str:
+    """Run a shell command and return output."""
+    try:
+        process = await asyncio.create_subprocess_shell(
+            command,
+            cwd=working_dir,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+
+        stdout, stderr = await asyncio.wait_for(
+            process.communicate(),
+            timeout=timeout
+        )
+
+        output = stdout.decode("utf-8", errors="replace")
+        if stderr:
+            error_output = stderr.decode("utf-8", errors="replace")
+            if error_output.strip():
+                output += f"\n\n⚠️ Stderr:\n{error_output}"
+
+        return output if output.strip() else "✅ Command completed (no output)"
+
+    except asyncio.TimeoutError:
+        return f"⏱️ Command timed out after {timeout} seconds"
+    except Exception as e:
+        return f"❌ Error: {str(e)}"
+
+
+async def run_claude_command(prompt: str, working_dir: str) -> str:
+    """Run Claude Code CLI with a prompt."""
+    try:
+        env = os.environ.copy()
+        env.pop("CLAUDECODE", None)
+
+        process = await asyncio.create_subprocess_exec(
+            "claude",
+            "--print",
+            "-p", prompt,
+            cwd=working_dir,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            env=env,
+        )
+
+        stdout, stderr = await asyncio.wait_for(
+            process.communicate(),
+            timeout=300
+        )
+
+        output = stdout.decode("utf-8", errors="replace")
+        if stderr:
+            error_output = stderr.decode("utf-8", errors="replace")
+            if error_output.strip():
+                output += f"\n\n⚠️ Stderr:\n{error_output}"
+
+        return output if output.strip() else "✅ Command completed (no output)"
+
+    except asyncio.TimeoutError:
+        return "⏱️ Command timed out after 5 minutes"
+    except FileNotFoundError:
+        return "❌ Claude CLI not found"
+    except Exception as e:
+        return f"❌ Error: {str(e)}"
+
+
+async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Send welcome message."""
+    if not update.effective_chat:
+        return
+
+    welcome_text = """
+🤖 *Chetak Bot*
+
+Run tests and commands locally!
+
+*Commands:*
+/menu - Quick actions
+/test - Run all tests
+/backend - Run backend tests
+/frontend - Run frontend tests
+/sh <cmd> - Run shell command
+/claude <prompt> - Ask Claude Code
+/status - Check status
+
+*Or send any message* for Claude Code.
+"""
+    await update.message.reply_text(welcome_text, parse_mode="Markdown")
+
+
+async def menu(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Show quick action menu."""
+    if not update.effective_chat or not is_authorized(update.effective_chat.id):
+        await update.message.reply_text("⛔ Unauthorized")
+        return
+
+    keyboard = [
+        [
+            InlineKeyboardButton("🧪 All Tests", callback_data="test:all"),
+            InlineKeyboardButton("🐍 Backend", callback_data="test:backend"),
+        ],
+        [
+            InlineKeyboardButton("⚛️ Frontend", callback_data="test:frontend"),
+            InlineKeyboardButton("🔍 Lint", callback_data="sh:ruff check services/ --output-format=concise"),
+        ],
+        [
+            InlineKeyboardButton("📊 Git Status", callback_data="sh:git status -s"),
+            InlineKeyboardButton("📝 Git Log", callback_data="sh:git log --oneline -5"),
+        ],
+        [
+            InlineKeyboardButton("⚙️ Docker PS", callback_data="sh:docker ps --format \"table {{.Names}}\t{{.Status}}\""),
+            InlineKeyboardButton("💾 Disk Space", callback_data="sh:df -h | head -5"),
+        ],
+    ]
+    reply_markup = InlineKeyboardMarkup(keyboard)
+
+    await update.message.reply_text(
+        "🎛️ *Quick Actions*",
+        reply_markup=reply_markup,
+        parse_mode="Markdown",
+    )
+
+
+async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Handle button presses."""
+    query = update.callback_query
+    if not query or not query.data:
+        return
+
+    await query.answer()
+
+    chat_id = query.message.chat_id if query.message else None
+    if not chat_id or not is_authorized(chat_id):
+        await query.edit_message_text("⛔ Unauthorized")
+        return
+
+    action_type, action_value = query.data.split(":", 1)
+
+    if action_type == "test":
+        if action_value == "all":
+            await query.edit_message_text("🧪 Running all tests...")
+            # Run backend and frontend tests
+            backend_result = await run_shell_command(
+                "cd services/backend && pytest tests/ -v --tb=short 2>&1 | tail -30",
+                config.working_dir,
+                timeout=180
+            )
+            frontend_result = await run_shell_command(
+                "cd services/frontend && npm test -- --run 2>&1 | tail -20",
+                config.working_dir,
+                timeout=120
+            )
+            result = f"*Backend:*\n```\n{truncate_message(backend_result, 1500)}\n```\n\n*Frontend:*\n```\n{truncate_message(frontend_result, 1500)}\n```"
+            try:
+                await query.edit_message_text(result, parse_mode="Markdown")
+            except:
+                await query.edit_message_text(backend_result[:3000])
+
+        elif action_value == "backend":
+            await query.edit_message_text("🐍 Running backend tests...")
+            result = await run_shell_command(
+                "cd services/backend && pytest tests/ -v --tb=short 2>&1 | tail -50",
+                config.working_dir,
+                timeout=180
+            )
+            result = truncate_message(result)
+            try:
+                await query.edit_message_text(f"```\n{result}\n```", parse_mode="Markdown")
+            except:
+                await query.edit_message_text(result)
+
+        elif action_value == "frontend":
+            await query.edit_message_text("⚛️ Running frontend tests...")
+            result = await run_shell_command(
+                "cd services/frontend && npm test -- --run 2>&1 | tail -40",
+                config.working_dir,
+                timeout=120
+            )
+            result = truncate_message(result)
+            try:
+                await query.edit_message_text(f"```\n{result}\n```", parse_mode="Markdown")
+            except:
+                await query.edit_message_text(result)
+
+    elif action_type == "sh":
+        await query.edit_message_text(f"⏳ Running...")
+        result = await run_shell_command(action_value, config.working_dir, timeout=60)
+        result = truncate_message(result)
+        try:
+            await query.edit_message_text(f"```\n{result}\n```", parse_mode="Markdown")
+        except:
+            await query.edit_message_text(result)
+
+
+async def test_all(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Run all tests."""
+    if not update.effective_chat or not is_authorized(update.effective_chat.id):
+        await update.message.reply_text("⛔ Unauthorized")
+        return
+
+    msg = await update.message.reply_text("🧪 Running all tests...")
+
+    backend_result = await run_shell_command(
+        "cd services/backend && pytest tests/ -v --tb=line 2>&1 | tail -30",
+        config.working_dir,
+        timeout=180
+    )
+    frontend_result = await run_shell_command(
+        "cd services/frontend && npm test -- --run 2>&1 | tail -20",
+        config.working_dir,
+        timeout=120
+    )
+
+    result = f"🐍 *Backend:*\n```\n{truncate_message(backend_result, 1500)}\n```\n\n⚛️ *Frontend:*\n```\n{truncate_message(frontend_result, 1500)}\n```"
+    try:
+        await msg.edit_text(result, parse_mode="Markdown")
+    except:
+        await msg.edit_text(f"Backend:\n{backend_result[:1500]}\n\nFrontend:\n{frontend_result[:1500]}")
+
+
+async def test_backend(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Run backend tests."""
+    if not update.effective_chat or not is_authorized(update.effective_chat.id):
+        await update.message.reply_text("⛔ Unauthorized")
+        return
+
+    msg = await update.message.reply_text("🐍 Running backend tests...")
+    result = await run_shell_command(
+        "cd services/backend && pytest tests/ -v --tb=short 2>&1 | tail -60",
+        config.working_dir,
+        timeout=180
+    )
+    result = truncate_message(result)
+    try:
+        await msg.edit_text(f"```\n{result}\n```", parse_mode="Markdown")
+    except:
+        await msg.edit_text(result)
+
+
+async def test_frontend(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Run frontend tests."""
+    if not update.effective_chat or not is_authorized(update.effective_chat.id):
+        await update.message.reply_text("⛔ Unauthorized")
+        return
+
+    msg = await update.message.reply_text("⚛️ Running frontend tests...")
+    result = await run_shell_command(
+        "cd services/frontend && npm test -- --run 2>&1 | tail -50",
+        config.working_dir,
+        timeout=120
+    )
+    result = truncate_message(result)
+    try:
+        await msg.edit_text(f"```\n{result}\n```", parse_mode="Markdown")
+    except:
+        await msg.edit_text(result)
+
+
+async def shell_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Run shell command."""
+    if not update.effective_chat or not is_authorized(update.effective_chat.id):
+        await update.message.reply_text("⛔ Unauthorized")
+        return
+
+    if not context.args:
+        await update.message.reply_text("Usage: /sh <command>")
+        return
+
+    command = " ".join(context.args)
+    msg = await update.message.reply_text(f"⏳ Running: `{command}`", parse_mode="Markdown")
+
+    result = await run_shell_command(command, config.working_dir)
+    result = truncate_message(result)
+
+    try:
+        await msg.edit_text(f"```\n{result}\n```", parse_mode="Markdown")
+    except:
+        await msg.edit_text(result)
+
+
+async def claude_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Run Claude Code."""
+    if not update.effective_chat or not is_authorized(update.effective_chat.id):
+        await update.message.reply_text("⛔ Unauthorized")
+        return
+
+    if not context.args:
+        await update.message.reply_text("Usage: /claude <prompt>")
+        return
+
+    prompt = " ".join(context.args)
+    msg = await update.message.reply_text(f"🤖 Processing...")
+
+    result = await run_claude_command(prompt, config.working_dir)
+    result = truncate_message(result)
+
+    try:
+        await msg.edit_text(f"```\n{result}\n```", parse_mode="Markdown")
+    except:
+        await msg.edit_text(result)
+
+
+async def status_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Show status."""
+    if not update.effective_chat:
+        return
+
+    msg = await update.message.reply_text("📊 Checking status...")
+
+    # Check Claude CLI
+    try:
+        process = await asyncio.create_subprocess_exec(
+            "claude", "--version",
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        stdout, _ = await process.communicate()
+        claude_status = f"✅ {stdout.decode().strip()}"
+    except:
+        claude_status = "❌ Not found"
+
+    # Quick test counts
+    backend_count = await run_shell_command(
+        "cd services/backend && pytest tests/ --collect-only -q 2>/dev/null | tail -1",
+        config.working_dir,
+        timeout=30
+    )
+
+    status_text = f"""
+📊 *Status*
+
+• Working Dir: `{config.working_dir}`
+• Claude CLI: {claude_status}
+• Backend Tests: {backend_count.strip()}
+• Chat ID: `{update.effective_chat.id}`
+"""
+    await msg.edit_text(status_text, parse_mode="Markdown")
+
+
+async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Handle regular messages - pass to Claude Code."""
+    if not update.effective_chat or not is_authorized(update.effective_chat.id):
+        return
+
+    if not update.message or not update.message.text:
+        return
+
+    text = update.message.text.strip()
+    if not text:
+        return
+
+    msg = await update.message.reply_text("🤖 Processing...")
+
+    result = await run_claude_command(text, config.working_dir)
+    result = truncate_message(result)
+
+    try:
+        await msg.edit_text(f"```\n{result}\n```", parse_mode="Markdown")
+    except:
+        await msg.edit_text(result)
+
+
+async def post_init(application: Application) -> None:
+    """Set up bot commands."""
+    commands = [
+        BotCommand("menu", "Quick actions"),
+        BotCommand("test", "Run all tests"),
+        BotCommand("backend", "Run backend tests"),
+        BotCommand("frontend", "Run frontend tests"),
+        BotCommand("sh", "Run shell command"),
+        BotCommand("claude", "Ask Claude Code"),
+        BotCommand("status", "Check status"),
+        BotCommand("help", "Show help"),
+    ]
+    await application.bot.set_my_commands(commands)
+    logger.info("Bot commands registered")
+
+
+def main() -> None:
+    """Start the bot."""
+    global config
+
+    from dotenv import load_dotenv
+    load_dotenv()
+
+    config = Config.from_env()
+    logger.info(f"Working directory: {config.working_dir}")
+
+    application = (
+        Application.builder()
+        .token(config.telegram_token)
+        .post_init(post_init)
+        .build()
+    )
+
+    application.add_handler(CommandHandler("start", start))
+    application.add_handler(CommandHandler("help", start))
+    application.add_handler(CommandHandler("menu", menu))
+    application.add_handler(CommandHandler("test", test_all))
+    application.add_handler(CommandHandler("backend", test_backend))
+    application.add_handler(CommandHandler("frontend", test_frontend))
+    application.add_handler(CommandHandler("sh", shell_command))
+    application.add_handler(CommandHandler("claude", claude_command))
+    application.add_handler(CommandHandler("status", status_command))
+    application.add_handler(CallbackQueryHandler(button_callback))
+    application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
+
+    logger.info("Starting Chetak Bot...")
+    application.run_polling(allowed_updates=Update.ALL_TYPES)
+
+
+if __name__ == "__main__":
+    main()

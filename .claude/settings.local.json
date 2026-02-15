@@ -1,0 +1,31 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(claude --version)",
+      "Bash(dir /b \"%USERPROFILE%\\\\.claude\")",
+      "Bash(dir /b \"%APPDATA%\\\\claude\")",
+      "Bash(where:*)",
+      "Bash(dir \"%LOCALAPPDATA%\\\\Claude*\" /b)",
+      "Bash(dir \"%USERPROFILE%\\\\.config\\\\claude*\" /b)",
+      "Bash(python:*)",
+      "Bash(dir:*)",
+      "Bash(for skill in .cursor/skills/*/)",
+      "Bash(do if [ -f \"$skillSKILL.md\" ])",
+      "Bash(fi)",
+      "Bash(done)",
+      "Bash(pytest:*)",
+      "Bash(npm test:*)",
+      "Bash(git add:*)",
+      "Bash(git commit -m \"$\\(cat <<''EOF''\nfeat\\(config\\): add comprehensive agent configuration system\n\nAgent Configuration:\n- agent-config.json v3.1 with model selection routing\n- Self-adapting env detection \\(auto-detect.json, env-profiles.json\\)\n- Model selection: opus/sonnet/haiku based on task complexity\n- Environment-specific model preferences \\(dev/staging/prod/CI\\)\n\nSkills \\(11\\):\n- model-selector, gap-audit, phase-implement, strategy-scaffold\n- code-review, test-generate, parallel-work, context-optimizer\n- change-tracker, auto-configure, checklist\n\nRules \\(11\\):\n- claw-architecture, python-backend, react-frontend\n- design-patterns, development-workflow, reliability-observability\n- security-practices, oms-trading, strategy-development\n- infrastructure, universal-defaults\n\nDocumentation:\n- CLAUDE.md master context with model selection guide\n- ADR-001 \\(CLAW\\), ADR-002 \\(Registry Pattern\\)\n- Templates for API endpoints, repositories, strategies, components\n\nCo-Authored-By: Claude Opus 4.5 <noreply@anthropic.com>\nEOF\n\\)\")",
+      "Bash(git config:*)",
+      "Bash(pip install:*)",
+      "Bash(timeout:*)",
+      "Bash(ping:*)",
+      "Bash(claude --print:*)",
+      "Bash(node -e:*)",
+      "Bash(npm run setup:*)",
+      "Bash(npm install:*)",
+      "Bash(git remote add:*)"
+    ]
+  }
+}

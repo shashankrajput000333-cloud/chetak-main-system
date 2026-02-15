@@ -1,0 +1,9 @@
+# Root-level pytest config for cross-service integration tests.
+# Individual services have their own pyproject.toml for unit tests.
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+markers = [
+    "integration: tests requiring Docker Postgres/Redis (deselect with -m 'not integration')",
+]

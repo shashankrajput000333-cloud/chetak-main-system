@@ -81,6 +81,8 @@ class TestBrokerSelector:
     def test_preference_overrides_score(self):
         selector = BrokerSelector()
         selector.update_score("fyers", latency_ms=50, error_rate=0.01)
+        # Register "zerodha" so it exists in _metrics before setting preference
+        selector.update_score("zerodha", latency_ms=100, error_rate=0.05)
         selector.set_preference("strat-1", "zerodha")
         assert selector.select(strategy_id="strat-1") == "zerodha"
 

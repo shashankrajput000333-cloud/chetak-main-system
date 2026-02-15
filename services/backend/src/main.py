@@ -19,7 +19,17 @@ from .core.database import Database
 from .core.redis_client import RedisManager
 from .core import auth as auth_module
 from .core import rate_limit as rate_limit_module
-from .core.middleware import CSRFMiddleware, RequestLoggingMiddleware
+from .core.middleware import (
+    CSRFMiddleware,
+    RequestLoggingMiddleware,
+    SecurityHeadersMiddleware,
+    AuditMiddleware,
+    IPWhitelistMiddleware,
+    ServiceAuthMiddleware,
+)
+from .core.audit import audit_logger
+from .core.cache import app_cache
+from .core.tracing import configure_tracing, TracingMiddleware
 from .notifications.in_app_notifier import in_app_notifier
 from .oms import metrics as _oms_metrics  # noqa: F401 - register Prometheus collectors
 
@@ -61,6 +71,8 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         dsn=config.database_url,
         min_size=config.db_pool_min,
         max_size=config.db_pool_max,
+        command_timeout=config.db_command_timeout,
+        statement_cache_size=config.db_statement_cache_size,
     )
     try:
         await db.connect()
@@ -161,6 +173,22 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         refresh_revoke_cb=revoke_refresh,
     )
     rate_limit_module.configure(redis_increment_cb=increment_rate_limit)
+
+    # 4. Audit logger -- wire DB pool for async persistence
+    if db is not None:
+        audit_logger.configure(db_pool=db.pool)
+
+    # 4b. Application cache (Redis DB 3)
+    if redis is not None:
+        await app_cache.configure(redis)
+
+    # 5. Distributed tracing (conditional on config)
+    if getattr(config, "otlp_endpoint", None):
+        configure_tracing(
+            service_name="chetak-backend",
+            otlp_endpoint=config.otlp_endpoint,
+        )
+
     application.state.redis_manager = redis
     application.state.session_revoke_channel = config.session_revoke_channel
     application.state.csrf_enforce = config.csrf_enforce
@@ -213,15 +241,40 @@ app.add_middleware(
     allow_headers=["Authorization", "Content-Type", "X-Trading-PIN", "X-CSRF-Token", "traceparent", "X-Request-ID"],
 )
 
-# CSRF middleware (cookie-auth profile)
+# Middleware ordering (outermost first):
+# SecurityHeaders -> IPWhitelist -> ServiceAuth -> Tracing -> Audit -> CSRF -> RequestLogging
+app.add_middleware(SecurityHeadersMiddleware)
+app.add_middleware(IPWhitelistMiddleware)
+app.add_middleware(ServiceAuthMiddleware)
+app.add_middleware(TracingMiddleware)
+app.add_middleware(AuditMiddleware)
 app.add_middleware(CSRFMiddleware)
-
-# Request logging
 app.add_middleware(RequestLoggingMiddleware)
 
 # API v1 routes
 from .api.v1.router import api_router
 app.include_router(api_router)
+
+
+@app.get("/healthz", tags=["infra"])
+async def healthz():
+    """Kubernetes / load-balancer health probe."""
+    db_ok = False
+    if db is not None:
+        db_ok = await db.health_check()
+    redis_ok = redis is not None
+    healthy = db_ok and redis_ok
+    return {
+        "status": "ok" if healthy else "degraded",
+        "db": "ok" if db_ok else "unavailable",
+        "redis": "ok" if redis_ok else "unavailable",
+    }
+
+
+@app.get("/api/v1/debug/pool-stats", tags=["infra"])
+async def pool_stats():
+    """Connection pool utilization (admin monitoring only)."""
+    return db.pool_stats() if db is not None else {"status": "disconnected"}
 
 
 @app.websocket("/ws")

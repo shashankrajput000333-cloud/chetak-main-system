@@ -73,6 +73,31 @@ class BaseStrategy(ABC):
     def on_fill(self, fill: OrderFill) -> None:
         """Called when an order is filled. Default: no-op."""
 
+    def on_exit_signal(self, signal: Signal) -> OrderRequest | None:
+        """Called when an exit signal is generated (trailing stop, target, time exit, EOD).
+
+        Default: creates a market order to close the position.
+        Override for custom exit logic (e.g. partial exits, staggered closes).
+        """
+        from chetak_models.enums import OrderSide, OrderType
+
+        return OrderRequest(
+            strategy_id=signal.strategy_id,
+            symbol=signal.symbol,
+            side=OrderSide.SELL if signal.signal_type == SignalType.BUY else OrderSide.BUY,
+            quantity=0,  # engine will size from position
+            price=signal.price,
+            order_type=OrderType.MARKET,
+        )
+
+    def on_eod(self) -> list[Signal]:
+        """Called at EOD (15:15 IST) to generate square-off signals.
+
+        Default: returns empty list (no action).
+        Override to generate exit signals for all open positions.
+        """
+        return []
+
     @abstractmethod
     def on_stop(self) -> None:
         """Called when strategy is stopped."""

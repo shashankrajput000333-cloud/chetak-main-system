@@ -3,13 +3,15 @@
 Starts all components in order:
   1. Load configuration
   2. Start health/metrics HTTP server (:8002)
-  3. Start StrategyExecutionEngine
-  4. Deploy configured strategies
-  5. Start gRPC tick consumer (Pod 4)
-  6. Enter main tick loop
-  7. On SIGINT/SIGTERM -> graceful shutdown
+  3. Connect to TimescaleDB and load strategies
+  4. Start Kafka event producer
+  5. Start gRPC control plane (:50061)
+  6. Start StrategyExecutionEngine
+  7. Deploy strategies loaded from DB
+  8. Start gRPC tick consumer (Pod 4)
+  9. Enter main tick loop
+ 10. On SIGINT/SIGTERM -> graceful shutdown
 """
-
 from __future__ import annotations
 
 import asyncio
@@ -20,6 +22,9 @@ import threading
 
 import uvicorn
 
+from .communication.control_plane import ControlPlaneServer
+from .communication.db_reader import DatabaseReader
+from .communication.kafka_producer import KafkaEventProducer
 from .config import EngineConfig
 from .engine import StrategyExecutionEngine
 from .health import app as health_app
@@ -50,6 +55,24 @@ def _start_health_server(port: int) -> None:
     )
 
 
+async def _load_strategies_from_db(config: EngineConfig) -> list[StrategyConfig]:
+    """Connect to TimescaleDB and load enabled strategy configs."""
+    dsn = getattr(config, "database_url", "")
+    if not dsn:
+        # Fallback: construct from environment convention
+        dsn = "postgresql://chetak:chetak@timescaledb:5432/trading_db"
+
+    db_reader = DatabaseReader(dsn=dsn)
+    try:
+        await db_reader.connect()
+        strategies = await db_reader.load_strategies()
+        await db_reader.close()
+        return strategies
+    except Exception:
+        logger.warning("Failed to load strategies from DB -- using default")
+        return []
+
+
 async def _run(config: EngineConfig) -> None:
     engine = StrategyExecutionEngine(config)
     configure_health(engine)
@@ -70,23 +93,59 @@ async def _run(config: EngineConfig) -> None:
         for sig in (signal.SIGINT, signal.SIGTERM):
             loop.add_signal_handler(sig, engine.request_shutdown)
 
+    kafka_producer: KafkaEventProducer | None = None
+    control_plane: ControlPlaneServer | None = None
+
     try:
         await engine.start()
 
-        # Deploy a default EMA crossover strategy for testing
-        # In production, strategies are deployed via API/DB
-        await engine.deploy_strategy(
-            StrategyConfig(
-                strategy_id="default_ema",
-                name="Default EMA Crossover",
-                strategy_type="ema_crossover",
-                symbols=["NSE:NIFTY50-INDEX", "NSE:RELIANCE-EQ"],
-                params={"fast_period": 9, "slow_period": 21},
-            )
-        )
+        # ── Kafka Event Producer ──────────────────────────────────────
+        kafka_bootstrap = getattr(config, "kafka_bootstrap", "kafka:9092")
+        try:
+            kafka_producer = KafkaEventProducer(bootstrap_servers=kafka_bootstrap)
+            await kafka_producer.start()
+            logger.info("Kafka event producer started: %s", kafka_bootstrap)
+        except Exception:
+            logger.warning("Kafka producer failed to start -- signals will not be published to Kafka")
+            kafka_producer = None
 
-        # Start consuming ticks from Pod 4
-        all_symbols = []
+        # ── Control Plane gRPC Server ─────────────────────────────────
+        try:
+            control_plane = ControlPlaneServer(engine, port=50061)
+            await control_plane.start()
+        except Exception:
+            logger.warning("Control plane gRPC server failed to start")
+            control_plane = None
+
+        # ── Load strategies from DB ───────────────────────────────────
+        db_strategies = await _load_strategies_from_db(config)
+
+        if db_strategies:
+            logger.info("Deploying %d strategies from database", len(db_strategies))
+            for strat_cfg in db_strategies:
+                try:
+                    await engine.deploy_strategy(strat_cfg)
+                except Exception:
+                    logger.exception(
+                        "Failed to deploy strategy: %s (%s)",
+                        strat_cfg.strategy_id,
+                        strat_cfg.strategy_type,
+                    )
+        else:
+            # Fallback: deploy default EMA crossover for testing/dev
+            logger.info("No DB strategies found -- deploying default EMA crossover")
+            await engine.deploy_strategy(
+                StrategyConfig(
+                    strategy_id="default_ema",
+                    name="Default EMA Crossover",
+                    strategy_type="ema_crossover",
+                    symbols=["NSE:NIFTY50-INDEX", "NSE:RELIANCE-EQ"],
+                    params={"fast_period": 9, "slow_period": 21},
+                )
+            )
+
+        # ── Start consuming ticks from Pod 4 ──────────────────────────
+        all_symbols: list[str] = []
         for cfg in engine._strategy_configs.values():
             all_symbols.extend(cfg.symbols)
         all_symbols = list(set(all_symbols))
@@ -95,10 +154,12 @@ async def _run(config: EngineConfig) -> None:
 
         logger.info(
             "Strategy Engine (Pod 6) ready -- "
-            "strategies=%d  symbols=%d  health=:%d",
+            "strategies=%d  symbols=%d  health=:%d  kafka=%s  grpc_control=:%d",
             engine.active_strategy_count,
             len(all_symbols),
             config.metrics_port,
+            "connected" if kafka_producer else "disconnected",
+            50061,
         )
 
         # Main loop (blocks until shutdown)
@@ -109,7 +170,16 @@ async def _run(config: EngineConfig) -> None:
     except Exception:
         logger.exception("Fatal error in strategy engine")
     finally:
+        # Graceful shutdown in order
         await engine.shutdown()
+
+        if control_plane:
+            await control_plane.stop()
+
+        if kafka_producer:
+            await kafka_producer.stop()
+
+        logger.info("Strategy engine fully shut down")
 
 
 def main() -> None:

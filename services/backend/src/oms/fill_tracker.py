@@ -1,26 +1,219 @@
-"""Track order fills, compute average price, and measure slippage.
+"""Track order fills, compute average price, measure slippage.
 
-Publishes fill events to Strategy Engine (Pod 6) via Redis pub/sub.
+Publishes fill events to:
+- Redis pub/sub ``orders:fill`` for Strategy Engine (Pod 6) real-time updates
+- Kafka ``order-events`` topic for audit trail / analytics
+- DB ``fills`` table for persistence
 """
-
 from __future__ import annotations
 
 import logging
+import time
+from typing import Any
+
+import orjson
+
+from .models import FillRecord, ManagedOrder, OrderStatus
 
 logger = logging.getLogger(__name__)
 
 
 class FillTracker:
-    """Records fills and computes execution metrics."""
+    """Records fills, computes execution metrics, and publishes events.
 
-    async def record_fill(self, order_id: str, fill_qty: int, fill_price: float) -> None:
+    Dependencies (db_pool, kafka, redis) are injected via ``configure()``.
+    Works without infrastructure for unit tests and paper mode.
+    """
+
+    def __init__(self) -> None:
+        self._db_pool: Any | None = None  # asyncpg pool
+        self._kafka: Any | None = None  # KafkaClient
+        self._redis: Any | None = None  # Redis (async, DB 5 = OMS)
+
+        # In-memory fill storage (keyed by order_id)
+        self._fills: dict[str, list[FillRecord]] = {}
+
+    def configure(
+        self,
+        db_pool: Any | None = None,
+        kafka_client: Any | None = None,
+        redis_client: Any | None = None,
+    ) -> None:
+        """Inject infrastructure dependencies."""
+        self._db_pool = db_pool
+        self._kafka = kafka_client
+        self._redis = redis_client
+
+    # ── Core fill recording ───────────────────────────────────────────
+
+    async def record_fill(
+        self,
+        order_id: str,
+        fill_qty: int,
+        fill_price: float,
+        broker_fill_id: str = "",
+        fees: float = 0.0,
+        managed_order: ManagedOrder | None = None,
+    ) -> FillRecord:
         """Record a fill event for an order.
 
-        - Update order state (partial or filled)
-        - Compute average fill price
-        - Calculate slippage vs expected price
-        - Publish fill to Redis orders:fill channel for Pod 6
-        - Publish to Kafka order.events for audit trail
+        1. Create FillRecord
+        2. Update order state (partial → filled)
+        3. Compute avg fill price + slippage
+        4. Persist to DB
+        5. Publish to Redis ``orders:fill``
+        6. Publish to Kafka ``order-events``
         """
-        # TODO: Phase 4 implementation
-        logger.info("Fill recorded: order=%s qty=%d price=%.2f", order_id, fill_qty, fill_price)
+        ts = int(time.time() * 1000)
+        record = FillRecord(
+            order_id=order_id,
+            fill_price=fill_price,
+            fill_qty=fill_qty,
+            timestamp=ts,
+            broker_fill_id=broker_fill_id,
+            fees=fees,
+        )
+
+        # Store in memory
+        self._fills.setdefault(order_id, []).append(record)
+
+        # Compute aggregates
+        fills = self._fills[order_id]
+        total_qty = sum(f.fill_qty for f in fills)
+        total_cost = sum(f.fill_price * f.fill_qty for f in fills)
+        avg_price = total_cost / total_qty if total_qty > 0 else 0.0
+        total_fees = sum(f.fees for f in fills)
+
+        # Compute slippage if we have the managed order
+        expected_price = managed_order.request.price if managed_order else 0.0
+        slippage_bps = 0.0
+        if expected_price > 0:
+            slippage_bps = ((avg_price - expected_price) / expected_price) * 10000
+
+        logger.info(
+            "Fill recorded: order=%s qty=%d price=%.2f avg=%.2f total_qty=%d slippage=%.1fbps fees=%.2f",
+            order_id,
+            fill_qty,
+            fill_price,
+            avg_price,
+            total_qty,
+            slippage_bps,
+            total_fees,
+        )
+
+        # ── DB persistence ────────────────────────────────────────────
+        await self._persist_fill(record, avg_price, total_qty, slippage_bps)
+
+        # ── Event payload ─────────────────────────────────────────────
+        event = {
+            "event": "order_fill",
+            "order_id": order_id,
+            "fill_qty": fill_qty,
+            "fill_price": fill_price,
+            "avg_fill_price": round(avg_price, 4),
+            "total_filled_qty": total_qty,
+            "slippage_bps": round(slippage_bps, 2),
+            "fees": fees,
+            "broker_fill_id": broker_fill_id,
+            "timestamp": ts,
+        }
+
+        # Strategy ID for routing (if we have the order)
+        if managed_order:
+            event["strategy_id"] = managed_order.request.strategy_id
+            event["symbol"] = managed_order.request.symbol
+            event["side"] = managed_order.request.side.value
+
+        # ── Redis pub/sub ─────────────────────────────────────────────
+        await self._publish_redis(event)
+
+        # ── Kafka ─────────────────────────────────────────────────────
+        await self._publish_kafka(event, order_id)
+
+        return record
+
+    # ── DB persistence ────────────────────────────────────────────────
+
+    async def _persist_fill(
+        self,
+        record: FillRecord,
+        avg_price: float,
+        total_qty: int,
+        slippage_bps: float,
+    ) -> None:
+        if self._db_pool is None:
+            return
+        try:
+            async with self._db_pool.acquire() as conn:
+                # Wrap both operations in a single transaction to guarantee
+                # atomicity -- either the fill AND the order update succeed
+                # together, or neither is committed.
+                async with conn.transaction():
+                    # Lock the order row to prevent concurrent fill races
+                    await conn.fetchrow(
+                        "SELECT id FROM orders WHERE id = $1::uuid FOR UPDATE",
+                        record.order_id,
+                    )
+
+                    # Insert fill record
+                    await conn.execute(
+                        """
+                        INSERT INTO fills (
+                            order_id, fill_price_paisa, quantity,
+                            fees_paisa, broker_fill_id, executed_at
+                        ) VALUES (
+                            $1::uuid, $2, $3, $4, $5, NOW()
+                        )
+                        """,
+                        record.order_id,
+                        int(record.fill_price * 100),  # convert to paisa
+                        record.fill_qty,
+                        int(record.fees * 100),
+                        record.broker_fill_id,
+                    )
+
+                    # Update order: avg_fill_price, filled_qty
+                    await conn.execute(
+                        """
+                        UPDATE orders
+                        SET filled_qty = $1,
+                            avg_fill_price_paisa = $2,
+                            slippage_bps = $3,
+                            updated_at = NOW()
+                        WHERE id = $4::uuid
+                        """,
+                        total_qty,
+                        int(avg_price * 100),
+                        slippage_bps,
+                        record.order_id,
+                    )
+        except Exception:
+            logger.exception("DB error persisting fill for order %s", record.order_id)
+
+    # ── Redis publishing ──────────────────────────────────────────────
+
+    async def _publish_redis(self, event: dict) -> None:
+        if self._redis is None:
+            return
+        try:
+            await self._redis.publish("orders:fill", orjson.dumps(event))
+        except Exception:
+            logger.exception("Redis publish error for fill")
+
+    # ── Kafka publishing ──────────────────────────────────────────────
+
+    async def _publish_kafka(self, event: dict, key: str) -> None:
+        if self._kafka is None:
+            return
+        try:
+            await self._kafka.publish("order-events", event, key=key)
+        except Exception:
+            logger.exception("Kafka publish error for fill")
+
+    # ── Queries ───────────────────────────────────────────────────────
+
+    def get_fills(self, order_id: str) -> list[FillRecord]:
+        return self._fills.get(order_id, [])
+
+    def total_fill_count(self) -> int:
+        return sum(len(f) for f in self._fills.values())

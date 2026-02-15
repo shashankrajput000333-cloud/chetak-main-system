@@ -1,30 +1,160 @@
-"""Maintenance tasks -- compression, retention, health checks."""
+"""Maintenance tasks -- TimescaleDB compression, retention, health checks.
+
+Runs periodically to:
+- Trigger chunk compression on hypertables (reduces storage 90%+)
+- Execute retention policies (drop expired chunks)
+- Verify connectivity to all infrastructure dependencies
+"""
 from __future__ import annotations
+
 import logging
+
+import asyncpg
+from redis.asyncio import Redis
+
 from ..celery_app import app
+from ..config import WorkerConfig
 
 logger = logging.getLogger(__name__)
+
+
+def _get_config() -> WorkerConfig:
+    return WorkerConfig()
+
+
+async def _async_trigger_compression() -> dict:
+    """Trigger TimescaleDB compression on eligible chunks."""
+    config = _get_config()
+    chunks_compressed = 0
+
+    pool = await asyncpg.create_pool(config.database_url, min_size=1, max_size=2)
+    try:
+        async with pool.acquire() as conn:
+            # Get list of chunks eligible for compression
+            # (older than compression_after setting, typically 1 hour)
+            rows = await conn.fetch(
+                """
+                SELECT chunk_schema || '.' || chunk_name AS chunk_id
+                FROM timescaledb_information.chunks
+                WHERE is_compressed = false
+                  AND range_end < NOW() - INTERVAL '1 hour'
+                ORDER BY range_end ASC
+                LIMIT 50
+                """
+            )
+            for row in rows:
+                chunk_id = row["chunk_id"]
+                try:
+                    await conn.execute(f"SELECT compress_chunk('{chunk_id}')")
+                    chunks_compressed += 1
+                except Exception:
+                    logger.warning("Failed to compress chunk: %s", chunk_id)
+
+            logger.info("Compression: %d chunks compressed", chunks_compressed)
+    except Exception:
+        logger.exception("Compression task error")
+    finally:
+        await pool.close()
+
+    return {"status": "completed", "chunks_compressed": chunks_compressed}
+
+
+async def _async_retention_cleanup() -> dict:
+    """Run retention policies -- drop chunks beyond retention window."""
+    config = _get_config()
+    chunks_dropped = 0
+
+    pool = await asyncpg.create_pool(config.database_url, min_size=1, max_size=2)
+    try:
+        async with pool.acquire() as conn:
+            # Historical ticks: retain 30 days (raw ticks are large)
+            result = await conn.fetchval(
+                "SELECT drop_chunks('market_data.historical_ticks', older_than => INTERVAL '30 days')"
+            )
+            if result:
+                chunks_dropped += result
+
+            # OHLCV 1m candles: retain 1 year
+            result = await conn.fetchval(
+                "SELECT drop_chunks('market_data.ohlcv_1m', older_than => INTERVAL '365 days')"
+            )
+            if result:
+                chunks_dropped += result
+
+            logger.info("Retention cleanup: %d chunks dropped", chunks_dropped)
+    except Exception:
+        logger.exception("Retention cleanup error")
+    finally:
+        await pool.close()
+
+    return {"status": "completed", "chunks_dropped": chunks_dropped}
+
+
+async def _async_health_check() -> dict:
+    """Ping all infrastructure dependencies."""
+    config = _get_config()
+    checks = {"redis": False, "postgres": False, "kafka": False}
+
+    # Redis
+    try:
+        redis = Redis.from_url(f"{config.redis_url}/0", decode_responses=True)
+        await redis.ping()
+        checks["redis"] = True
+        await redis.close()
+    except Exception:
+        logger.warning("Health check: Redis unreachable")
+
+    # PostgreSQL
+    try:
+        conn = await asyncpg.connect(config.database_url)
+        await conn.execute("SELECT 1")
+        checks["postgres"] = True
+        await conn.close()
+    except Exception:
+        logger.warning("Health check: PostgreSQL unreachable")
+
+    # Kafka
+    try:
+        from aiokafka import AIOKafkaProducer
+
+        producer = AIOKafkaProducer(bootstrap_servers=config.kafka_bootstrap)
+        await producer.start()
+        checks["kafka"] = True
+        await producer.stop()
+    except Exception:
+        logger.warning("Health check: Kafka unreachable")
+
+    all_ok = all(checks.values())
+    if all_ok:
+        logger.info("Health check: all dependencies OK")
+    else:
+        failed = [k for k, v in checks.items() if not v]
+        logger.error("Health check FAILED: %s", failed)
+
+    return {"status": "completed" if all_ok else "degraded", "checks": checks}
 
 
 @app.task(name="worker.trigger_compression")
 def trigger_compression() -> dict:
     """Trigger TimescaleDB compression on eligible chunks."""
+    import asyncio
+
     logger.info("Triggering TimescaleDB compression...")
-    # TODO: SELECT compress_chunk(...) for chunks older than compression threshold
-    return {"status": "completed", "chunks_compressed": 0}
+    return asyncio.get_event_loop().run_until_complete(_async_trigger_compression())
 
 
 @app.task(name="worker.retention_cleanup")
 def retention_cleanup() -> dict:
     """Run retention policy cleanup."""
+    import asyncio
+
     logger.info("Running retention cleanup...")
-    # TODO: Call TimescaleDB drop_chunks for expired data
-    return {"status": "completed", "chunks_dropped": 0}
+    return asyncio.get_event_loop().run_until_complete(_async_retention_cleanup())
 
 
 @app.task(name="worker.health_check")
 def health_check() -> dict:
     """Periodic health check of worker dependencies."""
-    checks = {"redis": False, "postgres": False, "kafka": False}
-    # TODO: Ping each dependency
-    return {"status": "completed", "checks": checks}
+    import asyncio
+
+    return asyncio.get_event_loop().run_until_complete(_async_health_check())

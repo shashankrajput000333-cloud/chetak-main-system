@@ -1,6 +1,6 @@
 # Chetak Trading Platform -- Unified System Architecture
 
-> **Version 2.0** | 10-Pod Production Topology | 2026-02-10
+> **Version 2.1** | 10-Pod Production Topology | 2026-02-14
 
 ---
 
@@ -1569,7 +1569,7 @@ To prevent cross-team confusion, these terms have **context-specific meanings** 
 
 > **Authoritative timeline:** See [IMPLEMENTATION_BLUEPRINT.md](IMPLEMENTATION_BLUEPRINT.md) Section 9 for the detailed phase-by-phase plan with file-level specifications. The summary below is kept in sync.
 >
-> **Status as of 2026-02-10:** Phases 0-6 complete (Pods 4-8 implemented). 122 tests passing. See [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) for details.
+> **Status as of 2026-02-14:** Phases 0-7 complete (Pods 4-9 implemented). Frontend SPA live with 13 pages, 9 new backend API groups, 4 Alembic migrations. See [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) for details.
 
 | Phase | Scope | Hours | Key Deliverables | Status |
 |-------|-------|-------|-----------------|--------|
@@ -1579,15 +1579,15 @@ To prevent cross-team confusion, these terms have **context-specific meanings** 
 | 4 | Backend + OMS (Pod 5) | 50 | Core infra, OMS (gateway, risk L3, slippage), API, Orchestrator | **DONE** (29 tests) |
 | 5 | Workers (Pod 7) | 20 | Historical Writer, ML pipeline, Celery tasks (order, data, maintenance, notification) | **DONE** |
 | 6 | Simulation (Pod 8) | 25 | Backtester, paper trading, scanner, walk-forward, API routes | **DONE** (9 tests) |
-| 7 | Frontend (Pod 9) | 20 | React SPA, Nginx reverse proxy, WebSocket bridge | PENDING |
+| 7 | Frontend (Pod 9) | 20 | React SPA (13 pages), Nginx reverse proxy, Zustand + React Query, 7 API modules | **DONE** |
 | 8 | Docker Integration | 8 | Unified Docker Compose for all 10 pods | PENDING |
 | 9 | Monitoring (Pod 10) | 15 | Prometheus, Grafana dashboards, Loki, alert rules | PENDING |
 | 10 | Hardening | 25 | Load test, chaos test, security audit, K8s manifests, CI/CD | PENDING |
-| **Total** | | **~275 hours** | | **60% complete** |
+| **Total** | | **~275 hours** | | **80% complete** |
 
-**Critical path:** Phase 0-1 → Phase 2 → Phase 3 (Pod 4) → Phase 4 (Pod 6) → Phase 5 (Pod 5 OMS). Phases 6-9 can partially overlap.
+**Critical path:** Phases 0-7 complete. Phase 8 (Docker Integration) is the next prerequisite for full-stack local development, then Phase 9 (Monitoring) and Phase 10 (Hardening).
 
-**Next steps:** Phase 7 (Frontend), then Phase 8 (Docker Integration) to enable full-stack local development.
+**Next steps:** Phase 8 (Docker Integration) to unify all pods into a single `docker compose up` workflow.
 
 ---
 

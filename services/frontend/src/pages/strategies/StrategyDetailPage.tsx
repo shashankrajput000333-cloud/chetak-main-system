@@ -1,14 +1,21 @@
+import { useState, useCallback } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { strategiesApi, orchestratorApi, tradingApi } from "@/lib/api";
 import type { Strategy, Position } from "@/lib/types";
 import { Button, Card, Badge, Table } from "@/components/ui";
-import { ArrowLeft, Play, Square, Pause } from "lucide-react";
+import { ArrowLeft, Play, Square, Pause, RotateCcw, Activity } from "lucide-react";
+import PinChallenge from "@/components/forms/PinChallenge";
+import EquityCurve from "@/components/charts/EquityCurve";
 
 export default function StrategyDetailPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+
+  // PIN challenge state
+  const [pinOpen, setPinOpen] = useState(false);
+  const [pinAction, setPinAction] = useState<"deploy" | "undeploy" | null>(null);
 
   const { data: strategyRes, isLoading } = useQuery({
     queryKey: ["strategy", id],
@@ -21,30 +28,46 @@ export default function StrategyDetailPage() {
     queryFn: () => tradingApi.listPositions(),
   });
 
+  const invalidateStrategy = () => {
+    queryClient.invalidateQueries({ queryKey: ["strategy", id] });
+    queryClient.invalidateQueries({ queryKey: ["strategies"] });
+  };
+
   const deployMutation = useMutation({
-    mutationFn: () =>
-      orchestratorApi.deploy({ strategy_id: id! }),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["strategy", id] });
-      queryClient.invalidateQueries({ queryKey: ["strategies"] });
-    },
+    mutationFn: (pin: string) =>
+      orchestratorApi.deploy({ strategy_id: id! }, pin),
+    onSuccess: invalidateStrategy,
   });
 
   const undeployMutation = useMutation({
-    mutationFn: () => orchestratorApi.undeploy(id!),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["strategy", id] });
-      queryClient.invalidateQueries({ queryKey: ["strategies"] });
-    },
+    mutationFn: (pin: string) => orchestratorApi.undeploy(id!, pin),
+    onSuccess: invalidateStrategy,
   });
 
   const pauseMutation = useMutation({
     mutationFn: () => orchestratorApi.pause(id!),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["strategy", id] });
-      queryClient.invalidateQueries({ queryKey: ["strategies"] });
-    },
+    onSuccess: invalidateStrategy,
   });
+
+  const resumeMutation = useMutation({
+    mutationFn: () => orchestratorApi.resume(id!),
+    onSuccess: invalidateStrategy,
+  });
+
+  const requestPin = useCallback((action: "deploy" | "undeploy") => {
+    setPinAction(action);
+    setPinOpen(true);
+  }, []);
+
+  const handlePinSubmit = useCallback(
+    (pin: string) => {
+      setPinOpen(false);
+      if (pinAction === "deploy") deployMutation.mutate(pin);
+      if (pinAction === "undeploy") undeployMutation.mutate(pin);
+      setPinAction(null);
+    },
+    [pinAction, deployMutation, undeployMutation],
+  );
 
   const strategy: Strategy | null = strategyRes?.data ?? null;
   const positions: Position[] = positionsRes?.data ?? [];
@@ -152,7 +175,7 @@ export default function StrategyDetailPage() {
           <Button
             variant="primary"
             size="sm"
-            onClick={() => deployMutation.mutate()}
+            onClick={() => requestPin("deploy")}
             loading={deployMutation.isPending}
           >
             <Play className="h-4 w-4" aria-hidden />
@@ -168,9 +191,18 @@ export default function StrategyDetailPage() {
             Pause
           </Button>
           <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => resumeMutation.mutate()}
+            loading={resumeMutation.isPending}
+          >
+            <RotateCcw className="h-4 w-4" aria-hidden />
+            Resume
+          </Button>
+          <Button
             variant="danger"
             size="sm"
-            onClick={() => undeployMutation.mutate()}
+            onClick={() => requestPin("undeploy")}
             loading={undeployMutation.isPending}
           >
             <Square className="h-4 w-4" aria-hidden />
@@ -213,10 +245,23 @@ export default function StrategyDetailPage() {
           </dl>
         </Card>
 
-        <Card title="P&L">
-          <div className="flex h-32 items-center justify-center rounded-lg bg-surface-700/30 text-slate-500">
-            Chart placeholder — connect to analytics when available
-          </div>
+        <Card title="P&L Curve">
+          {strategyPositions.length > 0 ? (
+            <EquityCurve
+              data={strategyPositions.map((p, i) => ({
+                time: new Date(Date.now() - (strategyPositions.length - i) * 86400000)
+                  .toISOString()
+                  .slice(0, 10),
+                value: (p.pnl ?? 0),
+              }))}
+              height={240}
+            />
+          ) : (
+            <div className="flex h-60 flex-col items-center justify-center gap-2 rounded-lg bg-surface-700/30 text-slate-500">
+              <Activity className="h-8 w-8 opacity-40" />
+              <span>Deploy the strategy to see P&L data</span>
+            </div>
+          )}
         </Card>
 
         <Card title="Active Positions">
@@ -228,11 +273,39 @@ export default function StrategyDetailPage() {
         </Card>
 
         <Card title="Signal Log">
-          <div className="flex h-24 items-center justify-center rounded-lg bg-surface-700/30 text-slate-500">
-            Signal log placeholder — connect when available
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b border-slate-700/50 text-left text-xs font-medium uppercase text-slate-400">
+                  <th className="px-3 py-2">Time</th>
+                  <th className="px-3 py-2">Symbol</th>
+                  <th className="px-3 py-2">Signal</th>
+                  <th className="px-3 py-2">Confidence</th>
+                  <th className="px-3 py-2">Price</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td
+                    colSpan={5}
+                    className="px-3 py-8 text-center text-slate-500"
+                  >
+                    Signals will appear here once the strategy is deployed and generating signals
+                  </td>
+                </tr>
+              </tbody>
+            </table>
           </div>
         </Card>
       </main>
+
+      <PinChallenge
+        open={pinOpen}
+        onClose={() => { setPinOpen(false); setPinAction(null); }}
+        onSubmit={handlePinSubmit}
+        title="Enter Trading PIN"
+        length={4}
+      />
     </div>
   );
 }

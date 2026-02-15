@@ -1,6 +1,12 @@
-"""Celery application configuration -- Pod 7."""
+"""Celery application configuration -- Pod 7.
 
+Includes:
+- Task serialization and routing
+- Beat schedule for periodic tasks
+- Worker lifecycle hooks for metrics
+"""
 from celery import Celery
+from celery.schedules import crontab
 from celery.signals import worker_ready, worker_shutdown
 
 from . import metrics as _metrics  # noqa: F401 - register Prometheus collectors
@@ -22,6 +28,103 @@ app.conf.update(
     task_track_started=True,
     task_acks_late=True,
     worker_prefetch_multiplier=1,
+
+    # ── Celery Beat Schedule ──────────────────────────────────────────
+    beat_schedule={
+        # Order reconciliation: every 5 minutes during market hours (9:15-15:30 IST)
+        "reconcile-orders-5m": {
+            "task": "worker.reconcile_orders",
+            "schedule": 300.0,  # 5 minutes
+            "options": {"queue": "orders"},
+        },
+        # OHLCV aggregation: every 1 minute during market hours
+        "aggregate-ohlcv-1m": {
+            "task": "worker.aggregate_ohlcv",
+            "schedule": 60.0,  # 1 minute
+            "kwargs": {"timeframe": "1m"},
+            "options": {"queue": "data"},
+        },
+        # OHLCV 5m aggregation: every 5 minutes
+        "aggregate-ohlcv-5m": {
+            "task": "worker.aggregate_ohlcv",
+            "schedule": 300.0,
+            "kwargs": {"timeframe": "5m"},
+            "options": {"queue": "data"},
+        },
+        # TimescaleDB compression: daily at 16:00 IST (after market close)
+        "trigger-compression-daily": {
+            "task": "worker.trigger_compression",
+            "schedule": crontab(hour=16, minute=0),
+            "options": {"queue": "maintenance"},
+        },
+        # Retention cleanup: weekly on Sunday at 02:00 IST
+        "retention-cleanup-weekly": {
+            "task": "worker.retention_cleanup",
+            "schedule": crontab(hour=2, minute=0, day_of_week="sunday"),
+            "options": {"queue": "maintenance"},
+        },
+        # Health check: every 2 minutes
+        "health-check-2m": {
+            "task": "worker.health_check",
+            "schedule": 120.0,
+            "options": {"queue": "maintenance"},
+        },
+        # EOD settlement: daily at 15:35 IST
+        "eod-settlement-daily": {
+            "task": "worker.eod_settlement",
+            "schedule": crontab(hour=15, minute=35),
+            "options": {"queue": "orders"},
+        },
+        # Old data cleanup: daily at 03:00 IST
+        "cleanup-old-data-daily": {
+            "task": "worker.cleanup_old_data",
+            "schedule": crontab(hour=3, minute=0),
+            "kwargs": {"days": 90},
+            "options": {"queue": "data"},
+        },
+
+        # ── Historical Data Pipeline ────────────────────────────────────
+        # Daily historical download: 16:30 IST (after market close)
+        "download-historical-daily": {
+            "task": "worker.download_historical_data",
+            "schedule": crontab(hour=16, minute=30),
+            "kwargs": {"symbol": "__ALL__", "broker": "fyers", "days": 1},
+            "options": {"queue": "data"},
+        },
+        # Daily gap detection: 17:00 IST
+        "detect-data-gaps-daily": {
+            "task": "worker.detect_data_gaps",
+            "schedule": crontab(hour=17, minute=0),
+            "kwargs": {"symbol": "__ALL__", "days": 7},
+            "options": {"queue": "data"},
+        },
+        # Weekly corporate actions: Sunday 04:00 IST
+        "apply-corp-actions-weekly": {
+            "task": "worker.apply_corporate_actions",
+            "schedule": crontab(hour=4, minute=0, day_of_week="sunday"),
+            "kwargs": {"symbol": "__ALL__"},
+            "options": {"queue": "data"},
+        },
+    },
+
+    # Task routing
+    task_routes={
+        "worker.reconcile_orders": {"queue": "orders"},
+        "worker.eod_settlement": {"queue": "orders"},
+        "worker.aggregate_ohlcv": {"queue": "data"},
+        "worker.cleanup_old_data": {"queue": "data"},
+        "worker.trigger_compression": {"queue": "maintenance"},
+        "worker.retention_cleanup": {"queue": "maintenance"},
+        "worker.health_check": {"queue": "maintenance"},
+        "worker.download_historical_data": {"queue": "data"},
+        "worker.detect_data_gaps": {"queue": "data"},
+        "worker.apply_corporate_actions": {"queue": "data"},
+        "worker.send_telegram": {"queue": "notifications"},
+        "worker.send_email": {"queue": "notifications"},
+        "worker.alert_risk_breach": {"queue": "notifications"},
+        "worker.notify_fill": {"queue": "notifications"},
+        "worker.notify_signal": {"queue": "notifications"},
+    },
 )
 
 app.autodiscover_tasks(["src.tasks"])

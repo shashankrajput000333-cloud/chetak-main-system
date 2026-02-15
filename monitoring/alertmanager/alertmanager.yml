@@ -2,6 +2,12 @@
 
 global:
   resolve_timeout: 5m
+  # SMTP for email alerts
+  smtp_smarthost: "smtp.gmail.com:587"
+  smtp_from: "${ALERT_EMAIL_FROM}"
+  smtp_auth_username: "${ALERT_EMAIL_USERNAME}"
+  smtp_auth_password: "${ALERT_EMAIL_PASSWORD}"
+  smtp_require_tls: true
 
 route:
   receiver: "default"
@@ -11,11 +17,32 @@ route:
   repeat_interval: 4h
 
   routes:
-    # Critical alerts -> immediate notification
+    # Critical alerts -> Telegram + email immediately
     - match:
         severity: critical
-      receiver: "critical"
+      receiver: "critical-multi"
       group_wait: 10s
+      repeat_interval: 1h
+
+    # Risk alerts -> dedicated channel
+    - match:
+        category: risk
+      receiver: "risk-alerts"
+      group_wait: 10s
+      repeat_interval: 30m
+
+    # Kill switch -> highest priority
+    - match:
+        alertname: "KillSwitchActivated"
+      receiver: "kill-switch"
+      group_wait: 0s
+      repeat_interval: 15m
+
+    # Service down alerts
+    - match:
+        alertname: "ServiceDown"
+      receiver: "critical-multi"
+      group_wait: 15s
       repeat_interval: 1h
 
     # Warning alerts -> standard notification
@@ -26,14 +53,39 @@ route:
 
 receivers:
   - name: "default"
-    # TODO: Configure Telegram webhook
-    # webhook_configs:
-    #   - url: "http://backend:8000/api/v1/webhooks/alertmanager"
+    webhook_configs:
+      - url: "http://backend:8000/api/v1/webhooks/alertmanager"
+        send_resolved: true
 
-  - name: "critical"
-    # TODO: Configure Telegram critical alerts
-    # webhook_configs:
-    #   - url: "http://backend:8000/api/v1/webhooks/alertmanager"
+  - name: "critical-multi"
+    webhook_configs:
+      - url: "http://backend:8000/api/v1/webhooks/alertmanager"
+        send_resolved: true
+    email_configs:
+      - to: "${ALERT_EMAIL_TO}"
+        send_resolved: true
+        headers:
+          Subject: "[CRITICAL] Chetak Trading Alert: {{ .GroupLabels.alertname }}"
+
+  - name: "risk-alerts"
+    webhook_configs:
+      - url: "http://backend:8000/api/v1/webhooks/alertmanager"
+        send_resolved: true
+    email_configs:
+      - to: "${ALERT_EMAIL_TO}"
+        send_resolved: true
+        headers:
+          Subject: "[RISK] {{ .GroupLabels.alertname }}: {{ .CommonAnnotations.summary }}"
+
+  - name: "kill-switch"
+    webhook_configs:
+      - url: "http://backend:8000/api/v1/webhooks/alertmanager"
+        send_resolved: true
+    email_configs:
+      - to: "${ALERT_EMAIL_TO}"
+        send_resolved: true
+        headers:
+          Subject: "[KILL SWITCH] Trading Halted - Immediate Action Required"
 
 inhibit_rules:
   # If engine is halted, suppress strategy-level alerts
@@ -42,3 +94,13 @@ inhibit_rules:
     target_match_re:
       alertname: "Strategy.*"
     equal: ["service"]
+
+  # If kill switch is active, suppress individual risk alerts
+  - source_match:
+      alertname: "KillSwitchActivated"
+    target_match_re:
+      alertname: "RiskBreach.*"
+    equal: ["service"]
+
+templates:
+  - "/etc/alertmanager/templates/*.tmpl"

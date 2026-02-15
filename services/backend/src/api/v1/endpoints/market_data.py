@@ -1,0 +1,213 @@
+"""Market-data endpoints -- historical candles, downloads, gap detection.
+
+Provides read/write access to the historical data pipeline:
+- GET  /candles            -- query pre-aggregated OHLCV candles
+- POST /download           -- trigger a broker historical download
+- GET  /gaps               -- detect missing candle intervals
+- GET  /status             -- pipeline health / latest timestamps
+"""
+from __future__ import annotations
+
+import logging
+from datetime import datetime, timedelta, timezone
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, ConfigDict
+
+from ....core.auth import require_roles
+from ....core.rate_limit import rate_limiter
+from ....core.database import Database
+
+router = APIRouter()
+logger = logging.getLogger(__name__)
+
+IST = timezone(timedelta(hours=5, minutes=30))
+
+candle_limiter = rate_limiter.dependency("market_data_candles", max_requests=60, window_seconds=60)
+download_limiter = rate_limiter.dependency("market_data_download", max_requests=5, window_seconds=60)
+
+
+# ---------------------------------------------------------------------------
+# Request / Response models
+# ---------------------------------------------------------------------------
+
+class CandleRow(BaseModel):
+    ts: str
+    symbol: str
+    o: float
+    h: float
+    l: float
+    c: float
+    v: int
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class CandleResponse(BaseModel):
+    symbol: str
+    timeframe: str
+    count: int
+    candles: list[CandleRow]
+
+
+class DownloadRequest(BaseModel):
+    symbol: str
+    broker: str = "fyers"
+    days: int = 365
+
+
+class DownloadResponse(BaseModel):
+    status: str
+    task_id: str | None = None
+    message: str = ""
+
+
+class GapRow(BaseModel):
+    ts: str
+    symbol: str
+
+
+class GapResponse(BaseModel):
+    symbol: str
+    days_scanned: int
+    gaps: list[GapRow]
+    gap_count: int
+
+
+class PipelineStatus(BaseModel):
+    ohlcv_1m_latest_ts: str | None = None
+    ohlcv_1m_row_count: int = 0
+    ticks_latest_ts: str | None = None
+    ticks_row_count: int = 0
+    status: str = "ok"
+
+
+# ---------------------------------------------------------------------------
+# Endpoints
+# ---------------------------------------------------------------------------
+
+@router.get("/candles", response_model=CandleResponse, dependencies=[Depends(require_roles("user", "admin")), Depends(candle_limiter)])
+async def get_candles(
+    symbol: str = Query(..., description="Instrument symbol, e.g. NSE:RELIANCE-EQ"),
+    start: str | None = Query(None, description="Start timestamp ISO-8601 (default: -24h)"),
+    end: str | None = Query(None, description="End timestamp ISO-8601 (default: now)"),
+    timeframe: str = Query("1m", description="1m | 5m | 15m | 1h | 1d"),
+):
+    """Return pre-aggregated OHLCV candles from ohlcv_1m."""
+    db = Database.instance()
+    pool = db.pool
+    if pool is None:
+        raise HTTPException(status_code=503, detail="Database not available")
+
+    end_dt = datetime.fromisoformat(end) if end else datetime.now(IST)
+    start_dt = datetime.fromisoformat(start) if start else end_dt - timedelta(hours=24)
+
+    async with pool.acquire() as conn:
+        rows = await conn.fetch(
+            """
+            SELECT ts::text, symbol, o, h, l, c, v
+            FROM market_data.ohlcv_1m
+            WHERE symbol = $1 AND ts >= $2 AND ts <= $3
+            ORDER BY ts
+            LIMIT 5000
+            """,
+            symbol,
+            start_dt,
+            end_dt,
+        )
+
+    candles = [
+        CandleRow(
+            ts=r["ts"], symbol=r["symbol"],
+            o=float(r["o"]), h=float(r["h"]),
+            l=float(r["l"]), c=float(r["c"]),
+            v=int(r["v"]),
+        )
+        for r in rows
+    ]
+    return CandleResponse(symbol=symbol, timeframe=timeframe, count=len(candles), candles=candles)
+
+
+@router.post("/download", response_model=DownloadResponse, dependencies=[Depends(require_roles("admin")), Depends(download_limiter)])
+async def trigger_download(req: DownloadRequest):
+    """Enqueue a historical data download via Celery."""
+    try:
+        from celery import Celery  # noqa: local import -- worker may not be co-located
+
+        worker_app = Celery("chetak-worker", broker="redis://redis:6379/0")
+        result = worker_app.send_task(
+            "worker.download_historical_data",
+            kwargs={"symbol": req.symbol, "broker": req.broker, "days": req.days},
+            queue="data",
+        )
+        return DownloadResponse(status="queued", task_id=result.id, message=f"Download queued for {req.symbol}")
+    except Exception as exc:
+        logger.exception("Failed to enqueue download task")
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@router.get("/gaps", response_model=GapResponse, dependencies=[Depends(require_roles("user", "admin")), Depends(candle_limiter)])
+async def detect_gaps(
+    symbol: str = Query(..., description="Instrument symbol"),
+    days: int = Query(7, ge=1, le=90, description="Number of days to scan"),
+):
+    """Detect missing candle intervals for a symbol."""
+    db = Database.instance()
+    pool = db.pool
+    if pool is None:
+        raise HTTPException(status_code=503, detail="Database not available")
+
+    end_dt = datetime.now(IST)
+    start_dt = end_dt - timedelta(days=days)
+
+    async with pool.acquire() as conn:
+        rows = await conn.fetch(
+            """
+            WITH expected AS (
+                SELECT generate_series($1::timestamptz, $2::timestamptz, '1 minute'::interval) AS ts
+            ),
+            actual AS (
+                SELECT ts FROM market_data.ohlcv_1m
+                WHERE symbol = $3 AND ts >= $1 AND ts <= $2
+            )
+            SELECT e.ts::text
+            FROM expected e
+            LEFT JOIN actual a ON e.ts = a.ts
+            WHERE a.ts IS NULL
+              AND EXTRACT(DOW FROM e.ts) NOT IN (0, 6)
+              AND EXTRACT(HOUR FROM e.ts AT TIME ZONE 'Asia/Kolkata') >= 9
+              AND EXTRACT(HOUR FROM e.ts AT TIME ZONE 'Asia/Kolkata') < 16
+            ORDER BY e.ts
+            LIMIT 1000
+            """,
+            start_dt,
+            end_dt,
+            symbol,
+        )
+
+    gaps = [GapRow(ts=r["ts"], symbol=symbol) for r in rows]
+    return GapResponse(symbol=symbol, days_scanned=days, gaps=gaps, gap_count=len(gaps))
+
+
+@router.get("/status", response_model=PipelineStatus, dependencies=[Depends(require_roles("user", "admin"))])
+async def pipeline_status():
+    """Return latest timestamps and row counts for market data tables."""
+    db = Database.instance()
+    pool = db.pool
+    if pool is None:
+        raise HTTPException(status_code=503, detail="Database not available")
+
+    async with pool.acquire() as conn:
+        ohlcv_row = await conn.fetchrow(
+            "SELECT MAX(ts)::text AS latest, COUNT(*)::int AS cnt FROM market_data.ohlcv_1m"
+        )
+        ticks_row = await conn.fetchrow(
+            "SELECT MAX(timestamp)::text AS latest, COUNT(*)::int AS cnt FROM market_data.historical_ticks"
+        )
+
+    return PipelineStatus(
+        ohlcv_1m_latest_ts=ohlcv_row["latest"] if ohlcv_row else None,
+        ohlcv_1m_row_count=ohlcv_row["cnt"] if ohlcv_row else 0,
+        ticks_latest_ts=ticks_row["latest"] if ticks_row else None,
+        ticks_row_count=ticks_row["cnt"] if ticks_row else 0,
+    )

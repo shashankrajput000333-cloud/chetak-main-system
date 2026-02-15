@@ -1,41 +1,17 @@
-"""Tests for Backend API endpoints."""
+"""Tests for Backend API endpoints.
+
+Uses shared ``auth_client`` and ``client`` fixtures from conftest.py
+which provide DI-overridden app with auth/rate-limit bypassed.
+"""
 from __future__ import annotations
 
 import pytest
-from httpx import ASGITransport, AsyncClient
-
-from src.main import app
-
-
-@pytest.fixture
-async def client():
-    transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as c:
-        yield c
-
-
-@pytest.fixture
-async def auth_client():
-    """Authenticated client fixture for protected endpoints."""
-    transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as c:
-        # Login to get access token
-        login_resp = await c.post(
-            "/api/v1/auth/login",
-            json={"username": "admin", "password": "secret"},
-        )
-        assert login_resp.status_code == 200
-        token = login_resp.json()["access_token"]
-        
-        # Set authorization header for subsequent requests
-        c.headers["Authorization"] = f"Bearer {token}"
-        yield c
 
 
 class TestHealthEndpoints:
     @pytest.mark.asyncio
-    async def test_health(self, client):
-        resp = await client.get("/health")
+    async def test_health(self, http_client):
+        resp = await http_client.get("/health")
         assert resp.status_code == 200
         data = resp.json()
         assert data["status"] == "alive"
@@ -44,8 +20,8 @@ class TestHealthEndpoints:
 
 class TestAuthEndpoints:
     @pytest.mark.asyncio
-    async def test_login(self, client):
-        resp = await client.post(
+    async def test_login(self, http_client):
+        resp = await http_client.post(
             "/api/v1/auth/login",
             json={"username": "admin", "password": "secret"},
         )
@@ -54,8 +30,8 @@ class TestAuthEndpoints:
         assert "access_token" in data
 
     @pytest.mark.asyncio
-    async def test_register(self, client):
-        resp = await client.post(
+    async def test_register(self, http_client):
+        resp = await http_client.post(
             "/api/v1/auth/register",
             json={
                 "username": "newuser",

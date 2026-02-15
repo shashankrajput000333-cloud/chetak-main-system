@@ -1,6 +1,6 @@
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { KeyRound } from "lucide-react";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { KeyRound, Wifi } from "lucide-react";
 import { Button, Card } from "@/components/ui";
 import { brokersApi } from "@/lib/api";
 import CredentialModal from "./components/CredentialModal";
@@ -32,7 +32,10 @@ function mapBrokerToDisplay(broker: string): string {
 }
 
 export default function BrokersPage() {
+  const queryClient = useQueryClient();
   const [credentialBroker, setCredentialBroker] = useState<BrokerCard | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [saveSuccess, setSaveSuccess] = useState<string | null>(null);
 
   const { data: brokersRes, isError } = useQuery({
     queryKey: ["brokers"],
@@ -54,18 +57,65 @@ export default function BrokersPage() {
     return MOCK_BROKERS;
   })();
 
-  const handleSaveCredentials = async (_credentials: {
+  const credentialMutation = useMutation({
+    mutationFn: (args: { broker: string; creds: { api_key?: string; api_secret?: string; totp_secret?: string } }) =>
+      brokersApi.updateCredentials(args.broker, args.creds),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["brokers"] });
+      setSaveSuccess("Credentials saved successfully");
+      setSaveError(null);
+      setTimeout(() => setSaveSuccess(null), 3000);
+      setCredentialBroker(null);
+    },
+    onError: (err: Error) => {
+      setSaveError(err.message || "Failed to save credentials");
+      setSaveSuccess(null);
+    },
+  });
+
+  const testConnectionMutation = useMutation({
+    mutationFn: (broker: string) => brokersApi.testConnection(broker),
+    onSuccess: (res) => {
+      const connected = res.data?.connected;
+      setSaveSuccess(connected ? "Connection test passed!" : "Connection test failed");
+      queryClient.invalidateQueries({ queryKey: ["brokers"] });
+      setTimeout(() => setSaveSuccess(null), 3000);
+    },
+    onError: (err: Error) => {
+      setSaveError(err.message || "Connection test failed");
+    },
+  });
+
+  const handleSaveCredentials = async (credentials: {
     apiKey: string;
     apiSecret: string;
     totpSecret?: string;
   }) => {
-    // TODO: Integrate with broker credentials API
-    console.log("Save credentials for", credentialBroker?.name, _credentials);
+    if (!credentialBroker) return;
+    credentialMutation.mutate({
+      broker: credentialBroker.name,
+      creds: {
+        api_key: credentials.apiKey,
+        api_secret: credentials.apiSecret,
+        totp_secret: credentials.totpSecret || undefined,
+      },
+    });
   };
 
   return (
     <div className="space-y-6">
       <h1 className="text-2xl font-semibold text-slate-100">Brokers</h1>
+
+      {saveSuccess && (
+        <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-2 text-sm text-emerald-400">
+          {saveSuccess}
+        </div>
+      )}
+      {saveError && (
+        <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-2 text-sm text-red-400">
+          {saveError}
+        </div>
+      )}
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
           {brokers.map((broker) => (
@@ -105,15 +155,26 @@ export default function BrokersPage() {
                 </div>
               </div>
 
-              <Button
-                variant="secondary"
-                size="sm"
-                className="mt-4 w-full"
-                onClick={() => setCredentialBroker(broker)}
-              >
-                <KeyRound className="h-4 w-4" />
-                Manage Credentials
-              </Button>
+              <div className="mt-4 flex gap-2">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  className="flex-1"
+                  onClick={() => setCredentialBroker(broker)}
+                >
+                  <KeyRound className="h-4 w-4" />
+                  Credentials
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => testConnectionMutation.mutate(broker.name)}
+                  loading={testConnectionMutation.isPending}
+                  title="Test connection"
+                >
+                  <Wifi className="h-4 w-4" />
+                </Button>
+              </div>
             </Card>
           ))}
         </div>

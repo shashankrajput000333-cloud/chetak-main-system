@@ -95,32 +95,55 @@ export const strategiesApi = {
 };
 
 export const tradingApi = {
-  placeOrder: (data: {
-    symbol: string;
-    side: "BUY" | "SELL" | "buy" | "sell";
-    quantity: number;
-    price?: number;
-    price_paisa?: number;
-    order_type?: string;
-    stop_loss?: number;
-    target?: number;
-  }) =>
-    api.post<Order>("/trading/orders", {
-      ...data,
-      side: String(data.side).toLowerCase(),
-      price_paisa:
-        data.price_paisa ??
-        (typeof data.price === "number" ? Math.round(data.price * 100) : undefined),
-    }),
+  placeOrder: (
+    data: {
+      symbol: string;
+      side: "BUY" | "SELL" | "buy" | "sell";
+      quantity: number;
+      price?: number;
+      price_paisa?: number;
+      order_type?: string;
+      stop_loss?: number;
+      target?: number;
+    },
+    pin?: string,
+  ) =>
+    api.post<Order>(
+      "/trading/orders",
+      {
+        ...data,
+        side: String(data.side).toLowerCase(),
+        price_paisa:
+          data.price_paisa ??
+          (typeof data.price === "number" ? Math.round(data.price * 100) : undefined),
+      },
+      pin ? { headers: { "X-Trading-PIN": pin } } : undefined,
+    ),
   listOrders: () => api.get<Order[]>("/trading/orders"),
   getOrder: (orderId: string) => api.get<Order>(`/trading/orders/${orderId}`),
-  cancelOrder: (orderId: string) => api.delete<Order>(`/trading/orders/${orderId}`),
+  cancelOrder: (orderId: string, pin?: string) =>
+    api.delete<Order>(
+      `/trading/orders/${orderId}`,
+      pin ? { headers: { "X-Trading-PIN": pin } } : undefined,
+    ),
   listPositions: () => api.get<Position[]>("/trading/positions"),
+  closePosition: (symbol: string, pin?: string) =>
+    api.post<{ status: string }>(
+      `/trading/positions/${symbol}/close`,
+      null,
+      pin ? { headers: { "X-Trading-PIN": pin } } : undefined,
+    ),
 };
 
 export const brokersApi = {
   list: () => api.get<BrokerStatus[]>("/brokers"),
   get: (brokerName: string) => api.get<BrokerStatus>(`/brokers/${brokerName}`),
+  updateCredentials: (
+    brokerName: string,
+    creds: { api_key?: string; api_secret?: string; totp_secret?: string },
+  ) => api.put<{ status: string }>(`/brokers/${brokerName}/credentials`, creds),
+  testConnection: (brokerName: string) =>
+    api.post<{ connected: boolean; message?: string }>(`/brokers/${brokerName}/test`),
 };
 
 export const orchestratorApi = {
@@ -132,11 +155,16 @@ export const orchestratorApi = {
       active_sessions?: number;
       total_strategies?: number;
     }>("/orchestrator/status"),
-  deploy: (data: { strategy_id: string; params?: Record<string, unknown> }) =>
-    api.post<{ session_id: string; status: string; message?: string }>("/orchestrator/deploy", data),
-  undeploy: (strategyId: string) =>
+  deploy: (data: { strategy_id: string; params?: Record<string, unknown> }, pin?: string) =>
+    api.post<{ session_id: string; status: string; message?: string }>(
+      "/orchestrator/deploy",
+      data,
+      pin ? { headers: { "X-Trading-PIN": pin } } : undefined,
+    ),
+  undeploy: (strategyId: string, pin?: string) =>
     api.post<{ status: string; strategy_id: string }>("/orchestrator/undeploy", null, {
       params: { strategy_id: strategyId },
+      ...(pin ? { headers: { "X-Trading-PIN": pin } } : {}),
     }),
   pause: (strategyId: string) =>
     api.post<{ status: string; strategy_id: string }>("/orchestrator/pause", null, {
@@ -152,9 +180,11 @@ export const simulationApi = {
   runBacktest: (data: Record<string, unknown>) =>
     api.post<BacktestResult>("/backtest/run", data),
   startPaperTrading: (data: Record<string, unknown>) =>
-    api.post<{ session_id: string }>("/paper/start", data),
+    api.post<{ session_id: string }>("/paper-trading/start", data),
   stopPaperTrading: (sessionId: string) =>
-    api.post<{ status: string }>("/paper/stop", { session_id: sessionId }),
+    api.post<{ status: string }>("/paper-trading/stop", { session_id: sessionId }),
+  listPaperSessions: (status?: string) =>
+    api.get<Array<Record<string, unknown>>>("/paper-trading/", { params: status ? { status } : undefined }),
   runScan: (data: Record<string, unknown>) =>
     api.post<{ results: Array<Record<string, unknown>> }>("/scanner/run", data),
 };

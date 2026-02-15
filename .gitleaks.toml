@@ -1,0 +1,113 @@
+# Chetak Trading Platform - Gitleaks Configuration
+# Documentation: https://github.com/gitleaks/gitleaks
+
+title = "Chetak Gitleaks Config"
+
+[extend]
+# Extend default gitleaks rules
+useDefault = true
+
+# ================================================================
+# Allowlist - Patterns to ignore (false positives)
+# ================================================================
+[allowlist]
+description = "Global allowlist"
+
+# Paths to ignore
+paths = [
+    '''\.lock$''',
+    '''\.svg$''',
+    '''\.png$''',
+    '''\.jpg$''',
+    '''\.ico$''',
+    '''node_modules/''',
+    '''\.venv/''',
+    '''venv/''',
+    '''__pycache__/''',
+    '''\.git/''',
+    '''dist/''',
+    '''build/''',
+    '''\.mypy_cache/''',
+    '''\.pytest_cache/''',
+    '''coverage/''',
+    '''\.coverage''',
+]
+
+# Specific files to ignore
+regexTarget = "match"
+regexes = [
+    # Test fixtures and examples
+    '''test.*\.py$''',
+    '''conftest\.py$''',
+    '''\.test\.(ts|tsx|js|jsx)$''',
+    '''\.spec\.(ts|tsx|js|jsx)$''',
+    # Documentation with example values
+    '''README\.md$''',
+    '''\.md$''',
+]
+
+# ================================================================
+# Custom Rules - Chetak-specific patterns
+# ================================================================
+
+[[rules]]
+id = "chetak-trading-pin"
+description = "Chetak Trading PIN"
+regex = '''BACKEND_TRADING_PIN\s*[:=]\s*['"]?(\d{4,8})['"]?'''
+keywords = ["trading_pin", "TRADING_PIN"]
+allowlist = { paths = ['''\.env\.example''', '''docker-compose.*\.yml''', '''\.md$'''] }
+
+[[rules]]
+id = "chetak-jwt-secret"
+description = "Chetak JWT Secret"
+regex = '''BACKEND_JWT_SECRET\s*[:=]\s*['"]?([^'"\s]{20,})['"]?'''
+keywords = ["jwt_secret", "JWT_SECRET"]
+allowlist = { paths = ['''\.env\.example''', '''docker-compose.*\.yml'''], regexes = ['''change-me'''] }
+
+[[rules]]
+id = "postgres-password"
+description = "PostgreSQL Password"
+regex = '''POSTGRES_PASSWORD\s*[:=]\s*['"]?([^'"\s]{8,})['"]?'''
+keywords = ["postgres_password", "POSTGRES_PASSWORD"]
+allowlist = { paths = ['''\.env\.example''', '''docker-compose.*\.yml'''], regexes = ['''change-me'''] }
+
+[[rules]]
+id = "grafana-admin-password"
+description = "Grafana Admin Password"
+regex = '''GF_SECURITY_ADMIN_PASSWORD\s*[:=]\s*['"]?([^'"\s]{8,})['"]?'''
+keywords = ["GF_SECURITY_ADMIN_PASSWORD", "grafana"]
+allowlist = { paths = ['''\.env\.example''', '''docker-compose.*\.yml'''], regexes = ['''change-me'''] }
+
+# ================================================================
+# Broker API Keys (common patterns)
+# ================================================================
+
+[[rules]]
+id = "zerodha-api-key"
+description = "Zerodha API Key"
+regex = '''(?i)zerodha.*api[_-]?key\s*[:=]\s*['"]?([a-zA-Z0-9]{16,})['"]?'''
+keywords = ["zerodha", "api_key"]
+
+[[rules]]
+id = "fyers-api-key"
+description = "Fyers API Key"
+regex = '''(?i)fyers.*api[_-]?key\s*[:=]\s*['"]?([a-zA-Z0-9-]{20,})['"]?'''
+keywords = ["fyers", "api_key", "client_id"]
+
+[[rules]]
+id = "upstox-api-key"
+description = "Upstox API Key"
+regex = '''(?i)upstox.*api[_-]?key\s*[:=]\s*['"]?([a-zA-Z0-9]{20,})['"]?'''
+keywords = ["upstox", "api_key"]
+
+[[rules]]
+id = "shoonya-api-key"
+description = "Shoonya API Key"
+regex = '''(?i)shoonya.*api[_-]?key\s*[:=]\s*['"]?([a-zA-Z0-9]{16,})['"]?'''
+keywords = ["shoonya", "api_key"]
+
+[[rules]]
+id = "totp-secret"
+description = "TOTP Secret"
+regex = '''(?i)totp[_-]?secret\s*[:=]\s*['"]?([A-Z2-7]{16,})['"]?'''
+keywords = ["totp_secret", "totp"]

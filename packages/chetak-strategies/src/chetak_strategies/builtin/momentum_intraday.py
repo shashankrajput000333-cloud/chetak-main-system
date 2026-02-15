@@ -7,8 +7,10 @@ from chetak_models.enums import SignalType
 
 from chetak_strategies.base import BaseStrategy, Signal
 from chetak_strategies.indicators import IndicatorEngine
+from chetak_strategies.registry import register_strategy
 
 
+@register_strategy("momentum_intraday")
 class MomentumIntradayStrategy(BaseStrategy):
     """Intraday momentum with opening range breakout."""
 

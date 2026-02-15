@@ -13,6 +13,7 @@ from chetak_models.enums import SignalType
 
 from chetak_strategies.base import BaseStrategy, Signal
 from chetak_strategies.indicators import IndicatorEngine
+from chetak_strategies.registry import register_strategy
 
 
 class ModelServer(Protocol):
@@ -23,6 +24,7 @@ class ModelServer(Protocol):
         ...
 
 
+@register_strategy("ml_signal")
 class MLSignalStrategy(BaseStrategy):
     """ML-based signal generation using FeatureComputer."""
 

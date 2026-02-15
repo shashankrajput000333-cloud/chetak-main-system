@@ -1,17 +1,25 @@
-import { useState, FormEvent } from "react";
+import { useState, useCallback, FormEvent } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { tradingApi } from "@/lib/api";
 import type { Order, Position } from "@/lib/types";
 import { Button, Card, Input, Select, Badge, Table } from "@/components/ui";
-import { ArrowUpCircle, ArrowDownCircle, X } from "lucide-react";
+import { ArrowUpCircle, ArrowDownCircle, X, XCircle } from "lucide-react";
 import type { BadgeVariant } from "@/components/ui";
+import PinChallenge from "@/components/forms/PinChallenge";
 
 const ORDER_TYPES = [
   { value: "MARKET", label: "Market" },
   { value: "LIMIT", label: "Limit" },
   { value: "SL", label: "SL" },
   { value: "SL-M", label: "SL-M" },
+  { value: "BRACKET", label: "Bracket (BO)" },
+  { value: "COVER", label: "Cover (CO)" },
+  { value: "GTT", label: "GTT (Trigger)" },
 ];
+
+// Order types that require SL/Target
+const NEEDS_SL = ["SL", "SL-M", "BRACKET", "COVER"];
+const NEEDS_TARGET = ["BRACKET"];
 
 function mapOrderStatusToBadge(status: string): BadgeVariant {
   const s = status?.toLowerCase() ?? "";
@@ -45,6 +53,16 @@ export default function TradingPage() {
   const [orderType, setOrderType] = useState("MARKET");
   const [stopLoss, setStopLoss] = useState("");
   const [target, setTarget] = useState("");
+  const [triggerPrice, setTriggerPrice] = useState("");
+
+  // PIN challenge state
+  const [pinOpen, setPinOpen] = useState(false);
+  const [pinAction, setPinAction] = useState<
+    | { type: "place"; payload: Parameters<typeof tradingApi.placeOrder>[0] }
+    | { type: "cancel"; orderId: string }
+    | { type: "close"; symbol: string }
+    | null
+  >(null);
 
   const { data: ordersRes } = useQuery({
     queryKey: ["orders"],
@@ -57,8 +75,8 @@ export default function TradingPage() {
   });
 
   const placeOrderMutation = useMutation({
-    mutationFn: (data: Parameters<typeof tradingApi.placeOrder>[0]) =>
-      tradingApi.placeOrder(data),
+    mutationFn: ({ data, pin }: { data: Parameters<typeof tradingApi.placeOrder>[0]; pin: string }) =>
+      tradingApi.placeOrder(data, pin),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["orders"] });
       queryClient.invalidateQueries({ queryKey: ["positions"] });
@@ -66,14 +84,52 @@ export default function TradingPage() {
   });
 
   const cancelOrderMutation = useMutation({
-    mutationFn: (id: string) => tradingApi.cancelOrder(id),
+    mutationFn: ({ id, pin }: { id: string; pin: string }) =>
+      tradingApi.cancelOrder(id, pin),
     onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["orders"] });
+    },
+  });
+
+  const closePositionMutation = useMutation({
+    mutationFn: ({ symbol, pin }: { symbol: string; pin: string }) =>
+      tradingApi.closePosition(symbol, pin),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["positions"] });
       queryClient.invalidateQueries({ queryKey: ["orders"] });
     },
   });
 
   const orders: Order[] = ordersRes?.data ?? [];
   const positions: Position[] = positionsRes?.data ?? [];
+
+  const requestPin = useCallback(
+    (action: NonNullable<typeof pinAction>) => {
+      setPinAction(action);
+      setPinOpen(true);
+    },
+    [],
+  );
+
+  const handlePinSubmit = useCallback(
+    (pin: string) => {
+      setPinOpen(false);
+      if (!pinAction) return;
+      switch (pinAction.type) {
+        case "place":
+          placeOrderMutation.mutate({ data: pinAction.payload, pin });
+          break;
+        case "cancel":
+          cancelOrderMutation.mutate({ id: pinAction.orderId, pin });
+          break;
+        case "close":
+          closePositionMutation.mutate({ symbol: pinAction.symbol, pin });
+          break;
+      }
+      setPinAction(null);
+    },
+    [pinAction, placeOrderMutation, cancelOrderMutation, closePositionMutation],
+  );
 
   const handlePlaceOrder = (e: FormEvent) => {
     e.preventDefault();
@@ -82,7 +138,7 @@ export default function TradingPage() {
     if (!symbol.trim() || !Number.isInteger(qty) || qty < 1 || Number.isNaN(prc) || prc < 0) {
       return;
     }
-    placeOrderMutation.mutate({
+    const payload = {
       symbol: symbol.trim(),
       side: side.toUpperCase() as "BUY" | "SELL",
       quantity: qty,
@@ -90,7 +146,8 @@ export default function TradingPage() {
       order_type: orderType as "MARKET" | "LIMIT" | "SL" | "SL-M",
       stop_loss: stopLoss ? parseFloat(stopLoss) : undefined,
       target: target ? parseFloat(target) : undefined,
-    });
+    };
+    requestPin({ type: "place", payload });
     setQuantity("");
     setPrice("");
     setStopLoss("");
@@ -140,17 +197,24 @@ export default function TradingPage() {
     {
       key: "action",
       label: "Action",
-      render: (row: Order) => (
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={() => cancelOrderMutation.mutate(row.id)}
-          disabled={cancelOrderMutation.isPending}
-          aria-label="Cancel order"
-        >
-          <X className="h-4 w-4" />
-        </Button>
-      ),
+      render: (row: Order) => {
+        const canCancel = ["pending", "open", "submitted", "new"].includes(
+          (row.status ?? "").toLowerCase(),
+        );
+        return canCancel ? (
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => requestPin({ type: "cancel", orderId: row.id })}
+            disabled={cancelOrderMutation.isPending}
+            aria-label="Cancel order"
+          >
+            <X className="h-4 w-4" />
+          </Button>
+        ) : (
+          <span className="text-xs text-slate-500">—</span>
+        );
+      },
     },
   ];
 
@@ -200,9 +264,16 @@ export default function TradingPage() {
     {
       key: "action",
       label: "Action",
-      render: () => (
-        <Button variant="ghost" size="sm" disabled>
-          —
+      render: (r: Position) => (
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => requestPin({ type: "close", symbol: r.symbol })}
+          disabled={closePositionMutation.isPending}
+          aria-label={`Close ${r.symbol} position`}
+          title="Close position"
+        >
+          <XCircle className="h-4 w-4 text-red-400 hover:text-red-300" />
         </Button>
       ),
     },
@@ -282,24 +353,48 @@ export default function TradingPage() {
                 value={orderType}
                 onChange={(e) => setOrderType(e.target.value)}
               />
+              {orderType === "GTT" && (
+                <Input
+                  label="Trigger Price"
+                  type="number"
+                  value={triggerPrice}
+                  onChange={(e) => setTriggerPrice(e.target.value)}
+                  placeholder="Trigger price"
+                  min={0}
+                  step={0.01}
+                  required
+                />
+              )}
               <Input
-                label="Stop Loss (optional)"
+                label={
+                  NEEDS_SL.includes(orderType)
+                    ? "Stop Loss"
+                    : "Stop Loss (optional)"
+                }
                 type="number"
                 value={stopLoss}
                 onChange={(e) => setStopLoss(e.target.value)}
                 placeholder="0.00"
                 min={0}
                 step={0.01}
+                required={NEEDS_SL.includes(orderType)}
               />
-              <Input
-                label="Target (optional)"
-                type="number"
-                value={target}
-                onChange={(e) => setTarget(e.target.value)}
-                placeholder="0.00"
-                min={0}
-                step={0.01}
-              />
+              {(NEEDS_TARGET.includes(orderType) || target) && (
+                <Input
+                  label={
+                    NEEDS_TARGET.includes(orderType)
+                      ? "Target Price"
+                      : "Target (optional)"
+                  }
+                  type="number"
+                  value={target}
+                  onChange={(e) => setTarget(e.target.value)}
+                  placeholder="0.00"
+                  min={0}
+                  step={0.01}
+                  required={NEEDS_TARGET.includes(orderType)}
+                />
+              )}
               <Button
                 type="submit"
                 className="w-full"
@@ -329,6 +424,14 @@ export default function TradingPage() {
           </Card>
         </div>
       </div>
+
+      <PinChallenge
+        open={pinOpen}
+        onClose={() => { setPinOpen(false); setPinAction(null); }}
+        onSubmit={handlePinSubmit}
+        title="Enter Trading PIN"
+        length={4}
+      />
     </div>
   );
 }

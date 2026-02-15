@@ -90,7 +90,11 @@ async def refresh_token(
 ):
     refresh_token_cookie = request.cookies.get("refresh_token")
     if not refresh_token_cookie:
-        return Response(status_code=status.HTTP_401_UNAUTHORIZED)
+        from fastapi import HTTPException
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Missing refresh token",
+        )
     payload = await verify_refresh_token(refresh_token_cookie)
     await revoke_refresh_token(refresh_token_cookie)
     sub = str(payload.get("sub", ""))
@@ -129,7 +133,8 @@ async def logout(
         try:
             payload = verify_token(refresh_token_cookie)
             logout_username = str(payload.get("sub", ""))
-        except Exception:
+        except (ValueError, KeyError, TypeError):
+            # Token is malformed or expired -- proceed with cookie cleanup
             logout_username = ""
         await revoke_refresh_token(refresh_token_cookie)
     if logout_username:

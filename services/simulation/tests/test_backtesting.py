@@ -49,8 +49,14 @@ class TestSimulatedExecution:
 
 class TestWalkForward:
     def test_create_windows(self):
-        opt = WalkForwardOptimizer(train_pct=0.7, n_windows=5)
-        windows = opt.create_windows(0, 100_000)
+        opt = WalkForwardOptimizer(
+            strategy_name="ema_crossover",
+            symbols=["NSE:RELIANCE-EQ"],
+            param_grid={"fast_period": [5, 10], "slow_period": [20, 50]},
+            train_pct=0.7,
+            n_windows=5,
+        )
+        windows = opt._create_windows(0, 100_000)
         assert len(windows) == 5
         assert windows[0].train_start == 0
 

@@ -195,6 +195,8 @@ services:
       BACKEND_JWT_SECRET: ${BACKEND_JWT_SECRET:-change-me-local-jwt}
       BACKEND_TRADING_PIN: ${BACKEND_TRADING_PIN:-1234}
       BACKEND_CORS_ORIGINS: http://localhost:3000,http://localhost:5173
+      BACKEND_OTLP_ENDPOINT: http://tempo:4317
+      BACKEND_TRACING_ENABLED: "true"
     depends_on:
       timescaledb:
         condition: service_healthy
@@ -224,7 +226,7 @@ services:
     environment:
       ENGINE_FEED_GRPC_HOST: feed-processor
       ENGINE_FEED_GRPC_PORT: 50051
-      ENGINE_REDIS_URL: redis://redis:6379
+      ENGINE_REDIS_URL: redis://redis:6379/2
       ENGINE_ORDER_CHANNEL: orders:new
       ENGINE_FILL_CHANNEL: orders:fill
       ENGINE_METRICS_PORT: 8002
@@ -287,7 +289,7 @@ services:
       - "8003:8003"
     environment:
       SIM_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-chetak}:${POSTGRES_PASSWORD:-change-me-local}@timescaledb:5432/${POSTGRES_DB:-trading_db}
-      SIM_REDIS_URL: redis://redis:6379
+      SIM_REDIS_URL: redis://redis:6379/3
       SIM_API_PORT: 8003
       SIM_EXECUTION_MODE: paper
     depends_on:
@@ -415,6 +417,51 @@ services:
           cpus: "0.25"
           memory: 256M
 
+  # Pod 10f: Tempo (distributed tracing)
+  tempo:
+    image: grafana/tempo:2.3.1
+    container_name: chetak-tempo
+    ports:
+      - "3200:3200"   # Tempo HTTP API
+      - "4317:4317"   # OTLP gRPC receiver
+      - "4318:4318"   # OTLP HTTP receiver
+    volumes:
+      - ../../monitoring/tempo/tempo-config.yml:/etc/tempo/config.yml:ro
+      - tempo-data:/tmp/tempo
+    command: -config.file=/etc/tempo/config.yml
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:3200/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 1G
+
+  # ============================================================
+  # TIER 5: UTILITIES
+  # ============================================================
+
+  # Telegram Bot (CI/CD control via chat)
+  telegram-bot:
+    build:
+      context: ../..
+      dockerfile: services/telegram-bot/Dockerfile
+    container_name: chetak-telegram-bot
+    environment:
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN}
+      TELEGRAM_ALLOWED_CHAT_IDS: ${TELEGRAM_ALLOWED_CHAT_IDS:-}
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+      GITHUB_REPO: ${GITHUB_REPO:-}
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 256M
+
 volumes:
   timescaledb-data:
   redis-data:
@@ -422,6 +469,7 @@ volumes:
   prometheus-data:
   grafana-data:
   loki-data:
+  tempo-data:
 
 networks:
   default:

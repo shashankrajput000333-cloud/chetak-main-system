@@ -5,6 +5,7 @@ import { Button, Card, Input, Select } from "@/components/ui";
 import { strategiesApi, simulationApi } from "@/lib/api";
 import type { Strategy } from "@/lib/types";
 import type { BacktestResult } from "@/lib/types";
+import EquityCurve from "@/components/charts/EquityCurve";
 
 export default function BacktestTab() {
   const queryClient = useQueryClient();
@@ -121,9 +122,23 @@ export default function BacktestTab() {
           </div>
         ) : (
           <>
-            <div className="mb-4 flex h-48 items-center justify-center rounded-lg border border-slate-700/50 bg-surface-900/50">
-              <BarChart3 className="h-12 w-12 text-indigo-500/50" />
-              <span className="ml-2 text-sm text-slate-500">P&L curve placeholder</span>
+            <div className="mb-4">
+              {result.equity_curve && result.equity_curve.length > 0 ? (
+                <EquityCurve
+                  data={result.equity_curve.map((pt) => ({
+                    time: pt.timestamp.slice(0, 10),
+                    value: pt.equity,
+                  }))}
+                  height={220}
+                />
+              ) : (
+                <div className="flex h-48 items-center justify-center rounded-lg border border-slate-700/50 bg-surface-900/50">
+                  <BarChart3 className="h-8 w-8 text-slate-600" />
+                  <span className="ml-2 text-sm text-slate-500">
+                    No equity curve data in results
+                  </span>
+                </div>
+              )}
             </div>
             <div className="overflow-hidden rounded-lg border border-slate-700/50">
               <table className="w-full text-sm">

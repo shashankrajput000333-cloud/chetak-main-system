@@ -8,6 +8,13 @@ import {
   FlaskConical,
   Radio,
   LogOut,
+  Calculator,
+  ShieldAlert,
+  BarChart3,
+  Dice5,
+  FileText,
+  GitBranch,
+  ScrollText,
 } from "lucide-react";
 import { useAuthStore } from "@/stores/authStore";
 import { ConnectionStatus } from "@/components/feedback/ConnectionStatus";
@@ -20,6 +27,13 @@ const NAV_ITEMS = [
   { icon: <Plug />, label: "Brokers", path: "/brokers" },
   { icon: <FlaskConical />, label: "Simulation", path: "/simulation" },
   { icon: <Radio />, label: "Orchestrator", path: "/orchestrator" },
+  { icon: <Calculator />, label: "Options", path: "/options" },
+  { icon: <ShieldAlert />, label: "Risk", path: "/risk" },
+  { icon: <BarChart3 />, label: "Analytics", path: "/analytics" },
+  { icon: <Dice5 />, label: "Monte Carlo", path: "/monte-carlo" },
+  { icon: <GitBranch />, label: "Walk-Forward", path: "/walk-forward" },
+  { icon: <FileText />, label: "Reports", path: "/reports" },
+  { icon: <ScrollText />, label: "Audit", path: "/audit" },
 ];
 
 export default function AppShell() {

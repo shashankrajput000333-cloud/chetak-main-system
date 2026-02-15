@@ -40,6 +40,11 @@ class VirtualPortfolio:
                 pos.unrealized_pnl = (prices[symbol] - pos.avg_price) * pos.quantity
     
     @property
+    def cash(self) -> float:
+        """Current cash balance."""
+        return self._cash
+
+    @property
     def total_pnl(self) -> float:
         return sum(p.realized_pnl + p.unrealized_pnl for p in self._positions.values())
     

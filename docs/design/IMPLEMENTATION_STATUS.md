@@ -1,6 +1,6 @@
 # Chetak Trading Platform -- Implementation Status
 
-> **Last Updated:** 2026-02-14 | **Overall Progress:** ~90% (Phases 0-9 complete, Phase 10 local hardening done)
+> **Last Updated:** 2026-02-14 | **Overall Progress:** ~97% (Phases 0-10 complete, Hardening Waves 1-5 complete, Integration Test Harness complete, Historical Data Pipeline fixed)
 
 ---
 
@@ -17,8 +17,15 @@
 | Additional Suite | Tests | Status |
 |------------------|-------|--------|
 | Shared Packages (6 packages) | 32 | PASS (last known green) |
+| Backend Unit Tests (Wave 5) | 61 | PASS (pytest-asyncio) |
+| Backend Integration Tests (Docker DB) | 50 | PASS (real Postgres) |
+| **Grand Total** | **269** | **ALL PASS** |
 
-Commands: `make test` (core services) and `make test-packages` (shared packages)
+Commands:
+- `make test` -- core services (126 tests)
+- `make test-packages` -- shared packages (32 tests)
+- `cd services/backend && python -m pytest tests/` -- backend unit tests (61 tests)
+- `.\scripts\run-integration-tests.ps1` -- integration tests with Docker DB (50 tests)
 
 ---
 
@@ -227,11 +234,119 @@ Commands: `make test` (core services) and `make test-packages` (shared packages)
 - Local failure injection script created (`scripts/local_failure_injection.ps1`)
 - Reproducible verification sequence documented in `docs/LOCAL_PHASE10_HARDENING_CHECKLIST.md`
 
-**Remaining (deferred):**
-- Frontend test coverage (currently 0 frontend tests)
-- Optional: live load probe and failure injection execution outputs
-- CI/CD pipeline setup (intentionally deferred for local-only development)
-- UX polish / performance refinements
+---
+
+### Hardening Wave 1: Safety & Correctness -- DONE
+
+**Completed (2026-02-14):**
+
+| Change | File(s) | Impact |
+|--------|---------|--------|
+| Missing `__init__.py` for `risk/` and `analytics/` | `risk/__init__.py`, `analytics/__init__.py` | Fixes `ImportError` at runtime |
+| SQL injection prevention | `repositories/postgres.py` | `frozenset` allowlists for dynamic WHERE/SET columns |
+| Transaction atomicity for fills | `oms/fill_tracker.py` | `conn.transaction()` + `SELECT ... FOR UPDATE` row locking |
+| Audit log immutability | `alembic/versions/005_audit_log_immutable.py` | BEFORE UPDATE/DELETE trigger, append-only enforcement |
+| Idempotency key deduplication | `oms/gateway.py` | `_idempotency_map` prevents duplicate order submissions |
+| Specific exception handling | `backtest.py`, `monte_carlo.py`, `auth.py` | Replaced bare `except Exception` with typed catches |
+
+---
+
+### Hardening Wave 2: Wiring & Persistence -- DONE
+
+**Completed (2026-02-14):**
+
+| Change | File(s) | Impact |
+|--------|---------|--------|
+| Central dependency injection | `api/deps.py` (new) | 12 `get_*_repo` factories for FastAPI `Depends()` |
+| Trading endpoints wired to DB | `api/v1/endpoints/trading.py` | `place_order`, `list_orders`, `get_order`, `cancel_order` persisted |
+| Strategy CRUD wired | `api/v1/endpoints/strategies.py` | Full CRUD via `PgStrategyRepository` |
+| Backtest/WalkForward/MonteCarlo wired | `backtest.py`, `walk_forward.py`, `monte_carlo.py` | Results fetched from `Pg*ResultRepository` |
+| Reporting wired | `reporting.py`, `analytics.py` | Trade exports, P&L, margin from DB |
+| Broker selector wired | `brokers.py` | `BrokerSelector` singleton with live scoring |
+| Strategy orchestrator wired | `orchestrator.py` | `StrategyManager` deploy/undeploy/pause/resume |
+| Trade log aggregations | `repositories/postgres.py`, `base.py` | `aggregate_monthly_pnl()`, `aggregate_by_strategy()` |
+
+---
+
+### Hardening Wave 3: Schema & Migration -- DONE
+
+**Completed (2026-02-14):**
+
+| Migration | Table(s) | Key Features |
+|-----------|----------|-------------|
+| `006_add_orders_table.py` | `orders` | `BIGINT` price_paisa, `UNIQUE` idempotency_key, `CHECK` constraints, composite indexes |
+| `007_add_strategies_table.py` | `strategies` | `JSONB` symbols/params, enabled flag, risk_budget, `CHECK` constraints |
+| `008_add_users_table.py` | `users` | `UNIQUE` username/email, role `CHECK`, indexed |
+| `009_add_indexes_and_constraints.py` | Multiple | Composite indexes, partial indexes, `updated_at` triggers, CHECK constraints across `trade_log`, `fills`, `margin_snapshot`, `audit_log`, result tables |
+
+---
+
+### Hardening Wave 4: Performance -- DONE
+
+**Completed (2026-02-14):**
+
+| Change | File(s) | Impact |
+|--------|---------|--------|
+| Connection pool tuning | `core/database.py` | Statement caching, command timeout, idle lifetime |
+| Application-level cache | `core/cache.py` (new) | Redis DB 3 backed `AppCache` with get/set/invalidate |
+| Pool config exposure | `core/config.py` | `db_command_timeout`, `db_statement_cache_size` settings |
+| N+1 batch fetching | `repositories/postgres.py`, `base.py` | `get_by_ids`, `count_active_by_symbol`, `get_by_order_ids` |
+| WebSocket optimization | `notifications/in_app_notifier.py` | Pre-serialize JSON, `asyncio.gather` for concurrent sends |
+| Health endpoints | `main.py` | `GET /healthz`, `GET /api/v1/debug/pool-stats` |
+
+---
+
+### Hardening Wave 5: Testing Infrastructure -- DONE
+
+**Completed (2026-02-14):**
+
+| Component | File(s) | Details |
+|-----------|---------|---------|
+| Mock repositories (12) | `tests/mock_repos.py` | In-memory implementations of all Repository ABCs |
+| Test fixtures | `tests/conftest.py` | `httpx.AsyncClient`, dependency overrides, auth stubs |
+| Trading endpoint tests | `tests/test_trading_endpoints.py` | 15 tests: place, list, get, cancel orders |
+| Strategy endpoint tests | `tests/test_strategy_endpoints.py` | 12 tests: CRUD + validation |
+| OMS gateway tests | `tests/test_oms_gateway.py` | 9 tests: submit, cancel, idempotency |
+| Broker selector tests | `tests/test_broker_selector.py` | 16 tests: scoring, cooldown, affinity, margin |
+| Mock repo validation | `tests/test_mock_repos.py` | 9 tests: batch fetch, aggregation |
+| **Total unit tests** | | **61 tests** |
+
+---
+
+### Integration Test Harness -- DONE
+
+**Completed (2026-02-14):**
+
+| Component | File(s) | Details |
+|-----------|---------|---------|
+| Docker test environment | `infrastructure/docker/docker-compose.test.yml` | Isolated TimescaleDB (port 15432) + Redis (port 16379), tmpfs for speed |
+| Test fixtures | `tests/integration/conftest.py` | Session-scoped pool, auto schema apply (9 migrations), per-test rollback, `_SingleConnPool` adapter |
+| Order repo tests | `tests/integration/test_order_repo.py` | 13 tests: CRUD, filters, batch fetch, active counts |
+| Strategy repo tests | `tests/integration/test_strategy_repo.py` | 10 tests: CRUD, list filters |
+| Fill repo tests | `tests/integration/test_fill_repo.py` | 7 tests: insert, get, batch fetch |
+| Trade log repo tests | `tests/integration/test_trade_log_repo.py` | 8 tests: aggregation, monthly P&L, by-strategy |
+| Schema constraint tests | `tests/integration/test_schema_constraints.py` | 12 tests: CHECK, triggers, audit immutability |
+| Test runner scripts | `scripts/run-integration-tests.ps1`, `.sh` | Docker lifecycle + pytest automation |
+| **Total integration tests** | | **50 tests** |
+
+---
+
+### Historical Data Pipeline Fix -- DONE
+
+**Completed (2026-02-14):**
+
+Root cause: Application SQL used wrong column names (`bucket`, `open`, `high`, `low`, `close`, `volume`, `trade_count`) for `ohlcv_1m` whose actual schema is `(ts, symbol, o, h, l, c, v)`. Corporate actions referenced `ratio_numerator`/`ratio_denominator`/`applied` columns that did not exist. `historical_ticks` lacked `bid`/`ask`/`broker` columns expected by `historical_writer.py`. No Celery Beat schedules for historical download, gap detection, or corporate actions. No API endpoints for market data queries.
+
+| Component | File(s) | Details |
+|-----------|---------|---------|
+| Schema migration | `alembic/versions/010_extend_historical_data.py` | Adds `bid`/`ask`/`broker` to `historical_ticks`, `ratio_numerator`/`ratio_denominator`/`applied` to `corporate_actions`, unique index `idx_ohlcv_1m_ts_symbol` on `ohlcv_1m` |
+| Fresh-install schema | `infrastructure/timescaledb/init.sql` | Updated `historical_ticks`, `corporate_actions`, `ohlcv_1m` definitions to match |
+| OHLCV aggregation | `services/worker/src/tasks/data_tasks.py` | Fixed INSERT/UPSERT to use `ts, o, h, l, c, v`; DELETE uses `timestamp` not `ts` for ticks |
+| Historical downloader | `services/worker/src/tasks/historical_data.py` | `_store_candles`: corrected column names; `_apply_corporate_actions`: `o/h/l/c/v` + `ts`; `_detect_gaps`: already fixed |
+| Backtest data loader | `services/simulation/src/backtesting/data_loader.py` | Primary: reads `ohlcv_1m` directly; Fallback: tick aggregation; correct column aliases |
+| Celery Beat schedule | `services/worker/src/celery_app.py` | 3 new entries: `download-historical-daily` (16:30 IST), `detect-data-gaps-daily` (17:00), `apply-corp-actions-weekly` (Sun 04:00) + routing |
+| Market data API | `services/backend/src/api/v1/endpoints/market_data.py` | 4 endpoints: `GET /candles`, `POST /download`, `GET /gaps`, `GET /status` |
+| Router registration | `services/backend/src/api/v1/router.py` | Added `market_data` at `/api/v1/market-data` |
 
 ---
 
@@ -239,13 +354,17 @@ Commands: `make test` (core services) and `make test-packages` (shared packages)
 
 | Item | Scope | Priority |
 |------|-------|----------|
+| ~~Historical data pipeline~~ | ~~Schema fix, pipeline wiring, API endpoints~~ | ~~Done~~ |
 | Frontend tests | Unit/integration tests for React components | Medium |
+| Load testing scaffolding | k6 or Locust scripts for API load testing | Medium |
+| Security hardening | Dependency audit, CSP headers, secret rotation | Medium |
+| Observability stack | structlog + OpenTelemetry + Prometheus alerts | Medium |
 | CI/CD pipeline | GitHub Actions or equivalent | Deferred |
 | UX polish | Performance refinements, accessibility | Low |
 
 ---
 
-## Architecture Diagram (Current State: Phases 0-10)
+## Architecture Diagram (Current State: Phases 0-10 + Hardening Waves 1-5)
 
 ```
                      ┌──────────────────────────────────────────────┐
@@ -259,9 +378,9 @@ Commands: `make test` (core services) and `make test-packages` (shared packages)
                      │                   │                   │
               ┌──────▼──────┐    ┌───────▼──────┐    ┌──────▼──────┐
               │  Pod 4: MDF │    │ Pod 6: Engine│    │ Pod 5: OMS  │
-              │  42 tests   │───>│  42 tests    │───>│  33 tests   │
+              │  42 tests   │───>│  42 tests    │───>│  33+61 tests│
               │  gRPC/Redis │    │  Strategies  │    │  API/Orch   │
-              │  Kafka      │    │  Risk/ML     │    │  Gateway    │
+              │  Kafka      │    │  Risk/ML     │    │  DI/Cache   │
               └─────────────┘    └──────────────┘    └──────┬──────┘
                      │                                       │
               ┌──────▼──────┐                        ┌───────▼──────┐
@@ -282,6 +401,15 @@ Commands: `make test` (core services) and `make test-packages` (shared packages)
               │ Prometheus + Grafana + Loki + AlertManager    │
               │ (scrapes Pods 4/5/6/7/8 metrics)              │
               └───────────────────────────────────────────────┘
+
+              ┌────────────────────────────────────────────────┐
+              │  Testing Infrastructure                        │
+              │  Unit: 61 tests (mock repos, FastAPI client)   │
+              │  Integration: 50 tests (Docker Postgres/Redis) │
+              │  Core: 126 tests (make test)                   │
+              │  Packages: 32 tests (make test-packages)       │
+              │  Total: 269 tests                              │
+              └────────────────────────────────────────────────┘
 ```
 
 ---
@@ -303,4 +431,26 @@ cd main-system && make test-simulation # Pod 8
 
 # Regenerate gRPC stubs
 cd main-system && make proto
+
+# ── Backend Unit Tests (61 tests) ──
+cd services/backend
+python -m pytest tests/ -v
+
+# ── Integration Tests with Docker DB (50 tests) ──
+# Windows (PowerShell):
+.\scripts\run-integration-tests.ps1
+
+# Linux/macOS (Bash):
+./scripts/run-integration-tests.sh
+
+# Manual integration test run:
+docker compose -f infrastructure/docker/docker-compose.test.yml up -d --wait
+$env:TEST_DB_DSN = "postgresql://chetak_test:chetak_test_pw@localhost:15432/chetak_test"
+$env:TEST_REDIS_URL = "redis://localhost:16379/0"
+python -m pytest tests/integration/ -v -m integration
+docker compose -f infrastructure/docker/docker-compose.test.yml down -v
+
+# ── Run Only Unit Tests (skip integration) ──
+cd services/backend
+python -m pytest tests/ -v -m "not integration"
 ```

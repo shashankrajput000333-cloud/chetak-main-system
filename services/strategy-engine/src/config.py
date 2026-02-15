@@ -10,6 +10,12 @@ class EngineConfig(BaseSettings):
     feed_grpc_host: str = "feed-processor"
     feed_grpc_port: int = 50051
 
+    # Database (TimescaleDB)
+    database_url: str = "postgresql://chetak:chetak@timescaledb:5432/trading_db"
+
+    # Kafka
+    kafka_bootstrap: str = "kafka:9092"
+
     # Redis connection (Pod 2)
     redis_url: str = "redis://redis:6379"
     redis_tick_db: int = 1
