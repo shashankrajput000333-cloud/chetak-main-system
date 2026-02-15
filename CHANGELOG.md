@@ -7,6 +7,54 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Phase E: Memory Safety & Stability Hardening (2026-02-15)
+
+#### Changed
+- `oms/gateway.py` -- `LocalOMSGateway._orders` converted from `dict` to `OrderedDict` with LRU eviction (max 10,000 orders); oldest terminal-state orders evicted first
+- `oms/gateway.py` -- `activate_kill_switch()` and `deactivate_kill_switch()` now guarded by `asyncio.Lock` to prevent race conditions
+- `services/strategy-engine/src/engine.py` -- Strategy undeploy now cancels all per-strategy background tasks via `_strategy_tasks` tracking
+
+### Phase F: Indian Market Essentials (2026-02-15)
+
+#### Added
+- `packages/chetak-models/src/chetak_models/market_calendar.py` -- `IndianMarketCalendar` with NSE holidays 2024-2026, `is_trading_day()`, `next_trading_day()`, `prev_trading_day()`, `is_market_hours()`, `is_expiry_day()`
+- `infrastructure/timescaledb/init.sql` -- `instruments` table (symbol, exchange, segment, lot_size, tick_size, circuit_limit_pct, expiry_date, strike_price, option_type)
+- `services/backend/src/repositories/base.py` -- `InstrumentRecord` dataclass + `InstrumentRepository` ABC
+- `services/backend/src/repositories/postgres.py` -- `PgInstrumentRepository` with upsert
+- `oms/risk_layer3.py` -- `LotSizeCheck` (F&O lot size validation) and `CircuitLimitCheck` (circuit limit detection)
+
+### Phase G: Automated Sync & Scheduled Services (2026-02-15)
+
+#### Added
+- `services/worker/src/tasks/order_tasks.py` -- `sync_positions` Celery task (5-min interval during market hours)
+- `services/worker/src/tasks/notification_tasks.py` -- `send_eod_summary` task (daily at 15:45 IST)
+- `services/worker/src/tasks/historical_data.py` -- `detect_data_gaps()` now auto-fills gaps when `auto_fill=True`
+- `services/worker/src/celery_app.py` -- Beat schedule entries: `sync-positions-5m`, `eod-summary-report`, `auto-gap-backfill-daily`
+- `services/strategy-engine/src/engine.py` -- `start_config_listener()` for Redis pub/sub config hot reload
+
+### Phase H: Quant Finance Features (2026-02-15)
+
+#### Added
+- `packages/chetak-strategies/src/chetak_strategies/position_sizing.py` -- Kelly criterion, half-Kelly, risk parity, volatility-adjusted, fixed-fractional position sizing (all Decimal arithmetic)
+- `services/backend/src/oms/slippage_monitor.py` -- `VolumeSlippageModel` (time-of-day adjusted) and `MarketImpactModel` (Almgren-Chriss square-root impact)
+- `services/backend/src/risk/iv_surface.py` -- Black-Scholes IV computation via Newton-Raphson, `build_iv_surface()` for strike x expiry grids
+- `services/backend/src/api/v1/endpoints/options.py` -- `POST /iv-surface` endpoint for IV surface computation
+- `services/backend/src/api/v1/endpoints/trading.py` -- `GET /orders/{order_id}/latency` endpoint for latency waterfall
+- `oms/models.py` -- `latency_waterfall: dict[str, int]` field on `ManagedOrder`
+- `oms/gateway.py` -- Latency timestamps at each order lifecycle stage (oms_received, risk_checks_done, sent_to_broker, broker_ack, fill_received)
+
+### Phase I: Performance, Design Compliance & Leftover TODOs (2026-02-15)
+
+#### Changed
+- 7 endpoint files updated to use ABC repository type hints instead of concrete `Pg*Repository` types (CLAW dependency inversion)
+- `services/backend/src/api/v1/endpoints/risk.py` -- All risk endpoints now load positions from OMS gateway (VaR, stress test, concentration, correlations)
+- `services/backend/src/orchestrator/subscription_coordinator.py` -- Refactored with `FeedAdapter` ABC for pluggable feed processor communication
+- `services/backend/src/orchestrator/strategy_manager.py` -- Wired to `SubscriptionCoordinator` and `BrokerSelector` for deploy/undeploy lifecycle
+- `services/strategy-engine/src/engine.py` -- Symbol-to-strategy index for O(1) tick dispatch
+
+#### Fixed
+- 29 pre-existing frontend test failures fixed (keyboard shortcut modifier format, store interface mismatches, component variant names, API schema alignment)
+
 ### Added
 
 - OpenClaw architecture adoption: CLAW layering, extension registries, Open/Closed principle

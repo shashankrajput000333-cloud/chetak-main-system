@@ -14,9 +14,9 @@ describe("Card", () => {
     });
 
     it("should render with custom className", () => {
-      render(<Card className="custom-class">Content</Card>);
+      const { container } = render(<Card className="custom-class">Content</Card>);
 
-      const card = screen.getByText("Content").parentElement;
+      const card = container.firstChild as HTMLElement;
       expect(card).toHaveClass("custom-class");
     });
   });
@@ -92,23 +92,23 @@ describe("Card", () => {
 
   describe("styling", () => {
     it("should have rounded corners", () => {
-      render(<Card>Content</Card>);
+      render(<Card><span data-testid="content">Content</span></Card>);
 
-      const card = screen.getByText("Content").parentElement;
+      const card = screen.getByTestId("content").parentElement;
       expect(card).toHaveClass("rounded-xl");
     });
 
     it("should have border", () => {
-      render(<Card>Content</Card>);
+      render(<Card><span data-testid="content">Content</span></Card>);
 
-      const card = screen.getByText("Content").parentElement;
+      const card = screen.getByTestId("content").parentElement;
       expect(card).toHaveClass("border");
     });
 
     it("should have padding", () => {
-      render(<Card>Content</Card>);
+      render(<Card><span data-testid="content">Content</span></Card>);
 
-      const card = screen.getByText("Content").parentElement;
+      const card = screen.getByTestId("content").parentElement;
       expect(card).toHaveClass("p-5");
     });
   });

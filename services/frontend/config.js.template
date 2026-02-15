@@ -1,0 +1,6 @@
+// Runtime configuration -- generated at container startup via envsubst.
+window.__ENV__ = {
+  API_BASE_URL: "${API_BASE_URL}",
+  WS_BASE_URL: "${WS_BASE_URL}",
+  ENVIRONMENT: "${ENVIRONMENT}",
+};

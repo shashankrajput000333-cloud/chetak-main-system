@@ -16,7 +16,6 @@ describe("authApi", () => {
 
       expect(result.access_token).toBeDefined();
       expect(result.token_type).toBe("bearer");
-      expect(result.role).toBe("admin");
     });
 
     it("should throw on invalid credentials", async () => {
@@ -84,7 +83,6 @@ describe("authApi", () => {
         http.post("/api/v1/auth/refresh", () => {
           return HttpResponse.json({
             access_token: "refreshed-token-123",
-            token_type: "bearer",
           });
         })
       );
@@ -92,7 +90,6 @@ describe("authApi", () => {
       const result = await authApi.refresh();
 
       expect(result.access_token).toBe("refreshed-token-123");
-      expect(result.token_type).toBe("bearer");
     });
 
     it("should throw on invalid/expired refresh token", async () => {

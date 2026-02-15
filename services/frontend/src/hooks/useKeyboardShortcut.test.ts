@@ -68,7 +68,7 @@ describe("useKeyboardShortcut", () => {
   it("should handle modifier keys - ctrl", () => {
     const callback = vi.fn();
     renderHook(() =>
-      useKeyboardShortcut("k", callback, { ctrl: true })
+      useKeyboardShortcut("k", callback, ["ctrl"])
     );
 
     // Without ctrl - should not trigger
@@ -89,7 +89,7 @@ describe("useKeyboardShortcut", () => {
   it("should handle modifier keys - meta", () => {
     const callback = vi.fn();
     renderHook(() =>
-      useKeyboardShortcut("k", callback, { meta: true })
+      useKeyboardShortcut("k", callback, ["meta"])
     );
 
     act(() => {
@@ -103,7 +103,7 @@ describe("useKeyboardShortcut", () => {
   it("should handle modifier keys - shift", () => {
     const callback = vi.fn();
     renderHook(() =>
-      useKeyboardShortcut("K", callback, { shift: true })
+      useKeyboardShortcut("K", callback, ["shift"])
     );
 
     act(() => {
@@ -117,7 +117,7 @@ describe("useKeyboardShortcut", () => {
   it("should handle modifier keys - alt", () => {
     const callback = vi.fn();
     renderHook(() =>
-      useKeyboardShortcut("k", callback, { alt: true })
+      useKeyboardShortcut("k", callback, ["alt"])
     );
 
     act(() => {
@@ -131,7 +131,7 @@ describe("useKeyboardShortcut", () => {
   it("should handle combined modifiers", () => {
     const callback = vi.fn();
     renderHook(() =>
-      useKeyboardShortcut("k", callback, { ctrl: true, shift: true })
+      useKeyboardShortcut("k", callback, ["ctrl", "shift"])
     );
 
     // Only ctrl - should not trigger

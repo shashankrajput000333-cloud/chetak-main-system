@@ -136,9 +136,9 @@ describe("Input", () => {
     });
   });
 
-  describe("helper text", () => {
-    it("should show helper text", () => {
-      render(<Input helperText="Enter your email address" />);
+  describe("error text", () => {
+    it("should show error text as helper text", () => {
+      render(<Input error="Enter your email address" />);
 
       expect(screen.getByText("Enter your email address")).toBeInTheDocument();
     });

@@ -97,8 +97,8 @@ describe("tradingApi", () => {
       server.use(
         http.get("/api/v1/trading/orders", () => {
           return HttpResponse.json([
-            { id: "ORD-001", symbol: "RELIANCE", side: "buy", status: "filled", quantity: 100, price_paisa: 250000 },
-            { id: "ORD-002", symbol: "TCS", side: "sell", status: "pending", quantity: 50, price_paisa: 350000 },
+            { order_id: "ORD-001", symbol: "RELIANCE", side: "buy", status: "filled", quantity: 100, price_paisa: 250000, order_type: "market", created_at: "2024-01-01T10:00:00Z" },
+            { order_id: "ORD-002", symbol: "TCS", side: "sell", status: "pending", quantity: 50, price_paisa: 350000, order_type: "limit", created_at: "2024-01-01T11:00:00Z" },
           ]);
         })
       );
@@ -117,8 +117,8 @@ describe("tradingApi", () => {
           const symbol = url.searchParams.get("symbol");
 
           const orders = [
-            { id: "ORD-001", symbol: "RELIANCE", side: "buy", status: "filled", quantity: 100, price_paisa: 250000 },
-            { id: "ORD-002", symbol: "TCS", side: "sell", status: "pending", quantity: 50, price_paisa: 350000 },
+            { order_id: "ORD-001", symbol: "RELIANCE", side: "buy", status: "filled", quantity: 100, price_paisa: 250000, order_type: "market", created_at: "2024-01-01T10:00:00Z" },
+            { order_id: "ORD-002", symbol: "TCS", side: "sell", status: "pending", quantity: 50, price_paisa: 350000, order_type: "limit", created_at: "2024-01-01T11:00:00Z" },
           ];
 
           if (symbol) {
@@ -140,19 +140,21 @@ describe("tradingApi", () => {
       server.use(
         http.get("/api/v1/trading/orders/:orderId", ({ params }) => {
           return HttpResponse.json({
-            id: params.orderId,
+            order_id: params.orderId,
             symbol: "HDFC",
             side: "buy",
             status: "filled",
             quantity: 200,
             price_paisa: 160000,
+            order_type: "market",
+            created_at: "2024-01-01T12:00:00Z",
           });
         })
       );
 
       const order = await tradingApi.getOrder("ORD-003");
 
-      expect(order.id).toBe("ORD-003");
+      expect(order.order_id).toBe("ORD-003");
       expect(order.symbol).toBe("HDFC");
     });
 

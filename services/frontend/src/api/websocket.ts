@@ -1,6 +1,7 @@
 import { useConnectionStore } from "@/stores/connectionStore";
 import { useMarketStore } from "@/stores/marketStore";
 import { useTradingStore } from "@/stores/tradingStore";
+import { getWsUrl } from "@/config";
 import type { Order, Position } from "@/lib/types";
 
 // WebSocket message types
@@ -113,8 +114,7 @@ class WebSocketClient {
     this.isConnecting = true;
 
     try {
-      const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-      const wsUrl = `${protocol}//${window.location.host}/api/v1/ws`;
+      const wsUrl = getWsUrl();
       
       this.ws = new WebSocket(wsUrl);
 

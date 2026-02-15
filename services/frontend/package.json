@@ -12,8 +12,10 @@
   },
   "dependencies": {
     "@tanstack/react-query": "^5.17.0",
+    "@tanstack/react-table": "^8.11.0",
     "axios": "^1.6.0",
     "clsx": "^2.1.0",
+    "date-fns": "^3.3.0",
     "lightweight-charts": "^4.1.0",
     "lucide-react": "^0.312.0",
     "react": "^18.3.0",
