@@ -145,11 +145,12 @@ class LocalOMSGateway(OMSGateway):
         managed.latency_waterfall["risk_checks_done"] = int(_time.time() * 1000)
 
         logger.info(
-            "Order submitted: %s %s %s qty=%d",
+            "Order submitted: %s %s %s qty=%d algo=%s",
             order_id,
             request.symbol,
             request.side.value,
             request.quantity,
+            getattr(request, "algo_id", "N/A"),
         )
 
         # Route to broker if router is wired

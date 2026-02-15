@@ -18,6 +18,7 @@ from .endpoints import (
     advanced_orders,
     market_data,
     journal,
+    queries,  # CQRS queries
 )
 
 api_router = APIRouter(prefix="/api/v1")
@@ -28,6 +29,7 @@ api_router.include_router(strategies.router, prefix="/strategies", tags=["strate
 api_router.include_router(trading.router, prefix="/trading", tags=["trading"])
 api_router.include_router(brokers.router, prefix="/brokers", tags=["brokers"])
 api_router.include_router(orchestrator.router, prefix="/orchestrator", tags=["orchestrator"])
+api_router.include_router(queries.router, prefix="/queries", tags=["queries"])
 
 # --- Stream 1: New endpoint routes ---
 api_router.include_router(backtest.router, prefix="/backtest", tags=["backtest"])

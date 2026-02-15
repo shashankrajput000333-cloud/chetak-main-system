@@ -33,6 +33,31 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 MAX_MESSAGE_LENGTH = 4000
+MAX_PROMPT_LENGTH = 500
+
+# Safe command whitelist for /sh command
+SAFE_COMMANDS = {
+    "status": "git status -s",
+    "log": "git log --oneline -10",
+    "test-backend": "cd services/backend && pytest tests/ -v --tb=short",
+    "test-frontend": "cd services/frontend && npm test",
+    "lint": "ruff check services/ --output-format=concise",
+    "lint-fix": "ruff check services/ --fix",
+    "type-check": "mypy services/backend/src/",
+    "docker-ps": "docker ps --format \"table {{.Names}}\\t{{.Status}}\"",
+    "disk": "df -h | head -5",
+}
+
+# Forbidden patterns in prompts
+FORBIDDEN_PATTERNS = [
+    "rm -rf",
+    "DROP TABLE",
+    "DELETE FROM",
+    "--password",
+    "--token",
+    "export AWS",
+    "export SECRET",
+]
 
 
 @dataclass
@@ -326,16 +351,29 @@ async def test_frontend(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
 
 
 async def shell_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """Run shell command."""
+    """Run safe whitelisted shell commands."""
     if not update.effective_chat or not is_authorized(update.effective_chat.id):
         await update.message.reply_text("⛔ Unauthorized")
         return
 
     if not context.args:
-        await update.message.reply_text("Usage: /sh <command>")
+        available = "\n".join([f"• `{k}`: {v}" for k, v in SAFE_COMMANDS.items()])
+        await update.message.reply_text(
+            f"Usage: /sh <command>\n\n*Available commands:*\n{available}",
+            parse_mode="Markdown"
+        )
         return
 
-    command = " ".join(context.args)
+    command_key = context.args[0]
+    
+    if command_key not in SAFE_COMMANDS:
+        await update.message.reply_text(
+            f"❌ Unknown command: `{command_key}`\nUse /sh without arguments to see available commands.",
+            parse_mode="Markdown"
+        )
+        return
+
+    command = SAFE_COMMANDS[command_key]
     msg = await update.message.reply_text(f"⏳ Running: `{command}`", parse_mode="Markdown")
 
     result = await run_shell_command(command, config.working_dir)
@@ -348,7 +386,7 @@ async def shell_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
 
 
 async def claude_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """Run Claude Code."""
+    """Run Claude Code with input validation."""
     if not update.effective_chat or not is_authorized(update.effective_chat.id):
         await update.message.reply_text("⛔ Unauthorized")
         return
@@ -358,6 +396,18 @@ async def claude_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         return
 
     prompt = " ".join(context.args)
+    
+    # Validate prompt length
+    if len(prompt) > MAX_PROMPT_LENGTH:
+        await update.message.reply_text(f"❌ Prompt too long (max {MAX_PROMPT_LENGTH} characters)")
+        return
+    
+    # Check for forbidden patterns
+    for pattern in FORBIDDEN_PATTERNS:
+        if pattern.lower() in prompt.lower():
+            await update.message.reply_text(f"❌ Forbidden pattern detected: `{pattern}`", parse_mode="Markdown")
+            return
+    
     msg = await update.message.reply_text(f"🤖 Processing...")
 
     result = await run_claude_command(prompt, config.working_dir)
@@ -407,7 +457,7 @@ async def status_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
 
 
 async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """Handle regular messages - pass to Claude Code."""
+    """Handle regular messages - pass to Claude Code with validation."""
     if not update.effective_chat or not is_authorized(update.effective_chat.id):
         return
 
@@ -417,6 +467,17 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     text = update.message.text.strip()
     if not text:
         return
+    
+    # Validate prompt length
+    if len(text) > MAX_PROMPT_LENGTH:
+        await update.message.reply_text(f"❌ Message too long (max {MAX_PROMPT_LENGTH} characters)")
+        return
+    
+    # Check for forbidden patterns
+    for pattern in FORBIDDEN_PATTERNS:
+        if pattern.lower() in text.lower():
+            await update.message.reply_text(f"❌ Forbidden pattern detected: `{pattern}`", parse_mode="Markdown")
+            return
 
     msg = await update.message.reply_text("🤖 Processing...")
 

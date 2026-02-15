@@ -23,6 +23,7 @@ class OrderRequest:
     broker_id: str = ""  # broker routing hint (from Orchestrator via deploy config)
     idempotency_key: str = ""  # unique key for OMS deduplication (uuid4)
     tag: str = ""  # user-defined tracking tag
+    algo_id: str = "LEGACY_MANUAL"  # SEBI compliance: link to algo_registry
 
 
 @dataclass(slots=True, frozen=True)
