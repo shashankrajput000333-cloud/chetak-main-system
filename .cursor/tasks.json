@@ -1,0 +1,85 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "version": "1.0",
+  "lastUpdated": "2026-02-15",
+  "tasks": [],
+  "templates": {
+    "feature": {
+      "type": "feature",
+      "status": "pending",
+      "priority": "medium",
+      "checklist": [
+        "Define interfaces (Logic layer)",
+        "Implement business logic",
+        "Create repository (Adapter layer)",
+        "Add API endpoint (Command layer)",
+        "Write unit tests",
+        "Write integration tests",
+        "Update documentation"
+      ]
+    },
+    "bugfix": {
+      "type": "bugfix",
+      "status": "pending",
+      "priority": "high",
+      "checklist": [
+        "Reproduce issue",
+        "Identify root cause",
+        "Write failing test",
+        "Implement fix",
+        "Verify test passes",
+        "Check for regressions"
+      ]
+    },
+    "refactor": {
+      "type": "refactor",
+      "status": "pending",
+      "priority": "low",
+      "checklist": [
+        "Ensure tests exist",
+        "Make incremental changes",
+        "Run tests after each change",
+        "Update affected imports",
+        "Verify no regressions"
+      ]
+    }
+  },
+  "workflows": {
+    "createTask": {
+      "description": "Create a new task",
+      "steps": [
+        "Add task object to tasks array",
+        "Assign unique ID (TASK-NNN)",
+        "Set status to 'pending'",
+        "Add to appropriate pod scope"
+      ]
+    },
+    "claimTask": {
+      "description": "Agent claims a task",
+      "steps": [
+        "Set assignee to agent name",
+        "Set status to 'in_progress'",
+        "Create feature branch",
+        "Update startedAt timestamp"
+      ]
+    },
+    "completeTask": {
+      "description": "Mark task complete",
+      "steps": [
+        "Verify all checklist items done",
+        "Run tests",
+        "Set status to 'completed'",
+        "Add PR URL if applicable",
+        "Update completedAt timestamp"
+      ]
+    }
+  },
+  "podScopes": {
+    "backend": ["TASK-BE-*"],
+    "frontend": ["TASK-FE-*"],
+    "strategy": ["TASK-STR-*"],
+    "simulation": ["TASK-SIM-*"],
+    "infrastructure": ["TASK-INF-*"],
+    "worker": ["TASK-WRK-*"]
+  }
+}

@@ -1,0 +1,76 @@
+---
+description: Python backend coding standards for FastAPI services in the Chetak trading platform.
+globs:
+  - "services/backend/**/*.py"
+  - "services/strategy-engine/**/*.py"
+  - "services/feed-processor/**/*.py"
+  - "services/worker/**/*.py"
+  - "services/simulation/**/*.py"
+  - "packages/**/*.py"
+---
+
+# Python Backend Standards
+
+## Language & Tooling
+- Python 3.11+ minimum. Use `from __future__ import annotations` in every module.
+- Type hints on **all** function signatures and class attributes (use `typing` or `collections.abc`).
+- Pydantic v2 for all data models and settings. Never use raw `dict` for domain objects.
+- Always use `pydantic_settings.BaseSettings` (or `ChetakBaseSettings`) for configuration -- never `os.getenv()`.
+
+## Async-First
+- All I/O functions **must** be `async def`. Never use synchronous `time.sleep()`, `requests`, or blocking DB calls.
+- Use `asyncio.gather()` for concurrent independent I/O operations.
+- Never use `asyncio.run()` inside an already-running event loop. Use `await` directly.
+- Prefer `asyncio.TaskGroup` (Python 3.11+) over manual task management.
+
+## FastAPI Conventions
+- Router files go in `src/api/v1/endpoints/`. Use `APIRouter(prefix="/...", tags=["..."])`.
+- Response models: always specify `response_model=` on route decorators.
+- Dependency injection via `Depends()` for auth, DB sessions, rate limiting.
+- HTTP status codes: 200 (success), 201 (created), 400 (validation), 401 (auth), 403 (permission), 404 (not found), 429 (rate limit), 500 (internal).
+- Error responses: always return `{"detail": "..."}` format.
+
+## Database Access
+- Use `repositories/` pattern: abstract interfaces in `base.py`, concrete in `postgres.py`.
+- All DB calls go through repository classes -- never raw SQL in route handlers.
+- Use `asyncpg` connection pools with `min_size=2, max_size=10`.
+- Transaction boundaries at service/use-case level, not repository level.
+- Store prices as `BIGINT` (paisa) in OMS tables, `DOUBLE PRECISION` in analytics tables.
+
+## Redis Usage
+- Redis DB allocation: 0=Celery/Worker, 1=Feed/Ticks, 2=Sessions/Engine, 3=Cache/Sim, 4=ML, 5=OMS.
+- Use `aioredis` or `redis.asyncio` -- never synchronous redis client.
+- All pub/sub channels namespaced: `orders:new`, `orders:fill`, `kill_switch:*`, `ticks:*`.
+- Set TTL on all cache keys. No unbounded Redis growth.
+
+## Error Handling
+- Custom exception hierarchy rooted in `ChetakBaseError`.
+- FastAPI exception handlers in `core/middleware.py` for structured error responses.
+- Never catch bare `Exception` -- be specific (`asyncpg.PostgresError`, `redis.RedisError`, etc.).
+- Log exceptions with `logger.exception()` to get stack traces.
+
+## Logging
+- Use `structlog` or stdlib `logging` with JSON formatter in production.
+- Log levels: DEBUG (tick data, detailed flow), INFO (order events, lifecycle), WARNING (retries, degradation), ERROR (failures), CRITICAL (kill switch, data loss risk).
+- Every log message must include: `pod_name`, `request_id` or `order_id` context.
+- Never log secrets, passwords, API keys, or full auth tokens.
+
+## Testing
+- Logic layer tests: pure pytest, no mocks for infrastructure. Test with sample data directly.
+- Adapter tests: use `pytest-asyncio` with testcontainers or mock the external boundary.
+- Minimum coverage target: 80% for Logic layer, 60% for Adapters.
+- Test files: `tests/unit/` for logic, `tests/integration/` for adapters.
+
+## Imports & Style
+- Absolute imports only. Never relative imports (`from .module import ...`).
+- Import order: stdlib, third-party, local (enforced by `isort`).
+- Max line length: 120 characters.
+- Use `dataclasses.dataclass` for simple value objects, `pydantic.BaseModel` for validated models.
+- No `*` imports except in `__init__.py` re-exports.
+
+## Security
+- All endpoints (except auth) require JWT via `Depends(get_current_user)`.
+- Trading-sensitive endpoints require additional PIN verification.
+- Password hashing: `bcrypt` with default rounds. Never store plaintext.
+- Rate limiting on auth endpoints: 5 attempts per minute.
+- CSRF token validation on all state-changing operations.

@@ -1,0 +1,582 @@
+---
+description: Reliability engineering and observability patterns for production systems.
+globs:
+  - "services/**/*"
+  - "infrastructure/**/*"
+  - "monitoring/**/*"
+---
+
+# Reliability & Observability Guidelines
+
+## Reliability Patterns
+
+### 1. Health Checks
+
+Every service must expose health endpoints:
+
+```python
+# Liveness - is the process running?
+@router.get("/healthz")
+async def liveness():
+    return {"status": "ok"}
+
+# Readiness - can it serve traffic?
+@router.get("/readyz")
+async def readiness(db: Pool, redis: Redis):
+    checks = await asyncio.gather(
+        check_database(db),
+        check_redis(redis),
+        return_exceptions=True,
+    )
+
+    failed = [c for c in checks if isinstance(c, Exception)]
+    if failed:
+        raise HTTPException(503, {"status": "not ready", "failed": str(failed)})
+
+    return {"status": "ready", "checks": len(checks)}
+
+# Detailed health for debugging
+@router.get("/health")
+async def detailed_health():
+    return {
+        "status": "healthy",
+        "version": settings.version,
+        "uptime": get_uptime(),
+        "dependencies": {
+            "database": await check_database_detailed(),
+            "redis": await check_redis_detailed(),
+            "kafka": await check_kafka_detailed(),
+        }
+    }
+```
+
+### 2. Graceful Degradation
+
+```python
+class DegradedModeMiddleware:
+    """Fall back to cached/default responses when dependencies fail."""
+
+    async def __call__(self, request: Request, call_next):
+        try:
+            return await call_next(request)
+        except DatabaseUnavailableError:
+            if self.can_serve_from_cache(request):
+                return await self.serve_from_cache(request)
+            raise HTTPException(503, "Service temporarily unavailable")
+
+# Feature-specific degradation
+async def get_market_data(symbol: str) -> MarketData:
+    try:
+        return await live_feed.get(symbol)
+    except FeedUnavailableError:
+        logger.warning(f"Live feed unavailable, using cached data for {symbol}")
+        cached = await cache.get(f"market:{symbol}")
+        if cached:
+            return MarketData.from_cache(cached, stale=True)
+        raise
+```
+
+### 3. Rate Limiting
+
+```python
+from dataclasses import dataclass
+from time import time
+
+@dataclass
+class RateLimiter:
+    requests_per_second: int
+    burst_size: int
+
+    def __init__(self, rps: int, burst: int):
+        self.requests_per_second = rps
+        self.burst_size = burst
+        self.tokens = burst
+        self.last_update = time()
+
+    def allow(self) -> bool:
+        now = time()
+        elapsed = now - self.last_update
+        self.last_update = now
+
+        # Refill tokens
+        self.tokens = min(
+            self.burst_size,
+            self.tokens + elapsed * self.requests_per_second
+        )
+
+        if self.tokens >= 1:
+            self.tokens -= 1
+            return True
+        return False
+
+# Per-user rate limiting
+user_limiters: dict[str, RateLimiter] = {}
+
+async def check_rate_limit(user_id: str):
+    if user_id not in user_limiters:
+        user_limiters[user_id] = RateLimiter(rps=10, burst=20)
+
+    if not user_limiters[user_id].allow():
+        raise HTTPException(429, "Rate limit exceeded")
+```
+
+### 4. Timeouts
+
+```python
+# Connection timeouts
+db_pool = asyncpg.create_pool(
+    dsn=settings.database_url,
+    command_timeout=30,        # Query timeout
+    timeout=10,                # Connection timeout
+    min_size=2,
+    max_size=20,
+)
+
+# HTTP client timeouts
+http_client = httpx.AsyncClient(
+    timeout=httpx.Timeout(
+        connect=5.0,
+        read=30.0,
+        write=10.0,
+        pool=5.0,
+    )
+)
+
+# Operation timeout wrapper
+async def with_timeout(coro, timeout: float, message: str = "Operation timed out"):
+    try:
+        return await asyncio.wait_for(coro, timeout=timeout)
+    except asyncio.TimeoutError:
+        raise TimeoutError(message)
+```
+
+### 5. Circuit Breaker States
+
+```
+     ┌─────────────────────────────────────────┐
+     │                                         │
+     ▼                                         │
+┌─────────┐   failure_threshold   ┌─────────┐  │
+│ CLOSED  │ ────────────────────▶ │  OPEN   │  │
+└─────────┘                       └─────────┘  │
+     ▲                                 │       │
+     │                          timeout│       │
+     │                                 ▼       │
+     │      success            ┌───────────┐   │
+     └─────────────────────────│ HALF-OPEN │───┘
+                    failure    └───────────┘
+```
+
+### 6. Bulkhead Isolation
+
+```python
+class ResourcePool:
+    """Isolate resources to prevent cascade failures."""
+
+    def __init__(self, name: str, max_concurrent: int, queue_size: int = 100):
+        self.name = name
+        self.semaphore = asyncio.Semaphore(max_concurrent)
+        self.queue = asyncio.Queue(maxsize=queue_size)
+        self.metrics = PoolMetrics(name)
+
+    async def execute(self, func, *args, **kwargs):
+        self.metrics.record_attempt()
+
+        try:
+            await asyncio.wait_for(
+                self.semaphore.acquire(),
+                timeout=5.0  # Don't wait forever
+            )
+        except asyncio.TimeoutError:
+            self.metrics.record_rejection()
+            raise ResourceExhaustedError(f"{self.name} pool exhausted")
+
+        try:
+            return await func(*args, **kwargs)
+        finally:
+            self.semaphore.release()
+
+# Separate pools for different operations
+order_pool = ResourcePool("orders", max_concurrent=100)
+report_pool = ResourcePool("reports", max_concurrent=10)
+external_api_pool = ResourcePool("external", max_concurrent=20)
+```
+
+---
+
+## Observability
+
+### Three Pillars
+
+```
+┌─────────────────────────────────────────────────────────────────┐
+│                      OBSERVABILITY                               │
+├─────────────────┬─────────────────────┬─────────────────────────┤
+│     LOGS        │      METRICS        │       TRACES            │
+│  (What happened)│  (How many/how fast)│  (Request flow)         │
+├─────────────────┼─────────────────────┼─────────────────────────┤
+│ Structured JSON │ Prometheus/StatsD   │ OpenTelemetry           │
+│ ELK/Loki        │ Grafana dashboards  │ Jaeger/Zipkin           │
+│ Debug/Error info│ Alerts & SLOs       │ Cross-service tracking  │
+└─────────────────┴─────────────────────┴─────────────────────────┘
+```
+
+### Structured Logging
+
+```python
+import structlog
+
+logger = structlog.get_logger()
+
+# Configure once at startup
+structlog.configure(
+    processors=[
+        structlog.processors.TimeStamper(fmt="iso"),
+        structlog.processors.add_log_level,
+        structlog.processors.JSONRenderer(),
+    ],
+)
+
+# Usage - always include context
+logger.info(
+    "order_placed",
+    order_id=order.id,
+    user_id=user.id,
+    symbol=order.symbol,
+    quantity=order.quantity,
+    trace_id=request.state.trace_id,
+)
+
+# Bind context for entire request
+logger = logger.bind(
+    trace_id=request.state.trace_id,
+    user_id=user.id,
+)
+logger.info("processing_started")
+# ... later logs automatically include trace_id and user_id
+logger.info("processing_completed")
+```
+
+### Metrics (RED + USE)
+
+```python
+from prometheus_client import Counter, Histogram, Gauge
+
+# RED Metrics (Request-oriented)
+request_count = Counter(
+    "http_requests_total",
+    "Total HTTP requests",
+    ["method", "endpoint", "status"]
+)
+
+request_duration = Histogram(
+    "http_request_duration_seconds",
+    "Request duration in seconds",
+    ["method", "endpoint"],
+    buckets=[0.01, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0]
+)
+
+# USE Metrics (Resource-oriented)
+db_pool_utilization = Gauge(
+    "db_pool_utilization",
+    "Database pool utilization (0-1)"
+)
+
+db_pool_saturation = Gauge(
+    "db_pool_waiting",
+    "Queries waiting for connection"
+)
+
+# Business metrics
+orders_placed = Counter(
+    "orders_placed_total",
+    "Total orders placed",
+    ["symbol", "side", "order_type"]
+)
+
+position_value = Gauge(
+    "position_value_inr",
+    "Current position value",
+    ["symbol"]
+)
+
+# Usage in middleware
+@app.middleware("http")
+async def metrics_middleware(request: Request, call_next):
+    start = time.perf_counter()
+    response = await call_next(request)
+    duration = time.perf_counter() - start
+
+    request_count.labels(
+        method=request.method,
+        endpoint=request.url.path,
+        status=response.status_code
+    ).inc()
+
+    request_duration.labels(
+        method=request.method,
+        endpoint=request.url.path
+    ).observe(duration)
+
+    return response
+```
+
+### Distributed Tracing
+
+```python
+from opentelemetry import trace
+from opentelemetry.trace import SpanKind
+
+tracer = trace.get_tracer(__name__)
+
+async def place_order(order: OrderRequest) -> Order:
+    with tracer.start_as_current_span(
+        "place_order",
+        kind=SpanKind.SERVER,
+        attributes={
+            "order.symbol": order.symbol,
+            "order.quantity": order.quantity,
+        }
+    ) as span:
+        # Validate
+        with tracer.start_as_current_span("validate_order"):
+            validate(order)
+
+        # Check risk
+        with tracer.start_as_current_span("risk_check"):
+            await risk_service.check(order)
+
+        # Submit to broker
+        with tracer.start_as_current_span(
+            "submit_to_broker",
+            kind=SpanKind.CLIENT
+        ):
+            result = await broker.submit(order)
+
+        span.set_attribute("order.id", result.order_id)
+        return result
+```
+
+### Context Propagation
+
+```python
+# Ensure trace context flows through async boundaries
+from opentelemetry.context import attach, detach
+
+async def process_kafka_message(message):
+    # Extract context from message headers
+    ctx = extract_context_from_headers(message.headers)
+    token = attach(ctx)
+
+    try:
+        with tracer.start_as_current_span("process_message"):
+            await handle_message(message)
+    finally:
+        detach(token)
+```
+
+---
+
+## Alerting
+
+### Alert Rules
+
+```yaml
+# Prometheus alert rules
+groups:
+  - name: service-health
+    rules:
+      - alert: HighErrorRate
+        expr: |
+          sum(rate(http_requests_total{status=~"5.."}[5m]))
+          / sum(rate(http_requests_total[5m])) > 0.05
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "High error rate (>5%)"
+
+      - alert: HighLatency
+        expr: |
+          histogram_quantile(0.99,
+            sum(rate(http_request_duration_seconds_bucket[5m])) by (le)
+          ) > 2
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "P99 latency above 2 seconds"
+
+      - alert: DatabaseConnectionPoolExhausted
+        expr: db_pool_waiting > 10
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Database connection pool exhausted"
+```
+
+### Alert Best Practices
+
+1. **Alert on symptoms, not causes**
+   - Good: "Error rate > 5%"
+   - Bad: "Database CPU > 80%"
+
+2. **Include runbook links**
+   ```yaml
+   annotations:
+     runbook: "https://wiki/runbooks/high-error-rate"
+   ```
+
+3. **Set appropriate thresholds**
+   - Base on SLOs and historical data
+   - Avoid alert fatigue
+
+4. **Use severity levels**
+   - Critical: Page immediately
+   - Warning: Investigate during work hours
+   - Info: Dashboard visibility only
+
+---
+
+## SLOs and Error Budgets
+
+### Define SLOs
+
+```yaml
+# SLO definitions
+slos:
+  - name: api-availability
+    target: 99.9%  # 43.8 min/month downtime allowed
+    indicator: |
+      sum(rate(http_requests_total{status!~"5.."}[30d]))
+      / sum(rate(http_requests_total[30d]))
+
+  - name: api-latency
+    target: 99%
+    indicator: |
+      histogram_quantile(0.99,
+        sum(rate(http_request_duration_seconds_bucket[30d])) by (le)
+      ) < 0.5
+
+  - name: order-success-rate
+    target: 99.5%
+    indicator: |
+      sum(orders_completed_total) / sum(orders_submitted_total)
+```
+
+### Error Budget
+
+```
+Error Budget = 1 - SLO Target
+
+For 99.9% availability:
+- Error budget = 0.1%
+- Per month = 43.8 minutes of downtime
+- Per week = 10.1 minutes
+
+When error budget is exhausted:
+- Freeze feature releases
+- Focus on reliability work
+- Conduct incident reviews
+```
+
+---
+
+## Debugging Patterns
+
+### Request Correlation
+
+```python
+# Generate or extract trace ID
+@app.middleware("http")
+async def correlation_middleware(request: Request, call_next):
+    trace_id = request.headers.get("X-Trace-ID") or str(uuid.uuid4())
+    request.state.trace_id = trace_id
+
+    response = await call_next(request)
+    response.headers["X-Trace-ID"] = trace_id
+    return response
+
+# Include in all logs
+logger.info("request_received", trace_id=request.state.trace_id)
+```
+
+### Debug Endpoints (Non-Production)
+
+```python
+if settings.debug:
+    @router.get("/debug/pool-stats")
+    async def pool_stats(db: Pool):
+        return {
+            "size": db.get_size(),
+            "min_size": db.get_min_size(),
+            "max_size": db.get_max_size(),
+            "free_size": db.get_idle_size(),
+        }
+
+    @router.get("/debug/config")
+    async def config():
+        return settings.model_dump(exclude={"secret_key", "database_url"})
+```
+
+### Profiling
+
+```python
+import cProfile
+import pstats
+from io import StringIO
+
+async def profile_endpoint(func):
+    """Profile a specific endpoint."""
+    profiler = cProfile.Profile()
+    profiler.enable()
+
+    result = await func()
+
+    profiler.disable()
+    stream = StringIO()
+    stats = pstats.Stats(profiler, stream=stream)
+    stats.sort_stats("cumulative")
+    stats.print_stats(20)
+
+    logger.debug("profile_result", output=stream.getvalue())
+    return result
+```
+
+---
+
+## Checklist
+
+### Service Reliability
+
+- [ ] Health endpoints: `/healthz`, `/readyz`
+- [ ] Graceful shutdown handling
+- [ ] Timeouts on all external calls
+- [ ] Circuit breakers for dependencies
+- [ ] Rate limiting in place
+- [ ] Retry with backoff for transient failures
+
+### Observability
+
+- [ ] Structured JSON logging
+- [ ] Request correlation (trace IDs)
+- [ ] RED metrics exposed
+- [ ] Key business metrics tracked
+- [ ] Distributed tracing enabled
+
+### Alerting
+
+- [ ] SLOs defined and measured
+- [ ] Critical alerts have runbooks
+- [ ] Alert thresholds based on data
+- [ ] On-call rotation configured
+- [ ] Escalation paths documented
+
+### Operations
+
+- [ ] Dashboards for key metrics
+- [ ] Log aggregation configured
+- [ ] Incident response documented
+- [ ] Rollback procedures tested
+- [ ] Chaos testing performed

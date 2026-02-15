@@ -1,0 +1,140 @@
+---
+description: Strategy development guide and coding standards for adding new trading strategies and indicators to Chetak.
+globs:
+  - "packages/chetak-strategies/**/*.py"
+  - "services/strategy-engine/src/strategies/**/*.py"
+  - "services/strategy-engine/src/signal_pipeline/**/*.py"
+---
+
+# Strategy Development Standards
+
+## Strategy Architecture
+Every strategy inherits from `StrategyBase` and registers via `@register_strategy("name")`.
+
+```python
+from chetak_strategies import StrategyBase, register_strategy
+
+@register_strategy("my_strategy")
+class MyStrategy(StrategyBase):
+    def __init__(self, config: dict):
+        super().__init__(config)
+
+    async def on_tick(self, tick: TickData) -> Signal | None:
+        # Evaluate conditions, return Signal or None
+        ...
+
+    async def on_fill(self, fill: FillData) -> None:
+        # React to order fills (update state, trailing stop, etc.)
+        ...
+
+    async def on_eod(self) -> list[Signal]:
+        # End-of-day logic (square-off signals)
+        ...
+```
+
+## Strategy Placement
+- **Shared strategies** (usable across services): `packages/chetak-strategies/src/chetak_strategies/builtin/`.
+- **Engine-specific strategies** (depend on engine internals): `services/strategy-engine/src/strategies/`.
+- Auto-registration: import the strategy module in `__init__.py` to trigger the decorator.
+
+## Signal Model
+```python
+class Signal:
+    symbol: str          # NSE symbol (e.g., "RELIANCE")
+    side: Literal["BUY", "SELL"]
+    quantity: int
+    order_type: Literal["MARKET", "LIMIT"]
+    price: float | None  # Required for LIMIT orders
+    strategy_name: str
+    confidence: float    # 0.0 to 1.0
+    reason: str          # Human-readable explanation
+    metadata: dict       # Strategy-specific data
+```
+
+## Tick Evaluation Pipeline
+1. Tick arrives from Feed Processor via gRPC stream.
+2. Tick stored in Redis DB 1 for latest-price lookups.
+3. Engine iterates active strategies in priority order.
+4. Each strategy's `on_tick()` is called with the tick.
+5. Returned Signal (if any) passes through risk pipeline.
+6. Validated signal published to `orders:new` Redis channel.
+
+## Indicator Registry
+Indicators inherit from `BaseIndicator` and register via `@register_indicator("name")`.
+
+```python
+from chetak_strategies.indicators import BaseIndicator, register_indicator
+
+@register_indicator("my_indicator")
+class MyIndicator(BaseIndicator):
+    def __init__(self, **params):
+        super().__init__(**params)
+
+    def calculate(self, candles: list[Candle]) -> dict:
+        # Return dict of computed values
+        return {"value": computed_value, "signal": "bullish"}
+```
+
+### Built-In Indicators
+RSI, MACD, EMA, SMA, Bollinger Bands, ATR, Volume Ratio, VWAP, ADX, Stochastic, OBV, CCI.
+
+### Adding New Indicators
+1. Create file in `packages/chetak-strategies/src/chetak_strategies/indicators/`.
+2. Extend `BaseIndicator`, decorate with `@register_indicator("name")`.
+3. Implement `calculate(candles) -> dict`.
+4. Import in `indicators/__init__.py` for auto-registration.
+
+## Configuration
+- Strategy parameters stored in `strategies` DB table (JSON column).
+- Runtime changes via Strategy Management API (PATCH `/api/v1/strategies/{id}`).
+- Default parameters defined in `__init__` with `self.config.get("param", default)`.
+- Parameter validation in constructor -- fail fast on invalid config.
+
+## Multi-Timeframe Support
+- Strategies can request multiple timeframes (1m, 5m, 15m, 1h, 1d).
+- Candle data aggregated by Worker OHLCV task from tick data.
+- Access via `self.get_candles(symbol, timeframe, lookback)`.
+
+## ML-Enhanced Strategies
+- ML models stored in Redis DB 4 as serialized pickle/ONNX.
+- Inference via `MLInferenceService` in strategy engine.
+- Confidence threshold: configurable per strategy (default 0.6).
+- Features: must be derived from tick/candle data only (no external API calls in on_tick).
+
+## Testing Strategies
+1. **Unit test**: Test `on_tick()` with synthetic tick sequences. Assert expected signals.
+2. **Backtest**: Use Simulation service to replay historical data.
+3. **Paper trade**: Deploy to paper trading environment before live.
+4. **Walk-forward**: Validate with out-of-sample data before promoting to live.
+
+### Test Template
+```python
+import pytest
+from chetak_strategies import get_strategy
+
+class TestMyStrategy:
+    def setup_method(self):
+        self.strategy = get_strategy("my_strategy")(config={"param": "value"})
+
+    async def test_buy_signal_on_crossover(self):
+        # Feed ticks that should trigger a buy
+        signal = await self.strategy.on_tick(make_tick(ltp=105.0))
+        assert signal is not None
+        assert signal.side == "BUY"
+
+    async def test_no_signal_on_flat(self):
+        signal = await self.strategy.on_tick(make_tick(ltp=100.0))
+        assert signal is None
+```
+
+## Performance Guidelines
+- `on_tick()` must complete in < 1ms for real-time evaluation.
+- Pre-compute expensive indicators in batch (candle close), cache results.
+- Avoid memory leaks: bound internal buffers (max N candles in memory).
+- No blocking I/O in `on_tick()`. Use Redis for external lookups.
+
+## Naming Conventions
+- Strategy class: PascalCase ending in "Strategy" (e.g., `EMACrossoverStrategy`).
+- Registry name: snake_case (e.g., `"ema_crossover"`).
+- Indicator class: PascalCase ending in "Indicator" (e.g., `RSIIndicator`).
+- Signal reasons: short descriptive string (e.g., `"EMA 9 crossed above EMA 21"`).

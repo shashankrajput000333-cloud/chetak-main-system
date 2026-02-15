@@ -1,0 +1,661 @@
+---
+description: Core design patterns and architectural guidelines for maintainable, testable code. Applies to all services and languages.
+globs:
+  - "services/**/*"
+  - "packages/**/*"
+---
+
+# Design Patterns & Architecture Guidelines
+
+## Layered Architecture
+
+Organize code into distinct layers with clear responsibilities:
+
+```
+┌─────────────────────────────────────────────────────────┐
+│  Presentation Layer (API/UI)                            │
+│  - HTTP endpoints, gRPC handlers, WebSocket, CLI        │
+│  - Input validation, response formatting                │
+│  - Max 15-20 lines of logic per handler                 │
+├─────────────────────────────────────────────────────────┤
+│  Application Layer (Use Cases/Services)                 │
+│  - Orchestrates business operations                     │
+│  - Transaction boundaries                               │
+│  - No direct infrastructure access                      │
+├─────────────────────────────────────────────────────────┤
+│  Domain Layer (Business Logic)                          │
+│  - Pure business rules and entities                     │
+│  - NO infrastructure imports                            │
+│  - Fully testable without mocks                         │
+├─────────────────────────────────────────────────────────┤
+│  Infrastructure Layer (Adapters)                        │
+│  - Database, cache, message queues, external APIs       │
+│  - Implements interfaces from Domain layer              │
+└─────────────────────────────────────────────────────────┘
+```
+
+### Import Rules
+
+```
+Presentation → Application → Domain (allowed)
+Presentation → Infrastructure (NOT allowed)
+Domain → Infrastructure (NOT allowed - use interfaces)
+Infrastructure → Domain interfaces (allowed)
+```
+
+---
+
+## Core Design Patterns
+
+### 1. Repository Pattern
+
+Separate data access from business logic.
+
+```python
+# Domain layer - interface only
+class OrderRepository(Protocol):
+    async def save(self, order: Order) -> Order: ...
+    async def get_by_id(self, id: str) -> Order | None: ...
+    async def list_by_status(self, status: str) -> list[Order]: ...
+
+# Infrastructure layer - implementation
+class PostgresOrderRepository:
+    def __init__(self, pool: asyncpg.Pool):
+        self._pool = pool
+
+    async def save(self, order: Order) -> Order:
+        # SQL implementation
+        ...
+```
+
+### 2. Factory Pattern
+
+Encapsulate object creation logic.
+
+```python
+class BrokerFactory:
+    _registry: dict[str, type[Broker]] = {}
+
+    @classmethod
+    def register(cls, name: str):
+        def decorator(broker_cls):
+            cls._registry[name] = broker_cls
+            return broker_cls
+        return decorator
+
+    @classmethod
+    def create(cls, name: str, config: dict) -> Broker:
+        if name not in cls._registry:
+            raise ValueError(f"Unknown broker: {name}")
+        return cls._registry[name](config)
+```
+
+### 3. Strategy Pattern
+
+Interchange algorithms at runtime.
+
+```python
+class ExecutionStrategy(Protocol):
+    async def execute(self, order: Order) -> Fill: ...
+
+class MarketOrderStrategy:
+    async def execute(self, order: Order) -> Fill:
+        # Immediate execution at market price
+        ...
+
+class LimitOrderStrategy:
+    async def execute(self, order: Order) -> Fill:
+        # Wait for price level
+        ...
+
+# Usage
+executor = OrderExecutor(strategy=MarketOrderStrategy())
+```
+
+### 4. Observer/Event Pattern
+
+Decouple components via events.
+
+```python
+class EventBus:
+    _handlers: dict[str, list[Callable]] = defaultdict(list)
+
+    def subscribe(self, event_type: str, handler: Callable):
+        self._handlers[event_type].append(handler)
+
+    async def publish(self, event_type: str, data: Any):
+        for handler in self._handlers[event_type]:
+            await handler(data)
+
+# Usage
+bus.subscribe("order.filled", update_position)
+bus.subscribe("order.filled", send_notification)
+await bus.publish("order.filled", fill_data)
+```
+
+### 5. Circuit Breaker Pattern
+
+Prevent cascade failures.
+
+```python
+class CircuitBreaker:
+    def __init__(self, failure_threshold: int = 5, reset_timeout: float = 60):
+        self.failure_count = 0
+        self.failure_threshold = failure_threshold
+        self.reset_timeout = reset_timeout
+        self.state = "closed"  # closed, open, half-open
+        self.last_failure_time: float | None = None
+
+    async def call(self, func: Callable, *args, **kwargs):
+        if self.state == "open":
+            if time.time() - self.last_failure_time > self.reset_timeout:
+                self.state = "half-open"
+            else:
+                raise CircuitOpenError("Circuit is open")
+
+        try:
+            result = await func(*args, **kwargs)
+            self._on_success()
+            return result
+        except Exception as e:
+            self._on_failure()
+            raise
+```
+
+### 6. Retry with Exponential Backoff
+
+Handle transient failures.
+
+```python
+async def retry_with_backoff(
+    func: Callable,
+    max_retries: int = 3,
+    base_delay: float = 1.0,
+    max_delay: float = 60.0,
+    exceptions: tuple = (Exception,),
+):
+    for attempt in range(max_retries):
+        try:
+            return await func()
+        except exceptions as e:
+            if attempt == max_retries - 1:
+                raise
+            delay = min(base_delay * (2 ** attempt), max_delay)
+            delay *= (0.5 + random.random())  # Jitter
+            await asyncio.sleep(delay)
+```
+
+### 7. Bulkhead Pattern
+
+Isolate failures to prevent system-wide impact.
+
+```python
+class Bulkhead:
+    def __init__(self, name: str, max_concurrent: int):
+        self.name = name
+        self.semaphore = asyncio.Semaphore(max_concurrent)
+
+    async def execute(self, func: Callable):
+        async with self.semaphore:
+            return await func()
+
+# Separate bulkheads for different operations
+order_bulkhead = Bulkhead("orders", max_concurrent=100)
+report_bulkhead = Bulkhead("reports", max_concurrent=10)
+```
+
+### 8. Outbox Pattern
+
+Reliable event publishing with transactions.
+
+```python
+async def place_order_with_outbox(order: Order, db: Connection):
+    async with db.transaction():
+        # Save order
+        await db.execute("INSERT INTO orders ...", order)
+
+        # Save event to outbox (same transaction)
+        await db.execute(
+            "INSERT INTO outbox (event_type, payload) VALUES ($1, $2)",
+            "order.created",
+            order.to_json()
+        )
+
+    # Background worker polls outbox and publishes to Kafka
+```
+
+### 9. Idempotency Pattern
+
+Safe retries without duplicate effects.
+
+```python
+async def process_with_idempotency(
+    idempotency_key: str,
+    operation: Callable,
+    cache: Redis,
+    ttl: int = 3600
+):
+    # Check if already processed
+    cached = await cache.get(f"idem:{idempotency_key}")
+    if cached:
+        return json.loads(cached)
+
+    # Process and cache result
+    result = await operation()
+    await cache.setex(
+        f"idem:{idempotency_key}",
+        ttl,
+        json.dumps(result)
+    )
+    return result
+```
+
+---
+
+## Code Quality Patterns
+
+### Guard Clauses (Early Returns)
+
+```python
+# BAD - nested conditions
+def process_order(order):
+    if order:
+        if order.is_valid:
+            if order.quantity > 0:
+                # actual logic
+                ...
+
+# GOOD - guard clauses
+def process_order(order):
+    if not order:
+        raise ValueError("Order required")
+    if not order.is_valid:
+        raise ValidationError("Invalid order")
+    if order.quantity <= 0:
+        raise ValidationError("Quantity must be positive")
+
+    # actual logic - no nesting
+    ...
+```
+
+### Immutability
+
+```python
+from dataclasses import dataclass
+from typing import FrozenSet
+
+@dataclass(frozen=True)
+class OrderRequest:
+    symbol: str
+    quantity: int
+    side: str
+    price: Decimal | None = None
+
+    def with_price(self, price: Decimal) -> "OrderRequest":
+        return OrderRequest(
+            symbol=self.symbol,
+            quantity=self.quantity,
+            side=self.side,
+            price=price
+        )
+```
+
+### Pure Functions
+
+```python
+# GOOD - pure function (no side effects, same input = same output)
+def calculate_position_value(position: Position, price: Decimal) -> Decimal:
+    return position.quantity * price
+
+# BAD - impure (depends on external state)
+def calculate_position_value(position: Position) -> Decimal:
+    price = get_current_price(position.symbol)  # External call
+    return position.quantity * price
+```
+
+### Builder Pattern
+
+```python
+class OrderBuilder:
+    def __init__(self):
+        self._order = {}
+
+    def symbol(self, symbol: str) -> "OrderBuilder":
+        self._order["symbol"] = symbol
+        return self
+
+    def quantity(self, qty: int) -> "OrderBuilder":
+        self._order["quantity"] = qty
+        return self
+
+    def side(self, side: str) -> "OrderBuilder":
+        self._order["side"] = side
+        return self
+
+    def limit_price(self, price: Decimal) -> "OrderBuilder":
+        self._order["order_type"] = "LIMIT"
+        self._order["price"] = price
+        return self
+
+    def build(self) -> Order:
+        return Order(**self._order)
+
+# Usage
+order = (OrderBuilder()
+    .symbol("RELIANCE")
+    .quantity(100)
+    .side("BUY")
+    .limit_price(Decimal("2500.00"))
+    .build())
+```
+
+---
+
+## Error Handling Patterns
+
+### Exception Hierarchy
+
+```python
+class AppError(Exception):
+    """Base exception for all application errors."""
+    def __init__(self, message: str, code: str = "UNKNOWN"):
+        self.message = message
+        self.code = code
+        super().__init__(message)
+
+class ValidationError(AppError):
+    """Input validation failed."""
+    def __init__(self, message: str, field: str | None = None):
+        super().__init__(message, "VALIDATION_ERROR")
+        self.field = field
+
+class NotFoundError(AppError):
+    """Resource not found."""
+    def __init__(self, resource: str, id: str):
+        super().__init__(f"{resource} not found: {id}", "NOT_FOUND")
+
+class ConflictError(AppError):
+    """Operation conflicts with current state."""
+    pass
+
+class ExternalServiceError(AppError):
+    """External service failed."""
+    def __init__(self, service: str, message: str):
+        super().__init__(f"{service}: {message}", "EXTERNAL_ERROR")
+        self.service = service
+```
+
+### Result Type (No Exceptions for Expected Cases)
+
+```python
+from dataclasses import dataclass
+from typing import Generic, TypeVar
+
+T = TypeVar("T")
+E = TypeVar("E")
+
+@dataclass
+class Ok(Generic[T]):
+    value: T
+
+@dataclass
+class Err(Generic[E]):
+    error: E
+
+Result = Ok[T] | Err[E]
+
+# Usage
+def parse_order(data: dict) -> Result[Order, str]:
+    if "symbol" not in data:
+        return Err("Missing symbol")
+    if "quantity" not in data:
+        return Err("Missing quantity")
+    return Ok(Order(**data))
+
+# Handling
+match parse_order(data):
+    case Ok(order):
+        process(order)
+    case Err(message):
+        log.warning(f"Invalid order: {message}")
+```
+
+---
+
+## Testing Patterns
+
+### Arrange-Act-Assert
+
+```python
+def test_order_fill_updates_position():
+    # Arrange
+    position = Position(symbol="RELIANCE", quantity=0)
+    fill = Fill(symbol="RELIANCE", quantity=100, side="BUY")
+
+    # Act
+    position.apply_fill(fill)
+
+    # Assert
+    assert position.quantity == 100
+```
+
+### Test Fixtures
+
+```python
+@pytest.fixture
+def sample_order():
+    return Order(
+        symbol="RELIANCE",
+        quantity=100,
+        side="BUY",
+        order_type="MARKET"
+    )
+
+@pytest.fixture
+def mock_repository():
+    repo = MockOrderRepository()
+    repo.add(sample_order())
+    return repo
+```
+
+### Parametrized Tests
+
+```python
+@pytest.mark.parametrize("quantity,expected_valid", [
+    (100, True),
+    (1, True),
+    (0, False),
+    (-1, False),
+    (1000001, False),  # exceeds max
+])
+def test_order_quantity_validation(quantity, expected_valid):
+    order = Order(symbol="RELIANCE", quantity=quantity, side="BUY")
+    assert order.is_valid() == expected_valid
+```
+
+---
+
+## API Design Patterns
+
+### Consistent Response Structure
+
+```python
+@dataclass
+class ApiResponse(Generic[T]):
+    success: bool
+    data: T | None = None
+    error: ErrorDetail | None = None
+    meta: dict | None = None
+
+@dataclass
+class ErrorDetail:
+    code: str
+    message: str
+    field: str | None = None
+    details: list[str] | None = None
+
+# Success
+{"success": true, "data": {...}, "meta": {"page": 1, "total": 100}}
+
+# Error
+{"success": false, "error": {"code": "VALIDATION_ERROR", "message": "...", "field": "quantity"}}
+```
+
+### Pagination
+
+```python
+@dataclass
+class PaginatedResponse(Generic[T]):
+    items: list[T]
+    page: int
+    page_size: int
+    total_items: int
+    total_pages: int
+    has_next: bool
+    has_prev: bool
+
+# Query params: ?page=1&page_size=20&sort=created_at&order=desc
+```
+
+### Versioning
+
+```
+/api/v1/orders    # Version in URL (preferred)
+/api/orders       # With header: Accept: application/vnd.api.v1+json
+```
+
+---
+
+## Async Patterns
+
+### Concurrent Operations
+
+```python
+# GOOD - concurrent independent operations
+async def get_dashboard_data(user_id: str):
+    positions, orders, balance = await asyncio.gather(
+        get_positions(user_id),
+        get_recent_orders(user_id),
+        get_account_balance(user_id),
+    )
+    return Dashboard(positions, orders, balance)
+
+# BAD - sequential when could be parallel
+async def get_dashboard_data(user_id: str):
+    positions = await get_positions(user_id)
+    orders = await get_recent_orders(user_id)
+    balance = await get_account_balance(user_id)
+    return Dashboard(positions, orders, balance)
+```
+
+### Timeout Handling
+
+```python
+async def call_with_timeout(func, timeout: float = 30.0):
+    try:
+        return await asyncio.wait_for(func(), timeout=timeout)
+    except asyncio.TimeoutError:
+        raise TimeoutError(f"Operation timed out after {timeout}s")
+```
+
+### Graceful Shutdown
+
+```python
+async def graceful_shutdown(app, timeout: float = 30.0):
+    # Stop accepting new requests
+    app.state.accepting_requests = False
+
+    # Wait for in-flight requests
+    await asyncio.sleep(timeout)
+
+    # Close connections
+    await app.state.db_pool.close()
+    await app.state.redis.close()
+```
+
+---
+
+## Configuration Patterns
+
+### Environment-Based Config
+
+```python
+from pydantic_settings import BaseSettings
+
+class Settings(BaseSettings):
+    # Required
+    database_url: str
+    redis_url: str
+
+    # With defaults
+    debug: bool = False
+    log_level: str = "INFO"
+
+    # Computed
+    @property
+    def is_production(self) -> bool:
+        return not self.debug
+
+    class Config:
+        env_prefix = "APP_"
+        env_file = ".env"
+
+settings = Settings()
+```
+
+### Feature Flags
+
+```python
+class FeatureFlags:
+    def __init__(self, config: dict):
+        self._flags = config
+
+    def is_enabled(self, flag: str, default: bool = False) -> bool:
+        return self._flags.get(flag, default)
+
+    def get_variant(self, flag: str) -> str | None:
+        return self._flags.get(f"{flag}_variant")
+
+# Usage
+if features.is_enabled("new_order_flow"):
+    return new_order_handler(request)
+else:
+    return legacy_order_handler(request)
+```
+
+---
+
+## Checklist
+
+When writing code, verify:
+
+### Architecture
+- [ ] Code is in the correct layer
+- [ ] Domain layer has no infrastructure imports
+- [ ] Dependencies point inward (toward domain)
+- [ ] Interfaces defined in domain, implemented in infrastructure
+
+### Patterns
+- [ ] Repository pattern for data access
+- [ ] Factory/Registry for extensible creation
+- [ ] Circuit breaker for external calls
+- [ ] Retry with backoff for transient failures
+- [ ] Idempotency for safe retries
+
+### Code Quality
+- [ ] Guard clauses instead of nested conditions
+- [ ] Immutable data structures where possible
+- [ ] Pure functions for business logic
+- [ ] Explicit error types (not generic Exception)
+
+### Testing
+- [ ] Arrange-Act-Assert structure
+- [ ] Domain logic testable without mocks
+- [ ] Edge cases covered
+- [ ] Parametrized tests for variations
+
+### API
+- [ ] Consistent response structure
+- [ ] Proper HTTP status codes
+- [ ] Pagination for list endpoints
+- [ ] Versioning strategy followed

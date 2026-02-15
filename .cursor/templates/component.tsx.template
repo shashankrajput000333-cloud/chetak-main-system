@@ -1,0 +1,211 @@
+/**
+ * React Component Template
+ *
+ * Usage:
+ *   Replace {Feature}, {feature} with your component name
+ *   Example: OrderList, orderList
+ *
+ * Location: services/frontend/src/components/{feature}/{Feature}.tsx
+ */
+
+import { useState, useMemo, useCallback } from 'react';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card';
+import { Button } from '@/components/ui/Button';
+import { Skeleton } from '@/components/ui/Skeleton';
+import { Alert, AlertDescription } from '@/components/ui/Alert';
+import { api } from '@/lib/api';
+
+// Types
+interface {Feature}Item {
+  id: number;
+  name: string;
+  // Add more fields as needed
+  createdAt: string;
+}
+
+interface {Feature}Props {
+  userId?: number;
+  className?: string;
+}
+
+// API functions
+const fetch{Feature}s = async (): Promise<{Feature}Item[]> => {
+  const response = await api.get('/api/v1/{feature}s');
+  return response.data.items;
+};
+
+const create{Feature} = async (data: Partial<{Feature}Item>): Promise<{Feature}Item> => {
+  const response = await api.post('/api/v1/{feature}s', data);
+  return response.data;
+};
+
+const delete{Feature} = async (id: number): Promise<void> => {
+  await api.delete(`/api/v1/{feature}s/${id}`);
+};
+
+// Component
+export function {Feature}({ userId, className }: {Feature}Props) {
+  const queryClient = useQueryClient();
+  const [selectedId, setSelectedId] = useState<number | null>(null);
+
+  // Query for fetching data
+  const {
+    data: items,
+    isLoading,
+    isError,
+    error,
+    refetch,
+  } = useQuery({
+    queryKey: ['{feature}s', userId],
+    queryFn: fetch{Feature}s,
+    staleTime: 30_000, // 30 seconds
+  });
+
+  // Mutation for creating
+  const createMutation = useMutation({
+    mutationFn: create{Feature},
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['{feature}s'] });
+    },
+  });
+
+  // Mutation for deleting
+  const deleteMutation = useMutation({
+    mutationFn: delete{Feature},
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['{feature}s'] });
+      setSelectedId(null);
+    },
+  });
+
+  // Handlers
+  const handleCreate = useCallback(() => {
+    createMutation.mutate({ name: 'New Item' });
+  }, [createMutation]);
+
+  const handleDelete = useCallback((id: number) => {
+    if (window.confirm('Are you sure you want to delete this item?')) {
+      deleteMutation.mutate(id);
+    }
+  }, [deleteMutation]);
+
+  const handleSelect = useCallback((id: number) => {
+    setSelectedId((prev) => (prev === id ? null : id));
+  }, []);
+
+  // Memoized values
+  const sortedItems = useMemo(() => {
+    if (!items) return [];
+    return [...items].sort(
+      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+    );
+  }, [items]);
+
+  // Loading state
+  if (isLoading) {
+    return (
+      <Card className={className}>
+        <CardHeader>
+          <CardTitle>{Feature}s</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <div className="space-y-2">
+            <Skeleton className="h-12 w-full" />
+            <Skeleton className="h-12 w-full" />
+            <Skeleton className="h-12 w-full" />
+          </div>
+        </CardContent>
+      </Card>
+    );
+  }
+
+  // Error state
+  if (isError) {
+    return (
+      <Card className={className}>
+        <CardHeader>
+          <CardTitle>{Feature}s</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <Alert variant="destructive">
+            <AlertDescription>
+              Failed to load data: {(error as Error).message}
+            </AlertDescription>
+          </Alert>
+          <Button onClick={() => refetch()} className="mt-4">
+            Retry
+          </Button>
+        </CardContent>
+      </Card>
+    );
+  }
+
+  // Empty state
+  if (!sortedItems.length) {
+    return (
+      <Card className={className}>
+        <CardHeader>
+          <CardTitle>{Feature}s</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <p className="text-muted-foreground">No items found.</p>
+          <Button onClick={handleCreate} className="mt-4">
+            Create First Item
+          </Button>
+        </CardContent>
+      </Card>
+    );
+  }
+
+  // Main render
+  return (
+    <Card className={className}>
+      <CardHeader className="flex flex-row items-center justify-between">
+        <CardTitle>{Feature}s</CardTitle>
+        <Button
+          onClick={handleCreate}
+          disabled={createMutation.isPending}
+          size="sm"
+        >
+          {createMutation.isPending ? 'Creating...' : 'Add New'}
+        </Button>
+      </CardHeader>
+      <CardContent>
+        <ul className="space-y-2">
+          {sortedItems.map((item) => (
+            <li
+              key={item.id}
+              className={`flex items-center justify-between p-3 rounded-lg border cursor-pointer transition-colors ${
+                selectedId === item.id
+                  ? 'bg-primary/10 border-primary'
+                  : 'hover:bg-muted'
+              }`}
+              onClick={() => handleSelect(item.id)}
+            >
+              <div>
+                <p className="font-medium">{item.name}</p>
+                <p className="text-sm text-muted-foreground">
+                  {new Date(item.createdAt).toLocaleDateString()}
+                </p>
+              </div>
+              <Button
+                variant="destructive"
+                size="sm"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleDelete(item.id);
+                }}
+                disabled={deleteMutation.isPending}
+              >
+                Delete
+              </Button>
+            </li>
+          ))}
+        </ul>
+      </CardContent>
+    </Card>
+  );
+}
+
+export default {Feature};

@@ -1,0 +1,132 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "version": "1.0",
+  "description": "Self-adapting project detection rules",
+
+  "detection": {
+    "languages": {
+      "python": {
+        "indicators": ["*.py", "pyproject.toml", "setup.py", "requirements.txt", "Pipfile"],
+        "frameworks": {
+          "fastapi": ["fastapi", "from fastapi import"],
+          "django": ["django", "DJANGO_SETTINGS_MODULE"],
+          "flask": ["flask", "from flask import"],
+          "celery": ["celery", "from celery import"]
+        },
+        "tools": {
+          "pytest": ["pytest", "conftest.py"],
+          "ruff": ["ruff.toml", "[tool.ruff]"],
+          "mypy": ["mypy.ini", "[tool.mypy]"],
+          "black": ["[tool.black]"],
+          "poetry": ["poetry.lock"]
+        }
+      },
+      "typescript": {
+        "indicators": ["*.ts", "*.tsx", "tsconfig.json"],
+        "frameworks": {
+          "react": ["react", "from 'react'", "jsx", "tsx"],
+          "vue": ["vue", ".vue"],
+          "angular": ["@angular", "angular.json"],
+          "nextjs": ["next.config", "next/"],
+          "express": ["express", "from 'express'"]
+        },
+        "tools": {
+          "eslint": [".eslintrc", "eslint.config"],
+          "prettier": [".prettierrc", "prettier.config"],
+          "jest": ["jest.config", "@jest"],
+          "vitest": ["vitest.config", "@vitest"]
+        }
+      },
+      "javascript": {
+        "indicators": ["*.js", "*.jsx", "package.json"],
+        "inherits": "typescript"
+      }
+    },
+
+    "architecture": {
+      "monorepo": {
+        "indicators": ["packages/", "services/", "apps/", "lerna.json", "pnpm-workspace.yaml", "nx.json"]
+      },
+      "microservices": {
+        "indicators": ["docker-compose.yml", "kubernetes/", "k8s/", "services/"]
+      },
+      "monolith": {
+        "indicators": ["src/", "app/"],
+        "exclude": ["packages/", "services/"]
+      }
+    },
+
+    "infrastructure": {
+      "docker": ["Dockerfile", "docker-compose.yml", ".dockerignore"],
+      "kubernetes": ["*.yaml in k8s/", "kubernetes/", "helm/"],
+      "terraform": ["*.tf", "terraform/"],
+      "github-actions": [".github/workflows/"],
+      "gitlab-ci": [".gitlab-ci.yml"]
+    },
+
+    "databases": {
+      "postgresql": ["asyncpg", "psycopg", "postgres", "timescaledb"],
+      "mysql": ["mysql", "pymysql"],
+      "mongodb": ["pymongo", "mongoose"],
+      "redis": ["redis", "aioredis"],
+      "kafka": ["kafka", "aiokafka", "confluent"]
+    },
+
+    "patterns": {
+      "layered": {
+        "indicators": {
+          "api/": "presentation",
+          "routes/": "presentation",
+          "endpoints/": "presentation",
+          "services/": "application",
+          "domain/": "domain",
+          "models/": "domain",
+          "repositories/": "infrastructure",
+          "adapters/": "infrastructure"
+        }
+      },
+      "ddd": {
+        "indicators": ["aggregates/", "entities/", "value_objects/", "domain_events/"]
+      },
+      "cqrs": {
+        "indicators": ["commands/", "queries/", "handlers/"]
+      }
+    }
+  },
+
+  "adaptation": {
+    "rules": {
+      "python+fastapi": [
+        "design-patterns.mdc",
+        "development-workflow.mdc",
+        "reliability-observability.mdc",
+        "security-practices.mdc",
+        "python-backend.mdc"
+      ],
+      "typescript+react": [
+        "design-patterns.mdc",
+        "development-workflow.mdc",
+        "react-frontend.mdc"
+      ],
+      "monorepo": [
+        "parallel-work support",
+        "package isolation"
+      ],
+      "microservices": [
+        "reliability-observability.mdc",
+        "service mesh patterns"
+      ]
+    },
+
+    "defaults": {
+      "maxFileLines": 300,
+      "maxFunctionLines": 50,
+      "maxHandlerLines": 20,
+      "testCoverageTarget": {
+        "domain": 90,
+        "application": 80,
+        "infrastructure": 60
+      }
+    }
+  }
+}

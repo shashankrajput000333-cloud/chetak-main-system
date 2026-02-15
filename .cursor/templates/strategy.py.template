@@ -1,0 +1,165 @@
+"""
+Strategy Template - Logic Layer
+
+Usage:
+  Replace {STRATEGY_NAME}, {strategy_name}, {StrategyName} with your strategy name
+  Example: ema_crossover, EMA Crossover, EMACrossover
+
+Location: packages/chetak-strategies/src/chetak_strategies/builtin/{strategy_name}.py
+"""
+from __future__ import annotations
+
+from decimal import Decimal
+from typing import Any
+
+from chetak_strategies.base import StrategyBase, Signal, SignalType
+from chetak_strategies.registry import register_strategy
+
+
+@register_strategy("{strategy_name}")
+class {StrategyName}Strategy(StrategyBase):
+    """
+    {STRATEGY_NAME} Strategy
+
+    Entry Condition:
+      - {describe entry condition}
+
+    Exit Condition:
+      - {describe exit condition}
+
+    Parameters:
+      - param1: {description} (default: {value})
+      - param2: {description} (default: {value})
+    """
+
+    def __init__(self, config: dict[str, Any]) -> None:
+        super().__init__(config)
+        # Extract parameters with defaults
+        self.param1 = config.get("param1", 14)
+        self.param2 = config.get("param2", 30)
+
+        # Internal state
+        self._position_qty: int = 0
+        self._entry_price: Decimal | None = None
+
+    @property
+    def name(self) -> str:
+        return "{strategy_name}"
+
+    async def on_tick(self, tick: dict[str, Any]) -> Signal | None:
+        """
+        Process incoming tick and generate signal if conditions are met.
+
+        Args:
+            tick: Dict with keys: symbol, ltp, volume, timestamp, bid, ask
+
+        Returns:
+            Signal if entry/exit condition met, None otherwise
+        """
+        ltp = Decimal(str(tick["ltp"]))
+        symbol = tick["symbol"]
+
+        # Skip if position already exists (one position at a time)
+        if self._position_qty != 0:
+            # Check exit condition
+            exit_signal = self._check_exit(ltp)
+            if exit_signal:
+                return exit_signal
+            return None
+
+        # Check entry condition
+        entry_signal = self._check_entry(tick)
+        if entry_signal:
+            return entry_signal
+
+        return None
+
+    def _check_entry(self, tick: dict[str, Any]) -> Signal | None:
+        """Check if entry conditions are met."""
+        # TODO: Implement entry logic
+        # Example:
+        # if some_indicator > threshold:
+        #     return Signal(
+        #         signal_type=SignalType.BUY,
+        #         symbol=tick["symbol"],
+        #         quantity=self.config.get("quantity", 1),
+        #         price=Decimal(str(tick["ltp"])),
+        #         reason="Entry condition met",
+        #     )
+        return None
+
+    def _check_exit(self, ltp: Decimal) -> Signal | None:
+        """Check if exit conditions are met (stop loss, target, etc.)."""
+        if self._entry_price is None:
+            return None
+
+        # TODO: Implement exit logic
+        # Example stop loss:
+        # stop_loss_pct = self.config.get("stop_loss_pct", 1.0)
+        # if self._position_qty > 0:  # Long position
+        #     if ltp <= self._entry_price * (1 - stop_loss_pct / 100):
+        #         return Signal(
+        #             signal_type=SignalType.SELL,
+        #             symbol=self.config["symbol"],
+        #             quantity=abs(self._position_qty),
+        #             price=ltp,
+        #             reason="Stop loss triggered",
+        #         )
+        return None
+
+    async def on_fill(self, fill: dict[str, Any]) -> None:
+        """
+        Handle fill notification to update position state.
+
+        Args:
+            fill: Dict with keys: side, qty, price, order_id, timestamp
+        """
+        side = fill["side"]
+        qty = fill["qty"]
+        price = Decimal(str(fill["price"]))
+
+        if side == "BUY":
+            self._position_qty += qty
+            if self._entry_price is None:
+                self._entry_price = price
+        elif side == "SELL":
+            self._position_qty -= qty
+            if self._position_qty == 0:
+                self._entry_price = None
+
+    async def on_eod(self) -> list[Signal]:
+        """
+        End-of-day handling - square off any open positions.
+
+        Returns:
+            List of signals to close positions
+        """
+        signals: list[Signal] = []
+
+        if self._position_qty > 0:
+            signals.append(Signal(
+                signal_type=SignalType.SELL,
+                symbol=self.config["symbol"],
+                quantity=self._position_qty,
+                price=None,  # Market order
+                reason="EOD square-off (long)",
+            ))
+        elif self._position_qty < 0:
+            signals.append(Signal(
+                signal_type=SignalType.BUY,
+                symbol=self.config["symbol"],
+                quantity=abs(self._position_qty),
+                price=None,  # Market order
+                reason="EOD square-off (short)",
+            ))
+
+        # Reset state
+        self._position_qty = 0
+        self._entry_price = None
+
+        return signals
+
+    def reset(self) -> None:
+        """Reset strategy state (e.g., for backtesting)."""
+        self._position_qty = 0
+        self._entry_price = None

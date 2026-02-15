@@ -1,0 +1,102 @@
+---
+description: React/TypeScript frontend coding standards for the Chetak trading dashboard.
+globs:
+  - "services/frontend/src/**/*.ts"
+  - "services/frontend/src/**/*.tsx"
+---
+
+# React Frontend Standards
+
+## Stack
+- React 18+ with TypeScript (strict mode).
+- Vite as bundler. Tailwind CSS for styling.
+- Zustand for global state. React Query (TanStack Query) for server state.
+- Zod for runtime validation of API responses.
+- `lightweight-charts` for TradingView-style chart rendering.
+- Lucide React for icons. `clsx` for conditional class composition.
+
+## Project Structure
+```
+src/
+├── api/           # Axios client, WebSocket manager, API functions
+├── components/    # Reusable UI components (Button, Card, Modal, Badge, etc.)
+│   └── ui/        # Base UI primitives
+├── hooks/         # Custom React hooks (useAuth, useMarketData, etc.)
+├── pages/         # Route-level page components
+│   ├── dashboard/ # Main trading dashboard
+│   ├── strategies/ # Strategy management
+│   ├── simulation/ # Backtesting & paper trading
+│   └── ...
+├── stores/        # Zustand state stores
+├── types/         # Shared TypeScript type definitions
+└── utils/         # Helper functions, formatters, validators
+```
+
+## TypeScript Rules
+- `strict: true` in tsconfig. No `any` types except in generated code.
+- All API response types must have corresponding Zod schemas for runtime validation.
+- Use discriminated unions for state machines (order status, connection state).
+- Prefer `interface` for object shapes, `type` for unions and intersections.
+- Export types from `types/` directory, not from component files.
+
+## Component Patterns
+- Functional components only. No class components.
+- Props interface named `{ComponentName}Props`. Always typed explicitly.
+- Prefer composition over prop drilling. Use Zustand selectors for shared state.
+- Max 150 lines per component file. Extract sub-components when larger.
+- Use `React.memo()` for expensive renders triggered by parent re-renders.
+- Avoid inline function definitions in JSX (extract to `useCallback`).
+
+## State Management
+- **Zustand stores** for: auth state, market data, WebSocket connection, theme, notifications.
+- **React Query** for: REST API calls (strategies, orders, account info, historical data).
+- Never duplicate server state in Zustand. Use React Query as the single source.
+- WebSocket data flows: WS message -> Zustand store update -> React re-render.
+- Zustand selectors: always use shallow comparison for multi-field selects.
+
+## API Layer
+- All API calls in `src/api/client.ts` using Axios with interceptors for auth tokens.
+- Request/response types in `src/types/api.ts`.
+- Error handling: Axios interceptors catch 401 -> auto-refresh token -> retry.
+- WebSocket in `src/api/websocket.ts`: auto-reconnect with exponential backoff.
+- Never call `fetch()` directly. Always go through the Axios client.
+
+## Styling
+- Tailwind CSS utility classes. No CSS modules or styled-components.
+- Dark theme: use `dark:` prefix classes. Theme stored in Zustand + localStorage.
+- Color palette: slate (backgrounds), blue (primary actions), green (profit/success), red (loss/error), amber (warning).
+- Responsive: mobile-first. Use `sm:`, `md:`, `lg:` breakpoints.
+- All interactive elements must have `hover:`, `focus:`, and `disabled:` states.
+
+## Trading-Specific UI
+- Prices: format with 2 decimal places for equities, use `₹` symbol.
+- P&L colors: green (#22c55e) for profit, red (#ef4444) for loss. Use semantic classes.
+- Order status badges: pending (amber), active (blue), filled (green), rejected (red), cancelled (gray).
+- Charts: use `lightweight-charts` with dark theme by default.
+- Real-time data: show "LIVE" badge with blinking dot when WebSocket is connected.
+- Loading states: use skeleton loaders for initial load, spinners for actions.
+
+## Forms & Validation
+- Use React Hook Form with Zod resolvers for all forms.
+- Show validation errors inline below fields.
+- Trading forms require PIN confirmation before submission.
+- Debounce search inputs (300ms). Throttle real-time updates (100ms max).
+
+## Error Handling
+- Global error boundary at app root. Per-page error boundaries for isolation.
+- API errors: toast notification for user-actionable, console.error for developer.
+- WebSocket disconnect: show banner, auto-reconnect, queue missed messages.
+- Never show raw error messages to user. Map to user-friendly messages.
+
+## Performance
+- Lazy load route-level pages with `React.lazy()` + Suspense.
+- Virtualize long lists (order book, trade history) with `react-window`.
+- Debounce WebSocket-driven re-renders to 100ms max.
+- Image optimization: use WebP, lazy loading for below-fold images.
+- Bundle size: keep below 500KB gzipped. Monitor with `vite-plugin-visualizer`.
+
+## Testing
+- Component tests with React Testing Library. No Enzyme.
+- Test user interactions, not implementation details.
+- Mock API calls with MSW (Mock Service Worker).
+- Minimum coverage: 70% for components, 90% for utilities.

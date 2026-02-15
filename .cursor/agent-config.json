@@ -1,0 +1,473 @@
+{
+  "$schema": "https://cursor.sh/schemas/agent-config.json",
+  "version": "3.1",
+  "project": {
+    "name": "Chetak Trading Platform",
+    "type": "monorepo",
+    "architecture": "Layered (Presentation-Application-Domain-Infrastructure)"
+  },
+
+  "modelSelection": {
+    "description": "Intelligent model routing based on task complexity and type",
+    "available": ["opus", "sonnet", "haiku"],
+    "default": "sonnet",
+
+    "taskRouting": {
+      "opus": {
+        "description": "Complex reasoning, architecture decisions, multi-file refactoring",
+        "tasks": [
+          "architecture-design",
+          "complex-refactoring",
+          "security-audit",
+          "performance-optimization",
+          "debugging-complex",
+          "api-design",
+          "database-schema-design",
+          "algorithm-implementation",
+          "code-review-critical",
+          "planning-phase"
+        ],
+        "triggers": [
+          "design new",
+          "architect",
+          "refactor across",
+          "security review",
+          "optimize performance",
+          "debug complex",
+          "plan implementation"
+        ],
+        "filePatterns": [
+          "*/domain/*",
+          "*/core/*",
+          "*/oms/*",
+          "**/engine.py",
+          "**/gateway.py"
+        ]
+      },
+      "sonnet": {
+        "description": "Standard development, feature implementation, testing",
+        "tasks": [
+          "feature-implementation",
+          "bug-fix",
+          "test-writing",
+          "documentation",
+          "api-endpoint",
+          "component-creation",
+          "code-review-standard",
+          "migration-writing"
+        ],
+        "triggers": [
+          "implement",
+          "add feature",
+          "fix bug",
+          "write test",
+          "create endpoint",
+          "add component"
+        ],
+        "filePatterns": [
+          "*/endpoints/*",
+          "*/pages/*",
+          "*/components/*",
+          "*/repositories/*",
+          "tests/*"
+        ]
+      },
+      "haiku": {
+        "description": "Quick lookups, simple edits, file searches, formatting",
+        "tasks": [
+          "file-search",
+          "simple-edit",
+          "formatting",
+          "linting-fix",
+          "import-organization",
+          "typo-fix",
+          "config-update",
+          "dependency-check",
+          "status-check"
+        ],
+        "triggers": [
+          "find file",
+          "search for",
+          "fix typo",
+          "format",
+          "lint",
+          "quick fix",
+          "update config",
+          "check status"
+        ],
+        "filePatterns": [
+          "*.json",
+          "*.yml",
+          "*.yaml",
+          "*.toml",
+          "*.md",
+          "*.env*"
+        ]
+      }
+    },
+
+    "skillModelMapping": {
+      "gap-audit": "sonnet",
+      "phase-implement": "opus",
+      "strategy-scaffold": "opus",
+      "code-review": "sonnet",
+      "test-generate": "sonnet",
+      "parallel-work": "opus",
+      "context-optimizer": "haiku",
+      "change-tracker": "haiku",
+      "auto-configure": "haiku",
+      "checklist": "haiku"
+    },
+
+    "layerComplexity": {
+      "domain": "opus",
+      "application": "sonnet",
+      "infrastructure": "sonnet",
+      "presentation": "sonnet",
+      "background": "sonnet",
+      "config": "haiku",
+      "tests": "sonnet"
+    },
+
+    "costOptimization": {
+      "enabled": true,
+      "preferLowerCost": true,
+      "escalateOnFailure": true,
+      "escalationChain": ["haiku", "sonnet", "opus"]
+    }
+  },
+
+  "selfAdapting": {
+    "enabled": true,
+    "autoDetect": {
+      "onSessionStart": true,
+      "onFileChange": true,
+      "onDirectoryChange": true
+    },
+    "configFiles": {
+      "detection": ".cursor/auto-detect.json",
+      "environments": ".cursor/env-profiles.json",
+      "overrides": ".cursor/project-config.json"
+    },
+    "fallbackBehavior": "infer_from_context"
+  },
+
+  "context": {
+    "autoLoad": [
+      "CLAUDE.md",
+      ".cursorrules"
+    ],
+    "conditionalLoad": {
+      "onPythonFile": [".cursor/rules/python-backend.mdc"],
+      "onTypeScriptFile": [".cursor/rules/react-frontend.mdc"],
+      "onDockerFile": [".cursor/rules/infrastructure.mdc"],
+      "onTestFile": [".cursor/rules/development-workflow.mdc"]
+    },
+    "lazyLoad": {
+      "python": [
+        ".cursor/rules/claw-architecture.mdc",
+        ".cursor/rules/python-backend.mdc"
+      ],
+      "typescript": [
+        ".cursor/rules/react-frontend.mdc"
+      ],
+      "trading": [
+        ".cursor/rules/oms-trading.mdc",
+        ".cursor/rules/strategy-development.mdc"
+      ],
+      "infra": [
+        ".cursor/rules/infrastructure.mdc"
+      ]
+    },
+    "referenceOnDemand": [
+      "docs/design/ARCHITECTURE_HLD_LLD.md",
+      "docs/design/OMS_ARCHITECTURE.md",
+      "CONTRIBUTING.md"
+    ]
+  },
+
+  "pods": {
+    "backend": {
+      "id": 5,
+      "path": "services/backend",
+      "language": "python",
+      "port": 8000,
+      "contextFiles": [
+        "services/backend/src/main.py",
+        "services/backend/src/api/v1/router.py"
+      ]
+    },
+    "strategy-engine": {
+      "id": 6,
+      "path": "services/strategy-engine",
+      "language": "python",
+      "port": 8002,
+      "contextFiles": [
+        "services/strategy-engine/src/engine.py",
+        "services/strategy-engine/src/main.py"
+      ]
+    },
+    "feed-processor": {
+      "id": 4,
+      "path": "services/feed-processor",
+      "language": "python",
+      "port": 8001,
+      "contextFiles": [
+        "services/feed-processor/src/processor.py"
+      ]
+    },
+    "worker": {
+      "id": 7,
+      "path": "services/worker",
+      "language": "python",
+      "port": 9100,
+      "contextFiles": [
+        "services/worker/src/celery_app.py"
+      ]
+    },
+    "simulation": {
+      "id": 8,
+      "path": "services/simulation",
+      "language": "python",
+      "port": 8003,
+      "contextFiles": [
+        "services/simulation/src/backtesting/engine.py"
+      ]
+    },
+    "frontend": {
+      "id": 9,
+      "path": "services/frontend",
+      "language": "typescript",
+      "port": 3000,
+      "contextFiles": [
+        "services/frontend/src/App.tsx",
+        "services/frontend/src/lib/api.ts"
+      ]
+    }
+  },
+
+  "batching": {
+    "enabled": true,
+    "strategies": {
+      "fileOperations": {
+        "maxBatchSize": 10,
+        "groupBy": "directory",
+        "description": "Group related file reads/writes"
+      },
+      "searchOperations": {
+        "maxBatchSize": 5,
+        "parallel": true,
+        "description": "Run multiple grep/glob in parallel"
+      },
+      "testOperations": {
+        "runByPod": true,
+        "parallelPods": true,
+        "description": "Run tests per pod in parallel"
+      }
+    },
+    "recommendations": [
+      "When reading multiple files in same directory, batch reads",
+      "When searching codebase, run multiple greps in parallel",
+      "When running tests, use pytest with -n auto for parallelism",
+      "When modifying related files, complete all edits before validation"
+    ]
+  },
+
+  "parallelWork": {
+    "maxConcurrentAgents": 4,
+    "conflictZones": [
+      "services/backend/src/main.py",
+      "services/backend/src/api/v1/router.py",
+      "services/frontend/src/App.tsx",
+      "infrastructure/docker/docker-compose.yml",
+      "packages/*/src/*/__init__.py"
+    ],
+    "safeParallelPaths": [
+      "services/backend/src/api/v1/endpoints/*",
+      "services/backend/src/repositories/*",
+      "services/frontend/src/pages/*",
+      "services/frontend/src/components/*",
+      "tests/unit/*",
+      "tests/integration/*"
+    ],
+    "podIsolation": {
+      "enabled": true,
+      "description": "Different agents can safely work on different pods"
+    }
+  },
+
+  "communication": {
+    "handoffFormat": "markdown",
+    "statusFile": "docs/design/IMPLEMENTATION_STATUS.md",
+    "taskTracking": {
+      "useBuiltInTasks": true,
+      "externalFile": ".cursor/tasks.json"
+    },
+    "conventions": {
+      "branchNaming": "feat|fix|refactor/TASK-{id}-{short-description}",
+      "commitFormat": "<type>(<scope>): <description>",
+      "prTitleFormat": "[TASK-{id}] <description>"
+    }
+  },
+
+  "documentation": {
+    "tracking": {
+      "changelog": "CHANGELOG.md",
+      "implementationStatus": "docs/design/IMPLEMENTATION_STATUS.md",
+      "adr": "docs/adr/",
+      "enhancements": "docs/enhancements/",
+      "progress": "docs/progress/"
+    },
+    "required": {
+      "onFeature": ["changelog", "implementationStatus"],
+      "onArchitectureDecision": ["adr", "changelog", "implementationStatus"],
+      "onEnhancement": ["enhancement", "changelog", "implementationStatus"],
+      "onSession": ["progress"]
+    },
+    "templates": {
+      "adr": "docs/adr/_TEMPLATE.md",
+      "enhancement": "docs/enhancements/_TEMPLATE.md"
+    },
+    "naming": {
+      "adr": "ADR-{NNN}-{kebab-case-title}.md",
+      "enhancement": "ENH-{NNN}-{kebab-case-title}.md",
+      "progress": "{YYYY-MM-DD}-{NN}.md"
+    }
+  },
+
+  "skills": {
+    "available": [
+      {
+        "name": "model-selector",
+        "trigger": ["which model", "select model", "optimal model", "cost optimize"],
+        "path": ".cursor/skills/model-selector/SKILL.md",
+        "model": "haiku"
+      },
+      {
+        "name": "gap-audit",
+        "trigger": ["audit", "check gaps", "what's missing", "implementation status"],
+        "path": ".cursor/skills/gap-audit/SKILL.md",
+        "model": "sonnet"
+      },
+      {
+        "name": "phase-implement",
+        "trigger": ["implement phase", "execute plan", "work on phase"],
+        "path": ".cursor/skills/phase-implement/SKILL.md",
+        "model": "opus"
+      },
+      {
+        "name": "strategy-scaffold",
+        "trigger": ["create strategy", "new strategy", "scaffold strategy"],
+        "path": ".cursor/skills/strategy-scaffold/SKILL.md",
+        "model": "opus"
+      },
+      {
+        "name": "code-review",
+        "trigger": ["review code", "check compliance", "audit code", "review this"],
+        "path": ".cursor/skills/code-review/SKILL.md",
+        "model": "sonnet"
+      },
+      {
+        "name": "test-generate",
+        "trigger": ["add tests", "generate tests", "improve coverage", "write tests"],
+        "path": ".cursor/skills/test-generate/SKILL.md",
+        "model": "sonnet"
+      },
+      {
+        "name": "parallel-work",
+        "trigger": ["divide work", "parallel agents", "coordinate work", "multi-agent"],
+        "path": ".cursor/skills/parallel-work/SKILL.md",
+        "model": "opus"
+      },
+      {
+        "name": "context-optimizer",
+        "trigger": ["optimize context", "reduce context", "context limit", "what to load"],
+        "path": ".cursor/skills/context-optimizer/SKILL.md",
+        "model": "haiku"
+      },
+      {
+        "name": "change-tracker",
+        "trigger": ["document changes", "update changelog", "create adr", "log enhancement", "track progress"],
+        "path": ".cursor/skills/change-tracker/SKILL.md",
+        "model": "haiku"
+      },
+      {
+        "name": "auto-configure",
+        "trigger": ["auto configure", "detect project", "refresh config"],
+        "path": ".cursor/skills/auto-configure/SKILL.md",
+        "model": "haiku"
+      },
+      {
+        "name": "checklist",
+        "trigger": ["run checklist", "pre-commit check", "pr checklist"],
+        "path": ".cursor/skills/checklist/SKILL.md",
+        "model": "haiku"
+      }
+    ],
+    "autoInvoke": {
+      "onNewFile": ["code-review"],
+      "onPhaseStart": ["phase-implement"],
+      "onTestRequest": ["test-generate"],
+      "onWorkComplete": ["change-tracker"],
+      "onSessionEnd": ["change-tracker"]
+    }
+  },
+
+  "codeGeneration": {
+    "templates": {
+      "apiEndpoint": ".cursor/templates/api_endpoint.py.template",
+      "repository": ".cursor/templates/repository.py.template",
+      "strategy": ".cursor/templates/strategy.py.template",
+      "reactComponent": ".cursor/templates/component.tsx.template"
+    },
+    "defaults": {
+      "python": {
+        "futureAnnotations": true,
+        "typeHints": "required",
+        "asyncFirst": true,
+        "pydanticVersion": 2
+      },
+      "typescript": {
+        "strict": true,
+        "noAny": true,
+        "reactQuery": true
+      }
+    }
+  },
+
+  "validation": {
+    "preCommit": {
+      "lint": {
+        "python": "ruff check {files}",
+        "typescript": "eslint {files}"
+      },
+      "typeCheck": {
+        "python": "mypy {files}",
+        "typescript": "tsc --noEmit"
+      },
+      "tests": {
+        "unit": "pytest tests/unit/ -v --tb=short",
+        "fast": true
+      }
+    },
+    "clawCompliance": {
+      "enabled": true,
+      "checkImports": true,
+      "maxHandlerLines": 15,
+      "maxFileLines": 300
+    }
+  },
+
+  "mcp": {
+    "servers": {
+      "github": {
+        "enabled": true,
+        "uses": ["search_code", "create_pr", "list_issues"]
+      },
+      "figma": {
+        "enabled": true,
+        "uses": ["get_design_context", "get_screenshot"]
+      }
+    }
+  }
+}

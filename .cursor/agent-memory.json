@@ -1,0 +1,195 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "version": "2.0",
+  "lastUpdated": "2026-02-15",
+
+  "project": {
+    "name": "Chetak Trading Platform",
+    "description": "Multi-broker algorithmic trading platform with 10-pod microservice architecture",
+    "repository": "chetak-main-system",
+    "architecture": "CLAW (Command-Logic-Adapter-Worker)"
+  },
+
+  "pods": {
+    "1": { "name": "TimescaleDB", "type": "database", "port": 5432 },
+    "2": { "name": "Redis", "type": "cache", "port": 6379 },
+    "3": { "name": "Kafka", "type": "message-bus", "port": 9092 },
+    "4": { "name": "Feed Processor", "type": "service", "port": 8001, "path": "services/feed-processor" },
+    "5": { "name": "Backend/OMS", "type": "service", "port": 8000, "path": "services/backend" },
+    "6": { "name": "Strategy Engine", "type": "service", "port": 8002, "path": "services/strategy-engine" },
+    "7": { "name": "Worker/Celery", "type": "service", "port": 9100, "path": "services/worker" },
+    "8": { "name": "Simulation", "type": "service", "port": 8003, "path": "services/simulation" },
+    "9": { "name": "Frontend", "type": "spa", "port": 3000, "path": "services/frontend" },
+    "10": { "name": "Monitoring", "type": "observability", "port": 9200, "path": "monitoring" }
+  },
+
+  "clawLayers": {
+    "command": {
+      "description": "Entry points - API endpoints, gRPC handlers, WebSocket handlers",
+      "patterns": ["api/", "routes/", "endpoints/", "grpc_service.py"],
+      "rules": ["Max 15 lines logic", "Parse input, delegate, format response"]
+    },
+    "logic": {
+      "description": "Business rules - Pure functions, state machines, validators",
+      "patterns": ["services/", "oms/", "strategies/", "risk/"],
+      "rules": ["NO infrastructure imports", "Testable without mocks"]
+    },
+    "adapter": {
+      "description": "External integrations - DB, Redis, Kafka, broker SDKs",
+      "patterns": ["repositories/", "adapters/", "clients/", "database.py"],
+      "rules": ["Implement Logic interfaces", "Handle external failures"]
+    },
+    "worker": {
+      "description": "Async processing - Celery tasks, background loops",
+      "patterns": ["tasks/", "engine.py", "processor.py"],
+      "rules": ["Delegate to Logic layer", "Proper retry config"]
+    }
+  },
+
+  "extensionPoints": [
+    { "decorator": "@register_strategy", "purpose": "Add trading strategy", "location": "chetak-strategies" },
+    { "decorator": "@register_indicator", "purpose": "Add technical indicator", "location": "chetak-strategies" },
+    { "decorator": "@register_execution_adapter", "purpose": "Add broker integration", "location": "backend" },
+    { "decorator": "@register_risk_check", "purpose": "Add risk validation", "location": "backend" },
+    { "decorator": "@register_order_type", "purpose": "Add order type", "location": "backend" },
+    { "decorator": "@register_channel", "purpose": "Add notification channel", "location": "worker" }
+  ],
+
+  "redisDbAllocation": {
+    "0": "Celery/Worker",
+    "1": "Feed/Ticks",
+    "2": "Sessions/Engine",
+    "3": "Cache/Sim",
+    "4": "ML",
+    "5": "OMS"
+  },
+
+  "keyFiles": {
+    "context": {
+      "CLAUDE.md": "Master context for Claude Code agents",
+      ".cursorrules": "Master rules for Cursor agents",
+      ".cursor/agent-config.json": "Agent configuration and batching"
+    },
+    "architecture": {
+      "docs/design/ARCHITECTURE_HLD_LLD.md": "Full system architecture",
+      "docs/design/OMS_ARCHITECTURE.md": "Order Management System design",
+      "docs/design/IMPLEMENTATION_STATUS.md": "Current implementation status"
+    },
+    "entryPoints": {
+      "services/backend/src/main.py": "Backend FastAPI app",
+      "services/backend/src/api/v1/router.py": "API router",
+      "services/frontend/src/App.tsx": "Frontend React app",
+      "services/strategy-engine/src/engine.py": "Strategy evaluation loop"
+    }
+  },
+
+  "commands": {
+    "backend": {
+      "start": "uvicorn src.main:app --reload --port 8000",
+      "test": "pytest tests/ -v",
+      "lint": "ruff check src/",
+      "typecheck": "mypy src/"
+    },
+    "frontend": {
+      "start": "npm run dev",
+      "test": "npm test",
+      "build": "npm run build",
+      "lint": "eslint src/"
+    },
+    "docker": {
+      "up": "docker-compose -f infrastructure/docker/docker-compose.yml up -d",
+      "down": "docker-compose -f infrastructure/docker/docker-compose.yml down",
+      "logs": "docker-compose logs -f"
+    }
+  },
+
+  "codeStandards": {
+    "python": {
+      "version": "3.11+",
+      "typing": "required on all signatures",
+      "imports": "absolute only, from __future__ import annotations",
+      "models": "Pydantic v2",
+      "async": "all I/O must be async",
+      "maxFileLines": 300
+    },
+    "typescript": {
+      "strict": true,
+      "noAny": true,
+      "stateManagement": "Zustand (client) + React Query (server)",
+      "styling": "Tailwind CSS"
+    }
+  },
+
+  "skills": [
+    { "name": "gap-audit", "path": ".cursor/skills/gap-audit/SKILL.md" },
+    { "name": "phase-implement", "path": ".cursor/skills/phase-implement/SKILL.md" },
+    { "name": "strategy-scaffold", "path": ".cursor/skills/strategy-scaffold/SKILL.md" },
+    { "name": "code-review", "path": ".cursor/skills/code-review/SKILL.md" },
+    { "name": "test-generate", "path": ".cursor/skills/test-generate/SKILL.md" },
+    { "name": "parallel-work", "path": ".cursor/skills/parallel-work/SKILL.md" },
+    { "name": "context-optimizer", "path": ".cursor/skills/context-optimizer/SKILL.md" },
+    { "name": "change-tracker", "path": ".cursor/skills/change-tracker/SKILL.md" }
+  ],
+
+  "documentationTracking": {
+    "changelog": "CHANGELOG.md",
+    "implementationStatus": "docs/design/IMPLEMENTATION_STATUS.md",
+    "adr": {
+      "directory": "docs/adr/",
+      "template": "docs/adr/_TEMPLATE.md",
+      "naming": "ADR-NNN-{kebab-case-title}.md"
+    },
+    "enhancements": {
+      "directory": "docs/enhancements/",
+      "template": "docs/enhancements/_TEMPLATE.md",
+      "naming": "ENH-NNN-{kebab-case-title}.md"
+    },
+    "progress": {
+      "directory": "docs/progress/",
+      "naming": "YYYY-MM-DD-NN.md"
+    },
+    "workflow": {
+      "onFeature": ["Update CHANGELOG.md", "Update IMPLEMENTATION_STATUS.md"],
+      "onArchitecture": ["Create ADR", "Update CHANGELOG.md", "Update IMPLEMENTATION_STATUS.md"],
+      "onEnhancement": ["Create ENH log", "Update CHANGELOG.md", "Update IMPLEMENTATION_STATUS.md"],
+      "onSessionEnd": ["Create progress log", "Update IMPLEMENTATION_STATUS.md if needed"]
+    }
+  },
+
+  "templates": [
+    { "name": "API Endpoint", "path": ".cursor/templates/api_endpoint.py.template" },
+    { "name": "Repository", "path": ".cursor/templates/repository.py.template" },
+    { "name": "Strategy", "path": ".cursor/templates/strategy.py.template" },
+    { "name": "React Component", "path": ".cursor/templates/component.tsx.template" }
+  ],
+
+  "commonPatterns": {
+    "addEndpoint": [
+      "1. Create endpoint file in api/v1/endpoints/",
+      "2. Add service in services/ (Logic layer)",
+      "3. Add repository in repositories/ (Adapter layer)",
+      "4. Register route in router.py",
+      "5. Add tests"
+    ],
+    "addStrategy": [
+      "1. Use /strategy-scaffold skill",
+      "2. Or manually create in packages/chetak-strategies/builtin/",
+      "3. Use @register_strategy decorator",
+      "4. Implement on_tick, on_fill, on_eod",
+      "5. Add unit tests"
+    ],
+    "addBroker": [
+      "1. Create adapter in broker_adapters/",
+      "2. Use @register_execution_adapter decorator",
+      "3. Implement order placement, status, cancellation",
+      "4. Add integration tests with mock broker"
+    ]
+  },
+
+  "troubleshooting": {
+    "contextTooLarge": "Use /context-optimizer skill, prune completed work",
+    "clawViolation": "Move infra imports to Adapter layer",
+    "testFailure": "Check test DB connection, run pytest -v for details",
+    "importError": "Check Python path, use absolute imports"
+  }
+}

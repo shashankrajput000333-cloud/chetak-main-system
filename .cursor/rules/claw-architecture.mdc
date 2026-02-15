@@ -1,0 +1,102 @@
+---
+description: Enforces CLAW (Command-Logic-Adapter-Worker) layering and Open/Closed extension principles across the Chetak trading platform.
+globs:
+  - "services/**/*.py"
+  - "packages/**/*.py"
+---
+
+# CLAW Architecture Rules
+
+## Layer Definitions
+
+Every pod in Chetak follows **CLAW layering**: Command, Logic, Adapter, Worker.
+
+### Command Layer (entry points)
+- FastAPI route handlers, gRPC service handlers, WebSocket handlers, CLI tools.
+- Responsibility: parse input, validate schema, delegate to Logic, format response.
+- Rule: max 15 lines of business logic per handler.
+- Files: `api/`, `routes/`, `grpc_service.py`, `main.py` endpoint definitions.
+
+### Logic Layer (pure business rules)
+- Strategy evaluation, risk checking, order state machine, signal aggregation.
+- Responsibility: all business decisions and domain logic.
+- **CRITICAL**: zero imports from `asyncpg`, `redis`, `aiokafka`, `grpc`, `requests`, `httpx`, or any broker SDK.
+- Must be testable with plain `pytest` assertions (no mocks for infrastructure).
+- Files: `strategies/`, `oms/gateway.py`, `oms/models.py`, `risk/`, `conditions.py`.
+
+### Adapter Layer (external integrations)
+- Database repositories, Redis clients, Kafka producers/consumers, broker SDK wrappers.
+- Responsibility: translate between Logic layer types and external systems.
+- Implements interfaces defined by Logic layer (dependency inversion).
+- Files: `repositories/`, `broker_adapters/`, `communication/`, `core/database.py`.
+
+### Worker Layer (async processing)
+- Celery tasks, background loops, event handlers, tick processors.
+- Responsibility: orchestrate long-running or scheduled operations.
+- Must delegate heavy logic to Logic layer.
+- Files: `tasks/`, `engine.py` (main loops), `processor.py`.
+
+## Import Rules
+
+```
+Command -> Logic (allowed)
+Command -> Adapter (NOT allowed -- use Logic as intermediary)
+Logic -> Adapter interfaces (allowed via ABC/Protocol, NOT concrete implementations)
+Worker -> Logic (allowed)
+Worker -> Adapter (allowed for orchestration)
+Adapter -> external libs only (allowed)
+```
+
+## Open/Closed Extension Points
+
+When adding new capabilities, use the registry pattern instead of modifying existing code:
+
+1. **New strategy**: Use `@register_strategy("name")` decorator in `chetak-strategies`.
+2. **New indicator**: Use `@register_indicator("name")` decorator.
+3. **New broker execution**: Use `@register_execution_adapter("name")` decorator.
+4. **New risk check**: Use `@register_risk_check` decorator.
+5. **New order type**: Use `@register_order_type("name")` decorator.
+6. **New notification channel**: Use `@register_channel("name")` decorator.
+
+Never edit `__init__.py` registries manually -- decorators handle auto-registration.
+
+## Pod-Specific CLAW Mapping
+
+### Backend (Pod 5)
+- Command: `src/api/v1/endpoints/`
+- Logic: `src/oms/gateway.py`, `src/oms/models.py`, `src/oms/risk/`
+- Adapter: `src/repositories/`, `src/core/database.py`, `src/core/redis_client.py`
+- Worker: `src/oms/redis_subscriber.py`, `src/oms/fill_tracker.py`
+
+### Strategy Engine (Pod 6)
+- Command: `src/communication/control_plane.py`
+- Logic: `src/strategies/`, `src/risk/`, `src/signal_pipeline/`
+- Adapter: `src/communication/grpc_tick_consumer.py`, `src/communication/order_publisher.py`
+- Worker: `src/engine.py` tick loop
+
+### Feed Processor (Pod 4)
+- Command: `src/grpc_service.py`
+- Logic: `src/models.py`, `src/codec.py`
+- Adapter: `src/broker_adapters/`
+- Worker: `src/processor.py`
+
+### Worker (Pod 7)
+- Command: Celery task entry points in `src/tasks/`
+- Logic: `src/ml/`, business logic modules
+- Adapter: `src/ml/model_publisher.py`, external API calls
+- Worker: `src/celery_app.py`
+
+### Simulation (Pod 8)
+- Command: `src/api/` route files
+- Logic: `src/backtesting/engine.py`, `src/paper_trading/engine.py`
+- Adapter: `src/backtesting/data_loader.py`
+- Worker: (none currently)
+
+## Code Review Checklist
+
+When reviewing code changes, verify:
+- [ ] Command handlers have < 15 lines of logic
+- [ ] Logic layer has no infrastructure imports
+- [ ] New extension points use registry decorators
+- [ ] Adapters implement interfaces from Logic layer
+- [ ] Tests for Logic layer use no mocks for infra

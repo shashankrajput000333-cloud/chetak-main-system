@@ -1,0 +1,190 @@
+# Chetak Trading Platform - Cursor Rules
+
+## Project Overview
+
+Chetak is a multi-broker algorithmic trading platform with 10-pod microservice architecture.
+All services follow CLAW (Command-Logic-Adapter-Worker) layering pattern.
+
+## Quick Context Loading
+
+On session start, agents should read:
+1. This file (auto-loaded)
+2. `CLAUDE.md` for detailed context
+3. `docs/design/IMPLEMENTATION_STATUS.md` for current status
+
+## Architecture Summary
+
+```
+Pod 5: Backend/OMS      -> FastAPI REST, Order Management
+Pod 6: Strategy Engine  -> Real-time strategy evaluation
+Pod 4: Feed Processor   -> Broker data ingestion (gRPC)
+Pod 7: Worker/Celery    -> Async tasks, ML training
+Pod 8: Simulation       -> Backtesting, paper trading
+Pod 9: Frontend         -> React 18 + Vite
+```
+
+## CLAW Layering Rules
+
+### Layer Hierarchy
+- **Command**: API endpoints, gRPC handlers (max 15 lines logic)
+- **Logic**: Business rules, pure functions (NO infra imports)
+- **Adapter**: DB, Redis, Kafka, broker SDKs
+- **Worker**: Celery tasks, background loops
+
+### Import Rules
+```
+Command -> Logic (allowed)
+Command -> Adapter (NOT allowed)
+Logic -> Adapter interfaces only (Protocol/ABC)
+Worker -> Logic, Adapter (allowed)
+```
+
+### Forbidden in Logic Layer
+Never import these in Logic layer files:
+- `asyncpg`, `redis`, `aiokafka`
+- `grpc`, `httpx`, `requests`
+- Any broker SDK
+
+## Extension Points
+
+Use decorators to add new capabilities:
+```python
+@register_strategy("name")           # New strategy
+@register_indicator("name")          # New indicator
+@register_execution_adapter("name")  # New broker
+@register_risk_check                 # New risk check
+@register_order_type("name")         # New order type
+@register_channel("name")            # New notification
+```
+
+## Code Standards
+
+### Python
+- Python 3.11+
+- `from __future__ import annotations` in every file
+- Type hints on ALL signatures
+- Pydantic v2 for models
+- Async-first (all I/O = `async def`)
+- Max 300 lines per file
+
+### TypeScript/React
+- React 18 + TypeScript strict mode
+- Zustand for client state
+- TanStack React Query for server state
+- No `any` types
+
+## File Organization
+
+```
+services/
+  backend/src/
+    api/v1/endpoints/  # Command layer
+    oms/               # Logic layer (OMS)
+    repositories/      # Adapter layer
+    tasks/             # Worker layer
+  strategy-engine/src/
+    strategies/        # Logic layer
+    communication/     # Adapter layer
+    engine.py          # Worker layer
+  frontend/src/
+    pages/             # Page components
+    components/        # Shared components
+    stores/            # Zustand stores
+    api/               # API clients
+packages/
+  chetak-strategies/   # Shared strategy library
+```
+
+## Commit Message Format
+
+```
+<type>(<scope>): <description>
+
+Types: feat, fix, refactor, test, docs, chore
+Scopes: backend, frontend, strategy, simulation, infra
+
+Example: feat(backend): add bracket order support
+```
+
+## Testing
+
+```bash
+# Backend unit tests
+pytest services/backend/tests/ -v
+
+# Frontend tests
+cd services/frontend && npm test
+
+# Integration tests
+pytest tests/integration/ -v
+```
+
+## Quick Commands
+
+```bash
+# Start backend
+uvicorn services.backend.src.main:app --reload --port 8000
+
+# Start frontend
+cd services/frontend && npm run dev
+
+# Lint Python
+ruff check services/ packages/
+
+# Type check
+mypy services/backend/src/
+```
+
+## Agent Coordination
+
+### Parallel Work Rules
+1. One agent per file at a time
+2. Different agents can work on different pods
+3. Coordinate changes to `packages/` directory
+4. Always run pod-specific tests before commit
+
+### Communication
+- Use task system for handoffs
+- Document blockers in task notes
+- Update `IMPLEMENTATION_STATUS.md` after major work
+
+## Skills Available
+
+Invoke with `/skill-name`:
+- `/gap-audit` - Audit implementation vs docs
+- `/phase-implement` - Implement enhancement phase
+- `/strategy-scaffold` - Generate new strategy files
+- `/code-review` - Review code for CLAW compliance
+- `/test-generate` - Generate tests for a module
+- `/parallel-work` - Coordinate multi-agent work
+- `/context-optimizer` - Manage context efficiently
+- `/change-tracker` - Document all changes
+
+## Documentation Tracking (REQUIRED)
+
+After completing ANY work, update documentation:
+
+| Change Type | Files to Update |
+|-------------|-----------------|
+| Feature/Fix | CHANGELOG.md, IMPLEMENTATION_STATUS.md |
+| Architecture | Create ADR in docs/adr/, update CHANGELOG |
+| Enhancement | Create ENH in docs/enhancements/, update CHANGELOG |
+| Session | Create progress log in docs/progress/ |
+
+Use `/change-tracker` skill to guide documentation updates.
+
+## Common Mistakes to Avoid
+
+1. Importing infra in Logic layer
+2. Skipping type hints
+3. Creating monolithic files (> 300 lines)
+4. Modifying registry base classes
+5. Using sync I/O in async functions
+6. Forgetting to run tests
+
+## Reference Documents
+
+- `docs/design/ARCHITECTURE_HLD_LLD.md` - Full architecture
+- `docs/design/OMS_ARCHITECTURE.md` - OMS design
+- `CONTRIBUTING.md` - Contribution guidelines
+- `.cursor/rules/` - Detailed rules by domain

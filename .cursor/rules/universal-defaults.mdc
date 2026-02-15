@@ -1,0 +1,460 @@
+---
+description: Universal defaults that self-adapt based on detected project characteristics. These rules apply to ALL projects and adjust dynamically.
+globs:
+  - "**/*"
+alwaysApply: true
+---
+
+# Universal Self-Adapting Guidelines
+
+> These guidelines automatically adjust based on your project's characteristics.
+
+## Auto-Detection Triggers
+
+When this rule loads, detect and adapt:
+
+```yaml
+Language Detection:
+  Python: *.py, pyproject.toml, requirements.txt
+  TypeScript: *.ts, tsconfig.json
+  JavaScript: *.js, package.json
+  Go: *.go, go.mod
+  Rust: *.rs, Cargo.toml
+  Java: *.java, pom.xml, build.gradle
+
+Framework Detection:
+  FastAPI: "fastapi" in deps
+  Django: "django" in deps
+  React: "react" in deps
+  Vue: "vue" in deps
+  Express: "express" in deps
+
+Architecture Detection:
+  Monorepo: packages/, services/, apps/
+  Microservices: docker-compose with multiple services
+  Monolith: single src/ directory
+```
+
+---
+
+## Adaptive Code Organization
+
+### File Size Limits (Auto-adjusted)
+
+| Project Type | Max Lines | Rationale |
+|--------------|-----------|-----------|
+| Library/Package | 200 | Highly reusable, focused |
+| Service/App | 300 | Moderate complexity |
+| Script/Tool | 500 | Self-contained |
+| Test File | 400 | Can be longer for coverage |
+| Config File | No limit | As needed |
+
+### Function Size (Language-adjusted)
+
+| Language | Max Lines | Max Params |
+|----------|-----------|------------|
+| Python | 50 | 5 |
+| TypeScript | 40 | 4 |
+| Go | 60 | 5 |
+| Java | 30 | 4 |
+
+### Nesting Depth
+
+All languages: **Maximum 3 levels of nesting**
+
+```
+if condition:
+    if another:
+        if third:
+            # MAX - refactor if deeper needed
+```
+
+---
+
+## Adaptive Naming Conventions
+
+### Detected: Python
+```python
+# Classes: PascalCase
+class OrderService:
+
+# Functions/methods: snake_case
+def calculate_total():
+
+# Constants: UPPER_SNAKE_CASE
+MAX_RETRIES = 3
+
+# Private: leading underscore
+def _internal_helper():
+```
+
+### Detected: TypeScript/JavaScript
+```typescript
+// Classes: PascalCase
+class OrderService {}
+
+// Functions/variables: camelCase
+function calculateTotal() {}
+
+// Constants: UPPER_SNAKE_CASE or camelCase
+const MAX_RETRIES = 3;
+
+// Private: # prefix (ES2022) or underscore
+#privateField;
+```
+
+### Detected: Go
+```go
+// Exported: PascalCase
+func CalculateTotal() {}
+
+// Unexported: camelCase
+func calculateTotal() {}
+
+// Constants: PascalCase or camelCase
+const MaxRetries = 3
+```
+
+---
+
+## Adaptive Import Rules
+
+### Python (detected: Python project)
+```python
+# Order: stdlib → third-party → local
+import os                    # stdlib
+from datetime import datetime
+
+import fastapi              # third-party
+from pydantic import BaseModel
+
+from src.models import Order  # local
+```
+
+### TypeScript (detected: TS project)
+```typescript
+// Order: node → external → internal → relative
+import path from 'path';           // node
+import React from 'react';         // external
+import { Button } from '@/components';  // internal alias
+import { utils } from './utils';   // relative
+```
+
+---
+
+## Adaptive Error Handling
+
+### Async Projects (detected: async/await usage)
+
+```python
+# Python async
+async def fetch_data():
+    try:
+        result = await api_call()
+    except httpx.TimeoutError:
+        logger.warning("Timeout, retrying...")
+        raise
+    except httpx.HTTPError as e:
+        logger.error(f"HTTP error: {e}")
+        raise ServiceError(f"API failed: {e}")
+```
+
+```typescript
+// TypeScript async
+async function fetchData(): Promise<Data> {
+  try {
+    const result = await apiCall();
+    return result;
+  } catch (error) {
+    if (error instanceof TimeoutError) {
+      logger.warn('Timeout, retrying...');
+      throw error;
+    }
+    throw new ServiceError(`API failed: ${error}`);
+  }
+}
+```
+
+### Sync Projects
+
+```python
+# Python sync
+def process_data(data):
+    if not data:
+        raise ValueError("Data required")
+    # process...
+```
+
+---
+
+## Adaptive Testing Patterns
+
+### Detected: pytest
+```python
+import pytest
+
+class TestOrderService:
+    @pytest.fixture
+    def service(self):
+        return OrderService()
+
+    def test_create_order_success(self, service):
+        # Arrange
+        request = OrderRequest(...)
+
+        # Act
+        result = service.create(request)
+
+        # Assert
+        assert result.id is not None
+```
+
+### Detected: jest/vitest
+```typescript
+describe('OrderService', () => {
+  let service: OrderService;
+
+  beforeEach(() => {
+    service = new OrderService();
+  });
+
+  it('should create order successfully', () => {
+    // Arrange
+    const request = { ... };
+
+    // Act
+    const result = service.create(request);
+
+    // Assert
+    expect(result.id).toBeDefined();
+  });
+});
+```
+
+### Detected: Go testing
+```go
+func TestOrderService_Create(t *testing.T) {
+    // Arrange
+    service := NewOrderService()
+    request := OrderRequest{...}
+
+    // Act
+    result, err := service.Create(request)
+
+    // Assert
+    if err != nil {
+        t.Fatalf("unexpected error: %v", err)
+    }
+    if result.ID == "" {
+        t.Error("expected ID to be set")
+    }
+}
+```
+
+---
+
+## Adaptive Documentation
+
+### Detected: Python (docstrings)
+```python
+def calculate_margin(position: Position, price: Decimal) -> Decimal:
+    """
+    Calculate margin requirement for a position.
+
+    Args:
+        position: The position to calculate margin for.
+        price: Current market price.
+
+    Returns:
+        Required margin amount.
+
+    Raises:
+        ValueError: If position quantity is zero.
+    """
+```
+
+### Detected: TypeScript (JSDoc or inline)
+```typescript
+/**
+ * Calculate margin requirement for a position.
+ * @param position - The position to calculate margin for
+ * @param price - Current market price
+ * @returns Required margin amount
+ * @throws {Error} If position quantity is zero
+ */
+function calculateMargin(position: Position, price: number): number {
+```
+
+---
+
+## Adaptive Commit Messages
+
+### If Conventional Commits detected (.commitlintrc, commitlint.config)
+```
+<type>(<scope>): <subject>
+
+<body>
+
+<footer>
+
+Types: feat, fix, docs, style, refactor, test, chore
+```
+
+### If Angular style detected
+```
+<type>(<scope>): <subject>
+<BLANK LINE>
+<body>
+<BLANK LINE>
+<footer>
+```
+
+### Default (no convention detected)
+```
+[Action] Brief description
+
+- Detail 1
+- Detail 2
+```
+
+---
+
+## Environment-Adaptive Settings
+
+### Development Environment Detected
+```yaml
+Behavior:
+  - Verbose logging enabled
+  - Hot reload enabled
+  - Mock data allowed
+  - Relaxed validation
+  - Local URLs accepted
+
+Commands:
+  Python: uvicorn app:app --reload
+  Node: npm run dev
+```
+
+### CI Environment Detected
+```yaml
+Behavior:
+  - JSON logging format
+  - Coverage required
+  - Fail on warnings
+  - No interactive prompts
+  - Machine-readable output
+
+Commands:
+  Python: pytest --cov --cov-report=xml
+  Node: npm test -- --ci --coverage
+```
+
+### Production Environment Detected
+```yaml
+Behavior:
+  - Minimal logging
+  - Strict validation
+  - No mock data
+  - HTTPS required
+  - Rate limiting enabled
+
+Guards:
+  - Block destructive operations
+  - Require confirmation for migrations
+  - Audit all changes
+```
+
+---
+
+## Adaptive Quality Thresholds
+
+### By Project Maturity
+
+| Indicator | New (<3mo) | Mature (3-12mo) | Legacy (>12mo) |
+|-----------|------------|-----------------|----------------|
+| Test Coverage | 70% | 80% | 60% |
+| Type Coverage | 80% | 90% | 70% |
+| Doc Coverage | Public only | All modules | New code |
+| Lint Rules | Warning | Error | Warning |
+
+### By Code Criticality
+
+| Area | Coverage | Review | Testing |
+|------|----------|--------|---------|
+| Security | 95%+ | 2 reviewers | Mandatory |
+| Financial | 90%+ | 2 reviewers | Mandatory |
+| Core Business | 85%+ | 1 reviewer | Mandatory |
+| Utilities | 70%+ | 1 reviewer | Recommended |
+
+---
+
+## Self-Healing Behaviors
+
+### Missing Configuration
+```yaml
+If .gitignore missing:
+  - Generate from language template
+
+If test config missing:
+  - Suggest pytest.ini or jest.config.js
+
+If lint config missing:
+  - Suggest ruff.toml or .eslintrc
+```
+
+### Outdated Patterns
+```yaml
+If deprecated API usage:
+  - Suggest modern alternative
+
+If old dependency:
+  - Flag security concern
+
+If legacy pattern:
+  - Note improvement opportunity
+```
+
+### Conflicting Settings
+```yaml
+Resolution order:
+  1. Project-specific (./)
+  2. Language-specific (pyproject.toml)
+  3. IDE-specific (.cursor/)
+  4. Global defaults
+```
+
+---
+
+## Checklist (Auto-adjusted)
+
+The following checks are **automatically adjusted** based on detected project type:
+
+```
+[ ] Code compiles/runs without errors
+[ ] Naming follows detected convention
+[ ] File size within detected limit
+[ ] Function size within detected limit
+[ ] Tests follow detected framework pattern
+[ ] Documentation follows detected style
+[ ] Imports follow detected order
+[ ] Error handling follows detected pattern
+```
+
+---
+
+## Override Mechanism
+
+To override auto-detection, create `.cursor/project-config.json`:
+
+```json
+{
+  "overrides": {
+    "language": "python",
+    "framework": "fastapi",
+    "architecture": "microservices",
+    "testFramework": "pytest",
+    "maxFileLines": 400,
+    "testCoverage": 75
+  }
+}
+```

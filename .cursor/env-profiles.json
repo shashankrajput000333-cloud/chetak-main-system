@@ -1,0 +1,283 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "version": "1.0",
+  "description": "Environment-specific profiles that auto-adapt based on context",
+
+  "profiles": {
+    "development": {
+      "detection": {
+        "indicators": [
+          "NODE_ENV=development",
+          "DEBUG=true",
+          "localhost in URLs",
+          ".env.local exists"
+        ]
+      },
+      "modelPreferences": {
+        "default": "sonnet",
+        "exploration": "haiku",
+        "implementation": "sonnet",
+        "debugging": "opus",
+        "costPriority": "balanced"
+      },
+      "settings": {
+        "logging": {
+          "level": "DEBUG",
+          "format": "pretty",
+          "include_stacktrace": true
+        },
+        "validation": {
+          "strict": false,
+          "allow_mock_data": true
+        },
+        "security": {
+          "allow_weak_secrets": true,
+          "cors_allow_all": true,
+          "rate_limiting": false
+        },
+        "performance": {
+          "hot_reload": true,
+          "caching": false,
+          "connection_pool_min": 1
+        },
+        "testing": {
+          "mock_external_services": true,
+          "use_test_database": true,
+          "fast_tests_only": false
+        }
+      },
+      "commands": {
+        "start": {
+          "python": "uvicorn src.main:app --reload --port 8000",
+          "node": "npm run dev"
+        },
+        "test": {
+          "python": "pytest tests/ -v",
+          "node": "npm test"
+        }
+      }
+    },
+
+    "staging": {
+      "detection": {
+        "indicators": [
+          "NODE_ENV=staging",
+          "ENVIRONMENT=staging",
+          "staging in hostname"
+        ]
+      },
+      "modelPreferences": {
+        "default": "sonnet",
+        "exploration": "haiku",
+        "implementation": "sonnet",
+        "debugging": "opus",
+        "costPriority": "balanced"
+      },
+      "settings": {
+        "logging": {
+          "level": "INFO",
+          "format": "json",
+          "include_stacktrace": true
+        },
+        "validation": {
+          "strict": true,
+          "allow_mock_data": false
+        },
+        "security": {
+          "allow_weak_secrets": false,
+          "cors_allow_all": false,
+          "rate_limiting": true
+        },
+        "performance": {
+          "hot_reload": false,
+          "caching": true,
+          "connection_pool_min": 2
+        }
+      }
+    },
+
+    "production": {
+      "detection": {
+        "indicators": [
+          "NODE_ENV=production",
+          "ENVIRONMENT=production",
+          "no localhost references"
+        ]
+      },
+      "modelPreferences": {
+        "default": "opus",
+        "exploration": "sonnet",
+        "implementation": "opus",
+        "debugging": "opus",
+        "costPriority": "quality",
+        "note": "Production changes require highest quality analysis"
+      },
+      "settings": {
+        "logging": {
+          "level": "WARNING",
+          "format": "json",
+          "include_stacktrace": false,
+          "pii_masking": true
+        },
+        "validation": {
+          "strict": true,
+          "allow_mock_data": false,
+          "require_all_fields": true
+        },
+        "security": {
+          "allow_weak_secrets": false,
+          "cors_allow_all": false,
+          "rate_limiting": true,
+          "require_https": true,
+          "require_auth": true
+        },
+        "performance": {
+          "hot_reload": false,
+          "caching": true,
+          "connection_pool_min": 5,
+          "connection_pool_max": 20
+        }
+      },
+      "guards": {
+        "block_dangerous_operations": true,
+        "require_confirmation": [
+          "database migrations",
+          "bulk deletes",
+          "secret rotation"
+        ]
+      }
+    },
+
+    "ci": {
+      "detection": {
+        "indicators": [
+          "CI=true",
+          "GITHUB_ACTIONS=true",
+          "GITLAB_CI=true",
+          "JENKINS_URL exists"
+        ]
+      },
+      "modelPreferences": {
+        "default": "haiku",
+        "exploration": "haiku",
+        "implementation": "sonnet",
+        "debugging": "sonnet",
+        "costPriority": "low"
+      },
+      "settings": {
+        "logging": {
+          "level": "INFO",
+          "format": "plain"
+        },
+        "testing": {
+          "coverage_required": true,
+          "fail_on_warning": true,
+          "parallel": true
+        },
+        "output": {
+          "colored": false,
+          "verbose": true,
+          "machine_readable": true
+        }
+      },
+      "commands": {
+        "test": {
+          "python": "pytest tests/ -v --cov=src --cov-report=xml",
+          "node": "npm test -- --coverage --ci"
+        },
+        "lint": {
+          "python": "ruff check . --output-format=github",
+          "node": "eslint . --format=stylish"
+        }
+      }
+    }
+  },
+
+  "os_specific": {
+    "windows": {
+      "shell": "powershell",
+      "path_separator": "\\",
+      "line_ending": "CRLF",
+      "commands": {
+        "activate_venv": ".\\venv\\Scripts\\activate",
+        "run_script": "powershell -ExecutionPolicy Bypass -File",
+        "kill_port": "netstat -ano | findstr :PORT"
+      },
+      "adaptations": {
+        "use_forward_slashes_in_config": true,
+        "handle_long_paths": true
+      }
+    },
+    "linux": {
+      "shell": "bash",
+      "path_separator": "/",
+      "line_ending": "LF",
+      "commands": {
+        "activate_venv": "source venv/bin/activate",
+        "run_script": "bash",
+        "kill_port": "lsof -i :PORT | xargs kill -9"
+      }
+    },
+    "darwin": {
+      "shell": "zsh",
+      "path_separator": "/",
+      "line_ending": "LF",
+      "commands": {
+        "activate_venv": "source venv/bin/activate",
+        "run_script": "bash",
+        "kill_port": "lsof -i :PORT | xargs kill -9"
+      }
+    }
+  },
+
+  "tool_detection": {
+    "package_managers": {
+      "python": {
+        "pip": { "check": "pip --version", "install": "pip install" },
+        "poetry": { "check": "poetry --version", "install": "poetry add" },
+        "pdm": { "check": "pdm --version", "install": "pdm add" },
+        "uv": { "check": "uv --version", "install": "uv pip install" }
+      },
+      "node": {
+        "npm": { "check": "npm --version", "install": "npm install" },
+        "yarn": { "check": "yarn --version", "install": "yarn add" },
+        "pnpm": { "check": "pnpm --version", "install": "pnpm add" },
+        "bun": { "check": "bun --version", "install": "bun add" }
+      }
+    },
+    "containerization": {
+      "docker": { "check": "docker --version" },
+      "podman": { "check": "podman --version" },
+      "docker-compose": { "check": "docker compose version" }
+    },
+    "version_control": {
+      "git": { "check": "git --version" },
+      "gh": { "check": "gh --version" }
+    }
+  },
+
+  "auto_adaptation": {
+    "on_missing_tool": {
+      "strategy": "fallback_then_suggest",
+      "fallbacks": {
+        "ruff": "flake8",
+        "black": "autopep8",
+        "poetry": "pip",
+        "pnpm": "npm"
+      }
+    },
+    "on_config_conflict": {
+      "strategy": "prefer_specific",
+      "precedence": [
+        "project_specific",
+        "environment_specific",
+        "language_specific",
+        "global_default"
+      ]
+    },
+    "on_unknown_project": {
+      "strategy": "infer_from_files",
+      "apply_defaults": true
+    }
+  }
+}

@@ -1,0 +1,108 @@
+---
+description: Order Management System (OMS) rules for the Chetak trading platform. Covers order lifecycle, risk checks, execution, and reconciliation.
+globs:
+  - "services/backend/src/oms/**/*.py"
+  - "services/backend/src/api/v1/endpoints/trading.py"
+---
+
+# OMS & Trading Rules
+
+## Order Lifecycle
+Orders flow through a strict state machine. Never skip states.
+
+```
+PENDING_NEW -> VALIDATED -> SUBMITTED -> OPEN -> PARTIALLY_FILLED -> FILLED
+                                              \-> REJECTED
+                       \-> CANCELLED (from OPEN only)
+```
+
+- State transitions are recorded in `order_state_log` table with timestamps.
+- Every transition emits a Kafka event to `order-events` topic.
+- Redis pub/sub on `orders:fill` channel for real-time frontend updates.
+
+## Risk Pipeline (3 Layers + Composable Registry)
+
+### Pre-Trade Validation (Layer 1 -- Synchronous)
+Run before order submission. Reject immediately if any check fails.
+- Duplicate order detection (same symbol + side + qty within 2 seconds).
+- Max single order value (configurable, default ₹5,00,000).
+- Price deviation check (vs LTP, max 5% drift).
+- Position concentration (max 30% portfolio in one symbol).
+
+### Portfolio-Level Risk (Layer 2 -- Real-Time)
+Monitor continuously. Trigger kill switch on breach.
+- Daily P&L loss limit (default ₹50,000). Flat all positions on breach.
+- Max drawdown percentage (default 10% from peak).
+- Max total exposure (default ₹20,00,000 notional).
+
+### Session Risk (Layer 3 -- Composable)
+Use `@register_risk_check` for new checks in `oms/risk/checks/`.
+- Daily order count limit.
+- Per-strategy order limits.
+- Time-of-day restrictions (no orders before 9:15, after 15:15 IST).
+
+## Adding New Risk Checks
+1. Create a class extending `RiskCheck` in `oms/risk/checks/`.
+2. Decorate with `@register_risk_check`.
+3. Implement `async def evaluate(self, order, context) -> RiskResult`.
+4. Set `cost` attribute for execution ordering (lower cost = runs first).
+5. **Never** modify `risk_layer3.py` or `gateway.py` for new checks.
+
+## Execution Adapters
+Each broker has an adapter implementing `BrokerExecutionBase`:
+- `place_order(order) -> BrokerOrderResult`
+- `cancel_order(broker_order_id) -> bool`
+- `get_order_status(broker_order_id) -> OrderStatus`
+
+### Adding a New Broker
+1. Create file in `oms/execution/adapters/`.
+2. Extend `BrokerExecutionBase`, decorate with `@register_execution_adapter("broker_name")`.
+3. Implement the 3 required methods.
+4. **Never** modify `execution/base.py` or `__init__.py`.
+
+## Order Types
+- **Market**: Immediate execution at best available price.
+- **Limit**: Execute at specified price or better.
+- **Bracket**: 3-leg (entry + target + stop-loss). Target/SL auto-placed on entry fill.
+- **Cover**: 2-leg (entry + mandatory stop-loss).
+- **GTT**: Trigger-based. Monitor price conditions, submit when met.
+- **Iceberg**: Large order split into smaller chunks.
+- **TWAP**: Time-weighted average price distribution over interval.
+
+### Adding New Order Types
+1. Extend `OrderTypeHandler` in `oms/order_types/`.
+2. Decorate with `@register_order_type("type_name")`.
+3. Implement `validate()`, `decompose()`, `on_fill()`, `on_cancel()`.
+
+## Price Convention
+- **OMS tables**: prices stored as `BIGINT` in paisa (1 rupee = 100 paisa).
+  - Convert: `price_paisa = int(price_rupees * 100)`.
+  - Display: `price_rupees = price_paisa / 100`.
+- **Analytics tables**: `DOUBLE PRECISION` in rupees (for aggregation math).
+- **API layer**: always accept/return prices in rupees as `float`.
+
+## Indian Market Specifics
+- Trading hours: 9:15 AM to 3:30 PM IST (pre-market 9:00-9:15).
+- EOD square-off: all intraday positions closed by 3:15 PM IST.
+- T+1 settlement for equities (SEBI 2023+ rules).
+- Transaction costs: STT + GST + stamp duty + exchange charges + SEBI turnover fee.
+- Circuit limits: respect exchange-set upper/lower circuit limits.
+
+## Kill Switch
+- Triggered by: daily loss limit breach, max drawdown breach, manual activation.
+- Action: cancel all open orders, flatten all positions, disable new order submission.
+- Recovery: manual re-enable by admin user with audit log entry.
+- Heartbeat: strategy engine sends heartbeat every `kill_switch_heartbeat_timeout_sec`.
+  Backend triggers kill switch if heartbeat missed.
+
+## Reconciliation
+- Worker runs `reconcile_orders` task every 5 minutes during market hours.
+- Compares local DB state with broker order state.
+- Mismatches logged to `reconciliation_log` table and alerted via Telegram.
+- Types of mismatches: missing fills, status drift, duplicate orders, phantom orders.
+
+## Code Quality for OMS
+- All monetary calculations use `Decimal` or integer paisa. Never `float` for money.
+- Order creation requires idempotency key (`client_order_id`).
+- Every broker API call wrapped in retry with exponential backoff (max 3 retries).
+- Audit trail: log every order state transition with user, IP, timestamp, reason.

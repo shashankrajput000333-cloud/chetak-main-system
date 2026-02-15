@@ -1,0 +1,507 @@
+---
+description: Development workflow, code review, and operational practices. Applies to all development work.
+globs:
+  - "**/*"
+---
+
+# Development Workflow Guidelines
+
+## Development Lifecycle
+
+```
+┌─────────┐    ┌─────────┐    ┌─────────┐    ┌─────────┐    ┌─────────┐
+│ Plan    │───▶│ Develop │───▶│ Review  │───▶│ Test    │───▶│ Deploy  │
+└─────────┘    └─────────┘    └─────────┘    └─────────┘    └─────────┘
+     │              │              │              │              │
+     ▼              ▼              ▼              ▼              ▼
+  ADR/Design    Code+Tests    PR Review     CI Pipeline    Staged Rollout
+```
+
+---
+
+## 1. Planning Phase
+
+### Before Writing Code
+
+1. **Understand the requirement**
+   - What problem are we solving?
+   - What are the acceptance criteria?
+   - Are there edge cases to consider?
+
+2. **Check existing patterns**
+   - Is there similar code in the codebase?
+   - Are there established patterns to follow?
+   - What interfaces already exist?
+
+3. **Design if non-trivial**
+   - For features spanning multiple components: create ADR
+   - For UI changes: sketch or wireframe first
+   - For API changes: design the contract first
+
+### Decision Records
+
+Create an ADR when:
+- Choosing between alternatives (technologies, patterns)
+- Making tradeoffs (performance vs. simplicity)
+- Changing existing architecture
+- Adding new dependencies
+
+---
+
+## 2. Development Phase
+
+### Branch Strategy
+
+```
+main (protected)
+  └── feature/TASK-123-add-bracket-orders
+  └── fix/TASK-456-order-validation
+  └── refactor/TASK-789-cleanup-legacy
+```
+
+Naming: `{type}/{task-id}-{short-description}`
+
+Types: `feature`, `fix`, `refactor`, `docs`, `test`, `chore`
+
+### Commit Practices
+
+#### Commit Message Format
+
+```
+<type>(<scope>): <subject>
+
+<body>
+
+<footer>
+```
+
+**Types**: `feat`, `fix`, `refactor`, `test`, `docs`, `chore`, `perf`, `style`
+
+**Examples**:
+```
+feat(orders): add bracket order support
+
+- Added BracketOrder model with entry, stop-loss, target
+- Integrated with existing order gateway
+- Added validation for price levels
+
+Closes TASK-123
+```
+
+```
+fix(auth): prevent token reuse after logout
+
+JWT tokens are now invalidated on logout by adding
+to a Redis blocklist with TTL matching token expiry.
+
+Fixes TASK-456
+```
+
+#### Commit Frequency
+
+- Commit working units (not half-done work)
+- Each commit should pass tests
+- Commit messages explain "why", code shows "what"
+
+### Code Organization
+
+#### File Size Limits
+
+| Type | Max Lines | Action if Exceeded |
+|------|-----------|-------------------|
+| Module | 300 | Split into submodules |
+| Function | 50 | Extract helper functions |
+| Class | 200 | Consider splitting responsibilities |
+
+#### Function Complexity
+
+- Max 3 levels of nesting
+- Max 5 parameters (use objects for more)
+- Single responsibility per function
+
+### Dependency Management
+
+#### Adding Dependencies
+
+Before adding a new dependency:
+1. Is it actively maintained?
+2. What's the license?
+3. What's the security track record?
+4. Can we achieve this with existing deps?
+
+#### Version Pinning
+
+```
+# requirements.txt - pin exact versions
+fastapi==0.109.0
+pydantic==2.5.3
+
+# pyproject.toml - use ranges for libraries
+dependencies = [
+    "pydantic>=2.5,<3.0",
+]
+```
+
+---
+
+## 3. Code Review Phase
+
+### Self-Review Checklist
+
+Before requesting review:
+
+#### Correctness
+- [ ] Code does what the ticket/issue asks
+- [ ] Edge cases handled
+- [ ] Error scenarios handled
+- [ ] No obvious bugs
+
+#### Quality
+- [ ] Follows project patterns and conventions
+- [ ] No code duplication
+- [ ] Clear naming (variables, functions, classes)
+- [ ] Comments explain "why", not "what"
+
+#### Testing
+- [ ] New code has tests
+- [ ] Tests are meaningful (not just coverage)
+- [ ] All tests pass locally
+
+#### Security
+- [ ] No hardcoded secrets
+- [ ] Input validation present
+- [ ] No SQL/command injection
+- [ ] Auth/authz correct
+
+#### Documentation
+- [ ] Public APIs documented
+- [ ] Complex logic explained
+- [ ] CHANGELOG updated
+- [ ] ADR created if needed
+
+### PR Description Template
+
+```markdown
+## Summary
+Brief description of changes.
+
+## Changes
+- Change 1
+- Change 2
+
+## Testing
+How was this tested?
+
+## Checklist
+- [ ] Tests added/updated
+- [ ] Documentation updated
+- [ ] CHANGELOG updated
+- [ ] No breaking changes (or documented)
+
+## Screenshots (if UI)
+Before/after screenshots.
+```
+
+### Review Guidelines
+
+For reviewers:
+
+1. **Be constructive** - Suggest improvements, don't just criticize
+2. **Be specific** - Point to exact lines, suggest alternatives
+3. **Prioritize** - Distinguish blocking vs. nice-to-have
+4. **Ask questions** - If unclear, ask rather than assume
+
+Comment prefixes:
+- `[blocking]` - Must fix before merge
+- `[suggestion]` - Consider this improvement
+- `[question]` - Need clarification
+- `[nit]` - Minor style issue
+
+---
+
+## 4. Testing Phase
+
+### Test Pyramid
+
+```
+        /\
+       /  \      E2E Tests (few)
+      /────\     - Full system tests
+     /      \    - Slow, expensive
+    /────────\   Integration Tests (some)
+   /          \  - Component interactions
+  /────────────\ Unit Tests (many)
+ /              \- Fast, isolated
+/────────────────\
+```
+
+### Test Organization
+
+```
+tests/
+├── unit/           # Fast, isolated tests
+│   ├── domain/     # Business logic
+│   └── services/   # Application services
+├── integration/    # With real dependencies
+│   ├── db/         # Database tests
+│   └── api/        # API tests
+└── e2e/            # Full system tests
+```
+
+### Test Naming
+
+```python
+def test_<unit>_<scenario>_<expected_result>():
+    ...
+
+# Examples
+def test_order_with_negative_quantity_raises_validation_error():
+def test_position_after_buy_fill_increases_quantity():
+def test_circuit_breaker_opens_after_threshold_failures():
+```
+
+### Test Coverage Targets
+
+| Layer | Target | Rationale |
+|-------|--------|-----------|
+| Domain/Business Logic | 90%+ | Critical, easy to test |
+| Application Services | 80%+ | Important orchestration |
+| Infrastructure | 60%+ | Integration tests cover |
+| Presentation | 70%+ | Input/output validation |
+
+### What to Test
+
+**Always test**:
+- Business rules and calculations
+- Edge cases and boundaries
+- Error handling paths
+- State transitions
+
+**Skip testing**:
+- Framework code (FastAPI, React)
+- Simple getters/setters
+- Third-party libraries
+- Generated code
+
+---
+
+## 5. Documentation Phase
+
+### Documentation Types
+
+| Type | Location | When to Update |
+|------|----------|---------------|
+| API docs | Docstrings + OpenAPI | Every API change |
+| Architecture | `docs/design/` | Major changes |
+| ADRs | `docs/adr/` | Architecture decisions |
+| Runbooks | `docs/runbooks/` | Operational procedures |
+| README | Each service root | Setup/usage changes |
+
+### Code Documentation
+
+#### Docstrings (Python)
+
+```python
+def calculate_margin_requirement(
+    position: Position,
+    price: Decimal,
+    multiplier: Decimal = Decimal("1.0"),
+) -> Decimal:
+    """
+    Calculate margin requirement for a position.
+
+    Args:
+        position: The position to calculate margin for.
+        price: Current market price.
+        multiplier: Risk multiplier (1.0 = 100% margin).
+
+    Returns:
+        Required margin amount in base currency.
+
+    Raises:
+        ValueError: If position quantity is zero.
+
+    Example:
+        >>> pos = Position(symbol="NIFTY", quantity=50)
+        >>> calculate_margin_requirement(pos, Decimal("21000"))
+        Decimal("1050000.00")
+    """
+```
+
+#### Comments
+
+```python
+# GOOD - explains why
+# Use raw SQL here because ORM can't express this window function efficiently
+result = await conn.fetch("""
+    SELECT symbol, SUM(pnl) OVER (PARTITION BY symbol ORDER BY ts) ...
+""")
+
+# BAD - explains what (code already shows this)
+# Loop through orders
+for order in orders:
+    ...
+```
+
+---
+
+## 6. Deployment Phase
+
+### Pre-Deployment Checklist
+
+- [ ] All tests pass in CI
+- [ ] Code reviewed and approved
+- [ ] CHANGELOG updated with version
+- [ ] Database migrations tested
+- [ ] Feature flags configured
+- [ ] Rollback plan documented
+
+### Deployment Strategy
+
+```
+1. Deploy to staging
+2. Run smoke tests
+3. Monitor for 15 minutes
+4. Deploy to production (canary 10%)
+5. Monitor metrics
+6. Gradual rollout (25% → 50% → 100%)
+```
+
+### Rollback Triggers
+
+Immediately rollback if:
+- Error rate > 1% (was < 0.1%)
+- P99 latency > 2x baseline
+- Critical alerts firing
+- Data integrity issues detected
+
+---
+
+## 7. Operational Practices
+
+### Logging Standards
+
+#### Log Levels
+
+| Level | Use For | Example |
+|-------|---------|---------|
+| DEBUG | Detailed troubleshooting | `Parsed tick: {tick}` |
+| INFO | Normal operations | `Order placed: {order_id}` |
+| WARNING | Degraded but functional | `Retry attempt 2 of 3` |
+| ERROR | Failure requiring attention | `Database connection failed` |
+| CRITICAL | System unusable | `Kill switch activated` |
+
+#### Structured Logging
+
+```python
+logger.info(
+    "Order placed",
+    extra={
+        "order_id": order.id,
+        "symbol": order.symbol,
+        "quantity": order.quantity,
+        "user_id": user.id,
+        "trace_id": request.trace_id,
+    }
+)
+```
+
+#### What NOT to Log
+
+- Passwords, tokens, API keys
+- Full credit card numbers
+- Personal identification numbers
+- Health information
+- Raw request bodies with sensitive data
+
+### Monitoring
+
+#### Key Metrics (RED Method)
+
+- **R**ate - Requests per second
+- **E**rrors - Error rate percentage
+- **D**uration - Latency percentiles (p50, p95, p99)
+
+#### Alerts
+
+| Metric | Warning | Critical |
+|--------|---------|----------|
+| Error rate | > 1% | > 5% |
+| P99 latency | > 500ms | > 2000ms |
+| CPU usage | > 70% | > 90% |
+| Memory usage | > 80% | > 95% |
+
+### Incident Response
+
+#### Severity Levels
+
+| Level | Definition | Response Time |
+|-------|------------|---------------|
+| P1 | System down, data loss | Immediate |
+| P2 | Major feature broken | < 1 hour |
+| P3 | Minor feature broken | < 4 hours |
+| P4 | Cosmetic/low impact | Next sprint |
+
+#### Incident Process
+
+1. **Detect** - Alert fires or user reports
+2. **Respond** - Acknowledge, assess severity
+3. **Mitigate** - Stop bleeding (rollback, disable)
+4. **Resolve** - Fix root cause
+5. **Review** - Post-mortem, prevent recurrence
+
+---
+
+## Checklists
+
+### Starting New Feature
+
+- [ ] Understand requirements fully
+- [ ] Check for existing patterns
+- [ ] Create ADR if architectural
+- [ ] Create feature branch
+- [ ] Write tests first (TDD) or alongside
+
+### Before Creating PR
+
+- [ ] Self-review using checklist above
+- [ ] All tests pass locally
+- [ ] Linting passes
+- [ ] Documentation updated
+- [ ] CHANGELOG entry added
+
+### Before Merging PR
+
+- [ ] CI passes
+- [ ] Required approvals received
+- [ ] Conflicts resolved
+- [ ] Branch up to date with main
+- [ ] No unresolved comments
+
+### Before Deploying
+
+- [ ] Staging tested
+- [ ] Migrations verified
+- [ ] Rollback plan ready
+- [ ] Team notified
+- [ ] Monitoring dashboards open
+
+---
+
+## Anti-Patterns to Avoid
+
+### Code Anti-Patterns
+
+- **God objects** - Classes doing too much
+- **Spaghetti code** - Tangled dependencies
+- **Copy-paste programming** - Duplicated logic
+- **Magic numbers** - Unexplained constants
+- **Premature optimization** - Optimizing without measuring
+
+### Process Anti-Patterns
+
+- **Big bang releases** - Deploy everything at once
+- **Cowboy coding** - Skip reviews and tests
+- **Documentation rot** - Outdated docs
+- **Alert fatigue** - Too many noisy alerts
+- **Bus factor of 1** - Only one person knows the code

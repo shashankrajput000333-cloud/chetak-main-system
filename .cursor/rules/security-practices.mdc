@@ -1,0 +1,526 @@
+---
+description: Security best practices and defensive coding patterns.
+globs:
+  - "services/**/*"
+  - "packages/**/*"
+---
+
+# Security Practices
+
+## Authentication & Authorization
+
+### JWT Best Practices
+
+```python
+from datetime import datetime, timedelta, timezone
+
+def create_access_token(user_id: str, roles: list[str]) -> str:
+    now = datetime.now(timezone.utc)
+    payload = {
+        "sub": user_id,
+        "roles": roles,
+        "iat": now,
+        "exp": now + timedelta(minutes=15),  # Short-lived
+        "jti": str(uuid.uuid4()),  # Unique token ID for revocation
+    }
+    return jwt.encode(payload, settings.secret_key, algorithm="HS256")
+
+def verify_token(token: str) -> dict:
+    try:
+        payload = jwt.decode(
+            token,
+            settings.secret_key,
+            algorithms=["HS256"],
+            options={"require": ["exp", "sub", "jti"]}
+        )
+
+        # Check revocation
+        if is_token_revoked(payload["jti"]):
+            raise InvalidTokenError("Token has been revoked")
+
+        return payload
+    except jwt.ExpiredSignatureError:
+        raise InvalidTokenError("Token has expired")
+    except jwt.InvalidTokenError as e:
+        raise InvalidTokenError(f"Invalid token: {e}")
+```
+
+### Password Handling
+
+```python
+import bcrypt
+
+def hash_password(password: str) -> str:
+    """Hash password with bcrypt."""
+    if len(password) < 8:
+        raise ValueError("Password must be at least 8 characters")
+    return bcrypt.hashpw(
+        password.encode(),
+        bcrypt.gensalt(rounds=12)
+    ).decode()
+
+def verify_password(password: str, hashed: str) -> bool:
+    """Verify password against hash."""
+    return bcrypt.checkpw(password.encode(), hashed.encode())
+
+# NEVER:
+# - Store plaintext passwords
+# - Use MD5 or SHA1 for passwords
+# - Use custom password hashing
+# - Log passwords even in debug mode
+```
+
+### Role-Based Access Control
+
+```python
+from functools import wraps
+from enum import Enum
+
+class Role(str, Enum):
+    ADMIN = "admin"
+    TRADER = "trader"
+    VIEWER = "viewer"
+
+class Permission(str, Enum):
+    PLACE_ORDER = "place_order"
+    CANCEL_ORDER = "cancel_order"
+    VIEW_ORDERS = "view_orders"
+    MANAGE_USERS = "manage_users"
+
+ROLE_PERMISSIONS = {
+    Role.ADMIN: {Permission.PLACE_ORDER, Permission.CANCEL_ORDER, Permission.VIEW_ORDERS, Permission.MANAGE_USERS},
+    Role.TRADER: {Permission.PLACE_ORDER, Permission.CANCEL_ORDER, Permission.VIEW_ORDERS},
+    Role.VIEWER: {Permission.VIEW_ORDERS},
+}
+
+def require_permission(permission: Permission):
+    def decorator(func):
+        @wraps(func)
+        async def wrapper(*args, user: User, **kwargs):
+            user_permissions = ROLE_PERMISSIONS.get(user.role, set())
+            if permission not in user_permissions:
+                raise HTTPException(403, "Permission denied")
+            return await func(*args, user=user, **kwargs)
+        return wrapper
+    return decorator
+
+@router.post("/orders")
+@require_permission(Permission.PLACE_ORDER)
+async def place_order(order: OrderRequest, user: User = Depends(get_current_user)):
+    ...
+```
+
+---
+
+## Input Validation
+
+### Pydantic Validation
+
+```python
+from pydantic import BaseModel, Field, field_validator
+import re
+
+class OrderRequest(BaseModel):
+    symbol: str = Field(..., min_length=1, max_length=20)
+    quantity: int = Field(..., gt=0, le=1000000)
+    side: Literal["BUY", "SELL"]
+    price: Decimal | None = Field(None, ge=0, le=10000000)
+
+    @field_validator("symbol")
+    @classmethod
+    def validate_symbol(cls, v: str) -> str:
+        if not re.match(r"^[A-Z0-9\-]+$", v):
+            raise ValueError("Symbol must be alphanumeric uppercase")
+        return v
+
+    @field_validator("price")
+    @classmethod
+    def validate_price(cls, v: Decimal | None, info) -> Decimal | None:
+        if info.data.get("order_type") == "LIMIT" and v is None:
+            raise ValueError("Limit orders require a price")
+        return v
+```
+
+### SQL Injection Prevention
+
+```python
+# GOOD - Parameterized queries
+async def get_orders(status: str, user_id: int):
+    return await conn.fetch(
+        "SELECT * FROM orders WHERE status = $1 AND user_id = $2",
+        status,
+        user_id
+    )
+
+# BAD - String interpolation (VULNERABLE)
+async def get_orders_bad(status: str, user_id: int):
+    return await conn.fetch(
+        f"SELECT * FROM orders WHERE status = '{status}' AND user_id = {user_id}"
+    )
+
+# For dynamic column names, use allowlist
+ALLOWED_SORT_COLUMNS = frozenset({"created_at", "symbol", "quantity", "status"})
+
+async def get_orders_sorted(sort_by: str):
+    if sort_by not in ALLOWED_SORT_COLUMNS:
+        raise ValueError(f"Invalid sort column: {sort_by}")
+    return await conn.fetch(f"SELECT * FROM orders ORDER BY {sort_by}")
+```
+
+### Command Injection Prevention
+
+```python
+import shlex
+import subprocess
+
+# GOOD - Use subprocess with list arguments
+def run_safe(cmd: list[str]):
+    result = subprocess.run(
+        cmd,
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=True
+    )
+    return result.stdout
+
+# BAD - Shell=True with user input (VULNERABLE)
+def run_unsafe(user_input: str):
+    subprocess.run(f"echo {user_input}", shell=True)  # DON'T DO THIS
+
+# If shell is absolutely needed, escape properly
+def run_with_shell(safe_command: str, user_arg: str):
+    escaped_arg = shlex.quote(user_arg)
+    subprocess.run(f"{safe_command} {escaped_arg}", shell=True)
+```
+
+---
+
+## Output Encoding
+
+### XSS Prevention
+
+```python
+import html
+
+def render_user_content(content: str) -> str:
+    """Escape HTML entities in user-provided content."""
+    return html.escape(content)
+
+# React automatically escapes by default
+# But be careful with dangerouslySetInnerHTML
+```
+
+### JSON Response Safety
+
+```python
+from fastapi.responses import JSONResponse
+
+# FastAPI handles JSON encoding safely by default
+# But be explicit about response types
+@router.get("/data")
+async def get_data() -> dict:  # Type annotation helps
+    return {"user_input": user_content}  # Automatically escaped
+```
+
+---
+
+## Secrets Management
+
+### Environment Variables
+
+```python
+from pydantic_settings import BaseSettings
+
+class Settings(BaseSettings):
+    # Required secrets (no defaults)
+    database_url: str
+    jwt_secret_key: str
+    api_key: str
+
+    # Validate secret strength in production
+    @field_validator("jwt_secret_key")
+    @classmethod
+    def validate_secret(cls, v: str, info) -> str:
+        if info.data.get("environment") == "production":
+            if len(v) < 32:
+                raise ValueError("JWT secret must be at least 32 characters in production")
+            if v in ("changeme", "secret", "password"):
+                raise ValueError("Weak secret detected")
+        return v
+
+    class Config:
+        env_file = ".env"
+        env_file_encoding = "utf-8"
+
+# NEVER:
+# - Commit secrets to git
+# - Log secrets
+# - Include secrets in error messages
+# - Use default secrets in production
+```
+
+### Secret Rotation
+
+```python
+class SecretManager:
+    """Support for secret rotation with overlap period."""
+
+    def __init__(self, current_key: str, previous_key: str | None = None):
+        self.current_key = current_key
+        self.previous_key = previous_key
+
+    def verify(self, token: str) -> dict:
+        """Try current key, fall back to previous for rotation."""
+        try:
+            return jwt.decode(token, self.current_key, algorithms=["HS256"])
+        except jwt.InvalidSignatureError:
+            if self.previous_key:
+                return jwt.decode(token, self.previous_key, algorithms=["HS256"])
+            raise
+
+    def sign(self, payload: dict) -> str:
+        """Always sign with current key."""
+        return jwt.encode(payload, self.current_key, algorithm="HS256")
+```
+
+---
+
+## Data Protection
+
+### Sensitive Data Handling
+
+```python
+from pydantic import BaseModel, SecretStr
+
+class UserCredentials(BaseModel):
+    username: str
+    password: SecretStr  # Won't appear in logs/repr
+
+    def __repr__(self):
+        return f"UserCredentials(username={self.username}, password=***)"
+
+# Mask sensitive data in logs
+def mask_sensitive(data: dict) -> dict:
+    sensitive_keys = {"password", "token", "api_key", "secret", "ssn", "pan"}
+    return {
+        k: "***" if k.lower() in sensitive_keys else v
+        for k, v in data.items()
+    }
+
+logger.info("request_received", data=mask_sensitive(request_data))
+```
+
+### Encryption at Rest
+
+```python
+from cryptography.fernet import Fernet
+
+class FieldEncryption:
+    def __init__(self, key: bytes):
+        self.cipher = Fernet(key)
+
+    def encrypt(self, plaintext: str) -> str:
+        return self.cipher.encrypt(plaintext.encode()).decode()
+
+    def decrypt(self, ciphertext: str) -> str:
+        return self.cipher.decrypt(ciphertext.encode()).decode()
+
+# For database fields
+class BrokerCredentials(BaseModel):
+    broker_name: str
+    api_key_encrypted: str  # Store encrypted
+    api_secret_encrypted: str  # Store encrypted
+
+    @classmethod
+    def create(cls, broker: str, api_key: str, api_secret: str, encryptor: FieldEncryption):
+        return cls(
+            broker_name=broker,
+            api_key_encrypted=encryptor.encrypt(api_key),
+            api_secret_encrypted=encryptor.encrypt(api_secret),
+        )
+```
+
+---
+
+## API Security
+
+### Rate Limiting
+
+```python
+from fastapi import Request
+from collections import defaultdict
+import time
+
+class RateLimiter:
+    def __init__(self):
+        self.requests = defaultdict(list)
+
+    def is_allowed(self, key: str, limit: int, window: int) -> bool:
+        now = time.time()
+        self.requests[key] = [
+            t for t in self.requests[key]
+            if t > now - window
+        ]
+
+        if len(self.requests[key]) >= limit:
+            return False
+
+        self.requests[key].append(now)
+        return True
+
+rate_limiter = RateLimiter()
+
+@app.middleware("http")
+async def rate_limit_middleware(request: Request, call_next):
+    client_ip = request.client.host
+
+    # Different limits for different endpoints
+    if request.url.path.startswith("/api/v1/auth"):
+        limit, window = 5, 60  # 5 requests per minute for auth
+    else:
+        limit, window = 100, 60  # 100 requests per minute for API
+
+    if not rate_limiter.is_allowed(client_ip, limit, window):
+        return JSONResponse(
+            status_code=429,
+            content={"detail": "Too many requests"},
+            headers={"Retry-After": str(window)}
+        )
+
+    return await call_next(request)
+```
+
+### CORS Configuration
+
+```python
+from fastapi.middleware.cors import CORSMiddleware
+
+app.add_middleware(
+    CORSMiddleware,
+    # Be specific about allowed origins in production
+    allow_origins=[
+        "https://app.example.com",
+        "https://admin.example.com",
+    ] if settings.is_production else ["*"],
+    allow_credentials=True,
+    allow_methods=["GET", "POST", "PUT", "DELETE"],
+    allow_headers=["*"],
+    max_age=600,
+)
+```
+
+### Security Headers
+
+```python
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    response = await call_next(request)
+
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["X-XSS-Protection"] = "1; mode=block"
+    response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+    response.headers["Content-Security-Policy"] = "default-src 'self'"
+
+    return response
+```
+
+---
+
+## Audit Logging
+
+### Immutable Audit Trail
+
+```sql
+-- PostgreSQL trigger for immutable audit log
+CREATE OR REPLACE FUNCTION prevent_audit_modification()
+RETURNS TRIGGER AS $$
+BEGIN
+    RAISE EXCEPTION 'Audit log is immutable';
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER audit_log_immutable
+BEFORE UPDATE OR DELETE ON audit_log
+FOR EACH ROW EXECUTE FUNCTION prevent_audit_modification();
+```
+
+### Audit Events
+
+```python
+class AuditLogger:
+    def __init__(self, db: Pool):
+        self.db = db
+
+    async def log(
+        self,
+        action: str,
+        user_id: str,
+        resource_type: str,
+        resource_id: str,
+        details: dict | None = None,
+        ip_address: str | None = None,
+    ):
+        await self.db.execute("""
+            INSERT INTO audit_log
+            (action, user_id, resource_type, resource_id, details, ip_address, created_at)
+            VALUES ($1, $2, $3, $4, $5, $6, NOW())
+        """, action, user_id, resource_type, resource_id, json.dumps(details), ip_address)
+
+# Usage
+await audit.log(
+    action="ORDER_PLACED",
+    user_id=user.id,
+    resource_type="order",
+    resource_id=order.id,
+    details={"symbol": order.symbol, "quantity": order.quantity},
+    ip_address=request.client.host
+)
+```
+
+---
+
+## Security Checklist
+
+### Authentication
+- [ ] Passwords hashed with bcrypt (rounds >= 12)
+- [ ] JWT tokens short-lived (15 min access, 7 day refresh)
+- [ ] Token revocation supported
+- [ ] Multi-factor authentication for sensitive operations
+
+### Authorization
+- [ ] Role-based access control implemented
+- [ ] Permissions checked on every request
+- [ ] Resource ownership validated
+- [ ] Principle of least privilege followed
+
+### Input Validation
+- [ ] All inputs validated with Pydantic
+- [ ] Parameterized queries for SQL
+- [ ] No shell=True with user input
+- [ ] File uploads validated and sanitized
+
+### Data Protection
+- [ ] Sensitive data encrypted at rest
+- [ ] Secrets in environment variables
+- [ ] No secrets in logs or error messages
+- [ ] PII handling compliant with regulations
+
+### API Security
+- [ ] Rate limiting enabled
+- [ ] CORS properly configured
+- [ ] Security headers set
+- [ ] HTTPS enforced in production
+
+### Audit
+- [ ] Authentication events logged
+- [ ] Authorization failures logged
+- [ ] Data modifications logged
+- [ ] Audit log is immutable
+
+### Dependencies
+- [ ] Dependencies regularly updated
+- [ ] Security vulnerabilities scanned
+- [ ] Minimal dependencies used
+- [ ] Licenses reviewed
