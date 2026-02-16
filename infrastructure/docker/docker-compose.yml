@@ -195,6 +195,28 @@ services:
   # TIER 3: APPLICATION (Pods 5-9)
   # ============================================================
 
+  # Pod 5a: Database Migration (init container -- runs before backend)
+  backend-migrator:
+    build:
+      context: ../..
+      dockerfile: services/backend/Dockerfile
+    container_name: chetak-backend-migrator
+    command: [ "python", "-m", "alembic", "upgrade", "head" ]
+    environment:
+      BACKEND_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-chetak}:${POSTGRES_PASSWORD:-change-me-local}@timescaledb:5432/${POSTGRES_DB:-trading_db}
+    working_dir: /app
+    depends_on:
+      timescaledb:
+        condition: service_healthy
+    restart: "on-failure"
+    networks:
+      - chetak-infra
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 512M
+
   # Pod 5: Backend API + Strategy Orchestrator + OMS
   backend:
     build:
@@ -231,6 +253,8 @@ services:
       feed-processor:
         condition: service_healthy
       kafka-init:
+        condition: service_completed_successfully
+      backend-migrator:
         condition: service_completed_successfully
     healthcheck:
       test: [ "CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')" ]

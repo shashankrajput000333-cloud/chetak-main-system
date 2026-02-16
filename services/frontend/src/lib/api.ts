@@ -10,9 +10,10 @@ import type {
   SubscriptionMapping,
 } from "./types";
 import { useAuthStore } from "@/stores/authStore";
+import { API_BASE_URL } from "@/config";
 
 const api = axios.create({
-  baseURL: "/api/v1",
+  baseURL: API_BASE_URL,
   withCredentials: true,
   headers: {
     "Content-Type": "application/json",
