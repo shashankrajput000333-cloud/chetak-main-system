@@ -65,7 +65,7 @@ Use decorators to add new capabilities:
 ## Code Standards
 
 ### Python
-- Python 3.11+
+- Python 3.12+
 - `from __future__ import annotations` in every file
 - Type hints on ALL signatures
 - Pydantic v2 for models
