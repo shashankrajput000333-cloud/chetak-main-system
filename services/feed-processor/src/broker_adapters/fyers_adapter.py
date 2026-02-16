@@ -13,7 +13,8 @@ import asyncio
 import logging
 import threading
 
-from ..models import NormalizedTick
+from ..metrics import BROKER_CONNECTED
+from ..models import ConnectionState, NormalizedTick
 from .base import BrokerAdapterBase
 
 logger = logging.getLogger(__name__)
@@ -77,7 +78,8 @@ class FyersAdapter(BrokerAdapterBase):
                 self._ws.close_connection()
             except Exception:
                 logger.exception("Error closing Fyers WS")
-        self._state_disconnected()
+        self._state = ConnectionState.DISCONNECTED
+        BROKER_CONNECTED.labels(broker=self.broker_name).set(0)
 
     # ── Normalisation ──────────────────────────────────────────────────
 
@@ -90,6 +92,7 @@ class FyersAdapter(BrokerAdapterBase):
             bid=raw.get("bid", 0.0),
             ask=raw.get("ask", 0.0),
             broker="fyers",
+            sequence=int(raw.get("seq_number", 0)),
         )
 
     # ── SDK callbacks (run in SDK thread) ──────────────────────────────
@@ -102,10 +105,3 @@ class FyersAdapter(BrokerAdapterBase):
         except Exception:
             logger.exception("[fyers] Error normalising tick")
 
-    def _state_disconnected(self) -> None:
-        from ..models import ConnectionState
-
-        self._state = ConnectionState.DISCONNECTED
-        from ..metrics import BROKER_CONNECTED
-
-        BROKER_CONNECTED.labels(broker=self.broker_name).set(0)

@@ -118,6 +118,7 @@ class UpstoxAdapter(BrokerAdapterBase):
             bid=raw.get("best_bid_price", 0.0),
             ask=raw.get("best_ask_price", 0.0),
             broker="upstox",
+            sequence=int(raw.get("exchange_timestamp", 0)),
         )
 
     # ── SDK callbacks (run in WS thread) ───────────────────────────────
@@ -165,15 +166,31 @@ class UpstoxAdapter(BrokerAdapterBase):
             feed = MarketDataFeed()
             feed.ParseFromString(data)
             for key, val in feed.feeds.items():
-                ff = val.ff if val.HasField("ff") else val.ltpc
+                if val.HasField("ff"):
+                    # Full-feed mode: LTP is nested under ff.ltpc.ltp or ff.ltp
+                    ff = val.ff
+                    ltpc = getattr(ff, "ltpc", None)
+                    ltp = getattr(ltpc, "ltp", 0.0) if ltpc else getattr(ff, "ltp", 0.0)
+                    ts = getattr(ff, "exchange_timestamp", 0)
+                    vol = getattr(ff, "v", 0)
+                    bp = getattr(ff, "bp", 0.0)
+                    ap = getattr(ff, "ap", 0.0)
+                else:
+                    # LTPC-only mode
+                    ltpc = val.ltpc
+                    ltp = getattr(ltpc, "ltp", 0.0)
+                    ts = getattr(ltpc, "ltt", 0)
+                    vol = 0
+                    bp = 0.0
+                    ap = 0.0
                 results.append(
                     {
                         "instrument_token": key,
-                        "last_traded_price": getattr(ff, "ltpc", getattr(ff, "ltp", 0.0)),
-                        "volume": getattr(ff, "v", 0),
-                        "exchange_timestamp": getattr(ff, "exchange_timestamp", 0),
-                        "best_bid_price": getattr(ff, "bp", 0.0),
-                        "best_ask_price": getattr(ff, "ap", 0.0),
+                        "last_traded_price": ltp,
+                        "volume": vol,
+                        "exchange_timestamp": ts,
+                        "best_bid_price": bp,
+                        "best_ask_price": ap,
                     }
                 )
         except ImportError:

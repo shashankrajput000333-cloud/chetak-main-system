@@ -57,9 +57,8 @@ class ShoonyaAdapter(BrokerAdapterBase):
         )
 
         if not ret or ret.get("stat") != "Ok":
-            logger.error("[shoonya] Login failed: %s", ret)
             self._state = ConnectionState.ERROR
-            return
+            raise ConnectionError(f"[shoonya] Login failed: {ret}")
 
         logger.info("[shoonya] Login successful")
 
@@ -105,6 +104,7 @@ class ShoonyaAdapter(BrokerAdapterBase):
             bid=float(raw.get("bp1", 0)),
             ask=float(raw.get("sp1", 0)),
             broker="shoonya",
+            sequence=int(raw.get("ft", 0)),
         )
 
     # ── SDK callbacks (run in SDK thread) ──────────────────────────────

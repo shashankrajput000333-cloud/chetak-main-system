@@ -77,17 +77,23 @@ class BrokerConnectionManager:
             )
 
     async def _start_broker(self, name: str) -> None:
-        """Create adapter, inject queue, connect."""
-        adapter = self._create_adapter(name)
-        adapter.set_tick_queue(self._tick_queue)
-        creds = self._load_credentials(name)
-        adapter.store_credentials(creds)
+        """Create adapter, inject queue, connect.
 
-        logger.info("Starting %s adapter...", name)
-        # SDK connect() is blocking -- run in thread pool
-        await self._loop.run_in_executor(None, adapter.connect, creds)
-        self._adapters[name] = adapter
-        logger.info("%s adapter connected", name)
+        Errors are caught per-broker so one failure doesn't block the rest.
+        """
+        try:
+            adapter = self._create_adapter(name)
+            adapter.set_tick_queue(self._tick_queue)
+            creds = self._load_credentials(name)
+            adapter.store_credentials(creds)
+
+            logger.info("Starting %s adapter...", name)
+            # SDK connect() is blocking -- run in thread pool
+            await self._loop.run_in_executor(None, adapter.connect, creds)
+            self._adapters[name] = adapter
+            logger.info("%s adapter connected", name)
+        except Exception:
+            logger.exception("Failed to start %s adapter -- skipping", name)
 
     async def stop(self) -> None:
         """Disconnect all broker adapters (graceful shutdown)."""

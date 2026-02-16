@@ -70,9 +70,14 @@ class ZerodhaAdapter(BrokerAdapterBase):
         token = raw.get("instrument_token", 0)
         symbol = self._token_to_symbol.get(token, str(token))
 
-        # last_trade_time may be a datetime object
+        # last_trade_time may be a datetime object or epoch int/float
         ltt = raw.get("last_trade_time")
-        ts = int(ltt.timestamp() * 1_000) if ltt else 0
+        if ltt is None:
+            ts = 0
+        elif isinstance(ltt, (int, float)):
+            ts = int(ltt * 1_000) if ltt < 1e12 else int(ltt)
+        else:
+            ts = int(ltt.timestamp() * 1_000)
 
         depth = raw.get("depth", {})
         buy_depth = depth.get("buy", [{}])
@@ -86,6 +91,7 @@ class ZerodhaAdapter(BrokerAdapterBase):
             bid=buy_depth[0].get("price", 0.0) if buy_depth else 0.0,
             ask=sell_depth[0].get("price", 0.0) if sell_depth else 0.0,
             broker="zerodha",
+            sequence=int(raw.get("exchange_timestamp", 0)),
         )
 
     # ── SDK callbacks (run in SDK thread) ──────────────────────────────

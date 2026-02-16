@@ -111,6 +111,9 @@ class BrokerAdapterBase(ABC):
             TICKS_DROPPED.labels(
                 broker=self.broker_name, reason="queue_full"
             ).inc()
+        except RuntimeError:
+            # Event loop is closed (shutdown in progress) -- silently discard
+            pass
 
     # ── SDK callbacks (override in subclass) ───────────────────────────
 
@@ -150,10 +153,12 @@ class BrokerAdapterBase(ABC):
             return
         if self._reconnect_attempts >= self.RECONNECT_MAX_ATTEMPTS:
             logger.error(
-                "[%s] Max reconnect attempts (%d) reached, giving up",
+                "[%s] Max reconnect attempts (%d) reached -- "
+                "resetting counter and retrying from max delay",
                 self.broker_name, self.RECONNECT_MAX_ATTEMPTS,
             )
-            return
+            # Reset counter but keep max delay so we don't spam
+            self._reconnect_attempts = self.RECONNECT_MAX_ATTEMPTS - 1
 
         delay = min(
             self.RECONNECT_BASE_DELAY * (2 ** self._reconnect_attempts),
@@ -170,11 +175,15 @@ class BrokerAdapterBase(ABC):
         )
 
         # Schedule reconnect on the event loop
-        self._loop.call_soon_threadsafe(
-            self._loop.call_later,
-            delay,
-            lambda: asyncio.ensure_future(self._do_reconnect()),
-        )
+        try:
+            self._loop.call_soon_threadsafe(
+                self._loop.call_later,
+                delay,
+                lambda: asyncio.ensure_future(self._do_reconnect()),
+            )
+        except RuntimeError:
+            # Event loop is closed (shutdown in progress)
+            pass
 
     async def _do_reconnect(self) -> None:
         """Perform the actual reconnection (runs on the event loop)."""

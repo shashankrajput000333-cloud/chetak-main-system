@@ -69,6 +69,9 @@ class OptimizedFeedProcessor:
         # Sequence tracking (P0 fix)
         self._last_sequences: dict[str, int] = {}
 
+        # Background tasks (gap recovery etc.) -- tracked for shutdown cancellation
+        self._background_tasks: set[asyncio.Task] = set()
+
         # Control
         self._shutdown_event = asyncio.Event()
         self._started = False
@@ -229,9 +232,11 @@ class OptimizedFeedProcessor:
                 end_seq,
             )
             LARGE_GAPS.labels(symbol=symbol).inc()
-            asyncio.create_task(
+            task = asyncio.create_task(
                 self._recover_gap_from_kafka(symbol, start_seq, end_seq)
             )
+            self._background_tasks.add(task)
+            task.add_done_callback(self._background_tasks.discard)
 
     async def _recover_gap_from_kafka(
         self, symbol: str, start_seq: int, end_seq: int
@@ -304,6 +309,11 @@ class OptimizedFeedProcessor:
         self._shutdown_event.set()
         shutdown_start = time.monotonic()
         errors: list[str] = []
+
+        # 0. Cancel background tasks (gap recovery etc.)
+        for task in self._background_tasks:
+            task.cancel()
+        self._background_tasks.clear()
 
         # 1. Stop broker WebSockets (5 s)
         logger.info("1/5: Stopping broker connections...")

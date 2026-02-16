@@ -284,6 +284,13 @@ class TieredDispatcher:
 
             if self._redis_breaker.is_open:
                 REDIS_BACKPRESSURE.inc()
+                # Re-enqueue batch items to avoid data loss
+                for item in batch:
+                    try:
+                        self._redis_queue.put_nowait(item)
+                    except asyncio.QueueFull:
+                        break  # queue full -- oldest items already there
+                await asyncio.sleep(1.0)  # back off before retrying
                 continue
 
             try:
@@ -334,6 +341,12 @@ class TieredDispatcher:
 
             if self._kafka_breaker.is_open:
                 KAFKA_BACKPRESSURE.inc()
+                # Re-enqueue to avoid data loss
+                try:
+                    self._kafka_queue.put_nowait((key, value))
+                except asyncio.QueueFull:
+                    pass  # queue full -- accept loss of oldest
+                await asyncio.sleep(1.0)  # back off before retrying
                 continue
 
             try:
