@@ -1,0 +1,38 @@
+syntax = "proto3";
+
+package chetak.events;
+
+// RiskCheckExecutedEvent - Emitted when a risk check is performed
+message RiskCheckExecutedEvent {
+  string event_id = 1;          // Unique event ID
+  string check_type = 2;        // POSITION_LIMIT, DRAWDOWN, OTR, CONCENTRATION, etc.
+  string result = 3;            // PASS, FAIL, WARNING
+  string details = 4;           // Check details/reason
+  int64 timestamp = 5;          // Event timestamp
+  string user_id = 6;           // User ID (optional)
+  string strategy_id = 7;       // Strategy ID (optional)
+  map<string, double> metrics = 8; // Risk metrics (e.g., current_drawdown, position_size)
+}
+
+// KillSwitchActivatedEvent - Emitted when kill switch is activated
+message KillSwitchActivatedEvent {
+  string event_id = 1;          // Unique event ID
+  string reason = 2;            // Activation reason
+  string triggered_by = 3;      // USER, SYSTEM, RISK_MANAGER
+  int64 timestamp = 4;          // Event timestamp
+  string user_id = 5;           // User ID (if user-triggered)
+  int32 affected_strategies = 6; // Number of strategies stopped
+}
+
+// ComplianceViolationEvent - Emitted when a compliance violation is detected
+message ComplianceViolationEvent {
+  string event_id = 1;          // Unique event ID
+  string violation_type = 2;    // UNAPPROVED_ALGO, OTR_EXCEEDED, THROTTLE_LIMIT, etc.
+  string severity = 3;          // LOW, MEDIUM, HIGH, CRITICAL
+  string details = 4;           // Violation details
+  int64 timestamp = 5;          // Event timestamp
+  string user_id = 6;           // User ID
+  string algo_id = 7;           // Algo ID (if applicable)
+  bool action_taken = 8;        // True if automated action was taken
+  string action_description = 9; // Description of action taken
+}

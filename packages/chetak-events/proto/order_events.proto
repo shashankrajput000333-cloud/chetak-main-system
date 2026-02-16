@@ -1,0 +1,56 @@
+syntax = "proto3";
+
+package chetak.events;
+
+// OrderPlacedEvent - Emitted when an order is placed
+message OrderPlacedEvent {
+  string event_id = 1;          // Unique event ID
+  string order_id = 2;          // Order ID
+  string algo_id = 3;           // SEBI-approved algo ID (compliance requirement)
+  string symbol = 4;            // Trading symbol (e.g., "NSE:NIFTY 50")
+  string side = 5;              // BUY or SELL
+  double quantity = 6;          // Order quantity
+  double price = 7;             // Order price
+  string order_type = 8;        // MARKET, LIMIT, STOP_LOSS, etc.
+  int64 timestamp = 9;          // Event timestamp (milliseconds since epoch)
+  string user_id = 10;          // User ID who placed the order
+  string strategy_id = 11;      // Strategy ID (optional)
+  string broker = 12;           // Broker name (Fyers, Zerodha, etc.)
+}
+
+// OrderFilledEvent - Emitted when an order is filled (fully or partially)
+message OrderFilledEvent {
+  string event_id = 1;          // Unique event ID
+  string order_id = 2;          // Order ID
+  string symbol = 3;            // Trading symbol
+  string side = 4;              // BUY or SELL
+  double fill_quantity = 5;     // Filled quantity
+  double fill_price = 6;        // Fill price
+  int64 timestamp = 7;          // Event timestamp
+  string user_id = 8;           // User ID
+  string fill_id = 9;           // Unique fill ID
+  bool is_partial = 10;         // True if partial fill
+  double remaining_quantity = 11; // Remaining unfilled quantity
+}
+
+// OrderCancelledEvent - Emitted when an order is cancelled
+message OrderCancelledEvent {
+  string event_id = 1;          // Unique event ID
+  string order_id = 2;          // Order ID
+  string symbol = 3;            // Trading symbol
+  string reason = 4;            // Cancellation reason
+  int64 timestamp = 5;          // Event timestamp
+  string user_id = 6;           // User ID
+  string cancelled_by = 7;      // USER, SYSTEM, RISK_MANAGER, etc.
+}
+
+// OrderRejectedEvent - Emitted when an order is rejected
+message OrderRejectedEvent {
+  string event_id = 1;          // Unique event ID
+  string order_id = 2;          // Order ID
+  string symbol = 3;            // Trading symbol
+  string rejection_reason = 4;  // Rejection reason
+  int64 timestamp = 5;          // Event timestamp
+  string user_id = 6;           // User ID
+  string rejected_by = 7;       // BROKER, RISK_MANAGER, COMPLIANCE, etc.
+}

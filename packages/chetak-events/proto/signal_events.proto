@@ -1,0 +1,39 @@
+syntax = "proto3";
+
+package chetak.events;
+
+// SignalGeneratedEvent - Emitted when a strategy generates a trading signal
+message SignalGeneratedEvent {
+  string event_id = 1;          // Unique event ID
+  string strategy_id = 2;       // Strategy ID
+  string algo_id = 3;           // SEBI-approved algo ID
+  string symbol = 4;            // Trading symbol
+  string signal_type = 5;       // BUY, SELL, HOLD, EXIT
+  double confidence = 6;        // Signal confidence (0.0 to 1.0)
+  double suggested_price = 7;   // Suggested entry/exit price
+  double suggested_quantity = 8; // Suggested quantity
+  int64 timestamp = 9;          // Event timestamp
+  string user_id = 10;          // User ID
+  map<string, double> indicators = 11; // Indicator values (e.g., RSI, MACD)
+}
+
+// StrategyDeployedEvent - Emitted when a strategy is deployed
+message StrategyDeployedEvent {
+  string event_id = 1;          // Unique event ID
+  string strategy_id = 2;       // Strategy ID
+  string algo_id = 3;           // SEBI-approved algo ID
+  string strategy_name = 4;     // Strategy name
+  string version = 5;           // Strategy version
+  int64 timestamp = 6;          // Event timestamp
+  string user_id = 7;           // User ID
+  map<string, string> parameters = 8; // Strategy parameters
+}
+
+// StrategyStoppedEvent - Emitted when a strategy is stopped
+message StrategyStoppedEvent {
+  string event_id = 1;          // Unique event ID
+  string strategy_id = 2;       // Strategy ID
+  string reason = 3;            // Stop reason (USER_REQUEST, RISK_LIMIT, ERROR, etc.)
+  int64 timestamp = 4;          // Event timestamp
+  string user_id = 5;           // User ID
+}

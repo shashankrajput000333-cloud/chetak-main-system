@@ -1,0 +1,28 @@
+syntax = "proto3";
+
+package chetak.events;
+
+// PositionUpdatedEvent - Emitted when a position is updated
+message PositionUpdatedEvent {
+  string event_id = 1;          // Unique event ID
+  string symbol = 2;            // Trading symbol
+  string user_id = 3;           // User ID
+  double quantity = 4;          // Current position quantity (positive = long, negative = short)
+  double avg_price = 5;         // Average entry price
+  double realized_pnl = 6;      // Realized P&L
+  double unrealized_pnl = 7;    // Unrealized P&L
+  int64 timestamp = 8;          // Event timestamp
+  string update_reason = 9;     // ORDER_FILL, MANUAL_ADJUSTMENT, etc.
+}
+
+// PositionClosedEvent - Emitted when a position is fully closed
+message PositionClosedEvent {
+  string event_id = 1;          // Unique event ID
+  string symbol = 2;            // Trading symbol
+  string user_id = 3;           // User ID
+  double final_pnl = 4;         // Final realized P&L
+  double avg_entry_price = 5;   // Average entry price
+  double avg_exit_price = 6;    // Average exit price
+  int64 timestamp = 7;          // Event timestamp
+  int64 holding_duration_ms = 8; // Holding duration in milliseconds
+}
