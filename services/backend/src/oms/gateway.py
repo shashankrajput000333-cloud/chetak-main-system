@@ -28,6 +28,11 @@ logger = logging.getLogger(__name__)
 
 __all__ = ["LocalOMSGateway", "OMSGateway"]
 
+# Retry config for transient broker failures
+_BROKER_MAX_RETRIES = 3
+_BROKER_BASE_DELAY = 0.05  # 50 ms
+_BROKER_MAX_DELAY = 1.0    # 1 s cap
+
 # Terminal order states eligible for eviction from the bounded cache
 _TERMINAL_STATES = frozenset({
     OrderStatus.FILLED, OrderStatus.CANCELLED, OrderStatus.REJECTED,
@@ -156,7 +161,7 @@ class LocalOMSGateway(OMSGateway):
         # Route to broker if router is wired
         if self._router and self._router.connected_brokers:
             managed.latency_waterfall["sent_to_broker"] = int(_time.time() * 1000)
-            ack = await self._router.route_order(managed)
+            ack = await self._route_with_retry(managed)
             if ack.status == "accepted":
                 managed.latency_waterfall["broker_ack"] = int(_time.time() * 1000)
                 self._broker_map[order_id] = self._select_broker_name(request)
@@ -388,6 +393,40 @@ class LocalOMSGateway(OMSGateway):
             oms_positions=oms_positions,
             broker_orders=broker_orders,
             oms_open_orders=oms_open_orders,
+        )
+
+    # ── Retry helper ─────────────────────────────────────────────────
+
+    async def _route_with_retry(self, managed: ManagedOrder) -> OrderAck:
+        """Route order to broker with exponential backoff on transient errors.
+
+        Retries up to ``_BROKER_MAX_RETRIES`` times.  Only *connection*
+        errors are retried; business rejections propagate immediately.
+        """
+        assert self._router is not None
+        last_exc: Exception | None = None
+        for attempt in range(_BROKER_MAX_RETRIES):
+            try:
+                return await self._router.route_order(managed)
+            except (ConnectionError, OSError, asyncio.TimeoutError) as exc:
+                last_exc = exc
+                delay = min(_BROKER_BASE_DELAY * (2 ** attempt), _BROKER_MAX_DELAY)
+                logger.warning(
+                    "Broker route attempt %d/%d failed (%s), retrying in %.3fs",
+                    attempt + 1, _BROKER_MAX_RETRIES, exc, delay,
+                )
+                await asyncio.sleep(delay)
+            except Exception:
+                raise  # non-transient errors propagate immediately
+        # All retries exhausted
+        logger.error("Broker route failed after %d retries", _BROKER_MAX_RETRIES)
+        return OrderAck(
+            order_id=managed.order_id,
+            strategy_id=managed.request.strategy_id,
+            symbol=managed.request.symbol,
+            idempotency_key=managed.request.idempotency_key,
+            status="rejected",
+            reason=f"broker unreachable after {_BROKER_MAX_RETRIES} retries: {last_exc}",
         )
 
     # ── Internal ──────────────────────────────────────────────────────

@@ -10,6 +10,7 @@ Each deployment creates a session_id and coordinates with:
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import uuid
 from dataclasses import dataclass, field
@@ -53,6 +54,14 @@ class StrategyManager:
         self._strategy_sessions: dict[str, str] = {}  # strategy_id -> session_id
         self._sub_coord = subscription_coordinator or SubscriptionCoordinator()
         self._broker_sel = broker_selector or BrokerSelector()
+        # Per-strategy locks to prevent concurrent deploy/undeploy race conditions
+        self._strategy_locks: dict[str, asyncio.Lock] = {}
+
+    def _get_lock(self, strategy_id: str) -> asyncio.Lock:
+        """Get or create a per-strategy asyncio.Lock."""
+        if strategy_id not in self._strategy_locks:
+            self._strategy_locks[strategy_id] = asyncio.Lock()
+        return self._strategy_locks[strategy_id]
 
     async def deploy(
         self,
@@ -61,61 +70,63 @@ class StrategyManager:
         broker: str = "",
         params: dict[str, Any] | None = None,
     ) -> StrategySession:
-        if strategy_id in self._strategy_sessions:
-            raise ValueError(f"Strategy {strategy_id} already deployed")
+        async with self._get_lock(strategy_id):
+            if strategy_id in self._strategy_sessions:
+                raise ValueError(f"Strategy {strategy_id} already deployed")
 
-        session_id = str(uuid.uuid4())
-        session = StrategySession(
-            session_id=session_id,
-            strategy_id=strategy_id,
-            symbols=symbols,
-            broker=broker,
-            params=params or {},
-            state=SessionState.DEPLOYING,
-        )
-        self._sessions[session_id] = session
-        self._strategy_sessions[strategy_id] = session_id
-
-        try:
-            # Subscribe to market data for required symbols
-            await self._sub_coord.subscribe(strategy_id, symbols)
-
-            # Select broker if not explicitly specified
-            if not broker:
-                selected = self._broker_sel.select(strategy_id=strategy_id)
-                session.broker = selected or ""
-            else:
-                session.broker = broker
-
-            session.state = SessionState.ACTIVE
-            logger.info(
-                "Strategy %s deployed (session=%s, broker=%s, symbols=%s)",
-                strategy_id, session_id, session.broker, symbols,
+            session_id = str(uuid.uuid4())
+            session = StrategySession(
+                session_id=session_id,
+                strategy_id=strategy_id,
+                symbols=symbols,
+                broker=broker,
+                params=params or {},
+                state=SessionState.DEPLOYING,
             )
-        except Exception as exc:
-            session.state = SessionState.ERROR
-            session.error = str(exc)
-            logger.exception("Failed to deploy strategy %s", strategy_id)
-            # Clean up partial subscription
-            await self._sub_coord.unsubscribe(strategy_id)
-            del self._strategy_sessions[strategy_id]
+            self._sessions[session_id] = session
+            self._strategy_sessions[strategy_id] = session_id
 
-        return session
+            try:
+                # Subscribe to market data for required symbols
+                await self._sub_coord.subscribe(strategy_id, symbols)
+
+                # Select broker if not explicitly specified
+                if not broker:
+                    selected = self._broker_sel.select(strategy_id=strategy_id)
+                    session.broker = selected or ""
+                else:
+                    session.broker = broker
+
+                session.state = SessionState.ACTIVE
+                logger.info(
+                    "Strategy %s deployed (session=%s, broker=%s, symbols=%s)",
+                    strategy_id, session_id, session.broker, symbols,
+                )
+            except Exception as exc:
+                session.state = SessionState.ERROR
+                session.error = str(exc)
+                logger.exception("Failed to deploy strategy %s", strategy_id)
+                # Clean up partial subscription
+                await self._sub_coord.unsubscribe(strategy_id)
+                del self._strategy_sessions[strategy_id]
+
+            return session
 
     async def undeploy(self, strategy_id: str, reason: str = "") -> StrategySession | None:
-        session_id = self._strategy_sessions.get(strategy_id)
-        if not session_id:
-            return None
-        session = self._sessions[session_id]
-        session.state = SessionState.STOPPING
+        async with self._get_lock(strategy_id):
+            session_id = self._strategy_sessions.get(strategy_id)
+            if not session_id:
+                return None
+            session = self._sessions[session_id]
+            session.state = SessionState.STOPPING
 
-        # Unsubscribe symbols no longer needed
-        await self._sub_coord.unsubscribe(strategy_id)
+            # Unsubscribe symbols no longer needed
+            await self._sub_coord.unsubscribe(strategy_id)
 
-        session.state = SessionState.STOPPED
-        del self._strategy_sessions[strategy_id]
-        logger.info("Strategy %s undeployed (reason=%s)", strategy_id, reason)
-        return session
+            session.state = SessionState.STOPPED
+            del self._strategy_sessions[strategy_id]
+            logger.info("Strategy %s undeployed (reason=%s)", strategy_id, reason)
+            return session
 
     async def pause(self, strategy_id: str) -> StrategySession | None:
         session_id = self._strategy_sessions.get(strategy_id)

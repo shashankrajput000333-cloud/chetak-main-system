@@ -7,6 +7,7 @@ from uuid import uuid4
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 from typing import Any
+from ....core.audit import AuditAction, audit_logger
 from ....core.auth import require_roles, verify_trading_pin
 from ....core.rate_limit import rate_limiter
 from ....notifications.in_app_notifier import in_app_notifier
@@ -62,6 +63,7 @@ async def deploy_strategy(
 ):
     """Deploy a strategy via the StrategyManager."""
     mgr = get_strategy_manager()
+    user_info = _
     try:
         session = await mgr.deploy(
             strategy_id=req.strategy_id,
@@ -70,7 +72,29 @@ async def deploy_strategy(
             params=req.params,
         )
     except ValueError as exc:
+        await audit_logger.log_async(
+            AuditAction.STRATEGY_DEPLOYED,
+            user_id=user_info.get("user_id"),
+            username=user_info.get("username", ""),
+            ip_address=request.client.host if request.client else "",
+            resource_type="strategy",
+            resource_id=req.strategy_id,
+            result="failure",
+            details=str(exc),
+            request_id=request.headers.get("X-Request-ID", ""),
+        )
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    await audit_logger.log_async(
+        AuditAction.STRATEGY_DEPLOYED,
+        user_id=user_info.get("user_id"),
+        username=user_info.get("username", ""),
+        ip_address=request.client.host if request.client else "",
+        resource_type="strategy",
+        resource_id=req.strategy_id,
+        new_value={"session_id": session.session_id, "symbols": req.symbols, "broker": session.broker},
+        request_id=request.headers.get("X-Request-ID", ""),
+    )
 
     await in_app_notifier.broadcast_channel(
         "strategy_status",
@@ -101,9 +125,20 @@ async def undeploy_strategy(
 ):
     """Undeploy a running strategy."""
     mgr = get_strategy_manager()
+    user_info = _
     session = await mgr.undeploy(strategy_id, reason="user_request")
     if session is None:
         raise HTTPException(status_code=404, detail="Strategy not currently deployed")
+
+    await audit_logger.log_async(
+        AuditAction.STRATEGY_UNDEPLOYED,
+        user_id=user_info.get("user_id"),
+        username=user_info.get("username", ""),
+        ip_address=request.client.host if request.client else "",
+        resource_type="strategy",
+        resource_id=strategy_id,
+        request_id=request.headers.get("X-Request-ID", ""),
+    )
 
     await in_app_notifier.broadcast_channel(
         "strategy_status",

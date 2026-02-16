@@ -22,6 +22,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from enum import Enum
 
 import orjson
 from redis.asyncio import Redis
@@ -43,6 +44,64 @@ from .metrics import (
 from .models import NormalizedTick
 
 logger = logging.getLogger(__name__)
+
+
+class _CircuitState(Enum):
+    CLOSED = "closed"
+    OPEN = "open"
+    HALF_OPEN = "half_open"
+
+
+class CircuitBreaker:
+    """Simple circuit breaker for downstream writers (Redis, Kafka).
+
+    Opens after ``failure_threshold`` consecutive failures.
+    After ``recovery_timeout`` seconds, transitions to half-open and allows
+    a single probe request. If it succeeds, circuit closes.
+    """
+
+    def __init__(
+        self,
+        name: str,
+        failure_threshold: int = 5,
+        recovery_timeout: float = 30.0,
+    ) -> None:
+        self.name = name
+        self._failure_threshold = failure_threshold
+        self._recovery_timeout = recovery_timeout
+        self._state = _CircuitState.CLOSED
+        self._failure_count = 0
+        self._last_failure_time = 0.0
+
+    @property
+    def is_open(self) -> bool:
+        if self._state == _CircuitState.CLOSED:
+            return False
+        if self._state == _CircuitState.OPEN:
+            if time.monotonic() - self._last_failure_time > self._recovery_timeout:
+                self._state = _CircuitState.HALF_OPEN
+                logger.info("CircuitBreaker[%s] -> HALF_OPEN (probing)", self.name)
+                return False
+            return True
+        # HALF_OPEN: allow one request
+        return False
+
+    def record_success(self) -> None:
+        if self._state == _CircuitState.HALF_OPEN:
+            logger.info("CircuitBreaker[%s] -> CLOSED (recovered)", self.name)
+        self._state = _CircuitState.CLOSED
+        self._failure_count = 0
+
+    def record_failure(self) -> None:
+        self._failure_count += 1
+        self._last_failure_time = time.monotonic()
+        if self._failure_count >= self._failure_threshold:
+            if self._state != _CircuitState.OPEN:
+                logger.warning(
+                    "CircuitBreaker[%s] -> OPEN after %d failures",
+                    self.name, self._failure_count,
+                )
+            self._state = _CircuitState.OPEN
 
 
 class TieredDispatcher:
@@ -77,6 +136,10 @@ class TieredDispatcher:
             maxsize=config.tick_buffer_size,
         )
         self._kafka_writer_task: asyncio.Task | None = None
+
+        # Circuit breakers
+        self._redis_breaker = CircuitBreaker("redis", failure_threshold=5, recovery_timeout=30.0)
+        self._kafka_breaker = CircuitBreaker("kafka", failure_threshold=10, recovery_timeout=60.0)
 
         # Control
         self._shutdown_event = asyncio.Event()
@@ -219,6 +282,10 @@ class TieredDispatcher:
             if not batch:
                 continue
 
+            if self._redis_breaker.is_open:
+                REDIS_BACKPRESSURE.inc()
+                continue
+
             try:
                 assert self._redis is not None
                 pipe = self._redis.pipeline(transaction=False)
@@ -239,9 +306,11 @@ class TieredDispatcher:
                 await pipe.execute()
                 REDIS_WRITES.inc()
                 REDIS_BATCH_SIZE.observe(len(batch))
+                self._redis_breaker.record_success()
             except Exception:
                 logger.exception("Redis pipeline error (batch=%d)", len(batch))
                 REDIS_WRITE_ERRORS.inc()
+                self._redis_breaker.record_failure()
 
             REDIS_QUEUE_SIZE.set(self._redis_queue.qsize())
 
@@ -263,13 +332,19 @@ class TieredDispatcher:
             except asyncio.TimeoutError:
                 continue
 
+            if self._kafka_breaker.is_open:
+                KAFKA_BACKPRESSURE.inc()
+                continue
+
             try:
                 assert self._kafka_producer is not None
                 await self._kafka_producer.send(topic, value=value, key=key)
                 KAFKA_SENDS.inc()
+                self._kafka_breaker.record_success()
             except Exception:
                 logger.exception("Kafka send error")
                 KAFKA_SEND_ERRORS.inc()
+                self._kafka_breaker.record_failure()
 
             KAFKA_QUEUE_SIZE.set(self._kafka_queue.qsize())
 
