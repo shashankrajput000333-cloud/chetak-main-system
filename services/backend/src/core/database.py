@@ -42,8 +42,10 @@ class Database:
         self._pool: asyncpg.Pool | None = None
 
     async def connect(self) -> None:
+        # asyncpg expects plain postgresql:// not the SQLAlchemy postgresql+asyncpg:// scheme
+        dsn = self._dsn.replace("postgresql+asyncpg://", "postgresql://")
         self._pool = await asyncpg.create_pool(
-            dsn=self._dsn,
+            dsn=dsn,
             min_size=self._min_size,
             max_size=self._max_size,
             command_timeout=self._command_timeout,

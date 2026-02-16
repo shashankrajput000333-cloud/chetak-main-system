@@ -49,7 +49,7 @@ class FeedConfig(BaseSettings):
     environment: str = "development"
     log_level: str = "INFO"
 
-    model_config = {"env_prefix": "FEED_", "env_file": ".env"}
+    model_config = {"env_prefix": "FEED_", "env_file": ".env", "extra": "ignore"}
 
 
 class FyersCredentials(BaseSettings):

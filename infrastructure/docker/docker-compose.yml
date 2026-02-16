@@ -206,7 +206,7 @@ services:
       BACKEND_FEED_GRPC_HOST: feed-processor
       BACKEND_FEED_GRPC_PORT: 50051
       BACKEND_ENGINE_REDIS_CHANNEL: orders:new
-      BACKEND_JWT_SECRET: ${BACKEND_JWT_SECRET:-change-me-local-jwt}
+      BACKEND_JWT_SECRET: ${BACKEND_JWT_SECRET:-chetak-dev-jwt-secret-2026-do-not-use-in-prod}
       BACKEND_TRADING_PIN: ${BACKEND_TRADING_PIN:-1234}
       BACKEND_CORS_ORIGINS: http://localhost:3000,http://localhost:5173
       BACKEND_OTLP_ENDPOINT: http://tempo:4317

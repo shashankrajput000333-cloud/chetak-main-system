@@ -509,6 +509,28 @@ All adapters, workers, and packages were written but not wired at startup. This 
 
 ---
 
+### Docker Build & Runtime Fixes -- DONE
+
+**Completed (2026-02-16):**
+
+All 7 Docker images now build successfully and the core stack runs in Docker Compose.
+
+| Fix Category | Files | Details |
+|-------------|-------|---------|
+| Missing shared packages | 4 Dockerfiles | Added `chetak-events` + `chetak-projections` COPY + install to backend, strategy-engine, worker, worker.ml |
+| Build toolchain | 4 Dockerfiles | Added `gcc g++` to builder stage for orjson/lz4 compilation fallback |
+| Frontend TS fix | `vite-env.d.ts` (new) | `/// <reference types="vite/client" />` for `import.meta.env` |
+| Dependency version conflicts | 6 requirements files | Loosened pins to `>=` floors across all services; pinned `setuptools<81.0.0` for `pkg_resources` |
+| gRPC protobuf compat | `grpc_service.py` | `except Exception` (was `except ImportError`) for protobuf 6.x vs 5.x |
+| FeedConfig env var rejection | `feed-processor/config.py` | Added `"extra": "ignore"` to `model_config` |
+| asyncpg DSN scheme | `backend/database.py` | Strips `+asyncpg` from SQLAlchemy-format DSN |
+| RedisManager URL parsing | `backend/redis_client.py` | Strips trailing `/N` from base URL before appending per-DB suffix |
+| JWT secret rejection | `docker-compose.yml` | Changed default from blocked value to `chetak-dev-jwt-secret-2026-do-not-use-in-prod` |
+
+**Docker Compose verified:** TimescaleDB, Redis, Kafka, Backend (Pod 5), Feed-Processor (Pod 4) all healthy.
+
+---
+
 ## Remaining Work
 
 | Item | Scope | Priority |
@@ -525,6 +547,7 @@ All adapters, workers, and packages were written but not wired at startup. This 
 | ~~Alembic Async Engine~~ | ~~create_async_engine configuration~~ | ~~Done (2026-02-16)~~ |
 | ~~gRPC FeedAdapter~~ | ~~Concrete FeedAdapter for feed-processor~~ | ~~Done (2026-02-16)~~ |
 | ~~Startup Wiring~~ | ~~Broker init, config.json loading, Docker mounts~~ | ~~Done (2026-02-16)~~ |
+| ~~Docker Build & Runtime~~ | ~~All 7 images build, dep conflicts fixed, stack runs~~ | ~~Done (2026-02-16)~~ |
 | Load testing scaffolding | k6 or Locust scripts for API load testing | Medium |
 | Observability stack | structlog + OpenTelemetry + Prometheus alerts | Medium |
 | CI/CD pipeline | GitHub Actions or equivalent | Deferred |

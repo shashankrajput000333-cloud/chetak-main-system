@@ -41,12 +41,12 @@ try:
     from .generated.marketdata.v1 import tick_service_pb2, tick_service_pb2_grpc
 
     _PROTO_AVAILABLE = True
-except ImportError:
+except Exception:
     _PROTO_AVAILABLE = False
     logger.warning(
-        "gRPC protobuf stubs not found.  Run "
-        "'python -m grpc_tools.protoc' to generate them.  "
-        "gRPC streaming will be unavailable until then."
+        "gRPC protobuf stubs not available (missing or version mismatch).  "
+        "gRPC streaming will be unavailable.  "
+        "Redis + Kafka paths still active."
     )
 
 

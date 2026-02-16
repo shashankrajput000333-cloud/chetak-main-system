@@ -11,11 +11,15 @@ COPY packages/chetak-models /tmp/packages/chetak-models
 COPY packages/chetak-config-common /tmp/packages/chetak-config-common
 COPY packages/chetak-features /tmp/packages/chetak-features
 COPY packages/chetak-risk-common /tmp/packages/chetak-risk-common
+COPY packages/chetak-events /tmp/packages/chetak-events
+COPY packages/chetak-projections /tmp/packages/chetak-projections
 RUN pip install --no-cache-dir --prefix=/install \
     /tmp/packages/chetak-models \
     /tmp/packages/chetak-config-common \
     /tmp/packages/chetak-features \
-    /tmp/packages/chetak-risk-common
+    /tmp/packages/chetak-risk-common \
+    /tmp/packages/chetak-events \
+    /tmp/packages/chetak-projections
 
 # Install service dependencies (base + ML)
 COPY services/worker/requirements.txt .

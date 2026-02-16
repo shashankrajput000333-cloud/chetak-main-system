@@ -17,7 +17,8 @@ logger = logging.getLogger(__name__)
 
 class RedisManager:
     def __init__(self, base_url: str = "redis://redis:6379"):
-        self._base_url = base_url
+        # Strip trailing /N db suffix so we can append our own per-DB
+        self._base_url = base_url.rsplit("/", 1)[0] if base_url.count("/") > 2 else base_url
         self._connections: dict[int, Redis] = {}
 
     async def get(self, db: int = 0) -> Redis:
