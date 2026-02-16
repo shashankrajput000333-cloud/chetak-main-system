@@ -118,3 +118,12 @@ class EODManager:
         self._engine.portfolio.reset_daily()
         self._eod_triggered = True
         logger.info("EOD session cleanup complete: daily counters reset")
+
+    def reset_daily(self) -> None:
+        """Reset for next trading day -- must be called at start of session.
+
+        Without this, _eod_triggered stays True and no squareoff will fire
+        on subsequent trading days.
+        """
+        self._eod_triggered = False
+        logger.info("EODManager reset for new trading day")
