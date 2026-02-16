@@ -23,6 +23,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Startup Wiring: Broker Initialization & Config Loading (2026-02-16)
+
+#### Added
+- Backend loads `config.json` at startup via `CHETAK_CONFIG_PATH` env var and auto-initializes enabled broker execution adapters
+- `OrderRouter`, `OrderLifecycle`, `FillTracker` created and wired into `LocalOMSGateway.configure()` during lifespan
+- Docker Compose: `config.json` volume-mounted into backend; `FYERS_APP_ID`/`FYERS_SECRET_KEY` env vars for backend; `FYERS_CLIENT_ID`/`FYERS_ACCESS_TOKEN` for feed-processor
+- Alembic baseline migration `0001_initial_baseline.py` marking init.sql schema as applied
+- `order_router.shutdown()` in backend graceful shutdown sequence
+
+#### Fixed
+- Execution adapter imports: absolute `from oms.` changed to relative `from ..` in all 4 broker adapter files + `__init__.py`
+- Alembic `sqlalchemy.url` in `alembic.ini` replaced with placeholder (overridden by `env.py` via `BACKEND_DATABASE_URL`)
+- Feed-processor Docker: only `FEED_FYERS_ENABLED=true` (others disabled until credentials configured)
+
 ### Stub Completion: All Remaining TODOs Resolved (2026-02-16)
 
 #### Added

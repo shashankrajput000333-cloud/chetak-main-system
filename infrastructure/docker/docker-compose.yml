@@ -161,9 +161,11 @@ services:
       FEED_GRPC_PORT: 50051
       FEED_METRICS_PORT: 8001
       FEED_FYERS_ENABLED: "true"
-      FEED_ZERODHA_ENABLED: "true"
-      FEED_UPSTOX_ENABLED: "true"
-      FEED_SHOONYA_ENABLED: "true"
+      FEED_ZERODHA_ENABLED: "false"
+      FEED_UPSTOX_ENABLED: "false"
+      FEED_SHOONYA_ENABLED: "false"
+      FYERS_CLIENT_ID: ${FYERS_APP_ID:-}
+      FYERS_ACCESS_TOKEN: ${FYERS_ACCESS_TOKEN:-}
     depends_on:
       redis:
         condition: service_healthy
@@ -210,6 +212,11 @@ services:
       BACKEND_OTLP_ENDPOINT: http://tempo:4317
       BACKEND_TRACING_ENABLED: "true"
       OMS_REDIS_URL: redis://redis:6379/5
+      CHETAK_CONFIG_PATH: /app/config.json
+      FYERS_APP_ID: ${FYERS_APP_ID:-}
+      FYERS_SECRET_KEY: ${FYERS_SECRET_KEY:-}
+    volumes:
+      - ../../config.json:/app/config.json:ro
     depends_on:
       timescaledb:
         condition: service_healthy

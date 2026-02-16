@@ -480,6 +480,35 @@ Root cause: Application SQL used wrong column names (`bucket`, `open`, `high`, `
 
 ---
 
+### Startup Wiring: Broker Initialization & Config Loading -- DONE
+
+**Completed (2026-02-16):**
+
+All adapters, workers, and packages were written but not wired at startup. This phase connects everything.
+
+| Change | File(s) | Impact |
+|--------|---------|--------|
+| OMS component wiring | `backend/src/main.py` | `OrderRouter` + `OrderLifecycle` + `FillTracker` created and wired into `LocalOMSGateway.configure()` at startup |
+| Broker auto-init from config.json | `backend/src/main.py` | Loads `config.json` (via `CHETAK_CONFIG_PATH` env var), iterates enabled brokers, calls `order_router.initialize_broker()` for each |
+| Execution adapter import fix | `oms/execution/adapters/*.py` | Fixed absolute `from oms.` imports to relative `from ..` -- required for adapters to register at runtime |
+| Docker config mount | `docker-compose.yml` | `config.json` volume-mounted into backend container; `FYERS_APP_ID`, `FYERS_SECRET_KEY` env vars added to backend; `FYERS_CLIENT_ID`, `FYERS_ACCESS_TOKEN` added to feed-processor |
+| Feed-processor broker flags | `docker-compose.yml` | Set only `FEED_FYERS_ENABLED=true` (others false until credentials available) |
+| Alembic env var fix | `alembic.ini` | Replaced hardcoded DB URL with placeholder; `env.py` already overrides via `BACKEND_DATABASE_URL` |
+| Alembic baseline migration | `alembic/versions/0001_initial_baseline.py` | Empty baseline marking init.sql schema as applied |
+| Graceful broker shutdown | `backend/src/main.py` | `order_router.shutdown()` added to shutdown sequence before reconciliation stop |
+
+**Startup flow (backend):**
+1. Create `OrderRouter`, `OrderLifecycle`, `FillTracker`
+2. Wire into `LocalOMSGateway.configure()`
+3. Import execution adapters (triggers `@register_execution_adapter` decorators)
+4. Load `config.json` -> iterate `brokers` section
+5. For each enabled broker: map credentials -> `order_router.initialize_broker(name, creds)`
+6. Log connected brokers
+
+**Feed-processor** was already wired via `BrokerConnectionManager.start()` which reads `FEED_*_ENABLED` flags and loads credentials from `FYERS_*` / `ZERODHA_*` env vars.
+
+---
+
 ## Remaining Work
 
 | Item | Scope | Priority |
@@ -495,6 +524,7 @@ Root cause: Application SQL used wrong column names (`bucket`, `open`, `high`, `
 | ~~Audit Log API~~ | ~~Schema fix + paginated endpoint + frontend~~ | ~~Done (2026-02-16)~~ |
 | ~~Alembic Async Engine~~ | ~~create_async_engine configuration~~ | ~~Done (2026-02-16)~~ |
 | ~~gRPC FeedAdapter~~ | ~~Concrete FeedAdapter for feed-processor~~ | ~~Done (2026-02-16)~~ |
+| ~~Startup Wiring~~ | ~~Broker init, config.json loading, Docker mounts~~ | ~~Done (2026-02-16)~~ |
 | Load testing scaffolding | k6 or Locust scripts for API load testing | Medium |
 | Observability stack | structlog + OpenTelemetry + Prometheus alerts | Medium |
 | CI/CD pipeline | GitHub Actions or equivalent | Deferred |
@@ -502,7 +532,7 @@ Root cause: Application SQL used wrong column names (`bucket`, `open`, `high`, `
 
 ---
 
-## Architecture Diagram (Current State: Phases 0-10 + Hardening 1-5 + Enhancement E-I + Stubs Complete)
+## Architecture Diagram (Current State: Phases 0-10 + Hardening 1-5 + Enhancement E-I + Stubs + Wiring Complete)
 
 ```
                      ┌──────────────────────────────────────────────┐

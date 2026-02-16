@@ -5,9 +5,11 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import time
 import uuid
 from contextlib import asynccontextmanager, suppress
+from pathlib import Path
 from typing import AsyncIterator
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
@@ -32,7 +34,10 @@ from .core.cache import app_cache
 from .core.tracing import configure_tracing, TracingMiddleware
 from .notifications.in_app_notifier import in_app_notifier
 from .oms import metrics as _oms_metrics  # noqa: F401 - register Prometheus collectors
+from .oms.fill_tracker import FillTracker
 from .oms.gateway import LocalOMSGateway
+from .oms.order_lifecycle import OrderLifecycle
+from .oms.order_router import OrderRouter
 
 logger = logging.getLogger(__name__)
 
@@ -191,11 +196,69 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
             otlp_endpoint=config.otlp_endpoint,
         )
 
-    # 6. OMS Gateway (in-process)
+    # 6. OMS Gateway + Broker wiring (in-process)
     oms_gateway = LocalOMSGateway()
     application.state.oms_gateway = oms_gateway
     application.state.broker_tokens = {}  # broker_name -> BrokerTokenSet
-    logger.info("OMS gateway initialized (kill switch armed)")
+
+    # 6a. Wire OMS components: router, lifecycle, fill tracker
+    order_router = OrderRouter()
+    order_lifecycle = OrderLifecycle()
+    fill_tracker = FillTracker()
+    oms_gateway.configure(
+        router=order_router,
+        lifecycle=order_lifecycle,
+        fill_tracker=fill_tracker,
+    )
+    application.state.order_router = order_router
+
+    # 6b. Load broker credentials from config.json and initialize adapters
+    # Import execution adapters so @register_execution_adapter decorators fire
+    try:
+        from .oms.execution import adapters as _adapters  # noqa: F401
+    except Exception:
+        logger.warning("Execution adapters not loaded -- broker routing disabled")
+
+    config_path = Path(
+        os.environ.get("CHETAK_CONFIG_PATH", "config.json")
+    )
+    if config_path.exists():
+        try:
+            broker_cfg = json.loads(config_path.read_text()).get("brokers", {})
+            for broker_name, broker_creds in broker_cfg.items():
+                if not broker_creds.get("enabled", False):
+                    continue
+                # Map config.json keys to adapter credential format
+                creds: dict[str, str] = {
+                    k: str(v) for k, v in broker_creds.items()
+                    if k not in ("enabled", "_comment") and v
+                }
+                # Fyers uses app_id internally (client_id in config)
+                if broker_name == "fyers" and "client_id" in creds:
+                    creds["app_id"] = creds.pop("client_id")
+                try:
+                    await order_router.initialize_broker(broker_name, creds)
+                    logger.info("Broker adapter initialized: %s", broker_name)
+                except KeyError:
+                    logger.warning(
+                        "No execution adapter registered for '%s' -- skipped",
+                        broker_name,
+                    )
+                except Exception:
+                    logger.warning(
+                        "Failed to initialize broker '%s' -- skipped",
+                        broker_name,
+                        exc_info=True,
+                    )
+        except Exception:
+            logger.warning("Could not load broker config from %s", config_path)
+    else:
+        logger.info("No config.json found at %s -- broker init skipped", config_path)
+
+    logger.info(
+        "OMS gateway ready (kill switch armed, brokers=%s)",
+        order_router.connected_brokers or ["none"],
+    )
 
     application.state.redis_manager = redis
     application.state.session_revoke_channel = config.session_revoke_channel
@@ -231,28 +294,35 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         except Exception:
             logger.warning("Kill switch activation during shutdown failed")
 
-    # 2. Stop reconciliation periodic task
+    # 2. Shutdown broker adapters
+    if order_router is not None:
+        try:
+            await order_router.shutdown()
+        except Exception:
+            logger.warning("Order router shutdown failed")
+
+    # 3. Stop reconciliation periodic task
     if oms_gateway is not None:
         try:
             await oms_gateway.reconciliation.stop_periodic()
         except Exception:
             logger.warning("Reconciliation stop failed")
 
-    # 3. Cancel session revoke listener
+    # 4. Cancel session revoke listener
     if session_revoke_listener_task is not None:
         session_revoke_listener_task.cancel()
         with suppress(asyncio.CancelledError):
             await session_revoke_listener_task
         session_revoke_listener_task = None
 
-    # 4. Disconnect all WebSocket clients
+    # 5. Disconnect all WebSocket clients
     await in_app_notifier.disconnect_all()
 
-    # 5. Close Redis connections
+    # 6. Close Redis connections
     if redis is not None:
         await redis.close_all()
 
-    # 6. Close database pool (after Redis so any pending DB-backed ops complete)
+    # 7. Close database pool (after Redis so any pending DB-backed ops complete)
     if db is not None:
         await db.close()
 
