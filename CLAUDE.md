@@ -106,6 +106,21 @@ mypy services/backend/src/
 - Max 15 lines of business logic per API handler
 - Max 300 lines per file
 
+## OMS Code Patterns (Established)
+
+- **DI factories** (`deps.py`): Return ABC types, lazy-import Pg* inside function body
+- **OrderAckFactory** (`oms/models.py`): Use `.accepted()/.rejected()/.cancelled()/.duplicate()` -- never inline `OrderAck(...)`
+- **json_col** (`repositories/mapper.py`): Use `json_col(row, "field")` -- never inline `json.loads(row["x"]) if isinstance(...)`
+- **Protocols** (`order_lifecycle.py`): Use `DBPool`, `EventBus`, `PubSubChannel` -- never `Any` for infra deps
+- **Guard methods**: Kill-switch/algo/idempotency checks are private methods, not inline in `submit_order`
+
+## Gotchas
+
+- **Prometheus metrics**: `oms/metrics.py` re-exports from `business_metrics.py`. Never create duplicate metric names.
+- **conftest.py loads everything**: `tests/conftest.py` imports `src.main` which triggers all OMS module imports. New test files in `tests/` inherit this.
+- **Python 3.12 UnionType**: `get_type_hints()` with `X | None` returns `types.UnionType`, not `typing.Union`. Handle both in type-checking tests.
+- **CI requirements path**: `services/backend/requirements/base.txt` (not root-level `requirements.txt`)
+
 ## Redis DB Allocation
 
 | DB | Purpose |
