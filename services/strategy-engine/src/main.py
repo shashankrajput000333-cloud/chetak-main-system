@@ -57,7 +57,7 @@ def _start_health_server(port: int) -> None:
 
 async def _load_strategies_from_db(config: EngineConfig) -> list[StrategyConfig]:
     """Connect to TimescaleDB and load enabled strategy configs."""
-    dsn = getattr(config, "database_url", "")
+    dsn = config.database_url
     if not dsn:
         # Fallback: construct from environment convention
         dsn = "postgresql://chetak:chetak@timescaledb:5432/trading_db"
@@ -100,7 +100,7 @@ async def _run(config: EngineConfig) -> None:
         await engine.start()
 
         # ── Kafka Event Producer ──────────────────────────────────────
-        kafka_bootstrap = getattr(config, "kafka_bootstrap", "kafka:9092")
+        kafka_bootstrap = config.kafka_bootstrap
         try:
             kafka_producer = KafkaEventProducer(bootstrap_servers=kafka_bootstrap)
             await kafka_producer.start()
@@ -143,6 +143,26 @@ async def _run(config: EngineConfig) -> None:
                     params={"fast_period": 9, "slow_period": 21},
                 )
             )
+
+        # ── Load risk policies from DB ────────────────────────────────
+        try:
+            dsn = config.database_url
+            db_reader = DatabaseReader(dsn=dsn)
+            await db_reader.connect()
+            policies = await db_reader.load_risk_policies()
+            await db_reader.close()
+            if policies:
+                # Apply first matching global policy to pre-trade validator
+                for policy in policies:
+                    if policy.scope == "global":
+                        engine._pre_trade.max_position_size = policy.engine.max_position_size
+                        engine._pre_trade.max_order_value = policy.max_order_value_inr
+                        engine._pre_trade.max_price_deviation_pct = policy.engine.max_price_deviation_pct
+                        engine._pre_trade.max_exposure = policy.engine.max_exposure_inr
+                        logger.info("Applied global risk policy from DB")
+                        break
+        except Exception:
+            logger.warning("Failed to load risk policies from DB -- using config defaults")
 
         # ── Start consuming ticks from Pod 4 ──────────────────────────
         all_symbols: list[str] = []

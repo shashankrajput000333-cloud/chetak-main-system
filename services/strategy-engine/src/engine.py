@@ -344,6 +344,27 @@ class StrategyExecutionEngine:
 
         TICK_EVAL_LATENCY.observe(time.monotonic() - start)
 
+    @staticmethod
+    def _stamp_algo_id(order: OrderRequest, config) -> OrderRequest:
+        """Stamp algo_id from strategy config onto order (SEBI compliance)."""
+        if config is None:
+            return order
+        return OrderRequest(
+            strategy_id=order.strategy_id,
+            symbol=order.symbol,
+            side=order.side,
+            quantity=order.quantity,
+            price=order.price,
+            order_type=order.order_type,
+            stop_loss=order.stop_loss,
+            target=order.target,
+            trailing_stop_pct=order.trailing_stop_pct,
+            broker_id=order.broker_id,
+            idempotency_key=order.idempotency_key,
+            tag=order.tag,
+            algo_id=config.algo_id,
+        )
+
     async def _handle_signal(self, signal, strategy_id: str) -> None:
         """Process a signal: generate order -> risk check -> publish."""
         SIGNALS_GENERATED.labels(
@@ -362,22 +383,7 @@ class StrategyExecutionEngine:
 
         # Stamp algo_id from strategy config (SEBI compliance)
         config = self._strategy_configs.get(strategy_id)
-        if config:
-            order = OrderRequest(
-                strategy_id=order.strategy_id,
-                symbol=order.symbol,
-                side=order.side,
-                quantity=order.quantity,
-                price=order.price,
-                order_type=order.order_type,
-                stop_loss=order.stop_loss,
-                target=order.target,
-                trailing_stop_pct=order.trailing_stop_pct,
-                broker_id=order.broker_id,
-                idempotency_key=order.idempotency_key,
-                tag=order.tag,
-                algo_id=config.algo_id,
-            )
+        order = self._stamp_algo_id(order, config)
 
         # Size the order
         pm = self._position_managers.get(strategy_id)
@@ -424,22 +430,7 @@ class StrategyExecutionEngine:
         """
         # Stamp algo_id from strategy config (SEBI compliance)
         config = self._strategy_configs.get(order.strategy_id)
-        if config:
-            order = OrderRequest(
-                strategy_id=order.strategy_id,
-                symbol=order.symbol,
-                side=order.side,
-                quantity=order.quantity,
-                price=order.price,
-                order_type=order.order_type,
-                stop_loss=order.stop_loss,
-                target=order.target,
-                trailing_stop_pct=order.trailing_stop_pct,
-                broker_id=order.broker_id,
-                idempotency_key=order.idempotency_key,
-                tag=order.tag,
-                algo_id=config.algo_id,
-            )
+        order = self._stamp_algo_id(order, config)
 
         pm = self._position_managers.get(order.strategy_id)
         current_pos = pm.get_position(order.symbol) if pm else None

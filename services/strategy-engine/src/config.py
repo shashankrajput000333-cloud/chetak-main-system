@@ -1,28 +1,23 @@
-"""Pod 6: Strategy Engine configuration via Pydantic Settings."""
+"""Pod 6: Strategy Engine configuration via ChetakBaseSettings."""
 
-from pydantic_settings import BaseSettings
+from chetak_config_common.base import ChetakBaseSettings
 
 
-class EngineConfig(BaseSettings):
-    """Strategy Engine + Risk Manager + ML Inference configuration."""
+class EngineConfig(ChetakBaseSettings):
+    """Strategy Engine + Risk Manager + ML Inference configuration.
+
+    Inherits Redis, Kafka, Postgres, and metrics_port defaults from
+    ChetakBaseSettings.  Override via ENGINE_ env prefix.
+    """
 
     # gRPC connection to Feed Processor (Pod 4)
     feed_grpc_host: str = "feed-processor"
     feed_grpc_port: int = 50051
 
-    # Database (TimescaleDB)
-    database_url: str = "postgresql://chetak:chetak@timescaledb:5432/trading_db"
-
-    # Kafka
+    # Kafka -- engine-specific override of base field
     kafka_bootstrap: str = "kafka:9092"
 
-    # Redis connection (Pod 2)
-    redis_url: str = "redis://redis:6379"
-    redis_tick_db: int = 1
-    redis_session_db: int = 2
-    redis_ml_db: int = 4
-
-    # Order publishing
+    # Order publishing (Redis channels)
     order_channel: str = "orders:new"
     fill_channel: str = "orders:fill"
 
@@ -39,7 +34,12 @@ class EngineConfig(BaseSettings):
     ml_inference_enabled: bool = True
     ml_confidence_threshold: float = 0.6
 
-    # Metrics
+    # Metrics (override base default of 8000)
     metrics_port: int = 8002
+
+    @property
+    def database_url(self) -> str:
+        """Alias for postgres_url (backward compatibility)."""
+        return self.postgres_url
 
     model_config = {"env_prefix": "ENGINE_"}

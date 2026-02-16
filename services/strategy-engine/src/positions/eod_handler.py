@@ -97,7 +97,11 @@ class EODHandler:
         closed_count = 0
         errors = 0
 
-        # ── Step 1: Generate exit signals for all open positions ──────
+        # TODO: Step 0 -- Cancel pending (unfilled) orders via OMS.
+        # Currently the engine does not track pending order IDs, so we cannot
+        # cancel them.  Requires OrderPublisher to expose a cancel API or
+        # publish cancel messages to a dedicated Redis channel.
+        logger.warning("EOD: pending order cancellation not yet implemented")
         for sid, pm in list(engine._position_managers.items()):
             strategy = engine._strategies.get(sid)
 
