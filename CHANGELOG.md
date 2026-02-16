@@ -41,6 +41,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Multi-Symbol ML Training** (Task #5): Added `train_models_batch` Celery task using `group()` fan-out for parallel training across 10 default symbols. Updated beat schedule from single-symbol to batch
 - **Shared OTel Tracing** (Task #6): Created `chetak_config_common.tracing` module with `configure_tracing()`, `trace_span()`, `instrument_fastapi()`, `instrument_redis()`. Wired into strategy-engine, simulation, and worker services. OTel deps added to 3 service requirements
 
+### Docker Runtime Fixes (2026-02-16)
+
+#### Fixed
+- **worker-ml build**: Added cmake to Dockerfile.ml, bumped ML deps (xgboost 2.1.3, lightgbm 4.5.0, scikit-learn 1.5.2, onnx 1.17.0, onnxruntime 1.20.1, torch 2.4.1) for Python 3.12 prebuilt wheels
+- **strategy-engine build**: Unpinned grpcio from 1.60.0 to >=1.63.2 (OTel exporter compatibility)
+- **strategy-engine protobuf**: Downgraded pb2 gencode version check from 6.31.1 to 5.29.0 (OTel requires protobuf <6)
+- **Loki config**: Removed unsupported `overrides` field (Loki 2.9.0 doesn't support it, 3.x only)
+- **worker-projection crash**: Made `BaseEvent.event_type` `kw_only=True` to fix dataclass field ordering with subclass non-default fields
+- **worker-compliance crash**: Added `lz4==4.3.3` to worker requirements for Kafka compression
+- **Frontend entrypoint**: Added `sed -i 's/\r$//'` to Dockerfile to strip Windows CRLF from docker-entrypoint.sh
+- **Backend validation handler**: Stringify non-serializable `ValueError` objects in `exc.errors()` before `JSONResponse` (fixes `test_place_order_requires_price`)
+- **DB migrations**: Applied `003_algo_registry` and `004_add_algo_id_to_orders` to running TimescaleDB instance
+
 #### Changed
 - `docker-compose.yml`: Redis now starts with `--notify-keyspace-events Ex` for keyspace expiry notifications
 - `celery_app.py`: Beat schedule `train-ml-models-daily` now uses `worker.train_models_batch` (was `worker.train_model` for single symbol)
