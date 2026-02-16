@@ -79,7 +79,24 @@ def strategy_repo():
 
 @pytest.fixture()
 def user_repo():
-    return InMemoryUserRepository()
+    from src.core.security import hash_password
+    from src.repositories.base import UserRecord
+
+    repo = InMemoryUserRepository()
+    # Seed a default admin user so login tests can authenticate.
+    import asyncio
+    asyncio.get_event_loop().run_until_complete(
+        repo.insert(
+            UserRecord(
+                user_id="test-user-1",
+                username="admin",
+                email="admin@chetak.local",
+                role="admin",
+                hashed_password=hash_password("secret"),
+            )
+        )
+    )
+    return repo
 
 
 @pytest.fixture()

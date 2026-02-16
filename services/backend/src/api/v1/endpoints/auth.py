@@ -16,6 +16,7 @@ from ....core.auth import (
 from ....core.rate_limit import rate_limiter
 from ....core.security import verify_password
 from ....core.session_revocation import revoke_session
+from ....repositories.base import UserRepository
 from ...deps import get_user_repo
 
 router = APIRouter()
@@ -59,13 +60,13 @@ async def login(
     req: LoginRequest,
     request: Request,
     response: Response,
+    user_repo: UserRepository = Depends(get_user_repo),
     _: None = Depends(login_limiter),
 ):
     from fastapi import HTTPException
 
     # Look up user from DB and verify password
     try:
-        user_repo = get_user_repo(request)
         user_record = await user_repo.get_by_username(req.username)
     except HTTPException:
         # DB unavailable -- fall through to denial
@@ -176,13 +177,13 @@ async def logout(
 async def register(
     req: RegisterRequest,
     request: Request,
+    user_repo: UserRepository = Depends(get_user_repo),
     _: None = Depends(register_limiter),
 ):
     from fastapi import HTTPException
     from ....core.security import hash_password
     from ....repositories.base import UserRecord
 
-    user_repo = get_user_repo(request)
     existing = await user_repo.get_by_username(req.username)
     if existing is not None:
         raise HTTPException(

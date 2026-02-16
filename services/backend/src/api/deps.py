@@ -92,3 +92,19 @@ def get_fill_repo(request: Request) -> PgFillRepository:
 def get_db_pool(request: Request):
     """Return the raw asyncpg pool for direct queries (e.g. journal)."""
     return _pool(request)
+
+
+def get_redis(request: Request):
+    """Return the Redis client from app state (for CQRS read models)."""
+    redis_client = getattr(request.app.state, "redis_client", None)
+    if redis_client is None:
+        raise _SERVICE_UNAVAILABLE
+    return redis_client
+
+
+def get_db_engine(request: Request):
+    """Return the SQLAlchemy AsyncEngine from app state (for CQRS queries)."""
+    engine = getattr(request.app.state, "db_engine", None)
+    if engine is None:
+        raise _SERVICE_UNAVAILABLE
+    return engine
