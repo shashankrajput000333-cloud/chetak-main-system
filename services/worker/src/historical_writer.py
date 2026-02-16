@@ -37,7 +37,13 @@ class HistoricalWriter:
     async def start(self) -> None:
         from aiokafka import AIOKafkaConsumer
 
-        self._pool = await asyncpg.create_pool(dsn=self._dsn, min_size=2, max_size=5)
+        self._pool = await asyncpg.create_pool(
+            dsn=self._dsn,
+            min_size=2,
+            max_size=5,
+            max_inactive_connection_lifetime=300.0,
+            command_timeout=30.0,
+        )
         self._consumer = AIOKafkaConsumer(
             self._topic,
             bootstrap_servers=self._bootstrap,

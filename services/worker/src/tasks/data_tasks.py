@@ -7,10 +7,9 @@ from __future__ import annotations
 
 import logging
 
-import asyncpg
-
 from ..celery_app import app
 from ..config import WorkerConfig
+from ..db import create_worker_pool
 
 logger = logging.getLogger(__name__)
 
@@ -24,7 +23,7 @@ async def _async_aggregate_ohlcv(symbol: str | None, timeframe: str) -> dict:
     config = _get_config()
     candles_created = 0
 
-    pool = await asyncpg.create_pool(config.database_url, min_size=1, max_size=3)
+    pool = await create_worker_pool(config)
     try:
         async with pool.acquire() as conn:
             # Build timeframe bucket interval
@@ -86,7 +85,7 @@ async def _async_cleanup_old_data(days: int) -> dict:
     config = _get_config()
     rows_deleted = 0
 
-    pool = await asyncpg.create_pool(config.database_url, min_size=1, max_size=3)
+    pool = await create_worker_pool(config)
     try:
         async with pool.acquire() as conn:
             result = await conn.execute(
@@ -110,7 +109,13 @@ async def _async_cleanup_old_data(days: int) -> dict:
     return {"status": "completed", "rows_deleted": rows_deleted}
 
 
-@app.task(name="worker.aggregate_ohlcv")
+@app.task(
+    name="worker.aggregate_ohlcv",
+    autoretry_for=(ConnectionError, TimeoutError, OSError),
+    max_retries=3,
+    retry_backoff=True,
+    retry_backoff_max=300,
+)
 def aggregate_ohlcv(symbol: str | None = None, timeframe: str = "1m") -> dict:
     """Aggregate tick data into OHLCV candles."""
     import asyncio
@@ -119,7 +124,13 @@ def aggregate_ohlcv(symbol: str | None = None, timeframe: str = "1m") -> dict:
     return asyncio.get_event_loop().run_until_complete(_async_aggregate_ohlcv(symbol, timeframe))
 
 
-@app.task(name="worker.cleanup_old_data")
+@app.task(
+    name="worker.cleanup_old_data",
+    autoretry_for=(ConnectionError, TimeoutError, OSError),
+    max_retries=2,
+    retry_backoff=True,
+    retry_backoff_max=120,
+)
 def cleanup_old_data(days: int = 90) -> dict:
     """Remove data older than retention period."""
     import asyncio

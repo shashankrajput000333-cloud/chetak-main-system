@@ -32,6 +32,7 @@ from .metrics import (
     ENGINE_INFO,
     SIGNALS_GENERATED,
     SIGNALS_REJECTED,
+    STRATEGY_EVAL_LATENCY,
     STRATEGY_STATE,
     TICK_EVAL_LATENCY,
     TICKS_RECEIVED,
@@ -292,6 +293,7 @@ class StrategyExecutionEngine:
         candidate_sids = self._symbol_index.get(tick.symbol, [])
 
         for sid in candidate_sids:
+            strat_start = time.monotonic()
             strategy = self._strategies.get(sid)
             if strategy is None:
                 continue
@@ -334,6 +336,10 @@ class StrategyExecutionEngine:
 
             if signal is not None:
                 await self._handle_signal(signal, sid)
+
+            STRATEGY_EVAL_LATENCY.labels(strategy_id=sid).observe(
+                time.monotonic() - strat_start
+            )
 
         TICK_EVAL_LATENCY.observe(time.monotonic() - start)
 

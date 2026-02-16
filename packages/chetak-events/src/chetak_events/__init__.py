@@ -7,10 +7,10 @@ Chetak Trading Platform, supporting QCLAW architecture.
 
 from __future__ import annotations
 
-__version__ = "0.1.0"
+__version__ = "1.0.0"
 
 # Export base classes
-from .base import BaseEvent, OrderEvent, PositionEvent, SignalEvent, RiskEvent
+from .base import BaseEvent, OrderEvent, PositionEvent, SignalEvent, RiskEvent, EVENT_TYPE_REGISTRY
 from .publisher import EventPublisher
 from .serializer import EventSerializer
 from .events import (
@@ -28,6 +28,7 @@ __all__ = [
     "PositionEvent",
     "SignalEvent",
     "RiskEvent",
+    "EVENT_TYPE_REGISTRY",
     "EventPublisher",
     "EventSerializer",
     "OrderPlacedEvent",
@@ -37,13 +38,3 @@ __all__ = [
     "PositionUpdatedEvent",
     "PositionClosedEvent",
 ]
-
-# Event classes will be imported here after protobuf compilation
-# from .generated import (
-#     OrderPlacedEvent,
-#     OrderFilledEvent,
-#     OrderCancelledEvent,
-#     PositionUpdatedEvent,
-#     SignalGeneratedEvent,
-#     RiskCheckExecutedEvent,
-# )

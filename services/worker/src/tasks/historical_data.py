@@ -10,11 +10,11 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-import asyncpg
 import httpx
 
 from ..celery_app import app
 from ..config import WorkerConfig
+from ..db import create_worker_pool
 
 logger = logging.getLogger(__name__)
 
@@ -273,7 +273,7 @@ async def _async_download_historical(
         return {"status": "failed", "error": str(exc)}
 
     # Store in DB
-    pool = await asyncpg.create_pool(config.database_url, min_size=1, max_size=3)
+    pool = await create_worker_pool(config)
     try:
         inserted = await _store_candles(pool, symbol, candles)
         gaps = await _detect_gaps(pool, symbol, start, end)
@@ -314,7 +314,7 @@ def detect_data_gaps(symbol: str, days: int = 30, auto_fill: bool = True) -> dic
         config = _get_config()
         end = datetime.now(IST)
         start = end - timedelta(days=days)
-        pool = await asyncpg.create_pool(config.database_url, min_size=1, max_size=2)
+        pool = await create_worker_pool(config)
         filled = 0
         try:
             gaps = await _detect_gaps(pool, symbol, start, end)
@@ -351,7 +351,7 @@ def apply_corporate_actions(symbol: str) -> dict:
 
     async def _run():
         config = _get_config()
-        pool = await asyncpg.create_pool(config.database_url, min_size=1, max_size=2)
+        pool = await create_worker_pool(config)
         try:
             adjusted = await _apply_corporate_actions(pool, symbol)
             return {"status": "completed", "symbol": symbol, "actions_applied": adjusted}

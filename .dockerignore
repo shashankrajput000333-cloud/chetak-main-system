@@ -41,7 +41,6 @@ CHANGELOG.md
 CONTRIBUTING.md
 .gitleaks.toml
 .pre-commit-config.yaml
-nul
 CHANGELOG.md
 CLAUDE.md
 README.md

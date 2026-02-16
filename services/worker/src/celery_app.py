@@ -4,8 +4,9 @@ Includes:
 - Task serialization and routing
 - Beat schedule for periodic tasks
 - Worker lifecycle hooks for metrics
+- BaseTaskWithRetry for exponential backoff on transient failures
 """
-from celery import Celery
+from celery import Celery, Task
 from celery.schedules import crontab
 from celery.signals import worker_ready, worker_shutdown
 
@@ -13,10 +14,26 @@ from . import metrics as _metrics  # noqa: F401 - register Prometheus collectors
 from .config import WorkerConfig
 from .metrics_server import start_metrics_server, stop_metrics_server
 
+
+class BaseTaskWithRetry(Task):
+    """Base task class with automatic retry + exponential backoff.
+
+    Context7 recommendation: use autoretry_for with retry_backoff for
+    transient failures (network, DB connection, broker API timeouts).
+    """
+
+    autoretry_for = (ConnectionError, TimeoutError, OSError)
+    max_retries = 5
+    retry_backoff = True          # Exponential backoff: 1s, 2s, 4s, 8s, ...
+    retry_backoff_max = 600       # Cap at 10 minutes
+    retry_jitter = True           # Add jitter to prevent thundering herd
+
+
 app = Celery(
     "chetak-worker",
     broker="redis://redis:6379/0",
     backend="redis://redis:6379/0",
+    task_cls=BaseTaskWithRetry,
 )
 
 app.conf.update(

@@ -12,8 +12,10 @@ from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from typing import AsyncIterator
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from prometheus_client import make_asgi_app
 
 from .core.config import BackendConfig
@@ -357,6 +359,47 @@ app.add_middleware(AuditMiddleware)
 app.add_middleware(CSRFMiddleware)
 app.add_middleware(RequestLoggingMiddleware)
 
+# ── Structured Exception Handlers ─────────────────────────────────────────────
+# Context7 recommendation: capture validation errors with request body for debugging
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(request: Request, exc: RequestValidationError) -> JSONResponse:
+    """Return structured 422 with error details for API consumers."""
+    logger.warning(
+        "Validation error on %s %s: %s",
+        request.method,
+        request.url.path,
+        exc.errors(),
+    )
+    return JSONResponse(
+        status_code=422,
+        content={
+            "error": "validation_error",
+            "detail": exc.errors(),
+            "path": request.url.path,
+        },
+    )
+
+
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
+    """Catch-all for unhandled exceptions -- log and return 500."""
+    logger.exception(
+        "Unhandled exception on %s %s",
+        request.method,
+        request.url.path,
+    )
+    return JSONResponse(
+        status_code=500,
+        content={
+            "error": "internal_server_error",
+            "detail": "An unexpected error occurred. Please try again later.",
+            "path": request.url.path,
+        },
+    )
+
+
 # API v1 routes
 from .api.v1.router import api_router
 app.include_router(api_router)
@@ -509,8 +552,6 @@ async def readiness() -> dict:
     """Readiness probe."""
     ready = db is not None and redis is not None
     status_code = 200 if ready else 503
-    from fastapi.responses import JSONResponse
-
     return JSONResponse(
         content={"ready": ready, "db": db is not None, "redis": redis is not None},
         status_code=status_code,

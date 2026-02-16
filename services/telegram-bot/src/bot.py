@@ -11,6 +11,8 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
+import httpx
+
 from telegram import (
     BotCommand,
     InlineKeyboardButton,
@@ -65,6 +67,7 @@ class Config:
     telegram_token: str
     allowed_chat_ids: list[int]
     working_dir: str
+    backend_url: str
 
     @classmethod
     def from_env(cls) -> Config:
@@ -74,6 +77,7 @@ class Config:
             telegram_token=os.environ["TELEGRAM_BOT_TOKEN"],
             allowed_chat_ids=[int(x) for x in allowed_ids.split(",") if x.strip()],
             working_dir=os.getenv("CLAUDE_WORKING_DIR", default_dir),
+            backend_url=os.getenv("BACKEND_URL", "http://backend:8000"),
         )
 
 
@@ -166,14 +170,19 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     welcome_text = """
 🤖 *Chetak Bot*
 
-Run tests and commands locally!
+Trading ops and dev commands.
 
-*Commands:*
+*Trading:*
+/pnl - Live P&L summary
+/positions - Open positions
+/kill - Kill switch status
+
+*Dev:*
 /menu - Quick actions
 /test - Run all tests
-/backend - Run backend tests
-/frontend - Run frontend tests
-/sh <cmd> - Run shell command
+/backend - Backend tests
+/frontend - Frontend tests
+/sh <cmd> - Shell command
 /claude <prompt> - Ask Claude Code
 /status - Check status
 
@@ -490,10 +499,128 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         await msg.edit_text(result)
 
 
+# ---------------------------------------------------------------------------
+# Trading commands (query backend API)
+# ---------------------------------------------------------------------------
+
+async def _api_get(path: str) -> dict:
+    """GET from the backend API. Returns parsed JSON or error dict."""
+    url = f"{config.backend_url}/api/v1{path}"
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            resp = await client.get(url)
+            resp.raise_for_status()
+            return resp.json()
+    except httpx.HTTPStatusError as exc:
+        return {"error": f"HTTP {exc.response.status_code}"}
+    except Exception as exc:
+        return {"error": str(exc)}
+
+
+async def pnl_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Show today's live P&L summary."""
+    if not update.effective_chat or not is_authorized(update.effective_chat.id):
+        await update.message.reply_text("Unauthorized")
+        return
+
+    msg = await update.message.reply_text("Fetching P&L...")
+    data = await _api_get("/trading/live-pnl")
+    if "error" in data:
+        await msg.edit_text(f"Failed to fetch P&L: {data['error']}")
+        return
+
+    realized = data.get("total_realized_pnl", 0)
+    unrealized = data.get("total_unrealized_pnl", 0)
+    net = data.get("net_pnl", 0)
+    open_orders = data.get("open_order_count", 0)
+    filled_orders = data.get("filled_order_count", 0)
+    positions = data.get("positions", [])
+
+    sign = "+" if net >= 0 else ""
+    text = (
+        f"<b>Live P&amp;L</b>\n\n"
+        f"<b>Realized:</b> Rs.{realized:,.2f}\n"
+        f"<b>Unrealized:</b> Rs.{unrealized:,.2f}\n"
+        f"<b>Net:</b> {sign}Rs.{net:,.2f}\n\n"
+        f"<b>Open orders:</b> {open_orders}\n"
+        f"<b>Filled orders:</b> {filled_orders}\n"
+        f"<b>Positions:</b> {len(positions)}"
+    )
+    await msg.edit_text(text, parse_mode="HTML")
+
+
+async def positions_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Show open positions."""
+    if not update.effective_chat or not is_authorized(update.effective_chat.id):
+        await update.message.reply_text("Unauthorized")
+        return
+
+    msg = await update.message.reply_text("Fetching positions...")
+    data = await _api_get("/trading/positions")
+    if isinstance(data, dict) and "error" in data:
+        await msg.edit_text(f"Failed to fetch positions: {data['error']}")
+        return
+
+    if not data:
+        await msg.edit_text("No open positions.")
+        return
+
+    lines = ["<b>Open Positions</b>\n"]
+    for p in data[:20]:
+        symbol = p.get("symbol", "?")
+        side = p.get("side", "?").upper()
+        qty = p.get("quantity", 0)
+        avg_price = p.get("avg_price_paisa", 0) / 100
+        lines.append(f"  {side} {qty} x <b>{symbol}</b> @ Rs.{avg_price:,.2f}")
+
+    if len(data) > 20:
+        lines.append(f"\n... and {len(data) - 20} more")
+
+    await msg.edit_text("\n".join(lines), parse_mode="HTML")
+
+
+async def kill_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Check kill switch status."""
+    if not update.effective_chat or not is_authorized(update.effective_chat.id):
+        await update.message.reply_text("Unauthorized")
+        return
+
+    msg = await update.message.reply_text("Checking kill switch...")
+
+    # Query the metrics endpoint for kill switch gauge
+    url = f"{config.backend_url}/api/v1/admin/kill-switch"
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            resp = await client.get(url)
+            if resp.status_code == 200:
+                data = resp.json()
+                active = data.get("active", False)
+                reason = data.get("reason", "")
+                triggered_by = data.get("triggered_by", "")
+                if active:
+                    text = (
+                        f"<b>KILL SWITCH ACTIVE</b>\n\n"
+                        f"<b>Reason:</b> {reason}\n"
+                        f"<b>Triggered by:</b> {triggered_by}\n\n"
+                        f"All trading is halted."
+                    )
+                else:
+                    text = "<b>Kill Switch:</b> INACTIVE\n\nTrading is running normally."
+            else:
+                text = f"Kill switch endpoint returned HTTP {resp.status_code}"
+    except Exception as exc:
+        text = f"Failed to check kill switch: {exc}"
+
+    await msg.edit_text(text, parse_mode="HTML")
+
+
 async def post_init(application: Application) -> None:
     """Set up bot commands."""
     commands = [
         BotCommand("menu", "Quick actions"),
+        BotCommand("pnl", "Live P&L summary"),
+        BotCommand("positions", "Open positions"),
+        BotCommand("kill", "Kill switch status"),
         BotCommand("test", "Run all tests"),
         BotCommand("backend", "Run backend tests"),
         BotCommand("frontend", "Run frontend tests"),
@@ -526,6 +653,9 @@ def main() -> None:
     application.add_handler(CommandHandler("start", start))
     application.add_handler(CommandHandler("help", start))
     application.add_handler(CommandHandler("menu", menu))
+    application.add_handler(CommandHandler("pnl", pnl_command))
+    application.add_handler(CommandHandler("positions", positions_command))
+    application.add_handler(CommandHandler("kill", kill_command))
     application.add_handler(CommandHandler("test", test_all))
     application.add_handler(CommandHandler("backend", test_backend))
     application.add_handler(CommandHandler("frontend", test_frontend))

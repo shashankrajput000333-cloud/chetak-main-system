@@ -164,6 +164,8 @@ class LocalOMSGateway(OMSGateway):
             ack = await self._route_with_retry(managed)
             if ack.status == "accepted":
                 managed.latency_waterfall["broker_ack"] = int(_time.time() * 1000)
+                from .business_metrics import record_waterfall_phase
+                record_waterfall_phase(managed.latency_waterfall)
                 self._broker_map[order_id] = self._select_broker_name(request)
                 # Transition lifecycle
                 if self._lifecycle:
@@ -272,6 +274,8 @@ class LocalOMSGateway(OMSGateway):
         if managed:
             import time as _time
             managed.latency_waterfall["fill_received"] = int(_time.time() * 1000)
+            from .business_metrics import record_waterfall_phase
+            record_waterfall_phase(managed.latency_waterfall)
             managed.filled_qty += fill_qty
             prev_qty = managed.filled_qty - fill_qty
             total_cost = managed.avg_fill_price * Decimal(str(prev_qty)) + d_fill_price * Decimal(str(fill_qty))

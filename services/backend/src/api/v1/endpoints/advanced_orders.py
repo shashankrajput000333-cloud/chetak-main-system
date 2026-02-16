@@ -18,6 +18,8 @@ order_limiter = rate_limiter.dependency("advanced_orders", max_requests=20, wind
 
 
 class BracketOrderRequest(BaseModel):
+    model_config = {"strict": True}
+
     symbol: str
     side: str
     qty: int
@@ -27,6 +29,8 @@ class BracketOrderRequest(BaseModel):
 
 
 class CoverOrderRequest(BaseModel):
+    model_config = {"strict": True}
+
     symbol: str
     side: str
     qty: int
@@ -35,6 +39,8 @@ class CoverOrderRequest(BaseModel):
 
 
 class GTTOrderRequest(BaseModel):
+    model_config = {"strict": True}
+
     symbol: str
     side: str
     qty: int
@@ -43,6 +49,8 @@ class GTTOrderRequest(BaseModel):
 
 
 class IcebergOrderRequest(BaseModel):
+    model_config = {"strict": True}
+
     symbol: str
     side: str
     qty: int
@@ -51,6 +59,8 @@ class IcebergOrderRequest(BaseModel):
 
 
 class TWAPOrderRequest(BaseModel):
+    model_config = {"strict": True}
+
     symbol: str
     side: str
     qty: int

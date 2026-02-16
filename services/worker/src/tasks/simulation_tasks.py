@@ -9,10 +9,9 @@ import asyncio
 import logging
 from typing import Any
 
-import asyncpg
-
 from ..celery_app import app
 from ..config import WorkerConfig
+from ..db import create_worker_pool
 
 logger = logging.getLogger(__name__)
 
@@ -32,7 +31,7 @@ async def _async_run_walk_forward(
     from simulation.src.backtesting.walk_forward import WalkForwardOptimizer
 
     config = WorkerConfig()
-    pool = await asyncpg.create_pool(config.database_url, min_size=1, max_size=3)
+    pool = await create_worker_pool(config)
 
     try:
         # Mark as running

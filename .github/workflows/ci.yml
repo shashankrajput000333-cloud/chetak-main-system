@@ -95,6 +95,8 @@ jobs:
           pip install -e packages/chetak-features
           pip install -e packages/chetak-risk-common
           pip install -e packages/chetak-broker-common
+          pip install -e packages/chetak-events
+          pip install -e packages/chetak-projections
 
       - name: Install backend dependencies
         run: |
@@ -104,7 +106,9 @@ jobs:
       - name: Run backend tests
         env:
           DATABASE_URL: postgresql://chetak:chetak_test@localhost:5432/chetak_test
-          REDIS_URL: redis://localhost:6379/0
+          REDIS_URL: redis://localhost:6379/5
+          BACKEND_REDIS_URL: redis://localhost:6379/5
+          OMS_REDIS_URL: redis://localhost:6379/5
         run: |
           cd services/backend
           pytest tests/ -v --tb=short --cov=src --cov-report=xml
@@ -174,6 +178,8 @@ jobs:
           pip install -e packages/chetak-features
           pip install -e packages/chetak-risk-common
           pip install -e packages/chetak-broker-common
+          pip install -e packages/chetak-events
+          pip install -e packages/chetak-projections
 
       - name: Install dependencies
         run: |
@@ -206,6 +212,7 @@ jobs:
           pip install -e packages/chetak-config-common
           pip install -e packages/chetak-strategies
           pip install -e packages/chetak-features
+          pip install -e packages/chetak-events
 
       - name: Install dependencies
         run: |
@@ -283,7 +290,7 @@ jobs:
       - name: Build and push
         uses: docker/build-push-action@v5
         with:
-          context: .
+          context: ${{ matrix.service == 'frontend' && 'services/frontend' || '.' }}
           file: services/${{ matrix.service }}/Dockerfile
           push: true
           tags: |

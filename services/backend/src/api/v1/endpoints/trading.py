@@ -17,6 +17,8 @@ cancel_limiter = rate_limiter.dependency("trading_cancel", max_requests=30, wind
 
 
 class PlaceOrderRequest(BaseModel):
+    model_config = {"strict": True}  # Prevent implicit type coercion on financial data
+
     symbol: str
     side: str  # "buy" or "sell"
     quantity: int

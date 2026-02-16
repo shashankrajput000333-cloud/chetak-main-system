@@ -23,6 +23,13 @@ TICK_EVAL_LATENCY = Histogram(
     buckets=(0.00005, 0.0001, 0.0002, 0.0005, 0.001, 0.005, 0.01),
 )
 
+STRATEGY_EVAL_LATENCY = Histogram(
+    "engine_strategy_eval_seconds",
+    "Per-strategy evaluation latency for a single tick",
+    ["strategy_id"],
+    buckets=(0.00005, 0.0001, 0.0002, 0.0005, 0.001, 0.005, 0.01),
+)
+
 # ── Strategies ─────────────────────────────────────────────────────────────
 
 ACTIVE_STRATEGIES = Gauge(

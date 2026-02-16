@@ -14,6 +14,7 @@ from redis.asyncio import Redis
 
 from ..celery_app import app
 from ..config import WorkerConfig
+from ..db import create_worker_pool
 
 logger = logging.getLogger(__name__)
 
@@ -27,7 +28,7 @@ async def _async_trigger_compression() -> dict:
     config = _get_config()
     chunks_compressed = 0
 
-    pool = await asyncpg.create_pool(config.database_url, min_size=1, max_size=2)
+    pool = await create_worker_pool(config)
     try:
         async with pool.acquire() as conn:
             # Get list of chunks eligible for compression
@@ -64,7 +65,7 @@ async def _async_retention_cleanup() -> dict:
     config = _get_config()
     chunks_dropped = 0
 
-    pool = await asyncpg.create_pool(config.database_url, min_size=1, max_size=2)
+    pool = await create_worker_pool(config)
     try:
         async with pool.acquire() as conn:
             # Historical ticks: retain 30 days (raw ticks are large)
@@ -134,7 +135,13 @@ async def _async_health_check() -> dict:
     return {"status": "completed" if all_ok else "degraded", "checks": checks}
 
 
-@app.task(name="worker.trigger_compression")
+@app.task(
+    name="worker.trigger_compression",
+    autoretry_for=(ConnectionError, TimeoutError, OSError),
+    max_retries=2,
+    retry_backoff=True,
+    retry_backoff_max=120,
+)
 def trigger_compression() -> dict:
     """Trigger TimescaleDB compression on eligible chunks."""
     import asyncio
@@ -143,7 +150,13 @@ def trigger_compression() -> dict:
     return asyncio.run(_async_trigger_compression())
 
 
-@app.task(name="worker.retention_cleanup")
+@app.task(
+    name="worker.retention_cleanup",
+    autoretry_for=(ConnectionError, TimeoutError, OSError),
+    max_retries=2,
+    retry_backoff=True,
+    retry_backoff_max=120,
+)
 def retention_cleanup() -> dict:
     """Run retention policy cleanup."""
     import asyncio

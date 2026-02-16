@@ -88,6 +88,13 @@ gateway_processing_latency = Histogram(
     buckets=(0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5),
 )
 
+order_phase_latency = Histogram(
+    "oms_order_phase_latency_ms",
+    "Per-phase latency from the order lifecycle waterfall",
+    ["phase"],
+    buckets=(1, 2, 5, 10, 25, 50, 100, 250, 500, 1000),
+)
+
 
 # ============================================================
 # Position Gauges
@@ -343,6 +350,31 @@ def track_latency(operation: str) -> Callable:
         return sync_wrapper
 
     return decorator
+
+
+def record_waterfall_phase(waterfall: dict[str, int]) -> None:
+    """Export latency_waterfall timestamps as per-phase Prometheus observations.
+
+    Phases measured (in ms):
+        risk_check  = risk_checks_done - oms_received
+        broker_send = sent_to_broker - risk_checks_done
+        broker_ack  = broker_ack - sent_to_broker
+        fill        = fill_received - broker_ack
+    """
+    t0 = waterfall.get("oms_received", 0)
+    t1 = waterfall.get("risk_checks_done", 0)
+    t2 = waterfall.get("sent_to_broker", 0)
+    t3 = waterfall.get("broker_ack", 0)
+    t4 = waterfall.get("fill_received", 0)
+
+    if t0 and t1:
+        order_phase_latency.labels(phase="risk_check").observe(t1 - t0)
+    if t1 and t2:
+        order_phase_latency.labels(phase="broker_send").observe(t2 - t1)
+    if t2 and t3:
+        order_phase_latency.labels(phase="broker_ack").observe(t3 - t2)
+    if t3 and t4:
+        order_phase_latency.labels(phase="fill").observe(t4 - t3)
 
 
 def init_oms_metrics(version: str = "unknown") -> None:

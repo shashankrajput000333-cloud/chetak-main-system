@@ -78,7 +78,7 @@ jobs:
           DATABASE_URL: ${{ secrets.PROD_DATABASE_URL }}
         run: |
           pip install alembic asyncpg psycopg2-binary
-          cd alembic && alembic upgrade head
+          cd services/backend && alembic upgrade head
 
       - name: Canary deployment
         if: github.event.inputs.canary == 'true'

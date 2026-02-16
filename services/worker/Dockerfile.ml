@@ -4,7 +4,7 @@
 FROM python:3.12-slim AS builder
 WORKDIR /build
 
-RUN apt-get update && apt-get install -y --no-install-recommends gcc && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends gcc g++ && rm -rf /var/lib/apt/lists/*
 
 # Install shared packages from monorepo
 COPY packages/chetak-models /tmp/packages/chetak-models
@@ -37,4 +37,4 @@ HEALTHCHECK --interval=30s --timeout=10s --retries=3 \
     CMD celery -A src.celery_app inspect ping -d celery@$HOSTNAME
 RUN groupadd -r appuser && useradd -r -g appuser -d /app -s /sbin/nologin appuser && chown -R appuser:appuser /app
 USER appuser
-CMD ["celery", "-A", "src.celery_app:celery", "worker", "-Q", "ml_training", "--loglevel=info", "--concurrency=1"]
+CMD ["celery", "-A", "src.celery_app", "worker", "-Q", "ml_training", "--loglevel=info", "--concurrency=1"]

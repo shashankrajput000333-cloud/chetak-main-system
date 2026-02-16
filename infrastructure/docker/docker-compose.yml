@@ -545,6 +545,7 @@ services:
       - "9094:9093"
     volumes:
       - ../../monitoring/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - ../../monitoring/alertmanager/templates/:/etc/alertmanager/templates/:ro
     networks:
       - chetak-infra
       - chetak-app

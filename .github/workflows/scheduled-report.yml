@@ -29,7 +29,7 @@ on:
           - full
 
 env:
-  PYTHON_VERSION: "3.11"
+  PYTHON_VERSION: "3.12"
   NODE_VERSION: "20"
 
 jobs:
@@ -77,7 +77,7 @@ jobs:
       frontend_count: ${{ steps.frontend.outputs.count }}
     services:
       postgres:
-        image: timescale/timescaledb:latest-pg16
+        image: timescale/timescaledb:2.17.2-pg14
         env:
           POSTGRES_USER: chetak
           POSTGRES_PASSWORD: chetak_test
@@ -117,7 +117,7 @@ jobs:
         continue-on-error: true
         env:
           DATABASE_URL: postgresql://chetak:chetak_test@localhost:5432/chetak_test
-          REDIS_URL: redis://localhost:6379/0
+          REDIS_URL: redis://localhost:6379/5
         run: |
           cd services/backend
           RESULT=$(pytest tests/ -v --tb=short 2>&1) || true

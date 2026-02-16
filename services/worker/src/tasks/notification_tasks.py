@@ -300,11 +300,11 @@ def send_eod_summary() -> dict:
     """Generate and send end-of-day trading summary."""
     import asyncio
 
-    import asyncpg
+    from ..db import create_worker_pool
 
     async def _build_report() -> str:
         config = _get_config()
-        pool = await asyncpg.create_pool(config.database_url, min_size=1, max_size=2)
+        pool = await create_worker_pool(config)
         try:
             async with pool.acquire() as conn:
                 # Day's P&L

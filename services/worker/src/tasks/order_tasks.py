@@ -11,11 +11,11 @@ from __future__ import annotations
 
 import logging
 
-import asyncpg
 import httpx
 
 from ..celery_app import app
 from ..config import WorkerConfig
+from ..db import create_worker_pool
 
 logger = logging.getLogger(__name__)
 
@@ -81,7 +81,7 @@ async def _async_reconcile() -> dict:
     updated = 0
     errors = 0
 
-    pool = await asyncpg.create_pool(config.database_url, min_size=1, max_size=3)
+    pool = await create_worker_pool(config)
     try:
         async with pool.acquire() as conn:
             # ----- phase 1: active orders from DB ----------------------------
@@ -188,7 +188,7 @@ async def _async_eod_settlement() -> dict:
     config = _get_config()
     settled = 0
 
-    pool = await asyncpg.create_pool(config.database_url, min_size=1, max_size=3)
+    pool = await create_worker_pool(config)
     try:
         async with pool.acquire() as conn:
             # Compute daily P&L per strategy session
@@ -254,7 +254,7 @@ async def _async_sync_positions() -> dict:
     config = _get_config()
     discrepancies = 0
 
-    pool = await asyncpg.create_pool(config.database_url, min_size=1, max_size=3)
+    pool = await create_worker_pool(config)
     try:
         async with pool.acquire() as conn:
             # Batch-fetch all OMS positions in a single query (avoids N+1)
@@ -315,7 +315,13 @@ async def _async_sync_positions() -> dict:
     return {"status": "completed", "discrepancies": discrepancies}
 
 
-@app.task(name="worker.reconcile_orders")
+@app.task(
+    name="worker.reconcile_orders",
+    autoretry_for=(ConnectionError, TimeoutError, OSError),
+    max_retries=3,
+    retry_backoff=True,
+    retry_backoff_max=300,
+)
 def reconcile_orders() -> dict:
     """Reconcile orders between OMS and broker records."""
     import asyncio
@@ -324,7 +330,13 @@ def reconcile_orders() -> dict:
     return asyncio.get_event_loop().run_until_complete(_async_reconcile())
 
 
-@app.task(name="worker.sync_positions")
+@app.task(
+    name="worker.sync_positions",
+    autoretry_for=(ConnectionError, TimeoutError, OSError),
+    max_retries=3,
+    retry_backoff=True,
+    retry_backoff_max=300,
+)
 def sync_positions() -> dict:
     """Sync positions with broker, log discrepancies to audit_log."""
     import asyncio
@@ -333,7 +345,13 @@ def sync_positions() -> dict:
     return asyncio.get_event_loop().run_until_complete(_async_sync_positions())
 
 
-@app.task(name="worker.eod_settlement")
+@app.task(
+    name="worker.eod_settlement",
+    autoretry_for=(ConnectionError, TimeoutError, OSError),
+    max_retries=2,
+    retry_backoff=True,
+    retry_backoff_max=120,
+)
 def eod_settlement() -> dict:
     """End-of-day settlement processing."""
     import asyncio
