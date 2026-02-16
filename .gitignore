@@ -69,4 +69,16 @@ data/
 # Claude Code local config (may contain API keys)
 .claude/mcp-config.json
 .claude/settings.local.json
+.claude/worktrees/
 config.json
+
+# Vite cache
+.vite/
+
+# Broker SDK clones (use SUMMARY.md + ENDPOINTS.md only)
+docs/broker-documentation/fyers/fyers-api-py/
+docs/broker-documentation/upstox/upstox-python-sdk/
+docs/broker-documentation/upstox/github-repo/
+docs/broker-documentation/shoonya/ShonnyAIO/
+docs/broker-documentation/zerodha/kiteconnect-sdk/
+docs/broker-documentation/zerodha/github-repo/

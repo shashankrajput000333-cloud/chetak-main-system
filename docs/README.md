@@ -1,154 +1,72 @@
-# Chetak HFT Algo - Documentation
+# Chetak Trading Platform -- Documentation
 
-**Last Updated:** 2026-02-16 · **QCLAW v2.0**
+**QCLAW v2.0** | Updated: 2026-02-16
 
-## Quick Links
+## Documentation Map
 
-| Document | Description |
-|----------|-------------|
-| [../ARCHITECTURE.md](../ARCHITECTURE.md) | **System architecture (start here)** |
-| [SYSTEM_DESIGN.md](SYSTEM_DESIGN.md) | Detailed HLD/LLD documentation |
-| [STATUS.md](STATUS.md) | Current project status |
-| [TESTING.md](TESTING.md) | Testing guide |
-| [DOCKER_RUNNING_GUIDE.md](DOCKER_RUNNING_GUIDE.md) | Docker setup guide |
-| [MOCK_DATA_GUIDE.md](MOCK_DATA_GUIDE.md) | Mock data setup |
-| [PAPER_TRADING_QUICK_START.md](PAPER_TRADING_QUICK_START.md) | Paper trading guide |
+| Directory | Purpose | Contents |
+|-----------|---------|----------|
+| [`design/`](design/) | Architecture & design docs | System architecture, OMS, strategy engine, worker, ML, frontend |
+| [`adr/`](adr/) | Architecture Decision Records | ADR-001 CLAW, ADR-002 Registry Pattern |
+| [`workflows/`](workflows/) | How-to guides | Add endpoint, add strategy, add broker, run backtest, go-live |
+| [`user-guides/`](user-guides/) | End-user guides | Quick start |
+| [`enhancements/`](enhancements/) | Enhancement proposals | Template + proposals |
+| [`progress/`](progress/) | Session progress logs | Daily development logs |
+| [`learnings/`](learnings/) | Research & learnings | HFT repos, orderbook, strategy learnings |
+| [`tdd/`](tdd/) | Technical Design Docs | OMS TDD |
+| [`broker-documentation/`](broker-documentation/) | Broker API reference | Fyers, Zerodha, Upstox, Shoonya endpoints & summaries |
+| [`archive/`](archive/) | Historical/stale docs | AI-generated status dumps, old completion reports |
 
-### QCLAW v2.0 Architecture Docs
+## Start Here
 
-| Document | Description |
-|----------|-------------|
-| [design/SYSTEM_ARCHITECTURE.md](design/SYSTEM_ARCHITECTURE.md) | v3.0 — 10-pod topology + Event Sourcing |
-| [design/OMS_ARCHITECTURE.md](design/OMS_ARCHITECTURE.md) | v2.0 — OMS + EventPublisher + CQRS |
-| [design/WORKER_ARCHITECTURE.md](design/WORKER_ARCHITECTURE.md) | v2.0 — projection + compliance workers |
-| [../CHANGELOG.md](../CHANGELOG.md) | v2.0.0 release notes |
+1. **Architecture**: [`design/SYSTEM_ARCHITECTURE.md`](design/SYSTEM_ARCHITECTURE.md) -- 10-pod topology, Event Sourcing, CQRS
+2. **OMS Design**: [`design/OMS_ARCHITECTURE.md`](design/OMS_ARCHITECTURE.md) -- Order lifecycle, risk checks, SEBI compliance
+3. **Quick Start**: [`user-guides/QUICK_START.md`](user-guides/QUICK_START.md) -- Get the stack running
 
----
+## Key Architecture Docs
 
-## System Overview
+| Document | What it covers |
+|----------|---------------|
+| [`design/SYSTEM_ARCHITECTURE.md`](design/SYSTEM_ARCHITECTURE.md) | Full system topology, QCLAW layers, Kafka topics |
+| [`design/OMS_ARCHITECTURE.md`](design/OMS_ARCHITECTURE.md) | Order management, risk engine, position tracking |
+| [`design/STRATEGY_ENGINE_ARCHITECTURE.md`](design/STRATEGY_ENGINE_ARCHITECTURE.md) | Tick processing, signal generation, strategy registry |
+| [`design/WORKER_ARCHITECTURE.md`](design/WORKER_ARCHITECTURE.md) | Celery tasks, projections, compliance workers |
+| [`design/MARKET_DATA_FEED_ARCHITECTURE.md`](design/MARKET_DATA_FEED_ARCHITECTURE.md) | Feed processor, gRPC, Redis streams |
+| [`design/FRONTEND_ARCHITECTURE.md`](design/FRONTEND_ARCHITECTURE.md) | React components, stores, WebSocket |
+| [`design/AI_ML_ARCHITECTURE.md`](design/AI_ML_ARCHITECTURE.md) | ML pipeline, feature store, model serving |
+| [`design/IMPLEMENTATION_STATUS.md`](design/IMPLEMENTATION_STATUS.md) | What's done, what's pending |
 
-Chetak HFT Algo is a comprehensive trading platform for the Indian stock market (NSE/BSE) featuring:
+## How-To Workflows
 
-- **QCLAW Architecture**: Event Sourcing (Kafka) + CQRS (Redis) + SEBI Compliance
+| Workflow | Guide |
+|----------|-------|
+| Add an API endpoint | [`workflows/add-api-endpoint.md`](workflows/add-api-endpoint.md) |
+| Add a trading strategy | [`workflows/add-strategy.md`](workflows/add-strategy.md) |
+| Add a new broker | [`workflows/add-broker.md`](workflows/add-broker.md) |
+| Run a backtest | [`workflows/run-backtest.md`](workflows/run-backtest.md) |
+| Go live checklist | [`workflows/go-live-checklist.md`](workflows/go-live-checklist.md) |
+| Troubleshoot an order | [`workflows/troubleshoot-order.md`](workflows/troubleshoot-order.md) |
+| Set up Telegram bot | [`workflows/TELEGRAM_SETUP.md`](workflows/TELEGRAM_SETUP.md) |
 
-- **Bot Management**: Create, deploy, and monitor multiple trading bots
-- **Strategy Marketplace**: Pre-built strategies for easy deployment
-- **Historical Data Management**: TimescaleDB-powered data storage
-- **Multi-Broker Support**: Fyers (auto-login), Zerodha, Upstox, Shoonya
-- **Real-Time Backtesting**: Historical simulation with performance metrics
-- **Professional UI**: Modern React dashboard with TradingView charts
+## Broker API Reference
 
----
+| Broker | Endpoints | Summary |
+|--------|-----------|---------|
+| Fyers (active) | [`broker-documentation/fyers/ENDPOINTS.md`](broker-documentation/fyers/ENDPOINTS.md) | [`SUMMARY.md`](broker-documentation/fyers/SUMMARY.md) |
+| Zerodha (deferred) | [`broker-documentation/zerodha/ENDPOINTS.md`](broker-documentation/zerodha/ENDPOINTS.md) | [`SUMMARY.md`](broker-documentation/zerodha/SUMMARY.md) |
+| Upstox (deferred) | [`broker-documentation/upstox/ENDPOINTS.md`](broker-documentation/upstox/ENDPOINTS.md) | [`SUMMARY.md`](broker-documentation/upstox/SUMMARY.md) |
+| Shoonya (deferred) | [`broker-documentation/shoonya/ENDPOINTS.md`](broker-documentation/shoonya/ENDPOINTS.md) | [`SUMMARY.md`](broker-documentation/shoonya/SUMMARY.md) |
 
-## Component Documentation
+## External Tracking
 
-### Frontend Components
+- **Notion**: [Chetak Trading Platform](https://www.notion.so/30938c0dd01f818d9bd9e358fdd67f05) -- Roadmap, Strategy Playbook, Trading Journal, Operations Dashboard
+- **GitHub**: Issues and PRs on the main repo
+- **CLAUDE.md**: Agent context at repo root
 
-| Category | Components |
-|----------|------------|
-| **Layout** | Layout, Header, BrokerStatusIndicator |
-| **Dashboard** | HFTDashboard, MarketDataPanel, OrderBookVisualization, PNLPanel |
-| **Trading** | AdvancedOrderPanel, MarketWatch, MarketDepth, TimeAndSales |
-| **Charts** | AdvancedTradingChart, TradingChart |
-| **Backtest** | EquityCurveChart, PerformanceMetrics, TradeList |
-| **Bot Management** | BotCard, BotCreationWizard, BotPerformanceChart |
-| **Marketplace** | StrategyCard, StrategyComparison |
+## Contributing to Docs
 
-### Backend Services
-
-| Category | Services |
-|----------|----------|
-| **Core** | config, database, auth, celery_app, monitoring |
-| **Brokers** | fyers, zerodha, upstox, shoonya, mock_broker |
-| **Services** | historical_data_service, bot_service, strategy_marketplace_service |
-| **Strategies** | base, strategy_engine, ema_crossover, momentum_intraday |
-| **Tasks** | order_tasks, backtest_tasks, data_download_tasks, report_tasks |
-
-### API Endpoints
-
-| Category | Prefix | Key Endpoints |
-|----------|--------|---------------|
-| **Auth** | `/api/v1/auth` | login-pin, logout, me |
-| **Bots** | `/api/v1/bots` | CRUD, start, stop, performance |
-| **Marketplace** | `/api/v1/marketplace` | strategies, deploy, categories |
-| **Backtest** | `/api/v1/backtest` | create, results, list |
-| **Data Mgmt** | `/api/v1/data-management` | summary, presets, download, progress |
-| **Trading** | `/api/v1/trading` | orders, positions, portfolio |
-| **Market Data** | `/api/v1/market-data` | quote, historical, orderbook |
-
----
-
-## Directory Structure
-
-```
-chetak-hft-algo/
-├── ARCHITECTURE.md           # Main architecture documentation
-├── README.md                 # Project readme
-├── docker-compose.yml        # Docker services configuration
-│
-├── frontend/                 # React TypeScript frontend
-│   ├── src/
-│   │   ├── components/       # Reusable UI components
-│   │   │   ├── common/       # Shared components
-│   │   │   ├── dashboard/    # Dashboard widgets
-│   │   │   ├── trading/      # Trading components
-│   │   │   ├── backtest/     # Backtest visualization
-│   │   │   └── hybrid-bot/   # Bot management
-│   │   ├── pages/            # Page components
-│   │   ├── hooks/            # Custom React hooks
-│   │   ├── stores/           # Zustand state stores
-│   │   └── api/              # API service clients
-│   └── package.json
-│
-├── backend/                  # FastAPI Python backend
-│   ├── app/
-│   │   ├── api/v1/           # API endpoints
-│   │   ├── brokers/          # Broker integrations
-│   │   ├── core/             # Core services
-│   │   ├── models/           # Database models
-│   │   ├── services/         # Business services
-│   │   ├── strategies/       # Trading strategies
-│   │   └── tasks/            # Celery tasks
-│   ├── alembic/              # Database migrations
-│   └── requirements.txt
-│
-├── monitoring/               # Grafana, Prometheus config
-└── docs/                     # Documentation
-```
-
----
-
-## Feature Documentation
-
-### Data Management
-- [Historical Data Guide](TESTING_AND_DATA_MANAGEMENT.md) - Data download and storage
-- [Mock Data Guide](MOCK_DATA_GUIDE.md) - Using mock data for development
-
-### Trading
-- [Paper Trading Quick Start](PAPER_TRADING_QUICK_START.md) - Paper trading setup
-- [Fyers Integration](FYERS_IMPLEMENTATION_SUMMARY.md) - Fyers broker setup
-
-### Deployment
-- [Docker Running Guide](DOCKER_RUNNING_GUIDE.md) - Local Docker setup
-- [AWS Deployment](AWS_CLOUD_DEPLOYMENT_PLAN.md) - Cloud deployment guide
-
-### Development
-- [Testing Guide](TESTING.md) - Running tests
-- [Single Developer Setup](SINGLE_DEVELOPER_SETUP.md) - Development environment
-
----
-
-## Archived Documentation
-
-Old status files and duplicates have been moved to `docs/archive/` for reference.
-
----
-
-## Contributing
-
-When adding new documentation:
-1. Check if a similar document exists
-2. Update existing documents rather than creating duplicates
-3. Use clear, descriptive filenames
-4. Include a "Last Updated" date
-5. Link from this README for discoverability
+1. **Architecture changes** go in `design/` -- update existing files, don't create new ones
+2. **New decisions** get an ADR in `adr/` using the `_TEMPLATE.md`
+3. **Workflow guides** go in `workflows/`
+4. **Session logs** go in `progress/` as `YYYY-MM-DD-NN.md`
+5. **Never dump status files at `docs/` root** -- they go to `archive/` or don't get created
