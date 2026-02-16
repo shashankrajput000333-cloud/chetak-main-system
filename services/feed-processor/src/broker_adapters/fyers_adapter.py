@@ -100,6 +100,9 @@ class FyersAdapter(BrokerAdapterBase):
     def _on_message(self, message: dict) -> None:
         """Called by the Fyers SDK in its thread on every tick."""
         try:
+            # Skip empty messages (subscription acks, heartbeats)
+            if not message.get("symbol"):
+                return
             tick = self.normalize(message)
             self._bridge_tick(tick)
         except Exception:

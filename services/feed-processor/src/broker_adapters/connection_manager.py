@@ -197,11 +197,34 @@ class BrokerConnectionManager:
 
     @staticmethod
     def _load_credentials(name: str) -> dict:
-        """Load broker credentials from environment variables."""
+        """Load broker credentials from environment variables.
+
+        For Fyers: if ``access_token`` is empty but auto-login credentials
+        (``fy_id``, ``totp_key``, ``pin``) are set, runs the 6-step TOTP
+        auto-login to generate a fresh token.
+        """
         if name == "fyers":
             creds = FyersCredentials()
+            access_token = creds.access_token
+
+            # Auto-login if no pre-configured token
+            if not access_token and creds.fy_id and creds.totp_key and creds.pin:
+                logger.info("[fyers] No access_token -- running auto-login...")
+                from .fyers_auth import generate_fyers_token
+
+                access_token = generate_fyers_token(
+                    client_id=creds.client_id,
+                    secret_key=creds.secret_key,
+                    fy_id=creds.fy_id,
+                    totp_key=creds.totp_key,
+                    pin=creds.pin,
+                    redirect_uri=creds.redirect_uri,
+                    app_type=creds.app_type,
+                )
+                logger.info("[fyers] Auto-login successful -- token obtained")
+
             return {
-                "access_token": creds.access_token,
+                "access_token": access_token,
                 "client_id": creds.client_id,
             }
         if name == "zerodha":

@@ -93,6 +93,28 @@ async def _run(config: FeedConfig) -> None:
     try:
         # Start all components
         await processor.start()
+
+        # Subscribe to default symbols for live market data
+        default_symbols = [
+            "NSE:NIFTY50-INDEX",
+            "NSE:NIFTYBANK-INDEX",
+            "NSE:RELIANCE-EQ",
+            "NSE:TCS-EQ",
+            "NSE:INFY-EQ",
+            "NSE:HDFCBANK-EQ",
+            "NSE:ICICIBANK-EQ",
+            "NSE:SBIN-EQ",
+            "NSE:BHARTIARTL-EQ",
+            "NSE:ITC-EQ",
+        ]
+        if processor._broker_mgr and processor._broker_mgr.connected_brokers:
+            await processor._broker_mgr.subscribe(default_symbols)
+            logger.info(
+                "Subscribed to %d default symbols on %s",
+                len(default_symbols),
+                processor._broker_mgr.connected_brokers,
+            )
+
         logger.info(
             "Feed Processor (Pod 4) ready -- "
             "gRPC=:%d  health=:%d  env=%s",

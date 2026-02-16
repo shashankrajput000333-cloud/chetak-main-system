@@ -53,10 +53,20 @@ class FeedConfig(BaseSettings):
 
 
 class FyersCredentials(BaseSettings):
-    """Fyers SDK credentials (env prefix: ``FYERS_``)."""
+    """Fyers SDK credentials (env prefix: ``FYERS_``).
+
+    If ``access_token`` is empty but ``fy_id`` / ``totp_key`` / ``pin`` are
+    set, the auto-login flow will generate a fresh token at startup.
+    """
 
     access_token: str = ""
     client_id: str = ""
+    secret_key: str = ""
+    fy_id: str = ""
+    totp_key: str = ""
+    pin: str = ""
+    redirect_uri: str = "https://www.google.com"
+    app_type: str = "100"
 
     model_config = {"env_prefix": "FYERS_"}
 

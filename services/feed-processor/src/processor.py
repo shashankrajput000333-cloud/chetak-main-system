@@ -157,6 +157,8 @@ class OptimizedFeedProcessor:
         """
         start = time.monotonic()
         symbol = tick.symbol
+        if not symbol:
+            return  # Skip empty ticks (subscription acks, heartbeats)
         seq = tick.sequence
 
         # ── Sequence validation (P0 fix) ──────────────────────────────
