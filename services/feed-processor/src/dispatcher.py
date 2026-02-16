@@ -147,29 +147,58 @@ class TieredDispatcher:
     # ── Lifecycle ──────────────────────────────────────────────────────
 
     async def start(self) -> None:
-        """Connect to Redis + Kafka and start background writer loops."""
-        # Redis
-        self._redis = Redis.from_url(
-            self._config.redis_url,
-            decode_responses=False,
-            socket_keepalive=True,
-        )
-        await self._redis.ping()
-        logger.info("Redis connected: %s", self._config.redis_url)
+        """Connect to Redis + Kafka and start background writer loops.
 
-        # Kafka
+        Retries each connection up to 5 times with exponential backoff so that
+        transient startup-ordering issues (e.g. Redis not ready yet) don't kill
+        the entire feed processor.
+        """
+        # Redis (retry up to 5 times)
+        for attempt in range(5):
+            try:
+                self._redis = Redis.from_url(
+                    self._config.redis_url,
+                    decode_responses=False,
+                    socket_keepalive=True,
+                )
+                await self._redis.ping()
+                logger.info("Redis connected: %s", self._config.redis_url)
+                break
+            except Exception:
+                if attempt == 4:
+                    raise
+                delay = 2 ** attempt
+                logger.warning(
+                    "Redis connect attempt %d/5 failed, retrying in %ds...",
+                    attempt + 1, delay,
+                )
+                await asyncio.sleep(delay)
+
+        # Kafka (retry up to 5 times)
         from aiokafka import AIOKafkaProducer
 
-        self._kafka_producer = AIOKafkaProducer(
-            bootstrap_servers=self._config.kafka_bootstrap_servers,
-            linger_ms=self._config.kafka_linger_ms,
-            max_batch_size=self._config.kafka_batch_size,
-            compression_type=self._config.kafka_compression,
-            acks="all",
-            enable_idempotence=True,
-        )
-        await self._kafka_producer.start()
-        logger.info("Kafka producer started: %s", self._config.kafka_bootstrap_servers)
+        for attempt in range(5):
+            try:
+                self._kafka_producer = AIOKafkaProducer(
+                    bootstrap_servers=self._config.kafka_bootstrap_servers,
+                    linger_ms=self._config.kafka_linger_ms,
+                    max_batch_size=self._config.kafka_batch_size,
+                    compression_type=self._config.kafka_compression,
+                    acks="all",
+                    enable_idempotence=True,
+                )
+                await self._kafka_producer.start()
+                logger.info("Kafka producer started: %s", self._config.kafka_bootstrap_servers)
+                break
+            except Exception:
+                if attempt == 4:
+                    raise
+                delay = 2 ** attempt
+                logger.warning(
+                    "Kafka connect attempt %d/5 failed, retrying in %ds...",
+                    attempt + 1, delay,
+                )
+                await asyncio.sleep(delay)
 
         # Background writers
         self._redis_writer_task = asyncio.create_task(
@@ -307,7 +336,7 @@ class TieredDispatcher:
                     pipe.xadd(
                         f"tick:{item['symbol']}",
                         {"d": tick_bytes},
-                        maxlen=1_000,
+                        maxlen=10_000,
                         approximate=True,
                     )
                 await pipe.execute()

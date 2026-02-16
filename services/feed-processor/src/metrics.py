@@ -63,7 +63,6 @@ GRPC_TICKS_SENT = Counter(
 GRPC_BACKPRESSURE = Counter(
     "feed_grpc_backpressure_total",
     "gRPC subscriber queues that were full (tick dropped for that subscriber)",
-    ["symbol"],
 )
 
 # ── Redis writer ───────────────────────────────────────────────────────────
@@ -121,37 +120,31 @@ KAFKA_BACKPRESSURE = Counter(
 GAPS_DETECTED = Counter(
     "feed_sequence_gaps_detected_total",
     "Forward sequence gaps (missing ticks)",
-    ["symbol"],
 )
 
 LARGE_GAPS = Counter(
     "feed_sequence_large_gaps_total",
     "Gaps larger than 10 ticks (triggers Kafka recovery)",
-    ["symbol"],
 )
 
 OUT_OF_ORDER_TICKS = Counter(
     "feed_sequence_out_of_order_total",
     "Backward sequence numbers (duplicate/reordered)",
-    ["symbol"],
 )
 
 DUPLICATE_TICKS = Counter(
     "feed_sequence_duplicate_total",
     "Ticks skipped because seq <= last processed seq",
-    ["symbol"],
 )
 
 GAP_RECOVERY_REQUESTS = Counter(
     "feed_gap_recovery_requests_total",
     "Gap recovery tasks started",
-    ["symbol"],
 )
 
 GAP_RECOVERY_FAILURES = Counter(
     "feed_gap_recovery_failures_total",
     "Gap recovery tasks that failed",
-    ["symbol"],
 )
 
 # ── DLQ ────────────────────────────────────────────────────────────────────

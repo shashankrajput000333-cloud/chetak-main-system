@@ -14,6 +14,7 @@ Also owns:
 from __future__ import annotations
 
 import asyncio
+import collections
 import logging
 import time
 
@@ -66,8 +67,10 @@ class OptimizedFeedProcessor:
         self._broker_mgr: BrokerConnectionManager | None = None
         self._redis: Redis | None = None
 
-        # Sequence tracking (P0 fix)
-        self._last_sequences: dict[str, int] = {}
+        # Sequence tracking (P0 fix) -- bounded to max_symbols to prevent
+        # unbounded growth from symbol churn (e.g. options expiry rotation).
+        self._last_sequences: collections.OrderedDict[str, int] = collections.OrderedDict()
+        self._max_tracked_symbols: int = config.max_symbols
 
         # Background tasks (gap recovery etc.) -- tracked for shutdown cancellation
         self._background_tasks: set[asyncio.Task] = set()
@@ -173,17 +176,21 @@ class OptimizedFeedProcessor:
                         seq,
                         gap_size,
                     )
-                    GAPS_DETECTED.labels(symbol=symbol).inc(gap_size)
+                    GAPS_DETECTED.inc(gap_size)
                     await self._record_gap(symbol, expected, seq - 1)
 
                 elif seq < expected:
                     # Backward -- duplicate or reordered
-                    OUT_OF_ORDER_TICKS.labels(symbol=symbol).inc()
+                    OUT_OF_ORDER_TICKS.inc()
                     if seq <= last_seq:
-                        DUPLICATE_TICKS.labels(symbol=symbol).inc()
+                        DUPLICATE_TICKS.inc()
                         return  # skip already-processed
 
             self._last_sequences[symbol] = seq
+            self._last_sequences.move_to_end(symbol)
+            # Evict oldest symbols if tracking exceeds capacity
+            while len(self._last_sequences) > self._max_tracked_symbols:
+                self._last_sequences.popitem(last=False)
 
         # ── Register symbol for binary codec if needed ─────────────────
         if not BinaryTickCodec.is_registered(symbol):
@@ -231,7 +238,7 @@ class OptimizedFeedProcessor:
                 start_seq,
                 end_seq,
             )
-            LARGE_GAPS.labels(symbol=symbol).inc()
+            LARGE_GAPS.inc()
             task = asyncio.create_task(
                 self._recover_gap_from_kafka(symbol, start_seq, end_seq)
             )
@@ -265,10 +272,10 @@ class OptimizedFeedProcessor:
                     },
                     maxlen=100,
                 )
-            GAP_RECOVERY_REQUESTS.labels(symbol=symbol).inc()
+            GAP_RECOVERY_REQUESTS.inc()
         except Exception:
             logger.exception("Gap recovery failed for %s", symbol)
-            GAP_RECOVERY_FAILURES.labels(symbol=symbol).inc()
+            GAP_RECOVERY_FAILURES.inc()
 
     # ── Dead-letter queue ──────────────────────────────────────────────
 

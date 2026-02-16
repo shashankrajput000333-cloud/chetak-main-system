@@ -164,12 +164,14 @@ class TickServicer:
         if tick_proto is None:
             return
 
-        queues = self._subscribers.get(tick.symbol, [])
+        # Snapshot the list to avoid RuntimeError if a subscriber
+        # connects/disconnects while we iterate (list is mutated under _lock).
+        queues = list(self._subscribers.get(tick.symbol, []))
         for queue in queues:
             try:
                 queue.put_nowait(tick_proto)
             except asyncio.QueueFull:
-                GRPC_BACKPRESSURE.labels(symbol=tick.symbol).inc()
+                GRPC_BACKPRESSURE.inc()
 
     @property
     def subscriber_count(self) -> int:

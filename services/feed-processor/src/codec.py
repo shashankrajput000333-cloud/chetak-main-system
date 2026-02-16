@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import logging
 import struct
+import threading
 
 import xxhash
 
@@ -56,6 +57,7 @@ class BinaryTickCodec:
     # Populated once at startup via ``register_symbol``
     _symbol_to_id: dict[str, int] = {}
     _id_to_symbol: dict[int, str] = {}
+    _lock = threading.Lock()
 
     # ── Symbol registration ────────────────────────────────────────────
 
@@ -89,16 +91,17 @@ class BinaryTickCodec:
         if symbol_id is None:
             symbol_id = cls._stable_hash(symbol)
 
-        # Collision check
-        existing = cls._id_to_symbol.get(symbol_id)
-        if existing is not None and existing != symbol:
-            raise ValueError(
-                f"Symbol ID collision: '{symbol}' and '{existing}' "
-                f"both map to ID {symbol_id}"
-            )
+        with cls._lock:
+            # Collision check
+            existing = cls._id_to_symbol.get(symbol_id)
+            if existing is not None and existing != symbol:
+                raise ValueError(
+                    f"Symbol ID collision: '{symbol}' and '{existing}' "
+                    f"both map to ID {symbol_id}"
+                )
 
-        cls._symbol_to_id[symbol] = symbol_id
-        cls._id_to_symbol[symbol_id] = symbol
+            cls._symbol_to_id[symbol] = symbol_id
+            cls._id_to_symbol[symbol_id] = symbol
         return symbol_id
 
     @classmethod
