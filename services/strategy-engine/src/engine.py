@@ -137,6 +137,7 @@ class StrategyExecutionEngine:
         if self._config.ml_inference_enabled:
             try:
                 await self._model_server.load_models()
+                await self._model_server.start_reload_listener()
             except Exception:
                 logger.warning("ML model loading failed -- inference disabled")
 
@@ -359,6 +360,25 @@ class StrategyExecutionEngine:
         if order is None:
             return
 
+        # Stamp algo_id from strategy config (SEBI compliance)
+        config = self._strategy_configs.get(strategy_id)
+        if config:
+            order = OrderRequest(
+                strategy_id=order.strategy_id,
+                symbol=order.symbol,
+                side=order.side,
+                quantity=order.quantity,
+                price=order.price,
+                order_type=order.order_type,
+                stop_loss=order.stop_loss,
+                target=order.target,
+                trailing_stop_pct=order.trailing_stop_pct,
+                broker_id=order.broker_id,
+                idempotency_key=order.idempotency_key,
+                tag=order.tag,
+                algo_id=config.algo_id,
+            )
+
         # Size the order
         pm = self._position_managers.get(strategy_id)
         if pm and order.quantity == 0:
@@ -374,6 +394,7 @@ class StrategyExecutionEngine:
                 order_type=order.order_type,
                 stop_loss=order.stop_loss,
                 target=order.target,
+                algo_id=order.algo_id,
             )
 
         # Pre-trade risk check
@@ -401,6 +422,25 @@ class StrategyExecutionEngine:
 
         Returns True if published, False if rejected by risk checks.
         """
+        # Stamp algo_id from strategy config (SEBI compliance)
+        config = self._strategy_configs.get(order.strategy_id)
+        if config:
+            order = OrderRequest(
+                strategy_id=order.strategy_id,
+                symbol=order.symbol,
+                side=order.side,
+                quantity=order.quantity,
+                price=order.price,
+                order_type=order.order_type,
+                stop_loss=order.stop_loss,
+                target=order.target,
+                trailing_stop_pct=order.trailing_stop_pct,
+                broker_id=order.broker_id,
+                idempotency_key=order.idempotency_key,
+                tag=order.tag,
+                algo_id=config.algo_id,
+            )
+
         pm = self._position_managers.get(order.strategy_id)
         current_pos = pm.get_position(order.symbol) if pm else None
         current_qty = current_pos.current_qty if current_pos else 0
@@ -480,6 +520,7 @@ class StrategyExecutionEngine:
             await self._order_publisher.close()
 
         # Close ML
+        await self._model_server.stop_reload_listener()
         await self._model_server.close()
 
         logger.info("Engine shutdown complete")

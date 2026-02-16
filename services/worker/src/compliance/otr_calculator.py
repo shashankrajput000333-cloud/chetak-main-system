@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Callable, Coroutine
 from typing import Any
 from datetime import datetime, timezone
 
@@ -17,22 +18,31 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 logger = logging.getLogger(__name__)
 
+# Type alias for the violation callback.
+# Accepts a dict payload and returns an awaitable.
+OnViolationCallback = Callable[[dict[str, Any]], Coroutine[Any, Any, None]]
+
 
 class OTRCalculator:
     """
     Calculates Order-to-Trade Ratio (OTR) for different algorithms.
-    
+
     Formula: OTR = (Orders + Modifications + Cancellations) / Trades
-    
+
     If Trades == 0:
         OTR = Orders (if Orders > limit)
-        
+
     Alerts are triggered if OTR exceeds defined thresholds.
     """
-    
-    def __init__(self, db_engine: AsyncEngine):
+
+    def __init__(
+        self,
+        db_engine: AsyncEngine,
+        on_violation: OnViolationCallback | None = None,
+    ):
         self.db_engine = db_engine
-        
+        self._on_violation = on_violation
+
         # OTR Limits (Example default)
         self.otr_limit = 50.0
         self.check_interval_seconds = 60  # Check every minute
@@ -129,15 +139,40 @@ class OTRCalculator:
             logger.error(f"Error calculating OTR: {e}")
 
     async def _alert_violation(self, algo_id: str, otr: float, orders: int, trades: int) -> None:
-        """Trigger an alert for OTR violation."""
+        """Trigger an alert for OTR violation.
+
+        Logs the violation and, if a callback is configured, emits a
+        ``ComplianceViolationEvent``-style dict so the caller can publish
+        it to Kafka (or any other transport) without coupling this Logic
+        layer to infrastructure.
+        """
         logger.warning(
-            "OTR VIOLATION DETECTED", 
+            "OTR VIOLATION DETECTED",
             extra={
                 "algo_id": algo_id,
                 "otr": otr,
                 "limit": self.otr_limit,
                 "orders": orders,
-                "trades": trades
-            }
+                "trades": trades,
+            },
         )
-        # In a real system, we would publish to an alert topic or slack
+
+        # Emit compliance violation event via callback (QCLAW: no direct
+        # Kafka imports in the Logic layer).
+        if self._on_violation:
+            violation: dict[str, Any] = {
+                "event_type": "ComplianceViolation",
+                "violation_type": "OTR_BREACH",
+                "severity": "HIGH",
+                "algo_id": algo_id,
+                "otr_value": otr,
+                "otr_limit": self.otr_limit,
+                "order_count": orders,
+                "trade_count": trades,
+                "action_taken": "ALERT",
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+            try:
+                await self._on_violation(violation)
+            except Exception:
+                logger.exception("Failed to emit compliance violation event")

@@ -16,6 +16,7 @@ from typing import Any
 
 from chetak_models.order import OrderAck, OrderRequest
 
+from .algo_registry_validator import AlgoRegistryValidator
 from .fill_tracker import FillTracker
 from .gateway_abc import OMSGateway
 from .kill_switch import KillSwitch
@@ -61,6 +62,7 @@ class LocalOMSGateway(OMSGateway):
         self._router: OrderRouter | None = None
         self._lifecycle: OrderLifecycle | None = None
         self._fill_tracker: FillTracker | None = None
+        self._algo_validator: AlgoRegistryValidator | None = None
         self._kill_switch: KillSwitch = KillSwitch()
         self._reconciliation: ReconciliationEngine = ReconciliationEngine()
         self._kill_switch_lock = asyncio.Lock()
@@ -80,12 +82,17 @@ class LocalOMSGateway(OMSGateway):
         router: OrderRouter,
         lifecycle: OrderLifecycle,
         fill_tracker: FillTracker,
+        algo_validator: AlgoRegistryValidator | None = None,
     ) -> None:
         """Wire internal components. Call once during app startup."""
         self._router = router
         self._lifecycle = lifecycle
         self._fill_tracker = fill_tracker
-        logger.info("LocalOMSGateway configured with router + lifecycle + fill_tracker")
+        self._algo_validator = algo_validator
+        logger.info(
+            "LocalOMSGateway configured with router + lifecycle + fill_tracker"
+            + (" + algo_validator" if algo_validator else ""),
+        )
 
     def _evict_completed_orders(self) -> None:
         """Evict oldest completed orders when cache exceeds MAX_CACHED_ORDERS."""
@@ -120,6 +127,25 @@ class LocalOMSGateway(OMSGateway):
                 status="rejected",
                 reason=ks_reason,
             )
+
+        # ── SEBI algo_id validation (Gap A + J) ──────────────────────
+        if self._algo_validator is not None:
+            algo_ok, algo_reason = await self._algo_validator.validate(
+                request.algo_id,
+            )
+            if not algo_ok:
+                logger.warning(
+                    "Order rejected -- %s (strategy=%s symbol=%s)",
+                    algo_reason, request.strategy_id, request.symbol,
+                )
+                return OrderAck(
+                    order_id="",
+                    strategy_id=request.strategy_id,
+                    symbol=request.symbol,
+                    idempotency_key=getattr(request, "idempotency_key", "") or "",
+                    status="rejected",
+                    reason=algo_reason,
+                )
 
         # ── Idempotency guard ─────────────────────────────────────────
         idem_key = getattr(request, "idempotency_key", None) or ""

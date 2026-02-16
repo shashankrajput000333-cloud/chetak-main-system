@@ -21,10 +21,11 @@ TASKS_FAILED = Counter(
 ML_TRAINING_DURATION = Histogram(
     "worker_ml_training_seconds",
     "ML model training duration",
+    ["symbol"],
 )
 ML_MODELS_PUBLISHED = Counter(
     "worker_ml_models_published_total",
     "Models published to Redis",
-    ["model_type"],
+    ["symbol", "model_type"],
 )
 ACTIVE_TASKS = Gauge("worker_active_tasks", "Currently running tasks")

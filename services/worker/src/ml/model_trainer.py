@@ -10,11 +10,13 @@ Schedule: nightly at 16:00 IST (after market close + 30min buffer).
 from __future__ import annotations
 
 import logging
+import time
 from datetime import datetime, timezone
 from typing import Any
 
 import numpy as np
 
+from ..metrics import ML_MODELS_PUBLISHED, ML_TRAINING_DURATION
 from .feature_engineering import OfflineFeatureEngineer
 from .model_publisher import ModelPublisher
 from .validation import ModelValidator
@@ -85,6 +87,7 @@ class ModelTrainer:
             Model metadata dict with version tag, metrics, and status.
         """
         logger.info("Training model for %s with %d days lookback", symbol, lookback_days)
+        train_start = time.monotonic()
         timestamp = datetime.now(timezone.utc).strftime("%Y%m%d")
 
         # Step 1: Fetch OHLCV candles from TimescaleDB
@@ -180,6 +183,7 @@ class ModelTrainer:
                 )
                 metadata["status"] = "published"
                 metadata["redis_key"] = f"ml:model:{model_type}:champion"
+                ML_MODELS_PUBLISHED.labels(symbol=symbol, model_type=model_type).inc()
                 logger.info("Model %s published successfully (accuracy=%.3f)", version_tag, validation["accuracy"])
             except Exception:
                 logger.exception("Failed to publish model %s", version_tag)
@@ -192,6 +196,7 @@ class ModelTrainer:
             metadata["reject_reason"] = reason
             logger.warning("Model %s rejected: %s", version_tag, reason)
 
+        ML_TRAINING_DURATION.labels(symbol=symbol).observe(time.monotonic() - train_start)
         return metadata
 
     async def _fetch_candles(self, symbol: str, lookback_days: int) -> list[dict[str, Any]]:

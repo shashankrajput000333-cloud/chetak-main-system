@@ -29,3 +29,4 @@ class StrategyConfig:
     risk_budget: float = 50_000.0
     max_position_size: int = 100
     enabled: bool = True
+    algo_id: str = "LEGACY_MANUAL"  # SEBI-registered algo ID for this strategy

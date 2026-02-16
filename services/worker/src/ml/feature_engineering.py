@@ -3,6 +3,11 @@
 Reads historical data from TimescaleDB and computes features
 for model training. Uses the same FeatureComputer as online inference
 to guarantee parity.
+
+The IndicatorComputer bridges the gap between raw OHLCV candles and
+the indicator dicts expected by FeatureComputer. It computes technical
+indicators (RSI, MACD, EMAs, etc.) from price/volume history using
+numpy, then passes those indicator dicts to FeatureComputer.
 """
 
 from __future__ import annotations
@@ -18,19 +23,234 @@ from chetak_features.registry import CORE_FEATURES
 logger = logging.getLogger(__name__)
 
 
+class IndicatorComputer:
+    """Compute technical indicators from OHLCV candle history.
+
+    All methods operate on numpy arrays and return arrays of the same
+    length as the input.  Early entries that lack sufficient lookback
+    are set to NaN.
+    """
+
+    def compute_all(self, candles: list[dict[str, Any]]) -> list[dict[str, float]]:
+        """Return indicator dicts (same length as *candles*).
+
+        Early entries where lookback is insufficient will contain NaN
+        for the affected indicators.
+        """
+        n = len(candles)
+        if n == 0:
+            return []
+
+        closes = np.array([c["close"] for c in candles], dtype=np.float64)
+        highs = np.array([c["high"] for c in candles], dtype=np.float64)
+        lows = np.array([c["low"] for c in candles], dtype=np.float64)
+        volumes = np.array([c["volume"] for c in candles], dtype=np.float64)
+
+        rsi = self._rsi(closes, 14)
+        macd_line, macd_sig, macd_hist = self._macd(closes)
+        ema_9 = self._ema(closes, 9)
+        ema_21 = self._ema(closes, 21)
+        sma_20 = self._sma(closes, 20)
+        sma_50 = self._sma(closes, 50)
+        bb_pos = self._bb_position(closes, 20, 2.0)
+        atr_pct = self._atr_pct(highs, lows, closes, 14)
+        vol_ratio = self._volume_ratio(volumes, 20)
+
+        result: list[dict[str, float]] = []
+        for i in range(n):
+            price = closes[i]
+            safe = price > 0.0
+            result.append({
+                "rsi_14": float(rsi[i]),
+                "macd": float(macd_line[i]),
+                "macd_signal": float(macd_sig[i]),
+                "macd_histogram": float(macd_hist[i]),
+                "ema_9_ratio": float(ema_9[i] / price) if safe else float("nan"),
+                "ema_21_ratio": float(ema_21[i] / price) if safe else float("nan"),
+                "sma_20_ratio": float(sma_20[i] / price) if safe else float("nan"),
+                "sma_50_ratio": float(sma_50[i] / price) if safe else float("nan"),
+                "bb_position": float(bb_pos[i]),
+                "atr_14_pct": float(atr_pct[i]),
+                "volume_ratio": float(vol_ratio[i]),
+            })
+        return result
+
+    # ------------------------------------------------------------------
+    # Private helpers
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _ema(data: np.ndarray, period: int) -> np.ndarray:
+        """Exponential moving average."""
+        out = np.full_like(data, np.nan)
+        if len(data) < period:
+            return out
+        # Seed with SMA of the first *period* values
+        out[period - 1] = np.mean(data[:period])
+        k = 2.0 / (period + 1)
+        for i in range(period, len(data)):
+            out[i] = data[i] * k + out[i - 1] * (1.0 - k)
+        return out
+
+    @staticmethod
+    def _sma(data: np.ndarray, period: int) -> np.ndarray:
+        """Simple moving average using a cumulative-sum trick."""
+        out = np.full_like(data, np.nan)
+        if len(data) < period:
+            return out
+        cs = np.cumsum(data)
+        out[period - 1] = cs[period - 1] / period
+        out[period:] = (cs[period:] - cs[:-period]) / period
+        return out
+
+    @staticmethod
+    def _rsi(closes: np.ndarray, period: int) -> np.ndarray:
+        """RSI using Wilder's smoothing (NOT Cutler's)."""
+        out = np.full_like(closes, np.nan)
+        n = len(closes)
+        if n < period + 1:
+            return out
+
+        deltas = np.diff(closes)
+        gains = np.where(deltas > 0, deltas, 0.0)
+        losses = np.where(deltas < 0, -deltas, 0.0)
+
+        # Seed: simple average of first *period* changes
+        avg_gain = np.mean(gains[:period])
+        avg_loss = np.mean(losses[:period])
+
+        if avg_loss == 0.0:
+            out[period] = 100.0
+        else:
+            rs = avg_gain / avg_loss
+            out[period] = 100.0 - 100.0 / (1.0 + rs)
+
+        # Wilder's smoothing for the rest
+        for i in range(period, len(deltas)):
+            avg_gain = (avg_gain * (period - 1) + gains[i]) / period
+            avg_loss = (avg_loss * (period - 1) + losses[i]) / period
+            if avg_loss == 0.0:
+                out[i + 1] = 100.0
+            else:
+                rs = avg_gain / avg_loss
+                out[i + 1] = 100.0 - 100.0 / (1.0 + rs)
+        return out
+
+    def _macd(
+        self, closes: np.ndarray
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """MACD line, signal line, and histogram."""
+        ema12 = self._ema(closes, 12)
+        ema26 = self._ema(closes, 26)
+        macd_line = ema12 - ema26  # NaN where either EMA is NaN
+
+        # Signal = EMA(9) of MACD line.  We need to handle the leading NaNs.
+        signal = np.full_like(closes, np.nan)
+        histogram = np.full_like(closes, np.nan)
+
+        # The MACD line becomes valid at index 25 (0-based, after 26-period EMA seeds).
+        # Find the first non-NaN index in macd_line.
+        valid_mask = ~np.isnan(macd_line)
+        valid_idx = np.where(valid_mask)[0]
+        if len(valid_idx) < 9:
+            return macd_line, signal, histogram
+
+        start = int(valid_idx[0])
+        macd_valid = macd_line[start:]
+
+        # Compute EMA(9) of the valid MACD segment
+        sig_period = 9
+        sig_segment = np.full_like(macd_valid, np.nan)
+        sig_segment[sig_period - 1] = np.mean(macd_valid[:sig_period])
+        k = 2.0 / (sig_period + 1)
+        for i in range(sig_period, len(macd_valid)):
+            sig_segment[i] = macd_valid[i] * k + sig_segment[i - 1] * (1.0 - k)
+
+        signal[start:] = sig_segment
+        histogram = macd_line - signal  # NaN propagates correctly
+        return macd_line, signal, histogram
+
+    def _bb_position(
+        self, closes: np.ndarray, period: int, num_std: float
+    ) -> np.ndarray:
+        """Bollinger Band position: (price - lower) / (upper - lower)."""
+        out = np.full_like(closes, np.nan)
+        n = len(closes)
+        if n < period:
+            return out
+        sma = self._sma(closes, period)
+        # Rolling std using cumulative sums of squares
+        for i in range(period - 1, n):
+            window = closes[i - period + 1 : i + 1]
+            std = float(np.std(window, ddof=0))
+            upper = sma[i] + num_std * std
+            lower = sma[i] - num_std * std
+            band_width = upper - lower
+            if band_width > 0.0:
+                out[i] = (closes[i] - lower) / band_width
+            else:
+                out[i] = 0.5  # flat bands -- price is at midpoint
+        return out
+
+    def _atr_pct(
+        self,
+        highs: np.ndarray,
+        lows: np.ndarray,
+        closes: np.ndarray,
+        period: int,
+    ) -> np.ndarray:
+        """ATR(period) / price * 100."""
+        out = np.full_like(closes, np.nan)
+        n = len(closes)
+        if n < period + 1:
+            return out
+
+        # True Range series (starts at index 1)
+        tr = np.empty(n, dtype=np.float64)
+        tr[0] = highs[0] - lows[0]
+        for i in range(1, n):
+            hl = highs[i] - lows[i]
+            hc = abs(highs[i] - closes[i - 1])
+            lc = abs(lows[i] - closes[i - 1])
+            tr[i] = max(hl, hc, lc)
+
+        # Wilder's smoothing for ATR (same as RSI smoothing)
+        atr_val = np.mean(tr[1 : period + 1])
+        if closes[period] > 0.0:
+            out[period] = atr_val / closes[period] * 100.0
+
+        for i in range(period + 1, n):
+            atr_val = (atr_val * (period - 1) + tr[i]) / period
+            if closes[i] > 0.0:
+                out[i] = atr_val / closes[i] * 100.0
+        return out
+
+    def _volume_ratio(
+        self, volumes: np.ndarray, period: int
+    ) -> np.ndarray:
+        """Volume / SMA(volume, period)."""
+        out = np.full_like(volumes, np.nan)
+        sma = self._sma(volumes, period)
+        valid = sma > 0.0
+        out[valid] = volumes[valid] / sma[valid]
+        return out
+
+
 class OfflineFeatureEngineer:
     """Compute features from historical candle data for training."""
 
     def __init__(self) -> None:
         self._computer = FeatureComputer()
+        self._indicator_computer = IndicatorComputer()
 
     def compute_from_candles(
         self, candles: list[dict[str, Any]]
     ) -> tuple[np.ndarray | None, list[int]]:
         """Compute feature matrix from a list of OHLCV candle dicts.
 
-        Each candle should have keys: open, high, low, close, volume, plus
-        indicator values (ema_9, rsi_14, etc.)
+        Each candle needs only: open, high, low, close, volume.
+        Technical indicators are computed internally from the OHLCV history
+        and then passed to FeatureComputer.
 
         Returns:
             (feature_matrix, valid_indices) where:
@@ -40,16 +260,26 @@ class OfflineFeatureEngineer:
         """
         if not candles:
             return None, []
-        features = []
+
+        # Step 1: compute indicator dicts from raw OHLCV
+        indicator_rows = self._indicator_computer.compute_all(candles)
+
+        # Step 2: feed indicator dicts into FeatureComputer
+        features: list[np.ndarray] = []
         valid_indices: list[int] = []
-        for idx, candle in enumerate(candles):
+        for idx, (indicators, candle) in enumerate(
+            zip(indicator_rows, candles)
+        ):
             vec = self._computer.compute(
-                indicators=candle,
+                indicators=indicators,
                 price=candle.get("close", 0.0),
             )
             if vec is not None:
-                features.append(vec)
-                valid_indices.append(idx)
+                # Skip rows where ALL indicator values are NaN
+                if not np.all(np.isnan(vec)):
+                    features.append(vec)
+                    valid_indices.append(idx)
+
         if not features:
             return None, []
         return np.stack(features), valid_indices

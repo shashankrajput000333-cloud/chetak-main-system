@@ -18,6 +18,7 @@ Redis key pattern (set by ModelPublisher):
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import pickle
 import time
@@ -33,6 +34,9 @@ logger = logging.getLogger(__name__)
 # ``ml:model:xgboost_signal_nifty:champion``.  Callers can override via
 # the ``model_types`` constructor argument.
 _DEFAULT_MODEL_TYPES = ("xgboost_signal_nifty",)
+
+# Pub/sub channel published by ModelPublisher in Pod 7 after training completes.
+_RELOAD_CHANNEL = "ml:model:updated"
 
 
 class ModelServer:
@@ -55,6 +59,7 @@ class ModelServer:
         self._models: dict[str, object] = {}
         self._model_versions: dict[str, str] = {}
         self._model_types = model_types
+        self._reload_task: asyncio.Task[None] | None = None
 
     async def connect(self) -> None:
         self._redis = Redis.from_url(self._redis_url, decode_responses=False)
@@ -126,6 +131,85 @@ class ModelServer:
     @property
     def has_models(self) -> bool:
         return len(self._models) > 0
+
+    # ── Pub/sub hot-reload ──────────────────────────────────────────────
+
+    async def start_reload_listener(self) -> None:
+        """Subscribe to ``ml:model:updated`` and reload models on notification.
+
+        Creates a background asyncio task that listens for pub/sub messages
+        published by the worker training pipeline (Pod 7) after a new champion
+        model is written to Redis DB 4.  On each message the full model set
+        is reloaded via :meth:`load_models`.
+
+        Reconnects automatically if the Redis connection drops.
+        """
+        if self._reload_task is not None:
+            logger.warning("Reload listener already running")
+            return
+
+        self._reload_task = asyncio.create_task(
+            self._reload_loop(), name="ml-model-reload-listener"
+        )
+        logger.info("ML model reload listener started on channel '%s'", _RELOAD_CHANNEL)
+
+    async def stop_reload_listener(self) -> None:
+        """Cancel the background reload listener task."""
+        if self._reload_task is None:
+            return
+
+        self._reload_task.cancel()
+        try:
+            await self._reload_task
+        except asyncio.CancelledError:
+            pass
+        self._reload_task = None
+        logger.info("ML model reload listener stopped")
+
+    async def _reload_loop(self) -> None:
+        """Internal loop: subscribe, listen, reload, reconnect on failure."""
+        retry_delay = 1.0
+        max_retry_delay = 30.0
+
+        while True:
+            sub_redis: Redis | None = None
+            try:
+                sub_redis = Redis.from_url(self._redis_url, decode_responses=True)
+                await sub_redis.ping()
+                pubsub = sub_redis.pubsub()
+                await pubsub.subscribe(_RELOAD_CHANNEL)
+                logger.info("Subscribed to '%s' for model hot-reload", _RELOAD_CHANNEL)
+                retry_delay = 1.0  # reset on successful connect
+
+                async for message in pubsub.listen():
+                    if message["type"] != "message":
+                        continue
+                    payload = message.get("data", "")
+                    logger.info(
+                        "Received model update notification: %s -- reloading models",
+                        payload,
+                    )
+                    try:
+                        await self.load_models()
+                        logger.info("Models reloaded successfully after pub/sub notification")
+                    except Exception:
+                        logger.exception("Failed to reload models after notification")
+
+            except asyncio.CancelledError:
+                logger.debug("Reload listener cancelled")
+                break
+            except Exception:
+                logger.exception(
+                    "Reload listener error -- reconnecting in %.0fs", retry_delay
+                )
+                await asyncio.sleep(retry_delay)
+                retry_delay = min(retry_delay * 2, max_retry_delay)
+            finally:
+                if sub_redis is not None:
+                    try:
+                        await sub_redis.close()
+                    except Exception:
+                        pass
 
     # ── Internal ───────────────────────────────────────────────────────
 
