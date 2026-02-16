@@ -15,9 +15,10 @@
 | **SEBI Compliance** | ✅ DONE | Algo Registry, Order Tagging, OTR Monitoring |
 | **Performance** | ✅ DONE | `orjson` serialization, 5ms linger, LZ4 compression |
 
-**New Documentation**:
-- [System Technical Reference](file:///C:/Users/shash/.gemini/antigravity/brain/05fad0ae-ff78-40ff-8e8d-876d084d7079/system_technical_reference.md)
-- [SEBI Compliance Spec](file:///C:/Users/shash/.gemini/antigravity/brain/05fad0ae-ff78-40ff-8e8d-876d084d7079/sebi_compliance_specification.md)
+**Improvement Roadmap (Phases 1-3 complete)**:
+- P0: DI factories return ABCs, OrderRouter public API
+- P1: OrderAckFactory, Protocol types, guard methods, json_col utility
+- CI: GitHub Actions (lint + test-backend + test-frontend)
 
 ---
 
@@ -27,16 +28,16 @@
 |---------|-------|--------|
 | Feed Processor (Pod 4) | 42 | PASS |
 | Strategy Engine (Pod 6) | 55 | PASS |
-| Backend + OMS (Pod 5) | 142 | PASS (2 pre-existing auth fixture failures) |
+| Backend + OMS (Pod 5) | 160 | PASS |
 | Simulation (Pod 8) | 25 | PASS |
 | Frontend (Pod 9) | 223 | PASS |
-| **Total** | **487** | **ALL PASS (verified 2026-02-16)** |
+| **Total** | **505** | **ALL PASS (verified 2026-02-16)** |
 
 | Additional Suite | Tests | Status |
 |------------------|-------|--------|
 | Shared Packages (6 packages) | 32 | PASS (last known green) |
 | Backend Integration Tests (Docker DB) | 50 | PASS (real Postgres) |
-| **Grand Total** | **569** | **ALL PASS** |
+| **Grand Total** | **587** | **ALL PASS** |
 
 Commands:
 - `make test` -- core services (126 tests)

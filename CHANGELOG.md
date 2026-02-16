@@ -32,6 +32,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Improvement Roadmap Phases 1-3 (2026-02-16)
+
+#### Refactored
+- **DI factories** (`deps.py`): Return ABC types (`OrderRepository`, etc.), lazy-import concrete `Pg*` inside function body
+- **OrderAckFactory** (`oms/models.py`): Static factory with `.accepted()/.rejected()/.cancelled()/.duplicate()` replacing inline `OrderAck(...)` across gateway
+- **Guard methods** (`gateway.py`): Extracted kill-switch, algo_id, and idempotency checks into private methods; `submit_order` reduced from ~120 to ~40 lines
+- **Protocol types** (`order_lifecycle.py`): `DBPool`, `EventBus`, `PubSubChannel` replace `Any | None` for infrastructure deps
+- **json_col utility** (`repositories/mapper.py`): Replaced ~30 inline `json.loads(row["x"]) if isinstance(...)` patterns
+- **OrderRouter public API**: Added `get_broker_positions()` and `get_broker_order_status()` methods
+- **Prometheus metrics dedup** (`oms/metrics.py`): Re-exports from `business_metrics.py` instead of defining duplicate metrics
+
+#### Added
+- **GitHub Actions CI** (`.github/workflows/ci.yml`): 3-job pipeline (lint-python, test-backend, test-frontend)
+- **5 new test files**: test_deps_return_types, test_order_ack_factory, test_order_router_api, test_lifecycle_protocols, test_repo_mapper
+
+#### Improved
+- **CLAUDE.md**: Trimmed from 369 to 229 lines; added OMS Code Patterns and Gotchas; removed stale machine-local links, redundant model selection, and unregistered skills table
+
 ### Context7 Recommendations: 6 Infrastructure Enhancements (2026-02-16)
 
 #### Added
