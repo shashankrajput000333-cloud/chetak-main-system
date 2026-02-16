@@ -1,0 +1,356 @@
+{
+    "version": "1.0",
+    "project": {
+        "name": "Chetak Trading Platform",
+        "type": "trading-platform",
+        "description": "High-frequency algorithmic trading platform with microservices architecture",
+        "repository": {
+            "type": "git",
+            "url": "https://github.com/shashankrajput000333/chetak-main-system",
+            "branch": "main"
+        }
+    },
+    "architecture": {
+        "pattern": "CLAW",
+        "layers": {
+            "command": "API endpoints, gRPC handlers",
+            "logic": "Business rules, pure functions (NO infrastructure imports)",
+            "adapter": "DB repos, Redis, Kafka, broker SDKs",
+            "worker": "Celery tasks, background loops"
+        },
+        "services": [
+            {
+                "name": "backend",
+                "path": "services/backend",
+                "port": 8000,
+                "language": "python",
+                "framework": "fastapi"
+            },
+            {
+                "name": "strategy-engine",
+                "path": "services/strategy-engine",
+                "port": 8002,
+                "language": "python",
+                "framework": "custom"
+            },
+            {
+                "name": "feed-processor",
+                "path": "services/feed-processor",
+                "port": 8001,
+                "language": "python",
+                "framework": "grpc"
+            },
+            {
+                "name": "worker",
+                "path": "services/worker",
+                "port": 9100,
+                "language": "python",
+                "framework": "celery"
+            },
+            {
+                "name": "simulation",
+                "path": "services/simulation",
+                "port": 8003,
+                "language": "python",
+                "framework": "custom"
+            },
+            {
+                "name": "frontend",
+                "path": "services/frontend",
+                "port": 3000,
+                "language": "typescript",
+                "framework": "react"
+            }
+        ]
+    },
+    "codebase": {
+        "languages": [
+            "python",
+            "typescript",
+            "javascript"
+        ],
+        "frameworks": [
+            "fastapi",
+            "react",
+            "celery"
+        ],
+        "databases": [
+            "postgresql",
+            "timescaledb",
+            "redis"
+        ],
+        "messageQueue": [
+            "kafka"
+        ],
+        "testing": {
+            "python": "pytest",
+            "typescript": "vitest"
+        },
+        "linting": {
+            "python": "ruff",
+            "typescript": "eslint"
+        },
+        "typeChecking": {
+            "python": "mypy",
+            "typescript": "tsc"
+        }
+    },
+    "extensionPoints": {
+        "strategies": {
+            "decorator": "@register_strategy",
+            "path": "packages/chetak-strategies/src/chetak_strategies/builtin/",
+            "examples": [
+                "mean_reversion",
+                "momentum_intraday",
+                "ml_signal"
+            ]
+        },
+        "indicators": {
+            "decorator": "@register_indicator",
+            "path": "packages/chetak-strategies/src/chetak_strategies/indicators/",
+            "examples": [
+                "rsi",
+                "macd",
+                "ema"
+            ]
+        },
+        "executionAdapters": {
+            "decorator": "@register_execution_adapter",
+            "path": "services/backend/src/oms/execution/adapters/",
+            "examples": [
+                "zerodha",
+                "fyers",
+                "upstox",
+                "shoonya"
+            ]
+        },
+        "orderTypes": {
+            "decorator": "@register_order_type",
+            "path": "services/backend/src/oms/order_types/",
+            "examples": [
+                "bracket",
+                "cover",
+                "gtt"
+            ]
+        },
+        "riskChecks": {
+            "decorator": "@register_risk_check",
+            "path": "services/backend/src/oms/risk/checks/",
+            "examples": [
+                "position_limit",
+                "daily_loss_limit"
+            ]
+        },
+        "notificationChannels": {
+            "decorator": "@register_channel",
+            "path": "services/worker/src/notifications/channels/",
+            "examples": [
+                "telegram",
+                "email",
+                "log"
+            ]
+        }
+    },
+    "documentation": {
+        "masterContext": "CLAUDE.md",
+        "architecture": "docs/design/ARCHITECTURE_HLD_LLD.md",
+        "oms": "docs/design/OMS_ARCHITECTURE.md",
+        "implementationStatus": "docs/design/IMPLEMENTATION_STATUS.md",
+        "adr": "docs/adr/",
+        "enhancements": "docs/enhancements/",
+        "progress": "docs/progress/"
+    },
+    "development": {
+        "standards": {
+            "pythonVersion": "3.12+",
+            "typeHints": "required",
+            "asyncFirst": true,
+            "maxFileLines": 300,
+            "maxHandlerLines": 15,
+            "pydanticVersion": 2
+        },
+        "workflows": {
+            "feature": [
+                "Create implementation plan",
+                "Get user approval",
+                "Implement with CLAW layers",
+                "Add tests",
+                "Update CHANGELOG.md",
+                "Create PR"
+            ],
+            "bugfix": [
+                "Identify root cause",
+                "Fix issue",
+                "Add regression test",
+                "Update CHANGELOG.md"
+            ]
+        }
+    },
+    "plugins": {
+        "github": {
+            "enabled": true,
+            "features": [
+                "code_search",
+                "create_pr",
+                "list_issues"
+            ],
+            "defaultBranch": "main",
+            "prTemplate": ".github/pull_request_template.md"
+        },
+        "code-review": {
+            "enabled": true,
+            "rules": [
+                "Check CLAW layer compliance",
+                "Verify type hints",
+                "Check async/await usage",
+                "Validate max file/function lines",
+                "Check for infrastructure imports in Logic layer"
+            ],
+            "autoFix": false
+        },
+        "greptile": {
+            "enabled": true,
+            "searchPaths": [
+                "services/",
+                "packages/"
+            ],
+            "excludePaths": [
+                "**/__pycache__",
+                "**/node_modules",
+                "**/.venv",
+                "**/dist"
+            ]
+        },
+        "feature-dev": {
+            "enabled": true,
+            "taskTracking": true,
+            "autoDocumentation": true,
+            "requireTests": true
+        },
+        "commit-commands": {
+            "enabled": true,
+            "format": "<type>(<scope>): <description>",
+            "types": [
+                "feat",
+                "fix",
+                "docs",
+                "refactor",
+                "test",
+                "chore"
+            ],
+            "coAuthor": "Claude Opus 4.6 <noreply@anthropic.com>"
+        },
+        "security-guidance": {
+            "enabled": true,
+            "criticalPaths": [
+                "services/backend/src/oms/",
+                "services/backend/src/api/v1/endpoints/auth.py",
+                "services/backend/src/api/v1/endpoints/brokers/"
+            ],
+            "sensitivePatterns": [
+                "password",
+                "secret",
+                "token",
+                "api_key"
+            ]
+        },
+        "playwright": {
+            "enabled": true,
+            "testPaths": [
+                "services/frontend/tests/e2e/"
+            ],
+            "browsers": [
+                "chromium"
+            ],
+            "headless": true,
+            "screenshots": true,
+            "videoOnFailure": true
+        },
+        "typescript-lsp": {
+            "enabled": true,
+            "strictMode": true,
+            "projectPath": "services/frontend",
+            "autoImport": true
+        },
+        "superpowers": {
+            "enabled": true,
+            "features": [
+                "tdd",
+                "debugging",
+                "planning"
+            ],
+            "testFramework": "pytest"
+        }
+    },
+    "mcp": {
+        "servers": {
+            "github": {
+                "enabled": true,
+                "command": "npx",
+                "args": [
+                    "-y",
+                    "@modelcontextprotocol/server-github"
+                ],
+                "env": {
+                    "GITHUB_PERSONAL_ACCESS_TOKEN": "${GITHUB_TOKEN}"
+                }
+            },
+            "filesystem": {
+                "enabled": true,
+                "command": "npx",
+                "args": [
+                    "-y",
+                    "@modelcontextprotocol/server-filesystem",
+                    "${PROJECT_ROOT}"
+                ],
+                "allowedDirectories": [
+                    "services/",
+                    "packages/",
+                    "docs/",
+                    "tests/",
+                    ".cursor/",
+                    ".claude/"
+                ]
+            }
+        }
+    },
+    "context": {
+        "autoLoad": [
+            "CLAUDE.md",
+            ".cursorrules"
+        ],
+        "loadOnDemand": {
+            "python": [
+                ".cursor/rules/claw-architecture.mdc",
+                ".cursor/rules/python-backend.mdc"
+            ],
+            "typescript": [
+                ".cursor/rules/react-frontend.mdc"
+            ],
+            "trading": [
+                ".cursor/rules/oms-trading.mdc",
+                ".cursor/rules/strategy-development.mdc"
+            ]
+        }
+    },
+    "aiAssistance": {
+        "modelPreferences": {
+            "planning": "opus",
+            "implementation": "sonnet",
+            "quickFixes": "haiku"
+        },
+        "skills": [
+            "gap-audit",
+            "phase-implement",
+            "strategy-scaffold",
+            "code-review",
+            "test-generate",
+            "parallel-work",
+            "context-optimizer",
+            "change-tracker",
+            "auto-configure",
+            "checklist",
+            "model-selector"
+        ]
+    }
+}
