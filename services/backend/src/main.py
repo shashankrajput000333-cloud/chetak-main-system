@@ -372,11 +372,17 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
         request.url.path,
         exc.errors(),
     )
+    errors = []
+    for err in exc.errors():
+        clean = {k: (str(v) if not isinstance(v, (str, int, float, bool, list, dict, type(None))) else v) for k, v in err.items()}
+        if "ctx" in err and isinstance(err["ctx"], dict):
+            clean["ctx"] = {k: str(v) for k, v in err["ctx"].items()}
+        errors.append(clean)
     return JSONResponse(
         status_code=422,
         content={
             "error": "validation_error",
-            "detail": exc.errors(),
+            "detail": errors,
             "path": request.url.path,
         },
     )

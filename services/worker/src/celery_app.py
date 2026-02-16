@@ -5,10 +5,13 @@ Includes:
 - Beat schedule for periodic tasks
 - Worker lifecycle hooks for metrics
 - BaseTaskWithRetry for exponential backoff on transient failures
+- OpenTelemetry auto-instrumentation for Celery tasks
 """
 from celery import Celery, Task
 from celery.schedules import crontab
 from celery.signals import worker_ready, worker_shutdown
+
+from chetak_config_common.tracing import configure_tracing, instrument_redis
 
 from . import metrics as _metrics  # noqa: F401 - register Prometheus collectors
 from .config import WorkerConfig
@@ -145,11 +148,12 @@ app.conf.update(
         },
 
         # ── ML Training Pipeline ──────────────────────────────────────────
-        # ML model training: 16:00 IST daily (after market close + 30min buffer)
+        # ML batch training: 16:00 IST daily (after market close + 30min buffer)
+        # Fan-out across all configured symbols in parallel via Celery group()
         "train-ml-models-daily": {
-            "task": "worker.train_model",
+            "task": "worker.train_models_batch",
             "schedule": crontab(hour=16, minute=0),
-            "kwargs": {"symbol": "NIFTY", "lookback_days": 90},
+            "kwargs": {"lookback_days": 90},
             "options": {"queue": "ml"},
         },
     },
@@ -167,6 +171,7 @@ app.conf.update(
         "worker.detect_data_gaps": {"queue": "data"},
         "worker.apply_corporate_actions": {"queue": "data"},
         "worker.train_model": {"queue": "ml"},
+        "worker.train_models_batch": {"queue": "ml"},
         "worker.run_walk_forward": {"queue": "data"},
         "worker.send_telegram": {"queue": "notifications"},
         "worker.send_email": {"queue": "notifications"},
@@ -185,6 +190,18 @@ app.autodiscover_tasks(["src.tasks"])
 def _on_worker_ready(**_kwargs) -> None:
     config = WorkerConfig()
     start_metrics_server(config.metrics_port)
+
+    # OpenTelemetry distributed tracing
+    configure_tracing(service_name="chetak-worker", otlp_endpoint="http://tempo:4317")
+    instrument_redis()
+
+    # Auto-instrument Celery tasks
+    try:
+        from opentelemetry.instrumentation.celery import CeleryInstrumentor
+
+        CeleryInstrumentor().instrument()
+    except ImportError:
+        pass
 
 
 @worker_shutdown.connect

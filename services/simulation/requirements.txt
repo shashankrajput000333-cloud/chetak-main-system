@@ -20,6 +20,13 @@ orjson==3.10.0
 # Monitoring
 prometheus-client==0.21.0
 
+# OpenTelemetry (Tracing)
+opentelemetry-api==1.29.0
+opentelemetry-sdk==1.29.0
+opentelemetry-exporter-otlp==1.29.0
+opentelemetry-instrumentation-fastapi==0.50b0
+opentelemetry-instrumentation-redis==0.50b0
+
 # HTTP client (Chartink scanner)
 httpx==0.28.0
 

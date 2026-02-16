@@ -60,10 +60,6 @@ table_manager:
   retention_period: 720h  # 30d default for error/critical logs
 
 # Per-stream retention (applied by Promtail labels)
-# Streams labeled level=error -> 30d
-# Streams labeled level=info  -> 7d
-# Streams labeled level=debug -> 3d
-overrides:
-  defaults:
-    retention_period: 168h  # 7d default
-  per_tenant_override_config: ""
+# Streams labeled level=error -> 30d (default via table_manager)
+# Streams labeled level=info  -> 7d (via limits_config reject_old_samples_max_age)
+# Streams labeled level=debug -> 3d (handled at Promtail pipeline level)

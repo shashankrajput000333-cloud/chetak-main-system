@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 import uuid
@@ -22,8 +22,9 @@ class BaseEvent(ABC):
     event_id: str
     timestamp: int  # Milliseconds since epoch
 
-    # Discriminator field -- set by each concrete subclass
-    event_type: str = ""
+    # Discriminator field -- set by each concrete subclass (kw_only to avoid
+    # dataclass ordering issues in subclasses with non-default fields)
+    event_type: str = field(default="", kw_only=True)
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
         """Auto-register concrete event subclasses in the type registry."""

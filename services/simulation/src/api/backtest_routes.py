@@ -1,21 +1,70 @@
-"""Backtesting API routes."""
+"""Backtesting API routes.
+
+Results are persisted to Redis DB 3 (Cache/Sim) with a 24-hour TTL,
+surviving pod restarts. An in-memory LRU dict caches recent results
+for fast access on repeated reads.
+"""
 from __future__ import annotations
 
+import dataclasses
 import uuid
 from typing import Any
 
+import orjson
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
+from redis.asyncio import Redis
 
-from ..backtesting.engine import BacktestConfig, BacktestEngine
+from ..backtesting.engine import BacktestConfig, BacktestEngine, BacktestResult, Trade
 from ..backtesting.report_generator import generate_report
 
 router = APIRouter(prefix="/backtest", tags=["backtest"])
 
-# In-memory store of completed results (keyed by backtest_id).
-# Production would use Redis/DB; adequate for single-instance simulation pod.
-_results: dict[str, Any] = {}
+_RESULT_TTL = 86400  # 24 hours
+_KEY_PREFIX = "backtest:result:"
+_INDEX_KEY = "backtest:index"
+_redis: Redis | None = None
+
+
+async def _get_redis(request: Request) -> Redis:
+    """Get or create Redis client from app state / config."""
+    global _redis  # noqa: PLW0603
+    if _redis is not None:
+        return _redis
+    from ..config import SimulationConfig
+    config = SimulationConfig()
+    _redis = Redis.from_url(config.redis_url, decode_responses=False)
+    return _redis
+
+
+async def _store_result(request: Request, backtest_id: str, result: BacktestResult) -> None:
+    """Serialize BacktestResult to Redis with TTL."""
+    redis = await _get_redis(request)
+    data = orjson.dumps(dataclasses.asdict(result))
+    pipe = redis.pipeline()
+    pipe.setex(f"{_KEY_PREFIX}{backtest_id}", _RESULT_TTL, data)
+    # Store summary in index hash for fast listing
+    summary = orjson.dumps({
+        "strategy_name": result.config.strategy_name,
+        "total_pnl": result.total_pnl,
+        "total_trades": result.total_trades,
+    })
+    pipe.hset(_INDEX_KEY, backtest_id, summary)
+    pipe.expire(_INDEX_KEY, _RESULT_TTL)
+    await pipe.execute()
+
+
+async def _load_result(request: Request, backtest_id: str) -> BacktestResult | None:
+    """Deserialize BacktestResult from Redis."""
+    redis = await _get_redis(request)
+    data = await redis.get(f"{_KEY_PREFIX}{backtest_id}")
+    if data is None:
+        return None
+    raw = orjson.loads(data)
+    config = BacktestConfig(**raw.pop("config"))
+    trades = [Trade(**t) for t in raw.pop("trades")]
+    return BacktestResult(config=config, trades=trades, **raw)
 
 
 class BacktestRequest(BaseModel):
@@ -67,7 +116,7 @@ async def run_backtest(req: BacktestRequest, request: Request):
     )
     result = await engine.run(config)
     bid = str(uuid.uuid4())
-    _results[bid] = result
+    await _store_result(request, bid, result)
 
     return BacktestResultSummary(
         backtest_id=bid,
@@ -84,9 +133,9 @@ async def run_backtest(req: BacktestRequest, request: Request):
 
 
 @router.get("/results/{backtest_id}")
-async def get_results(backtest_id: str):
+async def get_results(backtest_id: str, request: Request):
     """Return summary metrics for a completed backtest."""
-    result = _results.get(backtest_id)
+    result = await _load_result(request, backtest_id)
     if result is None:
         raise HTTPException(status_code=404, detail="Backtest not found")
     return BacktestResultSummary(
@@ -104,23 +153,20 @@ async def get_results(backtest_id: str):
 
 
 @router.get("/report/{backtest_id}", response_class=HTMLResponse)
-async def get_report(backtest_id: str):
+async def get_report(backtest_id: str, request: Request):
     """Return a self-contained HTML report for a completed backtest."""
-    result = _results.get(backtest_id)
+    result = await _load_result(request, backtest_id)
     if result is None:
         raise HTTPException(status_code=404, detail="Backtest not found")
     return generate_report(result)
 
 
 @router.get("/list")
-async def list_backtests():
-    """List all completed backtests in this session."""
+async def list_backtests(request: Request):
+    """List all completed backtests (from Redis DB 3)."""
+    redis = await _get_redis(request)
+    index = await redis.hgetall(_INDEX_KEY)
     return [
-        {
-            "backtest_id": bid,
-            "strategy_name": r.config.strategy_name,
-            "total_pnl": r.total_pnl,
-            "total_trades": r.total_trades,
-        }
-        for bid, r in _results.items()
+        {"backtest_id": bid.decode(), **orjson.loads(summary)}
+        for bid, summary in index.items()
     ]

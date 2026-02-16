@@ -2,18 +2,19 @@
 
 Models are loaded from **Redis DB 4** where they are published by the
 training pipeline in Pod 7 (Worker).  The server supports:
-  * XGBoost (via pickled ``XGBClassifier``)
+  * XGBoost (via native JSON format -- preferred, secure, versionable)
   * LightGBM (via pickled model or model string)
   * Fallback: pickle for any sklearn-like model
 
 Model lifecycle:
-  1. Pod 7 serialises model via ``pickle.dumps()`` + writes to Redis DB 4
+  1. Pod 7 serialises model (XGBoost JSON or pickle) + writes to Redis DB 4
   2. Pod 6 loads on startup and on ``ml:model:updated`` pub/sub notification
-  3. Inference: feature vector -> model.predict_proba() -> score in [-1, 1]
+  3. Pod 6 listens for ``__keyevent@4__:expired`` to handle model TTL expiry
+  4. Inference: feature vector -> model.predict_proba() -> score in [-1, 1]
 
 Redis key pattern (set by ModelPublisher):
   * ``ml:model:{model_type}:champion``  -- serialised model bytes
-  * ``ml:model:{model_type}:meta``      -- JSON metadata
+  * ``ml:model:{model_type}:meta``      -- JSON metadata (includes serialization_format)
 """
 
 from __future__ import annotations
@@ -58,8 +59,10 @@ class ModelServer:
         self._redis: Redis | None = None
         self._models: dict[str, object] = {}
         self._model_versions: dict[str, str] = {}
+        self._model_formats: dict[str, str] = {}  # serialization_format per model
         self._model_types = model_types
         self._reload_task: asyncio.Task[None] | None = None
+        self._expiry_task: asyncio.Task[None] | None = None
 
     async def connect(self) -> None:
         self._redis = Redis.from_url(self._redis_url, decode_responses=False)
@@ -89,19 +92,22 @@ class ModelServer:
                 meta_key = f"ml:model:{model_type}:meta"
                 meta_raw = await self._redis.get(meta_key)
                 version_str = "unknown"
+                fmt = ""
                 if meta_raw:
                     import orjson
 
                     meta = orjson.loads(meta_raw)
                     version_str = meta.get("version", "unknown")
+                    fmt = meta.get("serialization_format", "")
 
-                model = self._deserialize(data)
+                model = self._deserialize(data, fmt)
                 if model is not None:
                     self._models[model_type] = model
                     self._model_versions[model_type] = version_str
+                    self._model_formats[model_type] = fmt
                     ML_MODEL_LOADED.labels(model_name=model_type).set(1)
                     logger.info(
-                        "Loaded model: %s version=%s", model_type, version_str
+                        "Loaded model: %s version=%s fmt=%s", model_type, version_str, fmt or "auto"
                     )
             except Exception:
                 logger.exception("Failed to load model: %s", model_type)
@@ -166,6 +172,91 @@ class ModelServer:
         self._reload_task = None
         logger.info("ML model reload listener stopped")
 
+    # ── Keyspace expiry listener ─────────────────────────────────────
+
+    async def start_expiry_listener(self) -> None:
+        """Subscribe to ``__keyevent@4__:expired`` to handle model TTL expiry.
+
+        When a model key expires in Redis DB 4, this listener removes the
+        stale model from the in-memory cache so inference falls back gracefully.
+        Requires Redis ``notify-keyspace-events Ex`` configuration.
+        """
+        if self._expiry_task is not None:
+            logger.warning("Expiry listener already running")
+            return
+
+        self._expiry_task = asyncio.create_task(
+            self._expiry_loop(), name="ml-model-expiry-listener"
+        )
+        logger.info("ML model expiry listener started")
+
+    async def stop_expiry_listener(self) -> None:
+        """Cancel the background expiry listener task."""
+        if self._expiry_task is None:
+            return
+
+        self._expiry_task.cancel()
+        try:
+            await self._expiry_task
+        except asyncio.CancelledError:
+            pass
+        self._expiry_task = None
+        logger.info("ML model expiry listener stopped")
+
+    async def _expiry_loop(self) -> None:
+        """Listen for Redis keyspace expiry events on DB 4."""
+        channel = "__keyevent@4__:expired"
+        retry_delay = 1.0
+        max_retry_delay = 30.0
+
+        while True:
+            sub_redis: Redis | None = None
+            try:
+                sub_redis = Redis.from_url(self._redis_url, decode_responses=True)
+                await sub_redis.ping()
+                pubsub = sub_redis.pubsub()
+                await pubsub.subscribe(channel)
+                logger.info("Subscribed to '%s' for model expiry handling", channel)
+                retry_delay = 1.0
+
+                async for message in pubsub.listen():
+                    if message["type"] != "message":
+                        continue
+                    expired_key = message.get("data", "")
+                    if not expired_key or not expired_key.startswith("ml:model:"):
+                        continue
+
+                    # Parse: ml:model:{model_type}:{role}
+                    parts = expired_key.split(":")
+                    if len(parts) >= 4:
+                        model_type = parts[2]
+                        role = parts[3]
+                        if role == "champion" and model_type in self._models:
+                            del self._models[model_type]
+                            self._model_versions.pop(model_type, None)
+                            self._model_formats.pop(model_type, None)
+                            ML_MODEL_LOADED.labels(model_name=model_type).set(0)
+                            logger.warning(
+                                "Model expired and removed from cache: %s:%s",
+                                model_type,
+                                role,
+                            )
+
+            except asyncio.CancelledError:
+                break
+            except Exception:
+                logger.exception(
+                    "Expiry listener error -- reconnecting in %.0fs", retry_delay
+                )
+                await asyncio.sleep(retry_delay)
+                retry_delay = min(retry_delay * 2, max_retry_delay)
+            finally:
+                if sub_redis is not None:
+                    try:
+                        await sub_redis.close()
+                    except Exception:
+                        pass
+
     async def _reload_loop(self) -> None:
         """Internal loop: subscribe, listen, reload, reconnect on failure."""
         retry_delay = 1.0
@@ -214,16 +305,45 @@ class ModelServer:
     # ── Internal ───────────────────────────────────────────────────────
 
     @staticmethod
-    def _deserialize(data: bytes) -> object | None:
+    def _deserialize(data: bytes, serialization_format: str = "") -> object | None:
         """Deserialise model bytes from Redis.
 
-        All models are published via ``pickle.dumps()`` by ModelPublisher,
-        so we use ``pickle.loads()`` uniformly.
+        Supports:
+          * ``xgboost_json``: XGBoost native JSON via load_model() (preferred)
+          * ``pickle``: legacy pickle.loads() fallback
+          * Empty/unknown: try XGBoost JSON first, then pickle
         """
+        if serialization_format == "xgboost_json":
+            try:
+                import xgboost as xgb
+
+                model = xgb.XGBClassifier()
+                model.load_model(bytearray(data))
+                return model
+            except Exception:
+                logger.exception("XGBoost JSON deserialize failed")
+                return None
+
+        if serialization_format == "pickle":
+            try:
+                return pickle.loads(data)  # noqa: S301
+            except Exception:
+                logger.exception("Pickle deserialize failed")
+                return None
+
+        # Unknown format: try XGBoost JSON first, then pickle
+        try:
+            import xgboost as xgb
+
+            model = xgb.XGBClassifier()
+            model.load_model(bytearray(data))
+            return model
+        except Exception:
+            pass
         try:
             return pickle.loads(data)  # noqa: S301
         except Exception:
-            logger.exception("Deserialise failed")
+            logger.exception("Deserialize failed (tried xgboost_json + pickle)")
             return None
 
     @staticmethod

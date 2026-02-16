@@ -13,6 +13,12 @@ from chetak_config_common.metrics import (
     create_tick_counter,
     create_tick_latency,
 )
+from chetak_config_common.tracing import (
+    configure_tracing,
+    instrument_fastapi,
+    instrument_redis,
+    trace_span,
+)
 
 __all__ = [
     "ChetakBaseSettings",
@@ -27,4 +33,9 @@ __all__ = [
     "create_order_latency",
     "create_api_latency",
     "create_error_counter",
+    # Tracing
+    "configure_tracing",
+    "trace_span",
+    "instrument_fastapi",
+    "instrument_redis",
 ]

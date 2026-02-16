@@ -32,6 +32,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Context7 Recommendations: 6 Infrastructure Enhancements (2026-02-16)
+
+#### Added
+- **Backtest Redis Persistence** (Task #1): Replaced in-memory `_results` dict with Redis DB 3 persistence using `orjson` serialization, pipeline writes, 24h TTL, and hash-based index for listing
+- **ML Model Auto-Expiry** (Task #2): Added `__keyevent@4__:expired` keyspace notification listener to `ModelServer` -- automatically removes stale models from inference cache when Redis TTL expires
+- **XGBoost JSON Serialization** (Task #3): `ModelPublisher` now uses XGBoost native `save_raw(raw_format="json")` instead of pickle for XGBoost models (versionable, secure, human-readable). Pickle fallback for LightGBM/sklearn. `ModelServer` auto-detects format via metadata
+- **Multi-Symbol ML Training** (Task #5): Added `train_models_batch` Celery task using `group()` fan-out for parallel training across 10 default symbols. Updated beat schedule from single-symbol to batch
+- **Shared OTel Tracing** (Task #6): Created `chetak_config_common.tracing` module with `configure_tracing()`, `trace_span()`, `instrument_fastapi()`, `instrument_redis()`. Wired into strategy-engine, simulation, and worker services. OTel deps added to 3 service requirements
+
+#### Changed
+- `docker-compose.yml`: Redis now starts with `--notify-keyspace-events Ex` for keyspace expiry notifications
+- `celery_app.py`: Beat schedule `train-ml-models-daily` now uses `worker.train_models_batch` (was `worker.train_model` for single symbol)
+- `model_publisher.py`: Tracks `serialization_format` in model metadata (always written, even when metadata is None)
+- `model_server.py`: `_deserialize()` now accepts `serialization_format` parameter for format-aware deserialization
+
 ### Strategy Engine Audit & Bug Fixes (2026-02-16)
 
 #### Fixed

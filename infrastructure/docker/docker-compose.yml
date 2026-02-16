@@ -57,7 +57,7 @@ services:
     ports:
       - "6379:6379"
     command: >
-      redis-server --maxmemory 1gb --maxmemory-policy allkeys-lru --appendonly yes --stream-node-max-entries 100
+      redis-server --maxmemory 1gb --maxmemory-policy allkeys-lru --appendonly yes --stream-node-max-entries 100 --notify-keyspace-events Ex
     volumes:
       - redis-data:/data
     healthcheck:
@@ -291,6 +291,7 @@ services:
       ENGINE_DAILY_LOSS_LIMIT: 50000
       ENGINE_MAX_DRAWDOWN_PCT: 10.0
       ENGINE_KILL_SWITCH_HEARTBEAT_TIMEOUT_SEC: 120
+      ENGINE_OTLP_ENDPOINT: http://tempo:4317
     depends_on:
       redis:
         condition: service_healthy
@@ -439,6 +440,7 @@ services:
       SIM_REDIS_URL: redis://redis:6379/3
       SIM_API_PORT: 8003
       SIM_EXECUTION_MODE: paper
+      SIM_OTLP_ENDPOINT: http://tempo:4317
     depends_on:
       timescaledb:
         condition: service_healthy

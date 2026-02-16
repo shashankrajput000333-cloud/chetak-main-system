@@ -5,9 +5,9 @@ pydantic>=2.10.0,<3.0
 pydantic-settings>=2.6.0
 
 # ── gRPC (tick stream from Pod 4) ────────────────────────────────
-grpcio==1.60.0
-grpcio-tools==1.60.0
-protobuf==4.25.0
+grpcio>=1.63.2
+grpcio-tools>=1.63.2
+protobuf>=5.29.0,<6
 
 # ── Data stores ──────────────────────────────────────────────────
 redis[hiredis]==5.2.0
@@ -26,6 +26,12 @@ lightgbm==4.0.0
 
 # ── Monitoring ───────────────────────────────────────────────────
 prometheus-client==0.21.0
+
+# ── OpenTelemetry (Tracing) ──────────────────────────────────────
+opentelemetry-api==1.29.0
+opentelemetry-sdk==1.29.0
+opentelemetry-exporter-otlp==1.29.0
+opentelemetry-instrumentation-redis==0.50b0
 
 # ── Utilities ────────────────────────────────────────────────────
 structlog==24.4.0

@@ -22,6 +22,8 @@ import threading
 
 import uvicorn
 
+from chetak_config_common.tracing import configure_tracing, instrument_redis
+
 from .communication.control_plane import ControlPlaneServer
 from .communication.db_reader import DatabaseReader
 from .communication.kafka_producer import KafkaEventProducer
@@ -74,6 +76,11 @@ async def _load_strategies_from_db(config: EngineConfig) -> list[StrategyConfig]
 
 
 async def _run(config: EngineConfig) -> None:
+    # OpenTelemetry distributed tracing (sends to Tempo via OTLP)
+    otlp_endpoint = getattr(config, "otlp_endpoint", "") or "http://tempo:4317"
+    configure_tracing(service_name="chetak-strategy-engine", otlp_endpoint=otlp_endpoint)
+    instrument_redis()
+
     engine = StrategyExecutionEngine(config)
     configure_health(engine)
 
