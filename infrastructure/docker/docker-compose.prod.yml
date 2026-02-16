@@ -15,7 +15,7 @@ services:
       --maxmemory-policy allkeys-lru
       --appendonly yes
       --stream-node-max-entries 100
-      --requirepass ${REDIS_PASSWORD:-}
+      --requirepass ${REDIS_PASSWORD:?Set REDIS_PASSWORD}
 
   kafka:
     restart: always

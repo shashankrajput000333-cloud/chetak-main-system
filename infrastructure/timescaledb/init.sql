@@ -416,3 +416,69 @@ SELECT create_hypertable(
 INSERT INTO users (username, email, is_admin)
 VALUES ('admin', 'admin@chetak.local', TRUE)
 ON CONFLICT (username) DO NOTHING;
+
+-- =============================================================================
+-- SEBI Compliance: Algo Registry (from migration 003)
+-- =============================================================================
+
+CREATE TABLE IF NOT EXISTS algo_registry (
+    algo_id VARCHAR(100) PRIMARY KEY,
+    strategy_name VARCHAR(200) NOT NULL,
+    version VARCHAR(50) NOT NULL,
+    description TEXT,
+    approval_status VARCHAR(20) NOT NULL DEFAULT 'PENDING',
+    exchange_approval_ref VARCHAR(100),
+    approved_at TIMESTAMPTZ,
+    approved_by VARCHAR(100),
+    max_order_value NUMERIC(20, 2),
+    max_open_positions INTEGER,
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    updated_at TIMESTAMPTZ DEFAULT NOW(),
+    created_by VARCHAR(100)
+);
+
+CREATE INDEX IF NOT EXISTS idx_algo_registry_status ON algo_registry(approval_status);
+CREATE INDEX IF NOT EXISTS idx_algo_registry_strategy ON algo_registry(strategy_name);
+
+CREATE OR REPLACE FUNCTION update_algo_registry_updated_at()
+RETURNS TRIGGER AS $$
+BEGIN
+    NEW.updated_at = NOW();
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'trigger_algo_registry_updated_at') THEN
+        CREATE TRIGGER trigger_algo_registry_updated_at
+        BEFORE UPDATE ON algo_registry
+        FOR EACH ROW
+        EXECUTE FUNCTION update_algo_registry_updated_at();
+    END IF;
+END $$;
+
+INSERT INTO algo_registry (algo_id, strategy_name, version, approval_status, description, created_by)
+VALUES ('LEGACY_MANUAL', 'Manual Trading', '1.0', 'APPROVED', 'Manual trading via UI', 'system')
+ON CONFLICT (algo_id) DO NOTHING;
+
+-- =============================================================================
+-- SEBI Compliance: Add algo_id to orders (from migration 004)
+-- =============================================================================
+
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1
+        FROM information_schema.columns
+        WHERE table_name = 'orders'
+        AND column_name = 'algo_id'
+    ) THEN
+        ALTER TABLE orders ADD COLUMN algo_id VARCHAR(100);
+        CREATE INDEX idx_orders_algo_id ON orders(algo_id);
+        ALTER TABLE orders
+        ADD CONSTRAINT fk_orders_algo_id
+        FOREIGN KEY (algo_id)
+        REFERENCES algo_registry(algo_id);
+    END IF;
+END $$;
