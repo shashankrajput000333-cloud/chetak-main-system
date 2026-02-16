@@ -14,6 +14,8 @@ This project auto-detects and adapts to:
 
 Run `/auto-configure` to see detected profile or refresh detection.
 
+**Agent Setup**: [View Setup Guide](file:///docs/AGENT_SETUP.md) | [View Workflows](file:///docs/AGENT_WORKFLOWS.md)
+
 ## Quick Reference
 
 | Pod | Service | Port | Key Files |
@@ -155,8 +157,9 @@ When starting work, read in this order:
 
 1. This file (`CLAUDE.md`) - already loaded
 2. `docs/design/IMPLEMENTATION_STATUS.md` - current status
-3. `.cursor/rules/claw-architecture.mdc` - CLAW rules (if modifying Python)
-4. Specific service's `README.md` or main module
+3. `docs/AGENT_WORKFLOWS.md` - agent roles & workflows
+4. `.cursor/rules/claw-architecture.mdc` - CLAW rules (if modifying Python)
+5. Specific service's `README.md` or main module
 
 ## Parallel Work Guidelines
 

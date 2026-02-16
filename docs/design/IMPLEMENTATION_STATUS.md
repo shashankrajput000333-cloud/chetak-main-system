@@ -531,6 +531,23 @@ All 7 Docker images now build successfully and the core stack runs in Docker Com
 
 ---
 
+### Phase 11: Agentic Workflow & Environment -- DONE
+
+**Completed (2026-02-16):**
+
+| Component | File(s) | Details |
+|-----------|---------|---------|
+| SSOT Configuration | `.claude/project.json` | Master schema for project config, utilized by all agents |
+| Agent Setup Guide | `docs/AGENT_SETUP.md` | New guide for configuring multi-agent environment (Cursor, VS Code, Gemini) |
+| Agent Workflows | `docs/AGENT_WORKFLOWS.md` | Playbook for Architect/Implementer/Debugger roles, context optimization, and Docker workflows |
+| VS Code Config | `.vscode/settings.json` | Standardized linting (Ruff), formatting (Prettier), and exclusions |
+| Cursor Config | `.cursorrules` | Updated to reference SSOT and new workflow documentation |
+| Container Audit | `docs/design/CONTAINERIZATION_AUDIT.md` | Audit report confirming 9/10 compliance with QCLAW; proposed runtime config & auto-migrations |
+| Frontend Runtime Config Fix | `services/frontend/src/lib/api.ts` | Wired `lib/api.ts` to use `API_BASE_URL` from `@/config` (was hardcoded `/api/v1`) |
+| Auto-Migrations | `infrastructure/docker/docker-compose.yml` | Added `backend-migrator` init service: runs `alembic upgrade head` before backend starts |
+
+---
+
 ## Remaining Work
 
 | Item | Scope | Priority |
@@ -548,6 +565,8 @@ All 7 Docker images now build successfully and the core stack runs in Docker Com
 | ~~gRPC FeedAdapter~~ | ~~Concrete FeedAdapter for feed-processor~~ | ~~Done (2026-02-16)~~ |
 | ~~Startup Wiring~~ | ~~Broker init, config.json loading, Docker mounts~~ | ~~Done (2026-02-16)~~ |
 | ~~Docker Build & Runtime~~ | ~~All 7 images build, dep conflicts fixed, stack runs~~ | ~~Done (2026-02-16)~~ |
+| ~~Container / Arch Audit~~ | ~~Audit Report & Enhancement Proposal~~ | ~~Done (2026-02-16)~~ |
+| ~~Agent Workflows~~ | ~~Cross-agent config, workflows, prompts~~ | ~~Done (2026-02-16)~~ |
 | Load testing scaffolding | k6 or Locust scripts for API load testing | Medium |
 | Observability stack | structlog + OpenTelemetry + Prometheus alerts | Medium |
 | CI/CD pipeline | GitHub Actions or equivalent | Deferred |

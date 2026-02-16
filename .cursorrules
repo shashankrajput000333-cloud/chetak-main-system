@@ -9,8 +9,9 @@ All services follow CLAW (Command-Logic-Adapter-Worker) layering pattern.
 
 On session start, agents should read:
 1. This file (auto-loaded)
-2. `CLAUDE.md` for detailed context
-3. `docs/design/IMPLEMENTATION_STATUS.md` for current status
+2. `.claude/project.json` for detailed Architecture & Agent Configuration (SSOT)
+3. `CLAUDE.md` for quick context
+4. `docs/design/IMPLEMENTATION_STATUS.md` for current status
 
 ## Architecture Summary
 

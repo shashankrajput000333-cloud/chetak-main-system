@@ -21,7 +21,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added `worker-projection` and `worker-compliance` services.
 - Configured Kafka in KRaft mode with 4 core topics (`orders`, `positions`, `signals`, `risk`).
 
+### Agentic Infrastructure
+- **Unified Config**: Established `.claude/project.json` as Single Source of Truth for all AI agents.
+- **Workflow Standardization**: Published `docs/AGENT_WORKFLOWS.md` for consistent Architect/Implementer/Debugger agent behavior.
+- **Container Audit**: Verified Docker implementation against QCLAW specs (score 9/10).
+
+### Container Enhancements
+- **Frontend Runtime Config**: Wired `lib/api.ts` to read `API_BASE_URL` from `window.__ENV__` runtime config (was hardcoded `/api/v1`). Build-once, deploy-anywhere pattern fully operational.
+- **Auto-Migrations**: Added `backend-migrator` init service to `docker-compose.yml`. Runs `alembic upgrade head` before backend starts. Backend now depends on migration completion.
+
 ## [Unreleased]
+
+### Strategy Engine Audit & Bug Fixes (2026-02-16)
+
+#### Fixed
+- **SEBI Compliance**: `order_publisher.py` now serializes `algo_id`, `broker_id`, `idempotency_key`, `trailing_stop_pct` — previously dropped during Redis publish
+- **Code Duplication**: Extracted `_stamp_algo_id()` helper in `engine.py`, replacing 30 lines of duplicate OrderRequest reconstruction
+- **EOD Handler**: Added warning log for unimplemented pending order cancellation (`eod_handler.py`)
+- **Config Consistency**: Migrated `EngineConfig` from raw `BaseSettings` to `ChetakBaseSettings` (aligned with backend/worker/simulation)
+- **Main.py Cleanup**: Replaced unnecessary `getattr()` calls with direct field access
+
+#### Added
+- Risk policy loading from DB at startup — `PreTradeValidator` now applies global risk policies from `risk_policies` table
 
 ### Startup Wiring: Broker Initialization & Config Loading (2026-02-16)
 
