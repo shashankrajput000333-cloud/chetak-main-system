@@ -34,7 +34,7 @@ def train_model(self, symbol: str, lookback_days: int = 90) -> dict:
     """
     logger.info("Celery task: training model for %s (%d days)", symbol, lookback_days)
     try:
-        result = asyncio.get_event_loop().run_until_complete(
+        result = asyncio.run(
             _async_train_model(symbol, lookback_days)
         )
         logger.info("Model training result for %s: %s", symbol, result.get("status"))

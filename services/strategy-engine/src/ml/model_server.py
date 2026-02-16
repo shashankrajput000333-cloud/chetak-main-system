@@ -1,20 +1,23 @@
 """ModelServer -- load and serve ML models for real-time inference.
 
 Models are loaded from **Redis DB 4** where they are published by the
-training pipeline in Pod 7.  The server supports:
-  * XGBoost (via ``xgboost.Booster``)
-  * LightGBM (via ``lightgbm.Booster``)
-  * ONNX (via ``onnxruntime``) for LSTM / PyTorch models
+training pipeline in Pod 7 (Worker).  The server supports:
+  * XGBoost (via pickled ``XGBClassifier``)
+  * LightGBM (via pickled model or model string)
+  * Fallback: pickle for any sklearn-like model
 
 Model lifecycle:
-  1. Pod 7 serialises model to bytes + writes to Redis DB 4 with version tag
-  2. Pod 6 loads on startup and on Redis key-space notification
-  3. Inference: feature vector -> model.predict() -> raw score
+  1. Pod 7 serialises model via ``pickle.dumps()`` + writes to Redis DB 4
+  2. Pod 6 loads on startup and on ``ml:model:updated`` pub/sub notification
+  3. Inference: feature vector -> model.predict_proba() -> score in [-1, 1]
+
+Redis key pattern (set by ModelPublisher):
+  * ``ml:model:{model_type}:champion``  -- serialised model bytes
+  * ``ml:model:{model_type}:meta``      -- JSON metadata
 """
 
 from __future__ import annotations
 
-import io
 import logging
 import pickle
 import time
@@ -25,6 +28,11 @@ from redis.asyncio import Redis
 from ..metrics import ML_INFERENCE_LATENCY, ML_INFERENCES, ML_MODEL_LOADED
 
 logger = logging.getLogger(__name__)
+
+# Default model types to load.  The training pipeline publishes keys like
+# ``ml:model:xgboost_signal_nifty:champion``.  Callers can override via
+# the ``model_types`` constructor argument.
+_DEFAULT_MODEL_TYPES = ("xgboost_signal_nifty",)
 
 
 class ModelServer:
@@ -37,11 +45,16 @@ class ModelServer:
         score = server.predict(feature_vector)
     """
 
-    def __init__(self, redis_url: str = "redis://redis:6379/4") -> None:
+    def __init__(
+        self,
+        redis_url: str = "redis://redis:6379/4",
+        model_types: tuple[str, ...] = _DEFAULT_MODEL_TYPES,
+    ) -> None:
         self._redis_url = redis_url
         self._redis: Redis | None = None
         self._models: dict[str, object] = {}
         self._model_versions: dict[str, str] = {}
+        self._model_types = model_types
 
     async def connect(self) -> None:
         self._redis = Redis.from_url(self._redis_url, decode_responses=False)
@@ -57,46 +70,54 @@ class ModelServer:
         if self._redis is None:
             await self.connect()
 
-        assert self._redis is not None
+        if self._redis is None:
+            raise RuntimeError("ModelServer: Redis connection failed")
 
-        for model_name in ("xgboost_signal", "lightgbm_signal"):
+        for model_type in self._model_types:
             try:
-                data = await self._redis.get(f"model:{model_name}:latest")
+                key = f"ml:model:{model_type}:champion"
+                data = await self._redis.get(key)
                 if data is None:
-                    logger.info("No model found: %s", model_name)
+                    logger.info("No model found at key: %s", key)
                     continue
 
-                version = await self._redis.get(f"model:{model_name}:version")
-                version_str = version.decode() if version else "unknown"
+                meta_key = f"ml:model:{model_type}:meta"
+                meta_raw = await self._redis.get(meta_key)
+                version_str = "unknown"
+                if meta_raw:
+                    import orjson
 
-                model = self._deserialize(model_name, data)
+                    meta = orjson.loads(meta_raw)
+                    version_str = meta.get("version", "unknown")
+
+                model = self._deserialize(data)
                 if model is not None:
-                    self._models[model_name] = model
-                    self._model_versions[model_name] = version_str
-                    ML_MODEL_LOADED.labels(model_name=model_name).set(1)
+                    self._models[model_type] = model
+                    self._model_versions[model_type] = version_str
+                    ML_MODEL_LOADED.labels(model_name=model_type).set(1)
                     logger.info(
-                        "Loaded model: %s version=%s", model_name, version_str
+                        "Loaded model: %s version=%s", model_type, version_str
                     )
             except Exception:
-                logger.exception("Failed to load model: %s", model_name)
-                ML_MODEL_LOADED.labels(model_name=model_name).set(0)
+                logger.exception("Failed to load model: %s", model_type)
+                ML_MODEL_LOADED.labels(model_name=model_type).set(0)
 
     def predict(self, features: np.ndarray) -> dict[str, float]:
         """Run inference on all loaded models.
 
-        Returns dict of ``{model_name: score}`` where score is in [-1, 1]
+        Returns dict of ``{model_type: score}`` where score is in [-1, 1]
         (negative = sell, positive = buy, ~0 = hold).
         """
         results: dict[str, float] = {}
 
-        for model_name, model in self._models.items():
+        for model_type, model in self._models.items():
             start = time.monotonic()
             try:
-                score = self._run_inference(model_name, model, features)
-                results[model_name] = score
+                score = self._run_inference(model, features)
+                results[model_type] = score
                 ML_INFERENCES.inc()
             except Exception:
-                logger.exception("Inference error: %s", model_name)
+                logger.exception("Inference error: %s", model_type)
             finally:
                 ML_INFERENCE_LATENCY.observe(time.monotonic() - start)
 
@@ -109,39 +130,43 @@ class ModelServer:
     # ── Internal ───────────────────────────────────────────────────────
 
     @staticmethod
-    def _deserialize(model_name: str, data: bytes) -> object | None:
-        """Deserialise model bytes from Redis."""
+    def _deserialize(data: bytes) -> object | None:
+        """Deserialise model bytes from Redis.
+
+        All models are published via ``pickle.dumps()`` by ModelPublisher,
+        so we use ``pickle.loads()`` uniformly.
+        """
         try:
-            if "xgboost" in model_name:
-                import xgboost as xgb
-
-                booster = xgb.Booster()
-                booster.load_model(bytearray(data))
-                return booster
-            if "lightgbm" in model_name:
-                import lightgbm as lgb
-
-                return lgb.Booster(model_str=data.decode())
-            # Fallback: pickle
             return pickle.loads(data)  # noqa: S301
         except Exception:
-            logger.exception("Deserialise failed: %s", model_name)
+            logger.exception("Deserialise failed")
             return None
 
     @staticmethod
-    def _run_inference(
-        model_name: str, model: object, features: np.ndarray
-    ) -> float:
-        """Run a single model prediction.  Returns score in [-1, 1]."""
-        if "xgboost" in model_name:
-            import xgboost as xgb
+    def _run_inference(model: object, features: np.ndarray) -> float:
+        """Run a single model prediction.  Returns score in [-1, 1].
 
-            dmatrix = xgb.DMatrix(features.reshape(1, -1))
-            raw = model.predict(dmatrix)  # type: ignore[union-attr]
-            return float(raw[0]) * 2 - 1  # [0,1] -> [-1,1]
-        if "lightgbm" in model_name:
-            raw = model.predict(features.reshape(1, -1))  # type: ignore[union-attr]
-            return float(raw[0]) * 2 - 1
-        # Default: assume sklearn-like interface
-        raw = model.predict(features.reshape(1, -1))  # type: ignore[union-attr]
-        return float(raw[0])
+        For XGBClassifier with multi:softmax (classes 0=hold, 1=buy, 2=sell),
+        uses predict_proba() to get class probabilities, then computes:
+            score = P(buy) - P(sell)
+        This gives a score in [-1, 1] where:
+            +1.0 = 100% buy confidence
+            -1.0 = 100% sell confidence
+             0.0 = hold / uncertain
+        """
+        reshaped = features.reshape(1, -1)
+
+        # Prefer predict_proba for confidence-weighted scores
+        if hasattr(model, "predict_proba"):
+            probas = model.predict_proba(reshaped)  # type: ignore[union-attr]
+            # probas shape: (1, num_classes) where classes are [0=hold, 1=buy, 2=sell]
+            p_buy = float(probas[0, 1]) if probas.shape[1] > 1 else 0.0
+            p_sell = float(probas[0, 2]) if probas.shape[1] > 2 else 0.0
+            return p_buy - p_sell  # [-1, 1]
+
+        # Fallback: class label mapping for models without predict_proba
+        raw = model.predict(reshaped)  # type: ignore[union-attr]
+        label = int(raw[0])
+        # Map: 0=hold->0.0, 1=buy->+1.0, 2=sell->-1.0
+        _label_to_score = {0: 0.0, 1: 1.0, 2: -1.0}
+        return _label_to_score.get(label, 0.0)

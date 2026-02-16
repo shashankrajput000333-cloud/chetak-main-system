@@ -126,6 +126,15 @@ app.conf.update(
             "kwargs": {"symbol": "__ALL__", "days": 7, "auto_fill": True},
             "options": {"queue": "data"},
         },
+
+        # ── ML Training Pipeline ──────────────────────────────────────────
+        # ML model training: 16:00 IST daily (after market close + 30min buffer)
+        "train-ml-models-daily": {
+            "task": "worker.train_model",
+            "schedule": crontab(hour=16, minute=0),
+            "kwargs": {"symbol": "NIFTY", "lookback_days": 90},
+            "options": {"queue": "ml"},
+        },
     },
 
     # Task routing

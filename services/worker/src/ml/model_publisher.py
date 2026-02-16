@@ -49,14 +49,15 @@ class ModelPublisher:
         Returns:
             The Redis key used
         """
-        assert self._redis is not None, "Not connected"
+        if self._redis is None:
+            raise RuntimeError("ModelPublisher: not connected. Call connect() first.")
         key = f"ml:model:{model_type}:{role}"
         serialized = pickle.dumps(model)
         await self._redis.set(key, serialized, ex=ttl_seconds)
 
         if metadata:
             meta_key = f"ml:model:{model_type}:meta"
-            await self._redis.set(meta_key, orjson.dumps(metadata))
+            await self._redis.set(meta_key, orjson.dumps(metadata), ex=ttl_seconds)
 
         # Notify subscribers
         await self._redis.publish("ml:model:updated", f"{model_type}:{role}")

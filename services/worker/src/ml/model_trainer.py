@@ -13,7 +13,6 @@ import logging
 from datetime import datetime, timezone
 from typing import Any
 
-import asyncpg
 import numpy as np
 
 from .feature_engineering import OfflineFeatureEngineer
@@ -29,21 +28,35 @@ _FORWARD_BARS = 5  # look 5 bars ahead for return
 
 
 def _generate_labels(closes: np.ndarray, forward_bars: int = _FORWARD_BARS) -> np.ndarray:
-    """Generate buy/sell/hold labels from forward returns.
+    """Generate buy/sell/hold labels from forward returns (vectorized).
 
     Labels: 0=hold, 1=buy, 2=sell.
     Last `forward_bars` rows get label 0 (hold) since we can't see forward.
     """
     n = len(closes)
     labels = np.zeros(n, dtype=np.int32)
-    for i in range(n - forward_bars):
-        future_price = closes[i + forward_bars]
-        ret = (future_price - closes[i]) / closes[i] if closes[i] > 0 else 0.0
-        if ret > _LABEL_UP_THRESHOLD:
-            labels[i] = 1  # buy
-        elif ret < _LABEL_DOWN_THRESHOLD:
-            labels[i] = 2  # sell
-        # else: hold (0)
+
+    if n <= forward_bars:
+        return labels
+
+    current = closes[:n - forward_bars]
+    future = closes[forward_bars:]
+
+    # Avoid division by zero for bad data
+    safe_current = np.where(current > 0, current, np.nan)
+    returns = (future - current) / safe_current
+
+    # NaN returns (from zero prices) stay as hold (0)
+    labels[:n - forward_bars] = np.where(
+        returns > _LABEL_UP_THRESHOLD,
+        1,  # buy
+        np.where(returns < _LABEL_DOWN_THRESHOLD, 2, 0),  # sell / hold
+    )
+    # NaN → hold
+    labels[:n - forward_bars] = np.where(
+        np.isnan(returns), 0, labels[:n - forward_bars]
+    )
+
     return labels
 
 
@@ -85,17 +98,17 @@ class ModelTrainer:
                 "candle_count": len(candles) if candles else 0,
             }
 
-        # Step 2: Compute feature matrix
-        feature_matrix = self._feature_engineer.compute_from_candles(candles)
+        # Step 2: Compute feature matrix (returns valid indices for alignment)
+        feature_matrix, valid_indices = self._feature_engineer.compute_from_candles(candles)
         if feature_matrix is None or len(feature_matrix) < 50:
             logger.warning("Feature computation failed for %s", symbol)
             return {"symbol": symbol, "status": "skipped", "reason": "feature_computation_failed"}
 
-        # Step 3: Generate labels from close prices
-        closes = np.array([c.get("close", 0.0) for c in candles], dtype=np.float64)
-        # Trim closes to match feature_matrix length (some candles may fail feature computation)
-        closes = closes[-len(feature_matrix):]
-        labels = _generate_labels(closes)
+        # Step 3: Generate labels from aligned close prices
+        all_closes = np.array([c.get("close", 0.0) for c in candles], dtype=np.float64)
+        # Use only closes at indices where features were successfully computed
+        aligned_closes = all_closes[valid_indices]
+        labels = _generate_labels(aligned_closes)
 
         # Step 4: Train/test split (80/20 temporal)
         split_idx = int(len(feature_matrix) * 0.8)
@@ -113,16 +126,27 @@ class ModelTrainer:
             return {"symbol": symbol, "status": "error", "reason": "xgboost_not_installed"}
 
         model = xgb.XGBClassifier(
-            n_estimators=100,
-            max_depth=5,
-            learning_rate=0.1,
+            n_estimators=200,
+            max_depth=4,
+            learning_rate=0.05,
             objective="multi:softmax",
             num_class=3,
             use_label_encoder=False,
             eval_metric="mlogloss",
             verbosity=0,
+            # Regularization to reduce overfitting
+            reg_alpha=0.1,
+            reg_lambda=1.0,
+            min_child_weight=3,
+            subsample=0.8,
+            colsample_bytree=0.8,
         )
-        model.fit(train_x, train_y, eval_set=[(test_x, test_y)], verbose=False)
+        model.fit(
+            train_x,
+            train_y,
+            eval_set=[(test_x, test_y)],
+            verbose=False,
+        )
 
         # Step 6: Validate
         validation = self._validator.validate_model(model, test_x, test_y)
@@ -172,6 +196,8 @@ class ModelTrainer:
 
     async def _fetch_candles(self, symbol: str, lookback_days: int) -> list[dict[str, Any]]:
         """Fetch OHLCV candles from TimescaleDB ohlcv_1m table."""
+        import asyncpg
+
         if not self._database_url:
             from ..config import WorkerConfig
             self._database_url = WorkerConfig().database_url
@@ -182,12 +208,12 @@ class ModelTrainer:
                 rows = await conn.fetch(
                     """
                     SELECT
-                        bucket AS timestamp,
-                        open, high, low, close, volume
+                        ts AS timestamp,
+                        o AS open, h AS high, l AS low, c AS close, v AS volume
                     FROM market_data.ohlcv_1m
                     WHERE symbol = $1
-                      AND bucket >= NOW() - ($2 || ' days')::INTERVAL
-                    ORDER BY bucket ASC
+                      AND ts >= NOW() - ($2 || ' days')::INTERVAL
+                    ORDER BY ts ASC
                     """,
                     symbol,
                     str(lookback_days),
@@ -203,9 +229,6 @@ class ModelTrainer:
                     }
                     for row in rows
                 ]
-        except Exception:
-            logger.exception("Failed to fetch candles for %s", symbol)
-            return []
         finally:
             await pool.close()
 

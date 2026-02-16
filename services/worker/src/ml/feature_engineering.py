@@ -24,27 +24,35 @@ class OfflineFeatureEngineer:
     def __init__(self) -> None:
         self._computer = FeatureComputer()
 
-    def compute_from_candles(self, candles: list[dict[str, Any]]) -> np.ndarray | None:
+    def compute_from_candles(
+        self, candles: list[dict[str, Any]]
+    ) -> tuple[np.ndarray | None, list[int]]:
         """Compute feature matrix from a list of OHLCV candle dicts.
 
         Each candle should have keys: open, high, low, close, volume, plus
         indicator values (ema_9, rsi_14, etc.)
 
-        Returns: (N, F) numpy array where N=candles, F=feature_count
+        Returns:
+            (feature_matrix, valid_indices) where:
+            - feature_matrix: (N, F) numpy array (N=valid candles, F=features)
+            - valid_indices: list of candle indices that produced valid features,
+              so callers can align other arrays (e.g. close prices) correctly.
         """
         if not candles:
-            return None
+            return None, []
         features = []
-        for candle in candles:
+        valid_indices: list[int] = []
+        for idx, candle in enumerate(candles):
             vec = self._computer.compute(
                 indicators=candle,
                 price=candle.get("close", 0.0),
             )
             if vec is not None:
                 features.append(vec)
+                valid_indices.append(idx)
         if not features:
-            return None
-        return np.stack(features)
+            return None, []
+        return np.stack(features), valid_indices
 
     @property
     def feature_names(self) -> list[str]:
