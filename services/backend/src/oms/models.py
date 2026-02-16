@@ -9,9 +9,9 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from enum import Enum
 
-from chetak_models.order import OrderFill, OrderRequest
+from chetak_models.order import OrderAck, OrderFill, OrderRequest
 
-__all__ = ["OrderStatus", "ManagedOrder", "FillRecord", "OrderBook"]
+__all__ = ["OrderStatus", "ManagedOrder", "FillRecord", "OrderBook", "OrderAckFactory"]
 
 
 class OrderStatus(str, Enum):
@@ -61,3 +61,49 @@ class OrderBook:
     open_orders: dict[str, ManagedOrder] = field(default_factory=dict)
     total_fills: int = 0
     total_value: Decimal = Decimal("0")
+
+
+class OrderAckFactory:
+    """Factory for consistent OrderAck construction."""
+
+    @staticmethod
+    def accepted(order_id: str, request: OrderRequest) -> OrderAck:
+        return OrderAck(
+            order_id=order_id,
+            strategy_id=request.strategy_id,
+            symbol=request.symbol,
+            idempotency_key=getattr(request, "idempotency_key", "") or "",
+            status="accepted",
+        )
+
+    @staticmethod
+    def rejected(request: OrderRequest, reason: str, order_id: str = "") -> OrderAck:
+        return OrderAck(
+            order_id=order_id,
+            strategy_id=request.strategy_id,
+            symbol=request.symbol,
+            idempotency_key=getattr(request, "idempotency_key", "") or "",
+            status="rejected",
+            reason=reason,
+        )
+
+    @staticmethod
+    def cancelled(order_id: str, request: OrderRequest, reason: str) -> OrderAck:
+        return OrderAck(
+            order_id=order_id,
+            strategy_id=request.strategy_id,
+            symbol=request.symbol,
+            idempotency_key=getattr(request, "idempotency_key", "") or "",
+            status="cancelled",
+            reason=reason,
+        )
+
+    @staticmethod
+    def duplicate(order_id: str, request: OrderRequest, current_status: str) -> OrderAck:
+        return OrderAck(
+            order_id=order_id,
+            strategy_id=request.strategy_id,
+            symbol=request.symbol,
+            idempotency_key=getattr(request, "idempotency_key", "") or "",
+            status=current_status,
+        )

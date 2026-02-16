@@ -8,7 +8,7 @@ from __future__ import annotations
 import logging
 import time
 from enum import Enum
-from typing import Any
+from typing import Any, Protocol, runtime_checkable
 
 logger = logging.getLogger(__name__)
 
@@ -35,6 +35,24 @@ _VALID_TRANSITIONS: dict[OrderState, set[OrderState]] = {
 }
 
 
+@runtime_checkable
+class DBPool(Protocol):
+    """Protocol for database connection pool."""
+    def acquire(self) -> Any: ...
+
+
+@runtime_checkable
+class EventBus(Protocol):
+    """Protocol for event publishing (Kafka-like)."""
+    async def publish(self, topic: str, event: dict, *, key: str = "") -> None: ...
+
+
+@runtime_checkable
+class PubSubChannel(Protocol):
+    """Protocol for pub/sub messaging (Redis-like)."""
+    async def publish(self, channel: str, message: bytes) -> None: ...
+
+
 class OrderLifecycle:
     """Manages order state transitions with persistence and event publishing.
 
@@ -44,15 +62,15 @@ class OrderLifecycle:
     """
 
     def __init__(self) -> None:
-        self._db_pool: Any | None = None  # asyncpg pool
-        self._kafka: Any | None = None  # KafkaClient
-        self._redis: Any | None = None  # Redis (async)
+        self._db_pool: DBPool | None = None
+        self._kafka: EventBus | None = None
+        self._redis: PubSubChannel | None = None
 
     def configure(
         self,
-        db_pool: Any | None = None,
-        kafka_client: Any | None = None,
-        redis_client: Any | None = None,
+        db_pool: DBPool | None = None,
+        kafka_client: EventBus | None = None,
+        redis_client: PubSubChannel | None = None,
     ) -> None:
         """Inject infrastructure dependencies."""
         self._db_pool = db_pool

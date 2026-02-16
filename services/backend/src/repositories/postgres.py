@@ -14,6 +14,7 @@ from typing import Any
 
 import asyncpg
 
+from .mapper import json_col
 from .base import (
     OrderRecord,
     OrderRepository,
@@ -272,10 +273,9 @@ class PgStrategyRepository(StrategyRepository):
         )
         results = []
         for r in rows:
-            params = r["parameters"]
             results.append({
                 "version": r["version"],
-                "parameters": json.loads(params) if isinstance(params, str) else params,
+                "parameters": json_col(r, "parameters"),
                 "change_reason": r.get("change_reason", ""),
                 "created_at": str(r["created_at"]) if r.get("created_at") else "",
             })
@@ -283,14 +283,12 @@ class PgStrategyRepository(StrategyRepository):
 
     @staticmethod
     def _to_record(row: asyncpg.Record) -> StrategyRecord:
-        symbols = row.get("symbols", "[]")
-        params = row.get("params", "{}")
         return StrategyRecord(
             strategy_id=row["strategy_id"],
             name=row["name"],
             strategy_type=row["strategy_type"],
-            symbols=json.loads(symbols) if isinstance(symbols, str) else symbols,
-            params=json.loads(params) if isinstance(params, str) else params,
+            symbols=json_col(row, "symbols", default=[]),
+            params=json_col(row, "params"),
             enabled=row.get("enabled", True),
             risk_budget=float(row.get("risk_budget", 50_000)),
             max_position_size=int(row.get("max_position_size", 100)),
@@ -403,10 +401,10 @@ class PgBacktestResultRepository(BacktestResultRepository):
             id=row["id"],
             result_uid=row["result_uid"],
             strategy_name=row.get("strategy_name", ""),
-            config=json.loads(row["config"]) if isinstance(row.get("config"), str) else (row.get("config") or {}),
-            metrics=json.loads(row["metrics"]) if isinstance(row.get("metrics"), str) else (row.get("metrics") or {}),
-            equity_curve=json.loads(row["equity_curve"]) if isinstance(row.get("equity_curve"), str) else (row.get("equity_curve") or []),
-            trades=json.loads(row["trades"]) if isinstance(row.get("trades"), str) else (row.get("trades") or []),
+            config=json_col(row, "config"),
+            metrics=json_col(row, "metrics"),
+            equity_curve=json_col(row, "equity_curve", default=[]),
+            trades=json_col(row, "trades", default=[]),
             status=row["status"],
             created_at=row.get("created_at"),
         )
@@ -443,9 +441,9 @@ class PgWalkForwardResultRepository(WalkForwardResultRepository):
             id=row["id"],
             result_uid=row["result_uid"],
             strategy_name=row.get("strategy_name", ""),
-            config=json.loads(row["config"]) if isinstance(row.get("config"), str) else (row.get("config") or {}),
-            windows=json.loads(row["windows"]) if isinstance(row.get("windows"), str) else (row.get("windows") or []),
-            aggregated_metrics=json.loads(row["aggregated_metrics"]) if isinstance(row.get("aggregated_metrics"), str) else (row.get("aggregated_metrics") or {}),
+            config=json_col(row, "config"),
+            windows=json_col(row, "windows", default=[]),
+            aggregated_metrics=json_col(row, "aggregated_metrics"),
             status=row["status"],
             created_at=row.get("created_at"),
         )
@@ -501,9 +499,9 @@ class PgPaperTradingSessionRepository(PaperTradingSessionRepository):
             id=row["id"],
             session_uid=row["session_uid"],
             strategy_name=row.get("strategy_name", ""),
-            symbols=json.loads(row["symbols"]) if isinstance(row.get("symbols"), str) else (row.get("symbols") or []),
+            symbols=json_col(row, "symbols", default=[]),
             status=row["status"],
-            portfolio=json.loads(row["portfolio"]) if isinstance(row.get("portfolio"), str) else (row.get("portfolio") or {}),
+            portfolio=json_col(row, "portfolio"),
             initial_capital=float(row.get("initial_capital", 1_000_000.0)),
             started_at=row.get("started_at"),
             stopped_at=row.get("stopped_at"),
@@ -540,8 +538,8 @@ class PgMonteCarloResultRepository(MonteCarloResultRepository):
             id=row["id"],
             result_uid=row["result_uid"],
             backtest_id=row.get("backtest_id"),
-            config=json.loads(row["config"]) if isinstance(row.get("config"), str) else (row.get("config") or {}),
-            result=json.loads(row["result"]) if isinstance(row.get("result"), str) else (row.get("result") or {}),
+            config=json_col(row, "config"),
+            result=json_col(row, "result"),
             status=row["status"],
             created_at=row.get("created_at"),
         )
@@ -578,10 +576,10 @@ class PgRiskSnapshotRepository(RiskSnapshotRepository):
             id=row["id"],
             snapshot_uid=row["snapshot_uid"],
             timestamp=row.get("timestamp"),
-            var_result=json.loads(row["var_result"]) if isinstance(row.get("var_result"), str) else (row.get("var_result") or {}),
-            stress_result=json.loads(row["stress_result"]) if isinstance(row.get("stress_result"), str) else (row.get("stress_result") or {}),
-            concentration=json.loads(row["concentration"]) if isinstance(row.get("concentration"), str) else (row.get("concentration") or {}),
-            correlations=json.loads(row["correlations"]) if isinstance(row.get("correlations"), str) else (row.get("correlations") or {}),
+            var_result=json_col(row, "var_result"),
+            stress_result=json_col(row, "stress_result"),
+            concentration=json_col(row, "concentration"),
+            correlations=json_col(row, "correlations"),
         )
 
 
@@ -616,9 +614,9 @@ class PgPerformanceReportRepository(PerformanceReportRepository):
             id=row["id"],
             report_uid=row["report_uid"],
             period=row.get("period", ""),
-            attribution=json.loads(row["attribution"]) if isinstance(row.get("attribution"), str) else (row.get("attribution") or {}),
-            monthly=json.loads(row["monthly"]) if isinstance(row.get("monthly"), str) else (row.get("monthly") or {}),
-            by_strategy=json.loads(row["by_strategy"]) if isinstance(row.get("by_strategy"), str) else (row.get("by_strategy") or {}),
+            attribution=json_col(row, "attribution"),
+            monthly=json_col(row, "monthly"),
+            by_strategy=json_col(row, "by_strategy"),
             created_at=row.get("created_at"),
         )
 
@@ -748,8 +746,8 @@ class PgMarginSnapshotRepository(MarginSnapshotRepository):
             total_available=float(row.get("total_available", 0.0)),
             total_used=float(row.get("total_used", 0.0)),
             utilization_pct=float(row.get("utilization_pct", 0.0)),
-            by_strategy=json.loads(row["by_strategy"]) if isinstance(row.get("by_strategy"), str) else (row.get("by_strategy") or {}),
-            by_segment=json.loads(row["by_segment"]) if isinstance(row.get("by_segment"), str) else (row.get("by_segment") or {}),
+            by_strategy=json_col(row, "by_strategy"),
+            by_segment=json_col(row, "by_segment"),
         )
 
 

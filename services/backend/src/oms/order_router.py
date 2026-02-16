@@ -254,3 +254,25 @@ class OrderRouter:
     @property
     def connected_brokers(self) -> list[str]:
         return [n for n, h in self._health.items() if h.is_connected]
+
+    async def get_broker_positions(self, broker_name: str) -> list:
+        """Fetch positions from a specific broker adapter."""
+        adapter = self._adapters.get(broker_name)
+        if not adapter:
+            return []
+        try:
+            return await adapter.get_positions()
+        except Exception:
+            logger.exception("Failed to fetch positions from %s", broker_name)
+            return []
+
+    async def get_broker_order_status(self, broker_name: str, broker_order_id: str) -> str | None:
+        """Fetch order status from a specific broker adapter."""
+        adapter = self._adapters.get(broker_name)
+        if not adapter:
+            return None
+        try:
+            return await adapter.get_order_status(broker_order_id)
+        except Exception:
+            logger.exception("Failed to fetch order status from %s", broker_name)
+            return None
