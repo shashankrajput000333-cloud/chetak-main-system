@@ -7,6 +7,7 @@
 
 | Version | Date       | Author           | Changes                                                                            |
 | ------- | ---------- | ---------------- | ---------------------------------------------------------------------------------- |
+| 2.2     | 2026-02-16 | System Architect | Technical spec enrichment: Error Handling Matrix, Concurrency Model, Sequence Diagrams, Database DDL |
 | 2.1     | 2026-02-10 | System Architect | OMS integration: broker-mapping flows through OMSGateway, quiescence checks query OMS pending orders, added OMS_ARCHITECTURE.md cross-reference |
 | 2.0     | 2026-01-27 | System Architect | Session-based subscriptions, MDF v1.6 integration, full implementations, circuit breakers |
 | 1.0     | 2026-01-28 | System Architect | Initial architecture for Strategy Orchestrator component                          |
@@ -46,6 +47,10 @@
     - [17.1 Performance Profiling & Optimization](#171-performance-profiling--optimization)
     - [17.2 Migration Guide](#172-migration-guide)
 18. [Appendix: Glossary](#18-appendix-glossary)
+19. [Error Handling Matrix](#19-error-handling-matrix)
+20. [Concurrency & Threading Model](#20-concurrency--threading-model)
+21. [Sequence Diagrams](#21-sequence-diagrams)
+22. [Database Schema DDL](#22-database-schema-ddl)
 
 ---
 
@@ -2002,20 +2007,36 @@ groups:
 
 ## 9. Security Considerations
 
-### 9.1 Authentication & Authorization
-- JWT-based authentication for strategy deployment requests
-- Role-based access control for different operations
-- API key management for component-to-component communication
+### 9.1 Risk Analysis
 
-### 9.2 Data Protection
-- Encryption of sensitive strategy configuration data
-- Secure communication with Market Data Feed and Strategy Engines
-- Audit logging of all orchestration decisions and changes
+| Asset | Threat | Likelihood | Impact | Mitigation |
+|-------|--------|-----------|--------|------------|
+| Strategy parameters (JSONB) | Parameter injection via malicious config | Medium | High -- unintended trades | Pydantic validation on all strategy parameter fields before DB write |
+| Deploy endpoint (`/strategies/{id}/deploy`) | Unauthorized deployment | Medium | Critical -- capital at risk | JWT auth + RBAC (`admin`/`trader` only) + PIN verification for deploy |
+| Broker credentials in `broker_mapping` | Credential leak via API response | Low | Critical -- account compromise | Never include raw credentials in API responses; `broker_mapping` contains broker *names* only |
+| Strategy sessions (`strategy_sessions`) | Session hijack / replay | Low | High -- ghost strategies running | Session ID uses `uuid4`; deploy endpoint is idempotent; stop endpoint verifies ownership |
+| Subscription coordinator state | Race condition on concurrent deploys | Medium | Medium -- duplicate subscriptions | Redis-backed subscription set with atomic SADD/SREM; coordinator holds async lock |
+| Rate limit bypass | Burst deploy/stop requests | Medium | Medium -- resource exhaustion | Route-level rate limits: deploy 2/min, stop 5/min, list 30/min |
 
-### 9.3 Access Control
-- Strategy isolation and resource quotas
-- Rate limiting for API operations
-- Input validation and sanitization
+### 9.2 Input Validation
+
+| Endpoint | Field | Validation | Reject Condition |
+|----------|-------|-----------|-----------------|
+| `POST /strategies` | `strategy_type` | Enum whitelist | Type not in registered strategies |
+| `POST /strategies` | `parameters` | Pydantic schema per strategy type | Unknown keys, invalid types, out-of-range values |
+| `POST /strategies/{id}/deploy` | `strategy_id` | UUID format + DB existence check | Non-existent or inactive strategy |
+| `POST /strategies/{id}/deploy` | `symbols` | Regex `^[A-Z][A-Z0-9_]{1,19}$` per symbol | Invalid symbol format, >50 symbols |
+| `POST /strategies/{id}/stop` | auth header | JWT + ownership check | User doesn't own strategy |
+
+### 9.3 Production Hardening Checklist
+
+- [ ] All orchestrator endpoints behind JWT + RBAC middleware
+- [ ] Deploy/stop endpoints require PIN verification (`X-Trading-PIN` header)
+- [ ] Strategy parameters validated against registered Pydantic schema before persistence
+- [ ] `broker_mapping` in API responses contains broker names only, never credentials
+- [ ] Audit log entry created for every deploy, stop, and parameter change
+- [ ] Rate limits enforced: deploy 2/min, stop 5/min per user
+- [ ] Strategy session state transitions logged to `audit_log` table
 
 ---
 
@@ -3939,3 +3960,199 @@ curl http://strategy-orchestrator:8000/admin/reconcile/status
 3. **Load Testing** - Validate 100 concurrent strategies
 4. **Production Deployment** - Deploy alongside existing system
 5. **Migration** - Gradually migrate strategies to v2.0
+
+---
+
+## 19. Error Handling Matrix
+
+| Stage | Error | Detection | Recovery | Impact |
+|-------|-------|-----------|----------|--------|
+| **Strategy Creation** | Invalid strategy type | Registry lookup miss | Return 400 with valid types list | None -- request rejected |
+| **Strategy Creation** | Invalid parameters | Pydantic validation error | Return 422 with field errors | None -- request rejected |
+| **Strategy Deploy** | Strategy not found | DB query returns None | Return 404 | None -- request rejected |
+| **Strategy Deploy** | Strategy already active | Session state check | Return 409 Conflict | None -- idempotent |
+| **Strategy Deploy** | Broker unavailable | Broker health check timeout (5s) | Retry with fallback broker; if all fail, reject deploy with 503 | Deploy delayed or blocked |
+| **Subscription Coord** | MDF session create fails | gRPC error / timeout (10s) | Circuit breaker opens; retry with exponential backoff (3 attempts) | Strategy runs without live ticks until recovered |
+| **Subscription Coord** | Duplicate symbol subscription | Redis SADD returns 0 (already exists) | Increment ref-count, skip MDF call | None -- ref-counted |
+| **Subscription Coord** | Symbol limit exceeded (>500) | Counter check before SADD | Reject deploy with 429 | Deploy blocked |
+| **Broker Selection** | All brokers at capacity | Capacity check returns 0 available | Queue deploy request; alert via Telegram | Deploy delayed |
+| **Broker Selection** | Broker cost data stale (>1h) | Timestamp check on cached cost matrix | Fallback to default priority list | Suboptimal broker, not failure |
+| **Conflict Resolution** | Two strategies want same broker-symbol | Conflict resolver detects overlap | Priority-based assignment; lower-priority strategy gets alternate broker | Both strategies deploy, possibly suboptimal |
+| **Session Stop** | Strategy engine unresponsive | gRPC deadline exceeded (15s) | Force-mark session as `stopped`; schedule cleanup task | Orphaned engine state; reconciler cleans up |
+| **Session Stop** | Subscription ref-count underflow | SREM on non-existent key | Log warning, skip MDF unsubscribe | Leak: MDF subscription stays active until reconciliation |
+| **State Reconciliation** | DB/Redis state drift | Periodic reconciler (every 60s) | Redis state rebuilt from DB source of truth | Brief inconsistency window |
+| **State Reconciliation** | Orphaned MDF subscriptions | Reconciler finds subscriptions with zero strategy refs | Unsubscribe from MDF, remove Redis keys | Wasted MDF bandwidth until cleaned |
+| **Health Check** | Pod 6 (Engine) unreachable | gRPC health probe fails 3x | Circuit breaker opens; block new deploys; alert | Existing strategies continue; new deploys blocked |
+| **Circuit Breaker** | MDF circuit open >5min | Timer expiry in circuit breaker | Half-open: send probe request; if success, close circuit | Auto-recovery when MDF returns |
+
+---
+
+## 20. Concurrency & Threading Model
+
+### 20.1 Process Architecture
+
+```
+Pod 5 (Backend) -- single process, single asyncio event loop
+├── FastAPI (uvicorn) -- handles HTTP + WebSocket
+│   ├── Orchestrator endpoints (deploy, stop, list, status)
+│   ├── OMS endpoints (orders, fills, positions)
+│   └── Auth endpoints (login, refresh, logout)
+├── Strategy Manager -- async, runs in event loop
+│   ├── Deploy workflow: validate → broker select → subscribe → engine start
+│   └── Stop workflow: engine stop → unsubscribe → cleanup
+├── Subscription Coordinator -- async, Redis-backed ref-counting
+│   ├── subscribe(): SADD + INCR (atomic via Redis pipeline)
+│   └── unsubscribe(): DECR + conditional SREM + MDF call
+├── Conflict Resolver -- pure sync function (CPU-bound, <1ms)
+└── State Reconciler -- async periodic task (every 60s)
+```
+
+### 20.2 Concurrency Hazards
+
+| Hazard | Scenario | Mitigation |
+|--------|----------|------------|
+| Concurrent deploy + stop on same strategy | Race between session creation and teardown | `asyncio.Lock` per `strategy_id`; deploy/stop acquire lock before state mutation |
+| Concurrent deploys sharing symbols | Two deploys both call MDF subscribe for same symbol | Redis SADD is atomic; ref-count via INCR ensures single MDF subscription |
+| Reconciler vs. live deploy | Reconciler rebuilds state while deploy is in-flight | Reconciler acquires global read lock; deploy acquires write lock (asyncio RWLock pattern) |
+| Redis connection pool exhaustion | Burst of 50+ concurrent deploys | Connection pool size = 20; excess requests queue in asyncio (no thread blocking) |
+
+### 20.3 Connection Pools
+
+| Resource | Pool Size | Lifecycle |
+|----------|-----------|-----------|
+| TimescaleDB (asyncpg) | min=2, max=10 | Created at app startup, closed at shutdown |
+| Redis (aioredis) | max=20 | Created at app startup, closed at shutdown |
+| gRPC channel (to Pod 6) | 1 channel, multiplexed | Created at startup, reconnects on failure |
+| gRPC channel (to Pod 4 MDF) | 1 channel, multiplexed | Created at startup, circuit-breaker managed |
+
+---
+
+## 21. Sequence Diagrams
+
+### 21.1 Strategy Deploy Lifecycle
+
+```
+User          API/Auth       StrategyMgr    BrokerSelector   SubCoord       MDF(Pod4)    Engine(Pod6)
+ │               │               │               │               │              │              │
+ │──POST deploy──│               │               │               │              │              │
+ │               │──JWT+RBAC+PIN─│               │               │              │              │
+ │               │──validate──── │               │               │              │              │
+ │               │               │──select broker │               │              │              │
+ │               │               │               │──score(cost,   │              │              │
+ │               │               │               │  latency,avail)│              │              │
+ │               │               │               │──return broker─│              │              │
+ │               │               │──subscribe────│───────────────│              │              │
+ │               │               │               │               │──check refs──│              │
+ │               │               │               │               │  (Redis SADD)│              │
+ │               │               │               │               │──if new: ────│──gRPC sub────│
+ │               │               │               │               │              │──ACK─────────│
+ │               │               │──create session│              │              │              │
+ │               │               │  (DB + Redis)  │              │              │              │
+ │               │               │──start engine──│───────────────│──────────────│──gRPC start──│
+ │               │               │               │               │              │              │──ACK
+ │               │──200 {session}│               │               │              │              │
+ │──response─────│               │               │               │              │              │
+```
+
+### 21.2 Session Reconciliation
+
+```
+Reconciler(60s)     Redis             TimescaleDB        MDF(Pod4)      Engine(Pod6)
+ │                    │                    │                 │               │
+ │──acquire lock──────│                    │                 │               │
+ │──GET all sessions──│                    │                 │               │
+ │──SELECT sessions───│────────────────────│                 │               │
+ │                    │                    │──return rows────│               │
+ │──compare state─────│                    │                 │               │
+ │  (Redis vs DB)     │                    │                 │               │
+ │                    │                    │                 │               │
+ │  [if drift found]  │                    │                 │               │
+ │──rebuild Redis─────│                    │                 │               │
+ │  from DB rows      │                    │                 │               │
+ │                    │                    │                 │               │
+ │  [if orphan sub]   │                    │                 │               │
+ │──unsubscribe───────│────────────────────│─────────────────│──gRPC unsub──│
+ │                    │                    │                 │──ACK──────────│
+ │                    │                    │                 │               │
+ │  [if orphan engine]│                    │                 │               │
+ │──stop engine───────│────────────────────│─────────────────│───────────────│──gRPC stop
+ │                    │                    │                 │               │──ACK
+ │──release lock──────│                    │                 │               │
+```
+
+---
+
+## 22. Database Schema DDL
+
+Source of truth: `infrastructure/timescaledb/init.sql`
+
+### 22.1 strategies
+
+```sql
+CREATE TABLE IF NOT EXISTS strategies (
+    id              SERIAL PRIMARY KEY,
+    strategy_id     VARCHAR(100) UNIQUE NOT NULL,
+    strategy_type   VARCHAR(50) NOT NULL,
+    name            VARCHAR(255),
+    description     TEXT,
+    parameters      JSONB DEFAULT '{}',
+    constraints     JSONB DEFAULT '{}',
+    is_active       BOOLEAN DEFAULT FALSE,
+    created_by      INTEGER REFERENCES users(id),
+    created_at      TIMESTAMPTZ DEFAULT NOW(),
+    updated_at      TIMESTAMPTZ DEFAULT NOW()
+);
+```
+
+**Key fields:**
+- `strategy_id` -- Application-generated unique ID (e.g. `"strat_abc123"`)
+- `strategy_type` -- Must match a `@register_strategy()` name in `chetak-strategies`
+- `parameters` -- JSONB validated against strategy-specific Pydantic schema at deploy time
+- `constraints` -- JSONB for max position size, allowed symbols, market hours overrides
+- `is_active` -- Toggled by deploy/stop endpoints; reconciler uses this as source of truth
+
+### 22.2 strategy_sessions
+
+```sql
+CREATE TABLE IF NOT EXISTS strategy_sessions (
+    id                SERIAL PRIMARY KEY,
+    session_id        VARCHAR(255) UNIQUE NOT NULL,
+    strategy_id       VARCHAR(100) REFERENCES strategies(strategy_id),
+    state             VARCHAR(20) NOT NULL DEFAULT 'pending',
+    subscribed_symbols TEXT[] DEFAULT '{}',
+    broker_mapping    JSONB DEFAULT '{}',
+    deployed_at       TIMESTAMPTZ,
+    stopped_at        TIMESTAMPTZ,
+    error_message     TEXT,
+    metrics           JSONB DEFAULT '{}',
+    created_at        TIMESTAMPTZ DEFAULT NOW()
+);
+```
+
+**State machine:** `pending` → `deploying` → `active` → `stopping` → `stopped` | `error`
+
+**Key fields:**
+- `session_id` -- UUID v4, generated per deploy invocation
+- `state` -- Orchestrator state machine; reconciler detects drift against this
+- `subscribed_symbols` -- Array of symbols this session subscribed to via MDF
+- `broker_mapping` -- `{"RELIANCE": "fyers", "NIFTY": "zerodha"}` -- broker assignment per symbol
+- `metrics` -- Runtime metrics snapshot: `{"signals_generated": 42, "orders_placed": 10}`
+- `error_message` -- Populated on `error` state; contains last exception message
+
+### 22.3 strategy_versions
+
+```sql
+CREATE TABLE IF NOT EXISTS strategy_versions (
+    id              SERIAL PRIMARY KEY,
+    strategy_id     VARCHAR(100) NOT NULL REFERENCES strategies(strategy_id) ON DELETE CASCADE,
+    version         INTEGER NOT NULL DEFAULT 1,
+    parameters      JSONB NOT NULL,
+    constraints     JSONB DEFAULT '{}',
+    changed_by      INTEGER REFERENCES users(id),
+    change_reason   TEXT,
+    created_at      TIMESTAMPTZ DEFAULT NOW(),
+    UNIQUE (strategy_id, version)
+);
+```
+
+**Purpose:** Immutable audit trail of parameter changes. Every `PUT /strategies/{id}` creates a new version row. Enables rollback to any previous parameter set.

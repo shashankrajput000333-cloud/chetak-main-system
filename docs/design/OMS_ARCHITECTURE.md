@@ -20,6 +20,7 @@
 | Version | Date       | Author           | Changes |
 |---------|------------|------------------|---------|
 | 1.0     | 2026-02-10 | System Architect | Initial specification: PyLimitBook-inspired data structures, OMSGateway dual-mode interface, order lifecycle, smart routing, advanced orders, fill tracking, Layer 3 risk, gRPC proto, book state publisher, separation guide |
+| 1.1     | 2026-02-16 | System Architect | Technical spec enrichment: Database DDL, Error Handling Matrix, Concurrency Model, Security Considerations, Latency Budget, Prometheus metrics table |
 
 **Companion Documents:**
 - `SYSTEM_ARCHITECTURE.md` -- 10-pod topology, OMS overview (Section 9), Pod 5 module boundaries (Section 14.5)
@@ -55,6 +56,11 @@
 20. [Pod Extraction Guide](#20-pod-extraction-guide)
 21. [Implementation Checklist](#21-implementation-checklist)
 22. [Appendix: Decision Log](#22-appendix-decision-log)
+23. [Database Schema DDL](#23-database-schema-ddl)
+24. [Error Handling Matrix](#24-error-handling-matrix)
+25. [Concurrency & Threading Model](#25-concurrency--threading-model)
+26. [Security Considerations](#26-security-considerations)
+27. [Latency Budget](#27-latency-budget)
 
 ---
 
@@ -1303,42 +1309,35 @@ class OMSConfig(BaseSettings):
 
 ## 16. Prometheus Metrics
 
-```
-# Order operations
-oms_orders_placed_total{broker, side, order_type, strategy_id}
-oms_orders_cancelled_total{broker, strategy_id, reason}
-oms_orders_rejected_total{broker, strategy_id, reason}
-oms_orders_modified_total{broker, strategy_id}
+### 16.1 Actual Metrics (from `oms/metrics.py`)
 
-# Fills
-oms_fills_total{broker, side}
-oms_fill_latency_ms{broker}                   # histogram: time from submission to fill
-oms_slippage_paisa{broker}                    # histogram: slippage per fill
-oms_slippage_alerts_total{broker}
+| Metric Name | Type | Labels | Buckets | Description |
+|-------------|------|--------|---------|-------------|
+| `oms_orders_received_total` | Counter | `strategy_id` | -- | Orders received from strategies |
+| `oms_orders_submitted_total` | Counter | `broker` | -- | Orders submitted to broker API |
+| `oms_orders_filled_total` | Counter | `strategy_id` | -- | Orders fully filled |
+| `oms_orders_rejected_total` | Counter | `reason` | -- | Orders rejected by risk checks |
+| `oms_fill_latency_seconds` | Histogram | -- | default | Time from submission to fill |
+| `oms_slippage_bps` | Histogram | -- | 1, 5, 10, 25, 50, 100, 500 | Fill slippage in basis points |
+| `oms_open_orders` | Gauge | `symbol` | -- | Current open orders per symbol |
 
-# Lifecycle
-oms_order_state_transitions_total{from_state, to_state}
-oms_active_orders{strategy_id}                # gauge: currently managed orders
-oms_pending_orders{broker}                    # gauge: orders awaiting fill
+### 16.2 Planned Metrics (Design Targets)
 
-# Risk
-oms_risk_rejections_total{check_name}
-oms_rate_limit_hits_total{scope}              # global or per-broker
-
-# Book state
-oms_book_symbols_tracked                      # gauge: number of symbols with book state
-oms_book_publish_duration_ms                  # histogram: time to publish all snapshots
-
-# Routing
-oms_broker_selection_total{broker}            # which broker was selected
-oms_broker_latency_ms{broker}                 # histogram: broker API latency
-
-# Advanced orders
-oms_bracket_orders_active                     # gauge
-oms_gtt_orders_active                         # gauge
-oms_iceberg_orders_active                     # gauge
-oms_twap_orders_active                        # gauge
-```
+| Metric Name | Type | Labels | Description |
+|-------------|------|--------|-------------|
+| `oms_orders_placed_total` | Counter | `broker`, `side`, `order_type`, `strategy_id` | Detailed order placement tracking |
+| `oms_orders_cancelled_total` | Counter | `broker`, `strategy_id`, `reason` | Cancellation tracking |
+| `oms_order_state_transitions_total` | Counter | `from_state`, `to_state` | Lifecycle state machine transitions |
+| `oms_risk_rejections_total` | Counter | `check_name` | Layer 3 risk check rejections |
+| `oms_rate_limit_hits_total` | Counter | `scope` | Global or per-broker rate limit hits |
+| `oms_book_symbols_tracked` | Gauge | -- | Number of symbols with book state |
+| `oms_book_publish_duration_ms` | Histogram | -- | Time to publish all snapshots to Redis |
+| `oms_broker_selection_total` | Counter | `broker` | Broker selection frequency |
+| `oms_broker_latency_ms` | Histogram | `broker` | Broker API call latency |
+| `oms_bracket_orders_active` | Gauge | -- | Active bracket orders |
+| `oms_gtt_orders_active` | Gauge | -- | Active GTT orders |
+| `oms_iceberg_orders_active` | Gauge | -- | Active iceberg orders |
+| `oms_twap_orders_active` | Gauge | -- | Active TWAP orders |
 
 ---
 
@@ -1585,5 +1584,284 @@ When OMS is extracted, it replaces one of the current 10 pods or requires a topo
 
 *End of OMS Architecture Document*
 
-*Version 1.0 | Created 2026-02-10 | Total: 22 sections, ~800 lines*
-*Covers: Executive Summary, Design Principles, HLD, OMSGateway dual-mode interface, Core Data Models (integer prices, ManagedOrder, FillRecord), PyLimitBook-inspired Order Book (PriceLevelTree, OrderList, SymbolBook), Order Lifecycle State Machine, Smart Order Routing (broker scoring, midpoint check), Advanced Orders (bracket, cover, GTT, iceberg, TWAP), Fill Tracking & Slippage, Layer 3 Risk Checks, Book State Publisher for OrderFlowFeatures, Communication Layer, gRPC Proto, Configuration, Prometheus Metrics, Health, Module Layout, Sequence Diagrams, Pod Extraction Guide, Implementation Checklist, Decision Log. Cross-referenced with SYSTEM_ARCHITECTURE.md, STRATEGY_ENGINE_ARCHITECTURE.md, STRATEGY_ORCHESTRATOR_ARCHITECTURE.md.*
+*Version 1.1 | Created 2026-02-10 | Updated 2026-02-16 | Total: 27 sections*
+
+---
+
+## 23. Database Schema DDL
+
+OMS reads/writes the following tables. DDL from `infrastructure/timescaledb/init.sql`.
+
+### 23.1 orders
+
+```sql
+CREATE TABLE IF NOT EXISTS orders (
+    id                    SERIAL PRIMARY KEY,
+    order_id              VARCHAR(100) UNIQUE NOT NULL,
+    strategy_id           VARCHAR(100) REFERENCES strategies(strategy_id) ON DELETE SET NULL,
+    symbol                VARCHAR(50) NOT NULL,
+    side                  VARCHAR(10) NOT NULL,           -- 'buy' or 'sell'
+    order_type            VARCHAR(20) NOT NULL,           -- 'MARKET','LIMIT','SL','SL_M'
+    product_type          VARCHAR(10) DEFAULT 'MIS',      -- 'MIS','CNC','NRML'
+    quantity              INTEGER NOT NULL,
+    price_paisa           BIGINT,                         -- integer paisa (₹2456.75 = 245675)
+    trigger_price_paisa   BIGINT DEFAULT 0,
+    stop_loss_paisa       BIGINT DEFAULT 0,
+    target_paisa          BIGINT DEFAULT 0,
+    status                VARCHAR(20) DEFAULT 'new',      -- new,submitted,accepted,partial,filled,cancelled,rejected,expired,error
+    broker                VARCHAR(50),
+    broker_order_id       VARCHAR(100),
+    idempotency_key       VARCHAR(100),
+    parent_order_id       VARCHAR(100),                   -- bracket/cover child orders
+    tag                   VARCHAR(100),
+    filled_quantity       INTEGER DEFAULT 0,
+    avg_fill_price_paisa  BIGINT DEFAULT 0,
+    fees_paisa            BIGINT DEFAULT 0,
+    algo_id               VARCHAR(100),                   -- SEBI compliance (added via migration)
+    created_at            TIMESTAMPTZ DEFAULT NOW(),
+    updated_at            TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- Indexes
+CREATE INDEX IF NOT EXISTS idx_orders_strategy
+    ON orders (strategy_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_orders_symbol
+    ON orders (symbol, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_orders_status
+    ON orders (status) WHERE status NOT IN ('filled', 'cancelled', 'rejected');
+CREATE INDEX IF NOT EXISTS idx_orders_broker_broker_order_id
+    ON orders(broker, broker_order_id);
+CREATE INDEX IF NOT EXISTS idx_orders_algo_id
+    ON orders(algo_id);
+
+-- Foreign key to algo_registry (SEBI compliance)
+ALTER TABLE orders ADD CONSTRAINT fk_orders_algo_id
+    FOREIGN KEY (algo_id) REFERENCES algo_registry(algo_id);
+```
+
+### 23.2 fills
+
+```sql
+CREATE TABLE IF NOT EXISTS fills (
+    id               SERIAL PRIMARY KEY,
+    fill_id          VARCHAR(100) UNIQUE NOT NULL,
+    order_id         VARCHAR(100) NOT NULL REFERENCES orders(order_id) ON DELETE RESTRICT,
+    strategy_id      VARCHAR(100) REFERENCES strategies(strategy_id) ON DELETE SET NULL,
+    symbol           VARCHAR(50) NOT NULL,
+    side             VARCHAR(10) NOT NULL,
+    quantity         INTEGER NOT NULL,
+    fill_price_paisa BIGINT NOT NULL,
+    fees_paisa       BIGINT DEFAULT 0,
+    slippage_paisa   BIGINT DEFAULT 0,
+    broker           VARCHAR(50),
+    timestamp        TIMESTAMPTZ NOT NULL,
+    created_at       TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_fills_order
+    ON fills (order_id);
+CREATE INDEX IF NOT EXISTS idx_fills_strategy
+    ON fills (strategy_id, timestamp DESC);
+```
+
+### 23.3 positions
+
+```sql
+CREATE TABLE IF NOT EXISTS positions (
+    id                    SERIAL PRIMARY KEY,
+    strategy_id           VARCHAR(100) NOT NULL REFERENCES strategies(strategy_id) ON DELETE CASCADE,
+    symbol                VARCHAR(50) NOT NULL,
+    side                  VARCHAR(10) NOT NULL,
+    current_qty           INTEGER DEFAULT 0,
+    avg_entry_price_paisa BIGINT DEFAULT 0,
+    realized_pnl          DOUBLE PRECISION DEFAULT 0,
+    unrealized_pnl        DOUBLE PRECISION DEFAULT 0,
+    created_at            TIMESTAMPTZ DEFAULT NOW(),
+    updated_at            TIMESTAMPTZ DEFAULT NOW(),
+    UNIQUE (strategy_id, symbol)
+);
+```
+
+### 23.4 risk_policies
+
+```sql
+CREATE TABLE IF NOT EXISTS risk_policies (
+    id                          SERIAL PRIMARY KEY,
+    scope                       VARCHAR(20) NOT NULL DEFAULT 'global',  -- 'global','strategy','symbol'
+    scope_id                    VARCHAR(100),                           -- strategy_id or symbol
+    -- Layer 1-2 (Pod 6 Engine)
+    max_position_size           INTEGER DEFAULT 1000,
+    max_drawdown_pct            DOUBLE PRECISION DEFAULT 5.0,
+    max_loss_per_trade          DOUBLE PRECISION DEFAULT 5000,
+    daily_loss_limit            DOUBLE PRECISION DEFAULT 25000,
+    max_price_deviation_pct     DOUBLE PRECISION DEFAULT 5.0,
+    max_exposure_inr            DOUBLE PRECISION DEFAULT 2000000,
+    duplicate_order_window_ms   INTEGER DEFAULT 1000,
+    -- Layer 3 (Pod 5 OMS)
+    rate_limit_per_sec          INTEGER DEFAULT 10,
+    global_rate_limit_per_sec   INTEGER DEFAULT 20,
+    per_broker_rate_limit_per_sec INTEGER DEFAULT 5,
+    max_order_value_inr         DOUBLE PRECISION DEFAULT 500000,
+    max_concurrent_orders       INTEGER DEFAULT 100,
+    -- Market hours
+    enforce_market_hours        BOOLEAN DEFAULT TRUE,
+    market_open_time            TIME DEFAULT '09:15:00',
+    market_close_time           TIME DEFAULT '15:30:00',
+    market_hours_buffer_min     INTEGER DEFAULT 5,
+    -- Kill switch
+    kill_switch_enabled         BOOLEAN DEFAULT TRUE,
+    -- Metadata
+    is_active                   BOOLEAN DEFAULT TRUE,
+    updated_by                  INTEGER REFERENCES users(id),
+    created_at                  TIMESTAMPTZ DEFAULT NOW(),
+    updated_at                  TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_risk_policies_scope
+    ON risk_policies (scope, scope_id) WHERE is_active = TRUE;
+```
+
+### 23.5 algo_registry (SEBI Compliance)
+
+```sql
+CREATE TABLE IF NOT EXISTS algo_registry (
+    algo_id              VARCHAR(100) PRIMARY KEY,
+    strategy_name        VARCHAR(200) NOT NULL,
+    version              VARCHAR(50) NOT NULL,
+    description          TEXT,
+    approval_status      VARCHAR(20) NOT NULL DEFAULT 'PENDING',
+    exchange_approval_ref VARCHAR(100),
+    approved_at          TIMESTAMPTZ,
+    approved_by          VARCHAR(100),
+    max_order_value      NUMERIC(20, 2),
+    max_open_positions   INTEGER,
+    created_at           TIMESTAMPTZ DEFAULT NOW(),
+    updated_at           TIMESTAMPTZ DEFAULT NOW(),
+    created_by           VARCHAR(100)
+);
+
+CREATE INDEX IF NOT EXISTS idx_algo_registry_status ON algo_registry(approval_status);
+```
+
+---
+
+## 24. Error Handling Matrix
+
+| Stage | Error | Detection | Recovery | Impact |
+|-------|-------|-----------|----------|--------|
+| **Order Validation** | Missing algo_id | `PlaceOrderRequest` validation | Reject with `ComplianceError`; return 400 | Order not placed; strategy must retry with algo_id |
+| **Order Validation** | Invalid symbol/qty/price | Pydantic validation in `PlaceOrderRequest` | Reject with validation error details | Order not placed |
+| **Order Validation** | Duplicate idempotency_key | `idempotency_key` check in gateway | Return existing order response (idempotent) | No duplicate submission |
+| **Risk Layer 3 -- Rate Limit** | Global rate >20/sec | Sliding window counter in `RiskLayer3.check()` | Reject with `reason="global_rate_limit"` | Order rejected; strategy should back off |
+| **Risk Layer 3 -- Broker Rate** | Per-broker rate >5/sec | Per-broker sliding window | Reject with `reason="broker_rate_limit"` | Order rejected; may route to different broker on retry |
+| **Risk Layer 3 -- Capital** | Insufficient available capital | `order_value > available_capital_paisa` | Reject with `reason="insufficient_capital"` | Order rejected |
+| **Risk Layer 3 -- Broker Health** | Circuit breaker OPEN | `circuit_breakers[broker_id].state` | Reject with `reason="broker_unhealthy"` | Order rejected; try alternate broker |
+| **Risk Layer 3 -- Market Hours** | Order outside 09:15-15:30 IST | `_is_market_open()` check | Reject with `reason="market_closed"` | Order rejected (configurable override) |
+| **Risk Layer 3 -- Order Value** | Order value >₹50L absolute ceiling | Hard-coded safety check | Reject with `reason="order_value_exceeds_max"` | Hard stop; cannot be overridden by config |
+| **Smart Routing** | Price deviation >5% from midpoint | `abs(order_price - midpoint) / midpoint` | Reject with `reason="price_deviation_exceeded"` | Order rejected; protects against fat-finger errors |
+| **Broker Submission** | Broker API timeout | `httpx.TimeoutError` or SDK exception | Order status set to ERROR; alert logged | Order not placed; strategy decides retry |
+| **Broker Submission** | Broker API rejection | Broker returns error response | Status → REJECTED; publish `orders:ack` with rejection | Strategy receives rejection and may modify/retry |
+| **Fill Processing** | Duplicate fill_id | `fill.fill_id in _processed_fills` | Silently skip (idempotent dedup) | No impact |
+| **Fill Processing** | Fill for unknown order_id | `order not in order_map` | Log warning, skip processing | Fill orphaned (rare edge case) |
+| **Fill Processing** | DB write failure (audit) | asyncpg connection error | Fire-and-forget; fill already processed in-memory | Audit trail gap; Kafka retains event |
+| **Book Publisher** | Redis connection lost | `redis.ConnectionError` in pipeline | Log error, retry next interval (1s) | Pod 6 OrderFlowFeatures stale for 1-10s |
+| **Redis Subscriber** | `orders:new` connection lost | Redis pubsub reconnect | Automatic reconnect; missed messages lost | Orders during disconnect not received by OMS |
+
+---
+
+## 25. Concurrency & Threading Model
+
+### 25.1 Process Architecture
+
+```
+OMS runs inside Pod 5 (Backend) as part of the FastAPI async application:
+
+┌────────────────────────────────────────────────────────────────────┐
+│ Pod 5: Backend (single process, asyncio event loop via uvicorn)    │
+│                                                                    │
+│  Main Thread (asyncio event loop):                                 │
+│  ├── FastAPI request handlers (order placement, queries)           │
+│  ├── OMSGateway.place_order() → OMS Core → OrderRouter → Broker   │
+│  ├── RedisOrderSubscriber.run() (background task)                  │
+│  │   └── pubsub.listen() on "orders:new" channel                  │
+│  ├── BookPublisher.run() (background task)                         │
+│  │   └── asyncio.sleep(1.0) → publish snapshots to Redis          │
+│  └── GTTMonitor.run() (background task, if enabled)                │
+│      └── monitors tick stream, triggers GTT orders                 │
+│                                                                    │
+│  All I/O is async (asyncpg, aioredis, httpx.AsyncClient)          │
+│  No thread pool needed -- single-threaded async model              │
+└────────────────────────────────────────────────────────────────────┘
+```
+
+### 25.2 Concurrency Hazards
+
+| Hazard | Location | Mitigation |
+|--------|----------|------------|
+| Concurrent order placement (API + Redis subscriber) | `OMSCore.place_order()` | Single asyncio event loop guarantees serial execution of coroutines; no locks needed |
+| Fill processing race with cancel | `FillTracker.process_fill()` vs `cancel_order()` | Both run on same event loop; `order_map` access is serial within async context |
+| Book snapshot read during mutation | `BookPublisher.run()` reads while `PriceLevelTree` mutates | Single-threaded: `all_snapshots()` runs atomically between awaits |
+| Position update race between fills | Multiple fills for same order arriving rapidly | Cumulative `filled_quantity` update is atomic per-fill within `process_fill()` |
+| Redis pub/sub message ordering | `orders:ack` and `orders:fill` published separately | Both published in sequence within `process_fill()`; Pod 6 may receive slightly out of order |
+
+### 25.3 Connection Pools
+
+| Resource | Pool Config | Lifecycle | Notes |
+|----------|-------------|-----------|-------|
+| asyncpg (order persistence) | Shared pool from Backend app | App startup → shutdown | Fire-and-forget writes for audit trail |
+| aioredis (OMS pub/sub, DB 5) | Shared from `OMS_REDIS_URL` | App startup → shutdown | Used by RedisOrderSubscriber + BookPublisher + FillTracker |
+| Broker SDK connections | Per-broker, persistent | Created on broker login, refreshed by Pod 7 token tasks | Stateful WebSocket for some brokers (Fyers) |
+
+---
+
+## 26. Security Considerations
+
+### 26.1 Risk Analysis
+
+| Asset | Threat | Control | Residual Risk |
+|-------|--------|---------|---------------|
+| Order parameters (price, qty) | Fat-finger / manipulation | Layer 3 risk checks: price deviation <5%, max value ₹50L, rate limiting | Low -- multi-layer defense |
+| Algo ID compliance | Unregistered algo trading | `ComplianceError` if `algo_id` missing or not in `algo_registry` | Low -- enforced at gateway |
+| Broker API credentials | Token leakage | Stored encrypted in `broker_credentials` table (AES-256-GCM); loaded at runtime | Medium -- tokens in memory during trading |
+| Order state in-memory | State corruption on crash | Kafka event log is source of truth; Redis projections for fast reads; DB for recovery | Low -- event sourcing provides replay |
+| Redis pub/sub channels | Message injection | Redis bound to Docker network; no external access | Medium -- no auth by default |
+| Fill dedup set | Memory exhaustion | `_processed_fills` set bounded by TTL (86400s); old entries pruned | Low |
+| gRPC channel (future remote mode) | Man-in-the-middle | `grpc.aio.insecure_channel` in dev; TLS required for production | High in production if not configured |
+
+### 26.2 Input Validation at OMS Boundary
+
+| Input | Validation | Reject Condition |
+|-------|------------|-----------------|
+| `PlaceOrderRequest.algo_id` | Must exist in `algo_registry` with `approval_status='APPROVED'` | Missing or unapproved |
+| `PlaceOrderRequest.quantity` | Must be > 0, <= `max_position_size` from `risk_policies` | Zero, negative, or exceeds limit |
+| `PlaceOrderRequest.price_paisa` | Must be > 0 for LIMIT orders; deviation < `max_price_deviation` from midpoint | Zero or excessive deviation |
+| `PlaceOrderRequest.idempotency_key` | Checked against recent orders (dedup) | Duplicate within TTL window |
+| `OrderSide`, `OrderType`, `ProductType` | Enum validation (Pydantic) | Invalid enum value |
+| `symbol` | String validation; must match instrument master | Invalid format |
+
+---
+
+## 27. Latency Budget
+
+### 27.1 Order Placement Lifecycle (p95 / p99 targets)
+
+| Stage | p95 | p99 | Notes |
+|-------|-----|-----|-------|
+| API request parsing + validation | <2ms | <5ms | Pydantic validation of `PlaceOrderRequest` |
+| Risk Layer 3 checks (6 checks) | <1ms | <2ms | In-memory sliding windows + Redis position lookup |
+| Order book insertion | <0.1ms | <0.5ms | O(log n) for new price, O(1) for existing |
+| Broker selection scoring | <1ms | <2ms | Weighted scoring across 2-4 brokers |
+| Broker API call (network) | 50ms | 200ms | Dominant factor; varies by broker |
+| Fill processing (on fill callback) | <2ms | <5ms | Update order, compute slippage, update book |
+| Redis publish (ack + fill) | <1ms | <3ms | Two PUBLISH commands to Pod 6 |
+| Kafka audit publish | <5ms | <10ms | Async fire-and-forget to `order.events` |
+| **Total OMS internal (excl. broker)** | **<5ms** | **<15ms** | Meets <5ms target from Section 1 |
+| **Total end-to-end (incl. broker)** | **<60ms** | **<220ms** | Dominated by broker network latency |
+
+### 27.2 Book State Publishing
+
+| Operation | p95 | p99 | Notes |
+|-----------|-----|-----|-------|
+| `all_snapshots()` generation | <1ms | <3ms | Iterate all SymbolBook instances |
+| Redis pipeline (SET per symbol) | <5ms | <15ms | Pipeline of N SET commands + summary |
+| Total publish cycle | <6ms | <18ms | Every 1.0 second (configurable) |

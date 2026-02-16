@@ -1,16 +1,18 @@
 # AI/ML Architecture -- Chetak Trading Platform
 
-> **Implementation Status (2026-02-10):** ML infrastructure implemented across Pods 6 and 7. Pod 6: FeatureComputer re-exported from chetak-features, ModelServer integration point. Pod 7: OfflineFeatureEngineer, ModelPublisher (Redis DB 4), ModelValidator with PSI drift check.
+> **Implementation Status (2026-02-16):** Core ML pipeline **IMPLEMENTED** (Feature Store core, Training Pipeline basic, Drift Detection, Model Publisher). Sections 5, 8, 9, 10, 12, 13 remain **DESIGN ONLY**. See [ML_MODULE_ARCHITECTURE.md](ML_MODULE_ARCHITECTURE.md) for detailed implementation doc.
 
-> **Version 1.0** | **Spans Pod 6 (Inference) + Pod 7 (Training) + Pod 5 (AI Assistant)** | **Status: Design Complete**
+> **Version 1.1** | **Spans Pod 6 (Inference) + Pod 7 (Training) + Pod 5 (AI Assistant)** | **Status: Partially Implemented**
 
 ## Document Control
 
 | Version | Date | Changes |
 |---------|------|---------|
+| 1.1 | 2026-02-16 | Added implementation status badges to Sections 4-13. Added companion doc reference to ML_MODULE_ARCHITECTURE.md. |
 | 1.0 | 2026-02-10 | Initial design. Inspired by FreqAI, FinRL, QuantConnect Mia, Quant 2.0, Hopsworks feature store patterns. |
 
 **Companion Documents:**
+- **[ML_MODULE_ARCHITECTURE.md](ML_MODULE_ARCHITECTURE.md)** -- Implementation-level doc for what's actually built (training pipeline, feature store, model publisher)
 - [STRATEGY_ENGINE_ARCHITECTURE.md](STRATEGY_ENGINE_ARCHITECTURE.md) -- Section 10 (ML Inference LLD: FeatureComputer, ModelServer, SignalScorer)
 - [WORKER_ARCHITECTURE.md](WORKER_ARCHITECTURE.md) -- Sections 5-8 (ML Feature Engineering, Training, Publishing, Walk-Forward)
 - [SYSTEM_ARCHITECTURE.md](SYSTEM_ARCHITECTURE.md) -- Section 8 (AI/ML Pipeline Overview), Section 14.6 (Shared Packages)
@@ -150,7 +152,9 @@ The Chetak AI/ML subsystem provides **three tiers of intelligence**:
 
 ---
 
-## 4. Feature Store
+## 4. Feature Store `[IMPLEMENTED: Core]`
+
+> **Implementation Note:** `OfflineFeatureEngineer` + `chetak-features` package exist and are used in production training. Auto-expansion (Section 5) and TimescaleDB feature store writer are design only. See [ML_MODULE_ARCHITECTURE.md](ML_MODULE_ARCHITECTURE.md) Section 8.
 
 ### 4.1 Design Philosophy
 
@@ -351,7 +355,9 @@ Redis DB 4 key layout:
 
 ---
 
-## 5. Auto-Feature Engineering
+## 5. Auto-Feature Engineering `[DESIGN ONLY]`
+
+> **Implementation Note:** Not implemented. Current feature set is the 18 core features from `chetak_features.registry.CORE_FEATURES` (11 technical enabled by default).
 
 ### 5.1 Inspiration: FreqAI Feature Expansion
 
@@ -491,7 +497,9 @@ class AutoIndicatorSelector:
 
 ---
 
-## 6. Model Registry
+## 6. Model Registry `[PARTIAL]`
+
+> **Implementation Note:** `ModelPublisher` exists -- stores models in Redis DB 4 with champion/challenger/shadow roles and pub/sub notifications. Full registry with TimescaleDB audit trail, versioned aliases, and A/B testing is design only. See [ML_MODULE_ARCHITECTURE.md](ML_MODULE_ARCHITECTURE.md) Section 7.3.
 
 ### 6.1 Design (Inspired by MLflow)
 
@@ -608,7 +616,9 @@ CREATE INDEX idx_ml_models_created ON ml_models (created_at DESC);
 
 ---
 
-## 7. Training Pipeline
+## 7. Training Pipeline `[IMPLEMENTED: Basic]`
+
+> **Implementation Note:** XGBoost pipeline implemented in `ModelTrainer.train()`. Supports single-symbol training with forward-return labels, 80/20 temporal split, accuracy gating, and PSI drift check. Optuna hyperparameter optimization, LightGBM/LSTM/Transformer models, and walk-forward retraining are design only. See [ML_MODULE_ARCHITECTURE.md](ML_MODULE_ARCHITECTURE.md) Section 7.2.
 
 ### 7.1 Enhanced Pipeline (vs Current Design)
 
@@ -739,7 +749,9 @@ class AdaptiveRetrainTrigger:
 
 ---
 
-## 8. Reinforcement Learning Environment
+## 8. Reinforcement Learning Environment `[DESIGN ONLY]`
+
+> **Implementation Note:** Not implemented. No RL environment, agents, or gym integration exists in the codebase.
 
 ### 8.1 Design (Inspired by FinRL + FreqAI RL + gym-trading-env)
 
@@ -947,7 +959,9 @@ RL agents are loaded by the same `ModelServer` as tree models, using ONNX format
 
 ---
 
-## 9. Hyperparameter Optimization
+## 9. Hyperparameter Optimization `[DESIGN ONLY]`
+
+> **Implementation Note:** Not implemented. XGBoost hyperparameters are currently hardcoded in `model_trainer.py`. No Optuna, Ray, or Monte Carlo integration.
 
 ### 9.1 Optuna Integration (Inspired by Jesse)
 
@@ -1113,7 +1127,9 @@ class MonteCarloResult:
 
 ---
 
-## 10. Model Deployment (Shadow → Canary → Production)
+## 10. Model Deployment (Shadow → Canary → Production) `[DESIGN ONLY]`
+
+> **Implementation Note:** Not implemented. Current deployment is direct publish to `champion` role in Redis DB 4. No shadow/canary pipeline, no automated rollback.
 
 ### 10.1 Deployment Pipeline (Inspired by Quant 2.0 MLOps)
 
@@ -1206,7 +1222,9 @@ class ABTestRouter:
 
 ---
 
-## 11. Feature Drift Detection
+## 11. Feature Drift Detection `[IMPLEMENTED: Basic]`
+
+> **Implementation Note:** PSI drift detection implemented in `ModelValidator.check_drift()` using `chetak_features.drift.compute_psi()`. Runs as part of every training pipeline execution. Currently informational (does not block publishing). The full `FeatureDriftMonitor` class with live monitoring, alerting, and adaptive retrain triggers described below is design only. See [ML_MODULE_ARCHITECTURE.md](ML_MODULE_ARCHITECTURE.md) Section 7.4.
 
 ### 11.1 Why It Matters
 
@@ -1282,7 +1300,9 @@ class FeatureDriftMonitor:
 
 ---
 
-## 12. AI Strategy Assistant
+## 12. AI Strategy Assistant `[DESIGN ONLY]`
+
+> **Implementation Note:** Not implemented. No LLM integration, strategy generation, or AI assistant exists in the codebase.
 
 ### 12.1 Overview (Inspired by QuantConnect Mia + Alpaca MCP + Lona)
 
@@ -1438,7 +1458,9 @@ RULES:
 
 ---
 
-## 13. AI Signal Marketplace
+## 13. AI Signal Marketplace `[DESIGN ONLY]`
+
+> **Implementation Note:** Not implemented. No marketplace, signal sharing, or multi-tenant capabilities exist in the codebase.
 
 ### 13.1 Concept (Inspired by Numerai Signals)
 

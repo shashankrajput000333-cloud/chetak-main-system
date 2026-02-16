@@ -59,6 +59,9 @@ This document has been updated with **2 architectural changes** for alignment wi
 18. [Appendix: Glossary](#18-appendix-glossary)
 19. [v1.7 Addendum: Single-Pod Consolidation](#19-v17-addendum-single-pod-consolidation)
 20. [v1.7 Addendum: Broker SDK Integration Layer](#20-v17-addendum-broker-sdk-integration-layer)
+21. [Error Handling Matrix](#21-error-handling-matrix)
+22. [Concurrency & Threading Model](#22-concurrency--threading-model)
+23. [Consolidated Latency Budget](#23-consolidated-latency-budget)
 
 ---
 
@@ -67,6 +70,7 @@ This document has been updated with **2 architectural changes** for alignment wi
 
 | Version | Date       | Author           | Changes                                                                            |
 | ------- | ---------- | ---------------- | ---------------------------------------------------------------------------------- |
+| 1.8     | 2026-02-16 | System Architect | Technical spec enrichment: Error Handling Matrix, Concurrency Model, Latency Budget consolidation |
 | 1.7     | 2026-02-10 | System Architect | **TOPOLOGY**: Single-pod consolidation (3->1); **NEW**: Broker SDK integration layer; token management |
 | 1.6     | 2026-01-28 | System Architect | **P0 FIXES APPLIED**: Symbol hash collision, graceful shutdown, sequence gaps, Kafka partitioning |
 | 1.5     | 2026-01-28 | System Architect | Added acceptance criteria, OpenAPI specs, data contracts, security testing, contract testing |
@@ -6975,4 +6979,127 @@ prometheus-client>=0.19.0
 pydantic>=2.5.0
 pydantic-settings>=2.1.0
 ```
+
+---
+
+## 21. Error Handling Matrix
+
+Consolidates all error handling from P0 fixes (v1.6), disaster recovery (Section 16), and broker SDK integration (v1.7).
+
+| Stage | Error | Detection | Recovery | Impact |
+|-------|-------|-----------|----------|--------|
+| **Broker WS Connect** | SDK connect fails / auth rejected | `feed_broker_ws_connected=0` | Exponential backoff reconnect (1s → 2s → 4s → max 60s); failover to secondary broker | Tick gap for affected symbols until reconnect |
+| **Broker WS Stream** | WebSocket disconnect mid-stream | SDK `on_close` callback; `BROKER_RECONNECTS` counter | Auto-reconnect with backoff; SDK re-subscribes on connect | Brief tick gap (~2-10s) |
+| **Broker WS Stream** | Tick parse error / unknown format | `try/except` in adapter `normalize()` | Log + increment `UNKNOWN_SYMBOL_ERRORS`; tick dropped to DLQ topic | Single tick lost; DLQ preserves raw data |
+| **Token Management** | Access token expired | `TOKEN_EXPIRY_SECONDS` gauge → 0 | Pod 7 Celery Beat refreshes tokens every 30min; adapter retries with new token from Redis | Brief disconnect during token refresh (~2-5s) |
+| **Token Management** | Broker OAuth refresh fails | `TOKEN_REFRESH_TOTAL{status=failure}` | Alert via Telegram; manual re-auth required | Broker offline until manual intervention |
+| **Thread→Async Bridge** | Queue full (backpressure) | `BRIDGE_QUEUE_SIZE` > 10,000; `TICKS_DROPPED` counter | Newest ticks dropped (bounded queue); alert if drop rate > 1% | Tick loss for overloaded broker; strategies use last-known price |
+| **Sequence Validation** | Gap detected (missing seq numbers) | `GAPS_DETECTED` counter > 0 | Small gap (<10): log + alert. Large gap (>10): trigger Kafka replay request | Strategy operates on incomplete data until recovered |
+| **Sequence Validation** | Duplicate / out-of-order tick | `DUPLICATE_TICKS`, `OUT_OF_ORDER_TICKS` | Silently discard duplicates; reorder buffer for ±3 seq | None -- filtered before downstream |
+| **Binary Codec** | Symbol not registered | `UNKNOWN_SYMBOL_ERRORS` counter | Tick sent to DLQ; alert if new symbol detected | Single tick lost; operator registers symbol |
+| **gRPC Streaming** | Strategy Engine disconnects | `GRPC_SUBSCRIBERS` gauge → 0 | Engine reconnects on its own; server cleans up stream context | Engine misses ticks during disconnect (~1-5s) |
+| **gRPC Streaming** | Backpressure (slow consumer) | `GRPC_BACKPRESSURE` counter | Per-stream buffer (1000 ticks); drop oldest if full | Stale ticks delivered; engine validates freshness |
+| **Redis Writer** | Redis unavailable | Health check fails; `REDIS_WRITE_ERRORS` counter | Circuit breaker opens (5 failures / 30s recovery); gRPC path unaffected | Frontend loses live ticks; strategies unaffected (use gRPC) |
+| **Redis Writer** | Redis write timeout | `REDIS_BACKPRESSURE` counter | Batch reduced; next batch retries | Brief stale data in Redis stream |
+| **Kafka Producer** | Kafka unavailable | `KAFKA_SEND_ERRORS` counter; `KAFKA_QUEUE_SIZE` grows | Buffer up to 50K messages; circuit breaker (10 failures / 60s); alert | Historical data delayed; no tick loss if buffer holds |
+| **Kafka Producer** | Partition write error | `KAFKA_PARTITION_ERRORS` counter | Retry 3x with backoff; if persistent, alert | Delayed write to specific partition |
+| **Graceful Shutdown** | Component flush timeout | Per-component timers (WS:5s, gRPC:10s, Redis:15s, Kafka:60s) | Force-close after timeout; `SHUTDOWN_DATA_LOSS` tracks unfinished writes | Potential data loss for in-flight ticks |
+| **Process Crash** | OOM / unhandled exception | Kubernetes liveness probe fails | K8s restarts pod; broker SDKs re-subscribe on startup | Full tick gap during restart (~10-30s) |
+
+---
+
+## 22. Concurrency & Threading Model
+
+### 22.1 Process Architecture
+
+```
+Pod 4 (Feed Processor) -- single process
+├── Main Thread (asyncio event loop)
+│   ├── gRPC Server (port 50051) -- async, max_workers=4 thread pool for gRPC internals
+│   │   └── StreamTicks() -- server-streaming RPC, one coroutine per subscriber
+│   ├── Tiered Dispatcher -- async coroutine
+│   │   ├── gRPC broadcast: iterate subscribers, non-blocking send
+│   │   ├── Redis writer: batch XADD via pipeline (async redis)
+│   │   └── Kafka producer: async send to AIOKafkaProducer buffer
+│   ├── Prometheus HTTP server (port 8001) -- async
+│   └── Health check endpoint -- async
+│
+├── Broker SDK Threads (one per active broker)
+│   ├── Fyers WebSocket thread (SDK-managed)
+│   ├── Zerodha WebSocket thread (SDK-managed)
+│   ├── Upstox WebSocket thread (SDK-managed)
+│   └── Shoonya WebSocket thread (SDK-managed)
+│
+└── Thread → Async Bridge
+    └── janus.Queue (thread-safe → asyncio)
+        ├── Broker threads: queue.sync_q.put(tick)  [non-blocking, bounded=10000]
+        └── Main loop: await queue.async_q.get()     [async consumer]
+```
+
+### 22.2 Thread Safety Model
+
+| Component | Threading Model | Safety Mechanism |
+|-----------|----------------|------------------|
+| Broker SDK callbacks | Each SDK runs its own thread | Communicate via `janus.Queue` only; no shared mutable state |
+| Tick normalization | Runs in SDK thread (per adapter) | Stateless function; no shared state |
+| Tiered dispatcher | Asyncio coroutine (main thread) | Single-threaded async; no locks needed |
+| gRPC server | grpcio thread pool (4 threads) for connection handling; streaming runs in asyncio | `asyncio.Queue` per subscriber; server writes, dispatcher reads |
+| Redis writer | Asyncio coroutine | Batched pipeline; `async with redis.pipeline()` |
+| Kafka producer | AIOKafkaProducer (internal asyncio) | Thread-safe `send()` method; batching handled internally |
+| Binary codec symbol map | Read-heavy, write-once at startup | `dict` populated at startup before threads start; effectively immutable |
+| Sequence tracker | Per-symbol last-seen seq dict | Accessed only from main asyncio loop; no thread contention |
+| Circuit breakers | Per-service (Redis, Kafka) | Accessed only from main asyncio loop |
+
+### 22.3 Concurrency Hazards
+
+| Hazard | Scenario | Mitigation |
+|--------|----------|------------|
+| SDK thread blocks on full queue | Burst of ticks from broker exceeds 10K queue capacity | Bounded queue with `put_nowait()`; drops oldest; `TICKS_DROPPED` metric |
+| gRPC subscriber slow consumer | Strategy Engine processes ticks slower than feed rate | Per-stream buffer (1000); drop oldest on overflow; `GRPC_BACKPRESSURE` metric |
+| Kafka producer buffer exhaustion | Kafka down; 50K buffer fills up | Backpressure: `send()` blocks briefly; circuit breaker stops writes |
+| Shutdown race | Broker thread pushes tick while main loop is shutting down | Shutdown flag checked in bridge consumer; broker threads stopped first |
+
+---
+
+## 23. Consolidated Latency Budget
+
+All latency paths in one table for quick reference. Consolidates data from Section 5.1, Section 20, and runtime profiling targets.
+
+### 23.1 End-to-End Paths
+
+| Path | Use Case | p95 Target | p99 Target | Bottleneck |
+|------|----------|-----------|-----------|------------|
+| Broker WS → Strategy Engine | Real-time trading signals | < 5ms (internal) | < 10ms (internal) | gRPC streaming latency |
+| Broker WS → Redis Stream → Frontend | Live price display | < 10ms (internal) | < 20ms (internal) | Redis XADD batch window |
+| Broker WS → Kafka → TimescaleDB | Historical storage | < 100ms | < 500ms | Kafka batch interval (5ms) + DB write |
+
+### 23.2 Per-Stage Breakdown (Critical gRPC Path)
+
+| Stage | p95 | p99 | Notes |
+|-------|-----|-----|-------|
+| Broker SDK callback → queue.put() | < 0.05ms | < 0.1ms | Thread-local; no contention |
+| Queue bridge (thread → async) | < 0.1ms | < 0.5ms | janus.Queue; depends on event loop lag |
+| Tick normalization | < 0.05ms | < 0.1ms | Per-broker adapter; pure CPU |
+| Protobuf encode | < 0.05ms | < 0.05ms | gRPC native serialization |
+| gRPC stream send | < 0.1ms | < 0.3ms | Local network; multiplexed channel |
+| **Total internal** | **< 0.35ms** | **< 1.05ms** | Excludes internet latency |
+
+### 23.3 Per-Stage Breakdown (Redis Fast Path)
+
+| Stage | p95 | p99 | Notes |
+|-------|-----|-----|-------|
+| Broker SDK callback → queue.put() | < 0.05ms | < 0.1ms | Same as gRPC path |
+| Queue bridge (thread → async) | < 0.1ms | < 0.5ms | Same as gRPC path |
+| Binary encode (struct.pack) | < 0.05ms | < 0.05ms | 40 bytes fixed format |
+| Redis XADD (pipelined batch) | < 0.3ms | < 1.0ms | Batch of 50 ticks every 5ms |
+| **Total internal** | **< 0.5ms** | **< 1.65ms** | Excludes internet latency |
+
+### 23.4 Per-Stage Breakdown (Kafka Slow Path)
+
+| Stage | p95 | p99 | Notes |
+|-------|-----|-----|-------|
+| Queue to Kafka buffer | < 0.1ms | < 0.1ms | Non-blocking append |
+| LZ4 compression | < 0.1ms | < 0.2ms | Per batch, amortized |
+| Kafka network send | < 5ms | < 10ms | Batched every 5ms; single broker |
+| **Total internal** | **< 5.2ms** | **< 10.3ms** | Async; does not block tick flow |
 

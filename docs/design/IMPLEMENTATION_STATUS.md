@@ -461,6 +461,25 @@ Root cause: Application SQL used wrong column names (`bucket`, `open`, `high`, `
 
 ---
 
+### ML Module (Pod 7 Training + Pod 6 Inference) -- DONE
+
+**Completed (2026-02-16):**
+
+| Component | File(s) | Details |
+|-----------|---------|---------|
+| Offline feature engineering | `worker/ml/feature_engineering.py` | `OfflineFeatureEngineer` wraps `chetak-features` `FeatureComputer` for batch processing |
+| XGBoost training pipeline | `worker/ml/model_trainer.py` | Full pipeline: OHLCV fetch, feature compute, forward-return labels, train/validate/publish |
+| Model publisher | `worker/ml/model_publisher.py` | Pickle serialization to Redis DB 4 with 7-day TTL, pub/sub notification |
+| Model validator | `worker/ml/validation.py` | Accuracy gate (>50%) + PSI drift detection via `chetak-features` |
+| Celery task | `worker/tasks/ml_tasks.py` | `worker.train_model` with 2 retries, routed to `ml` queue |
+| Shared feature package | `packages/chetak-features/` | `FeatureComputer`, `FeatureRegistry` (18 features), `compute_psi()` -- shared by Pod 6 + Pod 7 |
+| Tests | `worker/tests/test_ml_tasks.py` | 5 tests: label generation (4) + metadata structure (1) |
+
+**Architecture Doc**: [ML_MODULE_ARCHITECTURE.md](ML_MODULE_ARCHITECTURE.md) -- detailed LLD for implemented components.
+**Vision Doc**: [AI_ML_ARCHITECTURE.md](AI_ML_ARCHITECTURE.md) -- full 10-phase roadmap with implementation status badges.
+
+---
+
 ## Remaining Work
 
 | Item | Scope | Priority |

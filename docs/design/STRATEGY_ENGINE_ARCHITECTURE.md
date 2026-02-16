@@ -58,6 +58,10 @@
 23. [Module Layout](#23-module-layout)
 24. [Sequence Diagrams](#24-sequence-diagrams)
 25. [Implementation Checklist](#25-implementation-checklist)
+26. [Decision Log](#26-decision-log)
+27. [Concurrency & Threading Model](#27-concurrency--threading-model)
+28. [Security Considerations](#28-security-considerations)
+29. [Database Schema DDL](#29-database-schema-ddl)
 26. [Appendix: Decision Log](#26-appendix-decision-log)
 
 ---
@@ -3159,5 +3163,160 @@ Pod 5 (OMS)     Redis        OrderPublisher     fill_queue    Engine._process_fi
 
 *End of Strategy Engine Architecture Document*
 
-*Version 3.0 | Updated 2026-02-10 | Total: 26 sections, ~3,100 lines*
-*Covers: Executive Summary, Design Principles, HLD (system context, components, tech stack), Data Flow (end-to-end, tick evaluation pipeline, fill processing, latency budget), LLD for all 9 subsystems (models, strategies, signal pipeline, positions, risk, ML, communication, backtesting, marketplace), Engine orchestrator with warm-up and EOD, 6 built-in strategies (including custom sandboxed), health/observability, dynamic configuration, 30+ Prometheus metrics, error handling, performance optimization roadmap, testing strategy, backtesting integration, strategy marketplace, deployment, module layout, 3 sequence diagrams, implementation checklist v3.0, decision log. Cross-document aligned with SYSTEM_ARCHITECTURE.md, STRATEGY_ORCHESTRATOR_ARCHITECTURE.md, and IMPLEMENTATION_BLUEPRINT.md.*
+*Version 3.2 | Updated 2026-02-16 | Total: 29 sections, ~3,500 lines*
+
+---
+
+## 27. Concurrency & Threading Model
+
+### 27.1 Process Architecture
+
+```
+Pod 6: Strategy Engine (single process, asyncio event loop via Python asyncio.run())
+
+┌────────────────────────────────────────────────────────────────────────┐
+│ Main Thread (asyncio event loop)                                       │
+│                                                                        │
+│  Concurrent coroutines:                                                │
+│  ├── StrategyExecutionEngine.run()          # Main tick evaluation loop │
+│  │   └── tick_queue.get() → _evaluate_tick() → _handle_signal()        │
+│  ├── GrpcTickConsumer._consume_loop()       # gRPC stream → tick_queue │
+│  │   └── auto-reconnect with exponential backoff (max 60s)             │
+│  ├── OrderPublisher._fill_listener()        # Redis sub → fill_queue   │
+│  │   └── pubsub.listen() on "orders:fill"                              │
+│  ├── PositionReporter._report_loop()        # Portfolio → Redis (5s)   │
+│  ├── KafkaEventProducer (aiokafka)          # Async signal/risk events │
+│  ├── EODManager.check_eod()                 # EOD square-off (15:15)   │
+│  └── gRPC Control Plane server (:50061)     # Deploy/undeploy RPCs     │
+│                                                                        │
+│  All I/O is async: aioredis, asyncpg (read-only), aiokafka, grpcio    │
+│  Single-threaded: no locks needed for strategy state                   │
+└────────────────────────────────────────────────────────────────────────┘
+```
+
+### 27.2 Tick Processing Concurrency
+
+| Stage | Concurrency Model | Notes |
+|-------|-------------------|-------|
+| gRPC tick consumption | Async generator (`async for`) | Single stream from feed-processor:50051 |
+| Tick queue | `asyncio.Queue[NormalizedTick]` | Bounded buffer between consumer and engine |
+| Strategy evaluation | Sequential per tick | All strategies for a symbol evaluated in loop |
+| Signal handling | Sequential per signal | Pre-trade check → order publish → Kafka audit |
+| Fill processing | Async fill queue polling | `_process_fills()` between tick evaluations |
+| Position reporting | Independent periodic task | Does not block tick processing |
+
+### 27.3 Thread Safety
+
+| Concern | Mitigation |
+|---------|------------|
+| `_strategies` dict mutation during iteration | Deploy/undeploy modify dict between await points; tick eval iterates copy via `_symbol_index` |
+| PositionManager state during fill vs tick | Both run on same event loop; fills processed between ticks in `_process_fills()` |
+| KillSwitch state access | Single-threaded; `halt_strategy()` and `is_strategy_halted()` are atomic reads/writes |
+| gRPC tick backpressure | Queue full → tick dropped with warning log; prevents memory growth |
+| Redis connection loss | `OrderPublisher.connect()` called at startup; reconnect is manual (restart pod) |
+
+---
+
+## 28. Security Considerations
+
+### 28.1 Risk Analysis
+
+| Asset | Threat | Control | Residual Risk |
+|-------|--------|---------|---------------|
+| Strategy parameters (algo logic) | Unauthorized modification | Loaded from TimescaleDB `strategies` table with `is_active` check; gRPC control plane for changes | Low -- DB access controlled |
+| Order publishing channel | Order injection | Redis `orders:new` channel on `chetak-app` Docker network; no external access | Medium -- no Redis auth by default |
+| ML model loading | Malicious model (pickle exploit) | Models loaded from trusted Redis DB 4 written by Pod 7 only | Low -- no external upload path |
+| Position state in memory | State corruption | Single-threaded async; no concurrent mutation; PositionManager per strategy for isolation | Low |
+| Risk policy overrides | Bypassing risk limits | `risk_policies` table loaded every 60s; hard-coded absolute ceiling (₹50L) in OMS Layer 3 | Low -- multi-layer defense |
+| gRPC control plane (:50061) | Unauthorized deploy/undeploy | Port only exposed within Docker network; no auth in dev; mTLS required for production | High in production if not configured |
+| Kafka events (signals, risk) | Event tampering | Kafka within Docker network; events are informational (not control) | Low |
+| Custom strategy code (marketplace) | Malicious code execution | Sandbox: `RestrictedPython` compile, no I/O imports, timeout enforcement | Medium -- sandbox escapes possible |
+
+### 28.2 Input Validation
+
+| Input | Validation | Location |
+|-------|------------|----------|
+| `NormalizedTick` from gRPC | Frozen dataclass with type enforcement | `GrpcTickConsumer._consume_loop()` |
+| `OrderFill` from Redis | JSON deserialized via `orjson`, typed fields | `OrderPublisher._fill_listener()` |
+| `StrategyConfig` from DB | Pydantic model with field validation | `DatabaseReader.load_strategies()` |
+| `OrderRequest` (outbound) | Pre-trade validation (5 checks), algo_id enforcement | `PreTradeValidator.validate()` |
+| Strategy parameters JSON | `dict` from JSONB; individual strategies validate own params | `BaseStrategy.on_start()` |
+
+### 28.3 Production Hardening Checklist
+
+- [ ] Enable mTLS on gRPC control plane (:50061)
+- [ ] Enable Redis `requirepass` for session DB (DB 2) and ML DB (DB 4)
+- [ ] Add rate limiting on gRPC control plane RPCs
+- [ ] Implement strategy code signing for marketplace strategies
+- [ ] Add audit logging for deploy/undeploy operations
+- [ ] Enable Kafka SASL/SSL for signal and risk event topics
+
+---
+
+## 29. Database Schema DDL
+
+Pod 6 reads from the following tables (read-only via asyncpg).
+
+### 29.1 strategies (Read by DatabaseReader)
+
+```sql
+-- Pod 6 loads active strategies at startup
+-- Query: SELECT strategy_id, strategy_type, name, parameters, constraints
+--        FROM strategies WHERE is_active = TRUE
+CREATE TABLE IF NOT EXISTS strategies (
+    id             SERIAL PRIMARY KEY,
+    strategy_id    VARCHAR(100) UNIQUE NOT NULL,
+    strategy_type  VARCHAR(50) NOT NULL,
+    name           VARCHAR(255),
+    description    TEXT,
+    parameters     JSONB DEFAULT '{}',
+    constraints    JSONB DEFAULT '{}',
+    is_active      BOOLEAN DEFAULT FALSE,
+    created_by     INTEGER REFERENCES users(id),
+    created_at     TIMESTAMPTZ DEFAULT NOW(),
+    updated_at     TIMESTAMPTZ DEFAULT NOW()
+);
+```
+
+### 29.2 risk_policies (Read by DatabaseReader)
+
+```sql
+-- Pod 6 loads risk policies every 60s
+-- Used by PreTradeValidator (Layer 1-2) and RealTimeMonitor
+CREATE TABLE IF NOT EXISTS risk_policies (
+    id                          SERIAL PRIMARY KEY,
+    scope                       VARCHAR(20) NOT NULL DEFAULT 'global',
+    scope_id                    VARCHAR(100),
+    -- Layer 1-2 fields used by Pod 6:
+    max_position_size           INTEGER DEFAULT 1000,
+    max_drawdown_pct            DOUBLE PRECISION DEFAULT 5.0,
+    max_loss_per_trade          DOUBLE PRECISION DEFAULT 5000,
+    daily_loss_limit            DOUBLE PRECISION DEFAULT 25000,
+    max_price_deviation_pct     DOUBLE PRECISION DEFAULT 5.0,
+    max_exposure_inr            DOUBLE PRECISION DEFAULT 2000000,
+    duplicate_order_window_ms   INTEGER DEFAULT 1000,
+    kill_switch_enabled         BOOLEAN DEFAULT TRUE,
+    is_active                   BOOLEAN DEFAULT TRUE,
+    updated_at                  TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_risk_policies_scope
+    ON risk_policies (scope, scope_id) WHERE is_active = TRUE;
+```
+
+### 29.3 market_data.ohlcv_1m (Read for Indicator Warm-up)
+
+```sql
+-- Pod 6 reads historical candles at strategy deployment for indicator warm-up
+-- Query: SELECT ts, symbol, o, h, l, c, v FROM market_data.ohlcv_1m
+--        WHERE symbol = $1 AND ts >= NOW() - INTERVAL '7 days' ORDER BY ts
+-- See Section 19.2 for full DDL
+```
+
+### 29.4 positions (Read/Write for Recovery)
+
+```sql
+-- Pod 6 reads positions on startup for recovery
+-- Writes position snapshots periodically (via Redis, with DB fallback)
+-- See OMS_ARCHITECTURE.md Section 23.3 for full DDL
+```

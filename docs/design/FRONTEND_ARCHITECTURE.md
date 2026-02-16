@@ -33,6 +33,8 @@ Use this section to jump directly to the area you need:
 | Chaos/failure injection test matrix | Section 29 |
 | Rollout strategy + feature flags | Section 33 |
 | Type definitions | Appendix A |
+| Concurrency model (main thread, WS, workers) | Appendix F |
+| Error handling matrix (consolidated) | Appendix G |
 
 ---
 
@@ -2744,4 +2746,96 @@ Quick audit table mapping key design requirements to current code locations.
 | Full dedicated frontend WS client module (`api/websocket.ts`, `useWebSocket`) | Planned paths in Section 6 | Not implemented |
 | Full Zod runtime validation for API + WS payloads | Planned paths in Section 13 | Not implemented |
 | CI security tests for PIN/auth redaction in logs/telemetry | CI/security test suite | Not implemented |
+
+---
+
+## Appendix F: Concurrency Model
+
+### F.1 Main Thread Budget
+
+The browser main thread must handle rendering, JavaScript execution, and user input within a **16.6ms frame budget** (60fps). The following components compete for main thread time:
+
+| Activity | Budget per Frame | Notes |
+|----------|-----------------|-------|
+| React reconciliation (tick batch) | < 4ms | Batched via `requestAnimationFrame`; single Zustand update per frame |
+| React reconciliation (user interaction) | < 8ms | Route transitions, form inputs, modal opens |
+| Layout + paint | < 4ms | Tailwind utility classes minimize reflows |
+| Garbage collection | ~1ms (amortized) | Keep object allocation low; reuse tick buffer Map |
+| **Headroom** | **~3ms** | Safety margin for browser internals |
+
+### F.2 WebSocket Lifecycle
+
+```
+App Mount
+  │
+  ├── 1. Auth: obtain JWT access token
+  │
+  ├── 2. WS Connect: new WebSocket("/ws")
+  │       ├── onopen → send { type: "auth", token: accessToken }
+  │       ├── server responds { type: "auth_ok", session_id }
+  │       └── subscribe: send { type: "subscribe", symbols: [...] }
+  │
+  ├── 3. Steady State
+  │       ├── Incoming ticks → tickBuffer (Map<symbol, tick>)
+  │       │     └── requestAnimationFrame → flushTicks → Zustand batch update
+  │       ├── Incoming orders/fills → dispatch immediately (low frequency)
+  │       └── Heartbeat: ping every 30s, expect pong within 10s
+  │
+  ├── 4. Reconnect (on disconnect / pong timeout)
+  │       ├── Exponential backoff: 1s → 2s → 4s → 8s → max 30s
+  │       ├── Re-auth on connect (token may have refreshed)
+  │       ├── Re-subscribe to all active symbols
+  │       └── connectionStore.setReconnecting(true) → UI shows indicator
+  │
+  └── 5. Teardown (on logout or unmount)
+          ├── Send { type: "unsubscribe_all" }
+          ├── ws.close(1000, "logout")
+          └── Clear tickBuffer, cancel rAF
+```
+
+### F.3 Web Worker Considerations (Future)
+
+Currently all processing runs on the main thread. Future optimization candidates:
+
+| Candidate | Benefit | Complexity | Priority |
+|-----------|---------|-----------|----------|
+| Tick deserialization + validation | Offload JSON.parse + Zod to worker thread | Medium -- requires `postMessage` serialization overhead | Low (current load < 800 msg/s is manageable) |
+| Chart data aggregation | OHLCV candle building from ticks for Lightweight Charts | Medium -- worker builds candles, posts to main thread | Medium (useful for 4h+ sessions) |
+| Backtest result processing | Parse large backtest result JSON (100K+ trades) | Low -- one-shot transfer | High (prevents UI freeze on result load) |
+
+### F.4 Async Operation Summary
+
+| Operation | Mechanism | Concurrency Limit | Timeout |
+|-----------|-----------|-------------------|---------|
+| API calls (REST) | Axios + React Query | 6 per host (browser default) | 30s (Axios default) |
+| WebSocket | Single persistent connection | 1 (multiplexed via message types) | Heartbeat: 30s ping, 10s pong deadline |
+| Token refresh | Axios interceptor (queued) | 1 in-flight refresh at a time (mutex) | 10s |
+| Route lazy load | `React.lazy` + `import()` | Browser controls concurrency | N/A (no timeout) |
+| Image/asset load | Browser native | 6 per host | N/A |
+
+---
+
+## Appendix G: Error Handling Matrix
+
+Consolidated from Sections 12, 19, and 29 into structured per-layer format.
+
+| Layer | Error | Detection | Recovery | User Impact |
+|-------|-------|-----------|----------|-------------|
+| **API (Axios)** | 401 Unauthorized | Interceptor status check | Auto-refresh token; retry original request once | Transparent if refresh succeeds; redirect to login if fails |
+| **API (Axios)** | 403 Forbidden | Interceptor status check | Toast "Access denied"; no retry | Action blocked; user sees error toast |
+| **API (Axios)** | 429 Rate Limited | Interceptor status check | Toast warning; React Query exponential backoff retry | Brief delay; user sees "Rate limited" toast |
+| **API (Axios)** | 500 Server Error | Interceptor status ≥ 500 | Toast "Server error"; React Query retry 1x after 1s | Degraded; user may retry manually |
+| **API (Axios)** | 503 Service Unavailable | Interceptor status = 503 | `connectionStore.setBackendUnavailable(true)` → degraded mode banner | Full degraded mode; cached data only |
+| **API (Axios)** | Network error (offline) | `navigator.onLine` + Axios error | Switch to offline mode (Section 19); queue mutations | Stale data displayed; mutations queued |
+| **WebSocket** | Connection refused | `ws.onerror` callback | Exponential backoff reconnect (1s→30s) | "Reconnecting..." indicator in header |
+| **WebSocket** | Auth rejected | Server sends `{ type: "auth_error" }` | Refresh JWT, reconnect | Brief reconnect; transparent |
+| **WebSocket** | Heartbeat timeout (>10s) | Missing pong after ping | Close + reconnect with backoff | Brief tick gap (~2-5s) |
+| **WebSocket** | Malformed message | `JSON.parse` throws or Zod validation fails | Log error; drop message; increment error counter | Single update missed |
+| **React Query** | Query fetch failure | `isError` state | Retry 1x (queries); show `<ErrorMessage>` on persistent failure | Error message replaces component content |
+| **React Query** | Mutation failure | `onError` callback | No auto-retry (mutations); toast error; user retries manually | Action failed; user sees error toast |
+| **React** | Component render crash | `ErrorBoundary` catches | Outer boundary: `<CriticalError>` (app shell); inner: `<PageError>` (per route) | Page shows error fallback; other pages unaffected |
+| **Global** | Unhandled promise rejection | `window.onunhandledrejection` | Capture to Sentry; log to console | No UI impact (unless cascading) |
+| **Global** | Uncaught JS error | `window.onerror` | Capture to Sentry; ErrorBoundary catches if in React tree | Depends on location; ErrorBoundary may catch |
+| **Chart** | Lightweight Charts data error | `try/catch` around `series.update()` | Skip bad data point; log warning | Single candle/tick may be missing |
+| **Auth** | Refresh token expired (7d) | 401 on refresh endpoint | Clear auth store; redirect to `/login` | Session ends; user must re-authenticate |
 

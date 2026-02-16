@@ -15,6 +15,7 @@
 | Version | Date | Changes |
 |---------|------|---------|
 | 1.0 | 2026-02-10 | Initial design extracted from SYSTEM_ARCHITECTURE.md and IMPLEMENTATION_BLUEPRINT.md |
+| 1.1 | 2026-02-16 | Technical spec enrichment: Component LLD, Database DDL, Error Handling Matrix, Concurrency Model, Security, Sequence Diagrams, Data Type Specs |
 
 **Companion Documents:**
 - [SYSTEM_ARCHITECTURE.md](SYSTEM_ARCHITECTURE.md) -- Section 4 (Pod 7 spec), Section 8 (AI/ML Pipeline), Section 14.6 (Shared Packages)
@@ -46,6 +47,13 @@
 15. [Health & Observability](#15-health--observability)
 16. [Failure Modes & Recovery](#16-failure-modes--recovery)
 17. [File Layout](#17-file-layout)
+18. [Component LLD (Detailed Signatures)](#18-component-lld-detailed-signatures)
+19. [Database Schema DDL](#19-database-schema-ddl)
+20. [Error Handling Matrix](#20-error-handling-matrix)
+21. [Concurrency & Threading Model](#21-concurrency--threading-model)
+22. [Security Considerations](#22-security-considerations)
+23. [Sequence Diagrams](#23-sequence-diagrams)
+24. [Data Type Specifications](#24-data-type-specifications)
 
 ---
 
@@ -1121,3 +1129,685 @@ services/worker/
 ```
 
 **Total: 22 files** (13 source + 5 tests + 4 __init__.py)
+
+---
+
+## 18. Component LLD (Detailed Signatures)
+
+### 18.1 WorkerConfig
+
+**File:** `services/worker/src/config.py`
+
+```python
+class WorkerConfig(ChetakBaseSettings):
+    """Pod 7 configuration via environment variables (prefix: WORKER_)."""
+    database_url: str = "postgresql://chetak:chetak@timescaledb:5432/trading_db"
+    redis_url: str = "redis://redis:6379"
+    kafka_bootstrap: str = "kafka:9092"
+    kafka_group_id: str = "chetak-worker"
+    kafka_tick_topic: str = "market-data.ticks"
+    batch_size: int = 5000
+    batch_timeout_seconds: float = 5.0
+    ml_model_prefix: str = "ml:model"
+    ml_redis_db: int = 4
+    telegram_bot_token: str = ""
+    telegram_chat_id: str = ""
+    metrics_port: int = 9100
+    model_config = {"env_prefix": "WORKER_", "env_file": ".env", "extra": "ignore"}
+```
+
+### 18.2 OfflineFeatureEngineer
+
+**File:** `services/worker/src/ml/feature_engineering.py`
+
+```python
+class OfflineFeatureEngineer:
+    """Compute features from historical candle data for training.
+    Uses chetak_features.FeatureComputer (same code path as Pod 6 online inference)."""
+
+    def __init__(self) -> None: ...
+        # Creates FeatureComputer from chetak_features.compute
+
+    def compute_from_candles(
+        self, candles: list[dict[str, Any]]
+    ) -> tuple[np.ndarray | None, list[int]]:
+        """Compute feature matrix from OHLCV candle dicts.
+        Returns: (feature_matrix, valid_indices)
+          - feature_matrix: (N, F) numpy array
+          - valid_indices: candle indices that produced valid features"""
+
+    @property
+    def feature_names(self) -> list[str]: ...
+    @property
+    def feature_count(self) -> int: ...
+```
+
+### 18.3 ModelTrainer
+
+**File:** `services/worker/src/ml/model_trainer.py`
+
+```python
+class ModelTrainer:
+    """Offline ML model training pipeline."""
+
+    def __init__(
+        self, database_url: str = "", redis_url: str = "redis://redis:6379/4"
+    ) -> None: ...
+
+    async def train(self, symbol: str, lookback_days: int = 90) -> dict[str, Any]:
+        """Full training pipeline:
+        1. Fetch OHLCV from TimescaleDB (market_data.ohlcv_1m)
+        2. Compute features via OfflineFeatureEngineer
+        3. Generate buy/sell/hold labels from forward returns
+        4. Train XGBoost classifier (80/20 temporal split)
+        5. Validate accuracy + PSI drift check
+        6. Publish to Redis DB 4 if valid
+        Returns: metadata dict with version, accuracy, status"""
+
+    async def _fetch_candles(
+        self, symbol: str, lookback_days: int
+    ) -> list[dict[str, Any]]:
+        """Fetch OHLCV from market_data.ohlcv_1m via asyncpg pool."""
+
+def _generate_labels(
+    closes: np.ndarray, forward_bars: int = 5
+) -> np.ndarray:
+    """Generate buy/sell/hold labels from forward returns (vectorized).
+    Labels: 0=hold, 1=buy (+0.2%), 2=sell (-0.2%). Last N rows get 0."""
+```
+
+### 18.4 ModelValidator
+
+**File:** `services/worker/src/ml/validation.py`
+
+```python
+class ModelValidator:
+    """Validate trained models before deployment."""
+
+    def validate_model(
+        self, model: Any, test_features: np.ndarray, test_labels: np.ndarray
+    ) -> dict:
+        """Accuracy check: valid if accuracy > 0.5.
+        Returns: {valid, accuracy, test_size, reason?}"""
+
+    def check_drift(
+        self, reference: np.ndarray, current: np.ndarray, threshold: float = 0.2
+    ) -> dict:
+        """PSI drift check per feature. Uses chetak_features.drift.compute_psi.
+        Returns: {drift_detected, drifted_features, psi_values, max_psi}"""
+```
+
+### 18.5 ModelPublisher
+
+**File:** `services/worker/src/ml/model_publisher.py`
+
+```python
+class ModelPublisher:
+    """Publish serialized ML models to Redis for online inference."""
+
+    def __init__(self, redis_url: str = "redis://redis:6379/4") -> None: ...
+
+    async def connect(self) -> None:
+        """Connect to Redis DB 4 via redis.asyncio.Redis."""
+
+    async def publish_model(
+        self,
+        model_type: str,         # e.g. "xgboost_signal_nifty"
+        model: Any,              # picklable model object
+        metadata: dict | None = None,
+        role: str = "champion",  # "champion", "challenger", "shadow"
+        ttl_seconds: int = 604800,  # 7 days
+    ) -> str:
+        """Serialize with pickle, store at ml:model:{type}:{role},
+        store metadata at ml:model:{type}:meta,
+        publish notification on ml:model:updated channel.
+        Returns: Redis key used."""
+
+    async def close(self) -> None: ...
+```
+
+### 18.6 OTRCalculator
+
+**File:** `services/worker/src/compliance/otr_calculator.py`
+
+```python
+class OTRCalculator:
+    """SEBI Order-to-Trade Ratio compliance monitor.
+    Formula: OTR = (Orders + Modifications + Cancellations) / Trades
+    Alert threshold: OTR > 50 (configurable)."""
+
+    def __init__(self, db_engine: AsyncEngine) -> None:
+        # self.otr_limit = 50.0
+        # self.check_interval_seconds = 60
+
+    async def run_loop(self) -> None:
+        """Infinite monitoring loop: calculate_all() every 60s."""
+
+    async def calculate_all(self) -> None:
+        """Query orders table grouped by algo_id for current day.
+        Alert if OTR > limit and total_orders > 10 (minimum sample)."""
+
+    async def _alert_violation(
+        self, algo_id: str, otr: float, orders: int, trades: int
+    ) -> None:
+        """Log OTR VIOLATION DETECTED with structured extra fields."""
+```
+
+### 18.7 ProjectionWorker
+
+**File:** `services/worker/src/projection_worker.py`
+
+```python
+async def main() -> None:
+    """Run the Kafka→Redis/TimescaleDB projection worker.
+    - Connects to Kafka (WORKER_KAFKA_BOOTSTRAP), Redis (WORKER_REDIS_URL), DB (WORKER_DATABASE_URL)
+    - Creates EventConsumer from chetak_projections package
+    - Consumer group: "projection-worker-v1"
+    - Topics: trading.events.orders, trading.events.positions
+    - Writes to: Redis DB 5 (PositionView, OrderBookView), TimescaleDB (PnLView)
+    - Handles SIGTERM/SIGINT for graceful shutdown."""
+```
+
+### 18.8 Celery Task Modules
+
+**File:** `services/worker/src/tasks/ml_tasks.py`
+
+```python
+@app.task(name="worker.train_model", bind=True, max_retries=2, default_retry_delay=300)
+def train_model(self, symbol: str, lookback_days: int = 90) -> dict:
+    """Celery wrapper for ModelTrainer.train(). Uses asyncio.run() bridge."""
+```
+
+**File:** `services/worker/src/tasks/historical_data.py`
+
+```python
+@app.task(name="worker.download_historical_data")
+def download_historical_data(
+    symbol: str, broker: str = "fyers", days: int = 365, credentials: dict | None = None
+) -> dict:
+    """Download candles from broker API → store in market_data.ohlcv_1m."""
+
+@app.task(name="worker.detect_data_gaps")
+def detect_data_gaps(symbol: str, days: int = 30, auto_fill: bool = True) -> dict:
+    """Detect gaps via generate_series join, optionally auto-fill."""
+
+@app.task(name="worker.apply_corporate_actions")
+def apply_corporate_actions(symbol: str) -> dict:
+    """Apply pending splits/bonuses: adjust OHLCV prices before ex_date."""
+```
+
+**File:** `services/worker/src/tasks/notification_tasks.py`
+
+```python
+@app.task(name="worker.send_telegram", bind=True, max_retries=3, default_retry_delay=5)
+def send_telegram(self, message: str, chat_id: str = "") -> dict: ...
+
+@app.task(name="worker.send_email", bind=True, max_retries=3, default_retry_delay=10)
+def send_email(self, to: str, subject: str, body_html: str, body_text: str = "") -> dict: ...
+
+@app.task(name="worker.alert_risk_breach")
+def alert_risk_breach(strategy_id: str, breach_type: str, details: str) -> dict: ...
+
+@app.task(name="worker.alert_kill_switch")
+def alert_kill_switch(activated: bool = True, reason: str = "", triggered_by: str = "") -> dict: ...
+
+@app.task(name="worker.alert_service_down")
+def alert_service_down(service_name: str, details: str = "", since: str = "") -> dict: ...
+
+@app.task(name="worker.alert_high_error_rate")
+def alert_high_error_rate(service_name: str, error_rate_pct: float, threshold_pct: float = 5.0) -> dict: ...
+
+@app.task(name="worker.notify_fill")
+def notify_fill(strategy_id: str, symbol: str, side: str, qty: int, price: float, order_id: str = "") -> dict: ...
+
+@app.task(name="worker.notify_signal")
+def notify_signal(strategy_id: str, symbol: str, signal_type: str, price: float, confidence: float) -> dict: ...
+
+@app.task(name="worker.send_eod_summary")
+def send_eod_summary() -> dict:
+    """Query fills, positions, audit_log for current day. Format and send via Telegram."""
+```
+
+---
+
+## 19. Database Schema DDL
+
+Pod 7 writes to the following tables. DDL extracted from `infrastructure/timescaledb/init.sql`.
+
+### 19.1 market_data.historical_ticks (Hypertable)
+
+```sql
+CREATE TABLE IF NOT EXISTS market_data.historical_ticks (
+    timestamp TIMESTAMPTZ NOT NULL,
+    symbol    VARCHAR(50) NOT NULL,
+    price     DOUBLE PRECISION NOT NULL,
+    volume    DOUBLE PRECISION DEFAULT 0,
+    bid       DOUBLE PRECISION DEFAULT 0,
+    ask       DOUBLE PRECISION DEFAULT 0,
+    broker    VARCHAR(50) DEFAULT '',
+    sequence  BIGINT DEFAULT 0
+);
+
+-- Hypertable: 1-hour chunks
+SELECT create_hypertable('market_data.historical_ticks', 'timestamp',
+    chunk_time_interval => INTERVAL '1 hour', if_not_exists => TRUE);
+
+-- Compression: segment by symbol, order by timestamp DESC
+ALTER TABLE market_data.historical_ticks
+    SET (timescaledb.compress,
+         timescaledb.compress_segmentby = 'symbol',
+         timescaledb.compress_orderby = 'timestamp DESC');
+SELECT add_compression_policy('market_data.historical_ticks',
+    compress_after => INTERVAL '1 hour', if_not_exists => TRUE);
+
+-- Retention: 90 days
+SELECT add_retention_policy('market_data.historical_ticks',
+    drop_after => INTERVAL '90 days', if_not_exists => TRUE);
+
+-- Index
+CREATE INDEX IF NOT EXISTS idx_ticks_symbol_time
+    ON market_data.historical_ticks (symbol, timestamp DESC);
+```
+
+### 19.2 market_data.ohlcv_1m (Hypertable)
+
+```sql
+CREATE TABLE IF NOT EXISTS market_data.ohlcv_1m (
+    ts     TIMESTAMPTZ NOT NULL,
+    symbol VARCHAR(50) NOT NULL,
+    o      DOUBLE PRECISION NOT NULL,  -- open
+    h      DOUBLE PRECISION NOT NULL,  -- high
+    l      DOUBLE PRECISION NOT NULL,  -- low
+    c      DOUBLE PRECISION NOT NULL,  -- close
+    v      BIGINT DEFAULT 0            -- volume
+);
+
+-- Hypertable: 1-day chunks
+SELECT create_hypertable('market_data.ohlcv_1m', 'ts',
+    chunk_time_interval => INTERVAL '1 day', if_not_exists => TRUE);
+
+-- Indexes (created BEFORE compression)
+CREATE INDEX IF NOT EXISTS idx_ohlcv_symbol_time
+    ON market_data.ohlcv_1m (symbol, ts DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_ohlcv_1m_ts_symbol
+    ON market_data.ohlcv_1m (ts, symbol);
+
+-- Compression: segment by symbol, order by ts DESC
+ALTER TABLE market_data.ohlcv_1m
+    SET (timescaledb.compress,
+         timescaledb.compress_segmentby = 'symbol',
+         timescaledb.compress_orderby = 'ts DESC');
+SELECT add_compression_policy('market_data.ohlcv_1m',
+    compress_after => INTERVAL '7 days', if_not_exists => TRUE);
+```
+
+### 19.3 ml_features.feature_vectors (Hypertable)
+
+```sql
+CREATE TABLE IF NOT EXISTS ml_features.feature_vectors (
+    ts            TIMESTAMPTZ NOT NULL,
+    symbol        VARCHAR(50) NOT NULL,
+    features      DOUBLE PRECISION[] NOT NULL,  -- 18-element feature vector
+    label         DOUBLE PRECISION,             -- forward return (training target)
+    model_version VARCHAR(50)
+);
+
+-- Hypertable: 7-day chunks
+SELECT create_hypertable('ml_features.feature_vectors', 'ts',
+    chunk_time_interval => INTERVAL '7 days', if_not_exists => TRUE);
+
+CREATE INDEX IF NOT EXISTS idx_ml_features_symbol
+    ON ml_features.feature_vectors(symbol);
+
+-- Retention: 180 days
+SELECT add_retention_policy('ml_features.feature_vectors',
+    drop_after => INTERVAL '180 days', if_not_exists => TRUE);
+```
+
+### 19.4 analytics.strategy_performance (Hypertable)
+
+```sql
+CREATE TABLE IF NOT EXISTS analytics.strategy_performance (
+    timestamp   TIMESTAMPTZ NOT NULL,
+    strategy_id VARCHAR(100) NOT NULL,
+    pnl         DOUBLE PRECISION DEFAULT 0,
+    trades_count INTEGER DEFAULT 0,
+    win_rate    DOUBLE PRECISION DEFAULT 0,
+    sharpe_ratio DOUBLE PRECISION,
+    max_drawdown DOUBLE PRECISION
+);
+
+SELECT create_hypertable('analytics.strategy_performance', 'timestamp',
+    chunk_time_interval => INTERVAL '1 day', if_not_exists => TRUE);
+```
+
+### 19.5 corporate_actions
+
+```sql
+CREATE TABLE IF NOT EXISTS corporate_actions (
+    id                  SERIAL PRIMARY KEY,
+    symbol              VARCHAR(50) NOT NULL,
+    action_type         VARCHAR(20) NOT NULL,  -- 'split','dividend','merger','rights'
+    ex_date             DATE NOT NULL,
+    ratio               DOUBLE PRECISION NOT NULL,
+    ratio_numerator     DOUBLE PRECISION DEFAULT 1,
+    ratio_denominator   DOUBLE PRECISION DEFAULT 1,
+    applied             BOOLEAN DEFAULT FALSE,
+    source              VARCHAR(50),           -- 'fyers_api','zerodha_api','manual','nse_feed'
+    verified            BOOLEAN DEFAULT FALSE,
+    created_at          TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_corp_actions_date
+    ON corporate_actions (ex_date, symbol);
+```
+
+---
+
+## 20. Error Handling Matrix
+
+| Stage | Error | Detection | Recovery | Impact |
+|-------|-------|-----------|----------|--------|
+| **Historical Writer** | Kafka broker unreachable | `aiokafka` connection error | Consumer reconnect loop (built-in), exponential backoff | Data accumulates in Kafka (7-day retention) |
+| **Historical Writer** | TimescaleDB pool exhausted | `asyncpg.PoolAcquireTimeout` | Retry batch 3x with backoff; skip and log if all fail | Batch lost but Kafka retains for replay |
+| **Historical Writer** | Malformed tick message | `orjson.JSONDecodeError` or `KeyError` | Log error, skip message, continue consuming | Single message lost; Kafka offset advances |
+| **Historical Writer** | Disk full on TimescaleDB | `asyncpg.DiskFullError` or COPY failure | Alert, halt consumption, wait for cleanup | All writes blocked until space freed |
+| **OHLCV Aggregation** | No ticks for date | Empty result from `time_bucket` query | Log warning, return count=0, no error raised | Missing candles for that day; downstream indicators affected |
+| **OHLCV Aggregation** | Duplicate candle conflict | `ON CONFLICT DO NOTHING` in SQL | Silently skip duplicates | Zero impact; idempotent |
+| **ML Feature Compute** | Insufficient candles (<100) | Length check in `ModelTrainer.train()` | Return `{status: "skipped", reason: "insufficient_data"}` | Model not trained for that symbol |
+| **ML Feature Compute** | Feature computation returns None | Null check after `compute_from_candles()` | Return `{status: "skipped", reason: "feature_computation_failed"}` | Model not trained; previous model stays |
+| **ML Training** | XGBoost not installed | `ImportError` caught | Return `{status: "error", reason: "xgboost_not_installed"}` | Training skipped; previous model stays |
+| **ML Training** | OOM during training | Celery `worker_max_tasks_per_child=1000` | Worker process recycled; task retried (max_retries=2) | Training delayed by retry_delay (300s) |
+| **ML Validation** | Accuracy below 0.5 | `ModelValidator.validate_model()` check | Model rejected, not published. Status: "rejected" | Previous champion model continues serving |
+| **ML Validation** | PSI drift detected (>0.2) | `ModelValidator.check_drift()` per feature | Drift logged in metadata; model still publishable if accuracy passes | Informational warning; future retraining may adjust |
+| **ML Publish** | Redis DB 4 unreachable | `redis.ConnectionError` during `publish_model()` | Exception logged, status set to "publish_failed" | Model trained but not deployed; retry next cycle |
+| **Projection Worker** | Kafka consumer error | Exception in `EventConsumer.start()` | Log critical, process exits; Docker restarts | Projections stale until restart; Redis reads from last state |
+| **OTR Calculator** | DB query failure | `except Exception` in `calculate_all()` | Log error, continue loop (next check in 60s) | OTR monitoring gap for one interval |
+| **Telegram Send** | Bot token invalid / API error | HTTP response `ok: false` | Retry 3x (delay=5s); log failure | Notification delayed or lost |
+| **Email Send** | SMTP connection refused | `smtplib.SMTPException` | Retry 3x (delay=10s); log failure | Notification delayed or lost |
+| **Celery Task** | Any unhandled exception | Celery `on_failure` hook | `task_reject_on_worker_lost=True`, `task_acks_late=True` | Task re-queued on worker crash; dead-letter after max_retries |
+
+---
+
+## 21. Concurrency & Threading Model
+
+### 21.1 Process Architecture
+
+```
+Pod 7 runs 5 independent processes (separate Docker containers):
+
+┌─────────────────────────────────────────────────────────────┐
+│ Container: celery-worker                                     │
+│ Process model: prefork (4 child processes)                   │
+│ Each child: single-threaded, runs Celery tasks sequentially  │
+│ Queues: orders, data, maintenance, ml, notifications         │
+│ Config: worker_prefetch_multiplier=1 (fair scheduling)       │
+│ Memory: worker_max_tasks_per_child=1000 (leak prevention)    │
+└─────────────────────────────────────────────────────────────┘
+
+┌─────────────────────────────────────────────────────────────┐
+│ Container: celery-beat                                       │
+│ Process model: single process, single thread                 │
+│ Role: cron scheduler only (no task execution)                │
+│ Stateless: restarts cleanly, no persistent state             │
+└─────────────────────────────────────────────────────────────┘
+
+┌─────────────────────────────────────────────────────────────┐
+│ Container: historical-writer                                 │
+│ Process model: single process, asyncio event loop            │
+│ Kafka consumer thread → async batch accumulator → asyncpg    │
+│ Connection pool: asyncpg.Pool(min=2, max=5)                  │
+└─────────────────────────────────────────────────────────────┘
+
+┌─────────────────────────────────────────────────────────────┐
+│ Container: worker-projection                                 │
+│ Process model: single process, asyncio event loop            │
+│ EventConsumer from chetak_projections (Kafka → Redis + DB)   │
+│ Consumer group: "projection-worker-v1"                       │
+│ Graceful shutdown: SIGTERM/SIGINT → stop_event.set()         │
+└─────────────────────────────────────────────────────────────┘
+
+┌─────────────────────────────────────────────────────────────┐
+│ Container: worker-compliance                                 │
+│ Process model: single process, asyncio event loop            │
+│ OTRCalculator.run_loop() → calculate_all() every 60s         │
+│ DB connection: SQLAlchemy AsyncEngine (shared pool)           │
+└─────────────────────────────────────────────────────────────┘
+```
+
+### 21.2 Async Bridge Pattern
+
+Celery tasks are synchronous (prefork pool), but many I/O operations require async. The bridge pattern used:
+
+```python
+# Pattern used in ml_tasks.py, historical_data.py, notification_tasks.py:
+@app.task(name="worker.train_model", bind=True)
+def train_model(self, symbol: str, lookback_days: int = 90) -> dict:
+    return asyncio.run(_async_train_model(symbol, lookback_days))
+
+# HAZARD: asyncio.run() creates a NEW event loop per task execution.
+# This means asyncpg pools are created and destroyed per task call.
+# Acceptable for Pod 7 (off critical path), but not for latency-sensitive pods.
+```
+
+### 21.3 Connection Pool Lifecycle
+
+| Resource | Scope | Pool Size | Notes |
+|----------|-------|-----------|-------|
+| asyncpg (historical_data.py) | Per task call | min=1, max=3 | Created in `_async_download_historical()`, closed in `finally` |
+| asyncpg (model_trainer.py) | Per task call | min=1, max=3 | Created in `_fetch_candles()`, closed in `finally` |
+| asyncpg (notification_tasks.py) | Per task call | min=1, max=2 | Created in `send_eod_summary._build_report()` |
+| redis.asyncio (model_publisher.py) | Explicit connect/close | 1 connection | `connect()` → `publish_model()` → `close()` |
+| httpx.Client (notification_tasks.py) | Per call | sync client | `with httpx.Client(timeout=10.0)` for Telegram API |
+| httpx.AsyncClient (historical_data.py) | Per call | async client | `async with httpx.AsyncClient(timeout=30.0)` for broker APIs |
+
+### 21.4 Thread Safety Hazards
+
+| Hazard | Location | Mitigation |
+|--------|----------|------------|
+| Celery prefork + asyncio | All async tasks | Each child process creates its own event loop via `asyncio.run()` -- no shared state |
+| DB pool sharing across tasks | Would cause connection leak | Pools are per-call (created/destroyed in each task invocation) |
+| Celery Beat drift | NTP desync on host | Celery Beat uses UTC internally; `enable_utc=True` in config |
+| Kafka consumer rebalance | Historical Writer / Projection Worker | Single consumer per container; rebalance only on container restart |
+
+---
+
+## 22. Security Considerations
+
+### 22.1 Risk Analysis
+
+| Asset | Threat | Control | Residual Risk |
+|-------|--------|---------|---------------|
+| TimescaleDB credentials | Exposure in env vars / docker-compose | `WORKER_DATABASE_URL` passed via Docker secrets or env file (.env not committed) | Medium -- env vars visible in `docker inspect` |
+| Redis credentials | Unauthenticated Redis access | Redis bound to Docker network only (`chetak-infra`); no external exposure | Low -- no password by default; add `requirepass` in production |
+| Kafka messages | Message tampering | Kafka within Docker network; SASL not enabled in dev | Medium -- enable SASL/SSL for production |
+| Broker API tokens (Fyers, Zerodha) | Token leakage in logs | Tokens passed as task arguments (JSON serialized); logs redact via structured logging | Medium -- tokens visible in Celery result backend (Redis DB 0) |
+| Telegram bot token | Bot token exposure | Stored in `WORKER_TELEGRAM_BOT_TOKEN` env var; not logged | Low -- token only grants message send capability |
+| ML model serialization | Pickle deserialization attack | Models published to Redis DB 4 by trusted Pod 7 only; Pod 6 loads from same Redis | Low -- no external model upload path |
+| OTR calculator DB access | SQL injection | Uses parameterized queries via SQLAlchemy `text()` with `:param` binding | Low |
+
+### 22.2 Input Validation
+
+| Input | Validation | Location |
+|-------|------------|----------|
+| Candle data from broker API | Type coercion: `float(c[1])`, `int(c[5])` | `_fetch_fyers_candles()`, `_fetch_zerodha_candles()` |
+| Symbol in Celery tasks | String parameter, no path traversal risk | All task functions |
+| Credentials dict | Not validated; passed through to HTTP headers | `_async_download_historical()` |
+| Telegram message body | HTML sanitized by Telegram API (parse_mode=HTML) | `_sync_send_telegram()` |
+| Email body_html | Passed directly to SMTP; caller responsible for sanitization | `_sync_send_email()` |
+
+### 22.3 Production Hardening Checklist
+
+- [ ] Enable Redis `requirepass` for all Redis DBs
+- [ ] Enable Kafka SASL/SSL authentication
+- [ ] Move broker credentials to encrypted secret store (not env vars)
+- [ ] Add Celery task argument sanitization (redact tokens from result backend)
+- [ ] Add rate limiting on Telegram bot API calls (Telegram enforces 30 msg/sec)
+- [ ] Enable TLS for asyncpg connections to TimescaleDB
+
+---
+
+## 23. Sequence Diagrams
+
+### 23.1 Historical Data Download Pipeline
+
+```
+Celery Beat          Celery Worker          Broker API          asyncpg Pool       TimescaleDB
+    │                     │                     │                    │                   │
+    │──schedule─────────> │                     │                    │                   │
+    │  worker.download_   │                     │                    │                   │
+    │  historical_data    │                     │                    │                   │
+    │                     │──httpx.get()───────>│                    │                   │
+    │                     │                     │──candles JSON────> │                   │
+    │                     │ <──candle list──────│                    │                   │
+    │                     │                     │                    │                   │
+    │                     │──create_pool()──────────────────────────>│                   │
+    │                     │                     │                    │                   │
+    │                     │──_store_candles()───────────────────────>│                   │
+    │                     │  (batches of 500)   │                    │──INSERT/UPSERT──> │
+    │                     │                     │                    │ <──ok────────────  │
+    │                     │                     │                    │                   │
+    │                     │──_detect_gaps()─────────────────────────>│                   │
+    │                     │                     │                    │──generate_series─> │
+    │                     │ <──gap list─────────────────────────────│ <──missing ts────  │
+    │                     │                     │                    │                   │
+    │                     │──_apply_corp_actions()──────────────────>│                   │
+    │                     │                     │                    │──UPDATE prices──>  │
+    │                     │ <──adjusted count───────────────────────│ <──ok────────────  │
+    │                     │                     │                    │                   │
+    │                     │──pool.close()───────────────────────────>│                   │
+    │                     │                     │                    │                   │
+    │ <──result dict──────│                     │                    │                   │
+```
+
+### 23.2 ML Model Training → Publish Pipeline
+
+```
+Celery Beat     Celery Worker     ModelTrainer     FeatureEngineer   asyncpg    ModelValidator   ModelPublisher    Redis DB 4
+    │                │                 │                 │              │              │                │               │
+    │──schedule────> │                 │                 │              │              │                │               │
+    │  worker.       │                 │                 │              │              │                │               │
+    │  train_model   │──train()──────> │                 │              │              │                │               │
+    │                │                 │──_fetch_candles()──────────> │              │                │               │
+    │                │                 │                 │              │──SELECT──>  DB               │               │
+    │                │                 │ <──candles list──────────────│ <──rows────                   │               │
+    │                │                 │                 │              │              │                │               │
+    │                │                 │──compute_from_  │              │              │                │               │
+    │                │                 │  candles()────> │              │              │                │               │
+    │                │                 │ <──(matrix,idx) │              │              │                │               │
+    │                │                 │                 │              │              │                │               │
+    │                │                 │──_generate_labels()           │              │                │               │
+    │                │                 │──XGBClassifier.fit()          │              │                │               │
+    │                │                 │                 │              │              │                │               │
+    │                │                 │──validate_model()────────────────────────> │                │               │
+    │                │                 │ <──{valid, accuracy}──────────────────────  │                │               │
+    │                │                 │──check_drift()────────────────────────────> │                │               │
+    │                │                 │ <──{drift_detected, max_psi}──────────────  │                │               │
+    │                │                 │                 │              │              │                │               │
+    │                │                 │  [if valid]     │              │              │                │               │
+    │                │                 │──connect()──────────────────────────────────────────────────> │               │
+    │                │                 │──publish_model()─────────────────────────────────────────────>│──SET key────> │
+    │                │                 │                 │              │              │                │──SET meta───> │
+    │                │                 │                 │              │              │                │──PUBLISH────> │
+    │                │                 │──close()────────────────────────────────────────────────────> │               │
+    │                │                 │                 │              │              │                │               │
+    │ <──metadata────│ <──metadata─────│                 │              │              │                │               │
+```
+
+### 23.3 Projection Worker Flow
+
+```
+Kafka                    EventConsumer              Redis DB 5         TimescaleDB
+ │                            │                         │                   │
+ │──trading.events.orders───> │                         │                   │
+ │                            │──update PositionView──> │                   │
+ │                            │──update OrderBookView─> │                   │
+ │                            │                         │                   │
+ │──trading.events.positions─>│                         │                   │
+ │                            │──update PositionView──> │                   │
+ │                            │──INSERT PnLView─────────────────────────> │
+ │                            │                         │                   │
+ │──consumer.commit()─────────│                         │                   │
+```
+
+---
+
+## 24. Data Type Specifications
+
+### 24.1 Candle Dict (Broker API → DB)
+
+```python
+# Used in historical_data.py, model_trainer.py
+CandleDict = TypedDict('CandleDict', {
+    'timestamp': int,            # Unix epoch seconds
+    'open': float,               # Opening price (INR)
+    'high': float,               # High price (INR)
+    'low': float,                # Low price (INR)
+    'close': float,              # Closing price (INR)
+    'volume': int,               # Trade volume
+})
+```
+
+### 24.2 ML Training Result
+
+```python
+# Return type from ModelTrainer.train()
+TrainingResult = TypedDict('TrainingResult', {
+    'symbol': str,               # e.g. "NIFTY"
+    'version': str,              # e.g. "NIFTY-xgb-v1-20260216"
+    'status': str,               # "trained"|"published"|"rejected"|"skipped"|"error"|"publish_failed"
+    'lookback_days': int,        # Days of historical data used
+    'train_samples': int,        # Number of training samples
+    'test_samples': int,         # Number of test samples
+    'feature_count': int,        # Number of features (18)
+    'accuracy': float,           # Test set accuracy (0.0-1.0)
+    'valid': bool,               # Whether validation passed
+    'drift_detected': bool,      # Whether PSI drift was detected
+    'max_psi': float,            # Maximum PSI value across features
+    'trained_at': str,           # ISO timestamp
+    'reject_reason': str,        # Only if status="rejected"
+    'redis_key': str,            # Only if status="published"
+})
+```
+
+### 24.3 Label Generation Constants
+
+```python
+_LABEL_UP_THRESHOLD = 0.002     # +0.2% forward return → buy (label=1)
+_LABEL_DOWN_THRESHOLD = -0.002  # -0.2% forward return → sell (label=2)
+_FORWARD_BARS = 5               # Look 5 bars ahead for return calculation
+# Label 0 = hold (between thresholds or last N bars)
+```
+
+### 24.4 Celery Task Routing
+
+```python
+# Queue → Task mapping (from celery_app.py)
+TASK_ROUTES = {
+    "orders":        ["worker.reconcile_orders", "worker.eod_settlement", "worker.sync_positions"],
+    "data":          ["worker.aggregate_ohlcv", "worker.cleanup_old_data", "worker.download_historical_data",
+                      "worker.detect_data_gaps", "worker.apply_corporate_actions", "worker.run_walk_forward"],
+    "maintenance":   ["worker.trigger_compression", "worker.retention_cleanup", "worker.health_check"],
+    "ml":            ["worker.train_model"],
+    "notifications": ["worker.send_telegram", "worker.send_email", "worker.alert_risk_breach",
+                      "worker.notify_fill", "worker.notify_signal", "worker.send_eod_summary"],
+}
+```
+
+### 24.5 Redis Key Patterns (Pod 7 Writes)
+
+| Key Pattern | DB | Type | TTL | Written By |
+|-------------|---:|------|-----|------------|
+| `ml:model:{type}:{role}` | 4 | bytes (pickle) | 7 days | ModelPublisher |
+| `ml:model:{type}:meta` | 4 | JSON (orjson) | 7 days | ModelPublisher |
+| Channel: `ml:model:updated` | 4 | pub/sub | -- | ModelPublisher |
+
+### 24.6 Kafka Topics (Pod 7 Consumes)
+
+| Topic | Consumer Group | Container | Deserialization |
+|-------|---------------|-----------|-----------------|
+| `market-data.ticks` | `historical-writer` | historical-writer | `orjson.loads()` |
+| `order.events` | `historical-writer` | historical-writer | `orjson.loads()` |
+| `strategy.events` | `historical-writer` | historical-writer | `orjson.loads()` |
+| `trading.events.orders` | `projection-worker-v1` | worker-projection | chetak_projections |
+| `trading.events.positions` | `projection-worker-v1` | worker-projection | chetak_projections |

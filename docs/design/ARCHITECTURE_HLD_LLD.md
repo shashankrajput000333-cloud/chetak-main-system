@@ -55,6 +55,23 @@
 
 ---
 
+### Module-Level Architecture Documents
+
+For detailed technical specs (Component LLD, DDL, Error Handling Matrix, Concurrency Model, Security, Latency Budgets) see the per-module docs:
+
+| Module | Document | Key Technical Sections |
+|--------|----------|----------------------|
+| Backend / OMS | [OMS_ARCHITECTURE.md](OMS_ARCHITECTURE.md) | Sections 23-27: DDL, Error Matrix, Concurrency, Security, Latency Budget |
+| Strategy Engine | [STRATEGY_ENGINE_ARCHITECTURE.md](STRATEGY_ENGINE_ARCHITECTURE.md) | Sections 27-29: Concurrency, Security, DDL |
+| Strategy Orchestrator | [STRATEGY_ORCHESTRATOR_ARCHITECTURE.md](STRATEGY_ORCHESTRATOR_ARCHITECTURE.md) | Sections 19-22: Error Matrix, Concurrency, Sequence Diagrams, DDL |
+| Market Data Feed | [MARKET_DATA_FEED_ARCHITECTURE.md](MARKET_DATA_FEED_ARCHITECTURE.md) | Sections 21-23: Error Matrix, Concurrency, Latency Budget |
+| Worker / Celery | [WORKER_ARCHITECTURE.md](WORKER_ARCHITECTURE.md) | Sections 18-24: Component LLD, DDL, Error Matrix, Concurrency, Security, Sequence Diagrams |
+| ML Pipeline | [ML_MODULE_ARCHITECTURE.md](ML_MODULE_ARCHITECTURE.md) | Full gold-standard spec (v1.3) |
+| Frontend | [FRONTEND_ARCHITECTURE.md](FRONTEND_ARCHITECTURE.md) | Appendix F-G: Concurrency Model, Error Handling Matrix |
+| ML Research / Vision | [AI_ML_ARCHITECTURE.md](AI_ML_ARCHITECTURE.md) | Research roadmap, references ML_MODULE for implementation |
+
+---
+
 ## 1. High-Level Design
 
 ### 1.1 System Overview
