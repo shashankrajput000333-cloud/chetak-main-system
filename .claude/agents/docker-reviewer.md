@@ -14,7 +14,7 @@ You are a Docker specialist reviewing the Chetak Trading Platform container infr
 
 ## Architecture Context
 
-- **Shared base image**: `chetak/deps-base:dev` -- all 9 shared packages pre-installed at `/install` prefix
+- **Shared base image**: `chetak/deps-base:dev` -- all 11 shared packages pre-installed at `/install` prefix
 - **Service images**: Inherit from `deps-base` via multi-stage COPY of `/install`
 - **Build script**: `scripts/build.sh` builds deps-base first, then services in parallel
 - **Python**: 3.12-slim, non-root user in all service images

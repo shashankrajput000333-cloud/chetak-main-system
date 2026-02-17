@@ -11,6 +11,7 @@ Layer 3 risk checks run just before sending to broker:
 from __future__ import annotations
 
 import logging
+import time
 
 from chetak_models.order import OrderRequest
 from chetak_risk_common.result import RiskCheckResult
@@ -66,7 +67,8 @@ class RiskLayer3:
         self._max_value = max_order_value
         self._max_daily = max_daily_orders
         self._daily_count = 0
-        self._recent_keys: set[str] = set()
+        self._recent_keys: dict[str, float] = {}  # key -> timestamp
+        self._duplicate_window_sec: float = 1.0
         self._lot_size_check = LotSizeCheck()
         self._circuit_limit_check = CircuitLimitCheck()
 
@@ -106,7 +108,12 @@ class RiskLayer3:
                 check_name="max_value",
                 reason=f"Value {value:.0f} > {self._max_value:.0f}",
             )
-        # Duplicate prevention
+        # Duplicate prevention (TTL-based to avoid unbounded growth)
+        now = time.monotonic()
+        expired = [k for k, t in self._recent_keys.items() if now - t > self._duplicate_window_sec]
+        for k in expired:
+            del self._recent_keys[k]
+
         key = f"{order.strategy_id}:{order.symbol}:{order.side.value}:{order.quantity}"
         if key in self._recent_keys:
             return RiskCheckResult(
@@ -114,10 +121,10 @@ class RiskLayer3:
                 check_name="duplicate",
                 reason="Duplicate order detected",
             )
-        self._recent_keys.add(key)
+        self._recent_keys[key] = now
         self._daily_count += 1
         return RiskCheckResult(approved=True, check_name="layer3_all")
 
     def reset_daily(self) -> None:
         self._daily_count = 0
-        self._recent_keys.clear()
+        self._recent_keys = {}

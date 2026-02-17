@@ -49,6 +49,12 @@ class RedisOrderSubscriber(OrderSubscriber):
                     price=data["price"],
                     order_type=OrderType(data.get("order_type", "MARKET")),
                     tag=data.get("tag", ""),
+                    algo_id=data.get("algo_id", ""),
+                    idempotency_key=data.get("idempotency_key", ""),
+                    broker_id=data.get("broker_id", ""),
+                    stop_loss=data.get("stop_loss"),
+                    target=data.get("target"),
+                    trailing_stop_pct=data.get("trailing_stop_pct"),
                 )
                 await callback(order)
             except Exception:

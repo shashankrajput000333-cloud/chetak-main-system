@@ -11,9 +11,12 @@ The kill switch is checked inline on every tick evaluation and by the
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
+from collections.abc import Callable, Coroutine
 from enum import Enum
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -35,12 +38,17 @@ class KillSwitch:
             ks.halt_engine("timeout")
     """
 
-    def __init__(self, heartbeat_timeout_sec: int = 120) -> None:
+    def __init__(
+        self,
+        heartbeat_timeout_sec: int = 120,
+        squareoff_callback: Callable[[], Coroutine[Any, Any, None]] | None = None,
+    ) -> None:
         self.heartbeat_timeout_sec = heartbeat_timeout_sec
         self._last_heartbeat: float = time.monotonic()
         self._halted_strategies: set[str] = set()
         self._engine_halted: bool = False
         self._halt_reasons: dict[str, str] = {}  # strategy_id -> reason
+        self._squareoff_callback = squareoff_callback
 
     # ── Heartbeat ──────────────────────────────────────────────────────
 
@@ -79,6 +87,19 @@ class KillSwitch:
         """Emergency halt: stop all strategies, square off positions."""
         self._engine_halted = True
         logger.critical("KILL SWITCH [ENGINE]: HALT. Reason: %s", reason)
+
+        # Trigger emergency squareoff if callback is registered
+        if self._squareoff_callback is not None:
+            try:
+                loop = asyncio.get_running_loop()
+                loop.create_task(
+                    self._squareoff_callback(),
+                    name="emergency-squareoff",
+                )
+            except RuntimeError:
+                logger.error(
+                    "Cannot schedule emergency squareoff -- no running event loop"
+                )
 
     def is_engine_halted(self) -> bool:
         return self._engine_halted

@@ -105,9 +105,11 @@ mypy services/backend/src/
 | Pattern | Description |
 |---------|-------------|
 | `src/api/v1/endpoints/*.py` | API routes (Q-Command layer) |
-| `src/oms/*.py` | Order Management System (Q-Logic layer) |
+| `src/oms/**/*.py` | Order Management System (Q-Logic layer) |
 | `src/repositories/*.py` | Database access (Q-Adapter layer) |
 | `src/tasks/*.py` | Celery tasks (Q-Worker layer) |
+| `src/communication/*.py` | Strategy engine Redis/gRPC (Q-Adapter) |
+| `src/signal_pipeline/*.py` | Indicator engine, signal aggregation (Q-Logic) |
 | `packages/chetak-strategies/` | Shared strategy library (Q-Logic) |
 | `tests/unit/` | Unit tests (Q-Logic layer) |
 | `tests/integration/` | Integration tests (Q-Adapter layer) |
@@ -175,6 +177,18 @@ Available DI deps: `model_server` (ML inference), `fundamental_provider` (compan
 ## Agent Skills
 
 Skills are auto-discovered by Claude Code. Use `/help` to see available skills in the current session.
+
+## Event Sourcing Status
+
+> **IMPORTANT**: `chetak-events` and `chetak-projections` packages are **BUILT but NOT INTEGRATED** into the live order path. The current write path is Redis pub/sub (engine→OMS) + direct DB writes (OMS→TimescaleDB). Do not claim Event Sourcing or CQRS is "live" in documentation.
+
+## Kafka Topics Reference
+
+| Topic | Used By | Status |
+|-------|---------|--------|
+| `order-events` | OMS code | Active |
+| `tick-data` | Feed processor | Active |
+| `trading.events.orders` | Projection consumer | Planned (not connected) |
 
 ## Documentation Tracking
 

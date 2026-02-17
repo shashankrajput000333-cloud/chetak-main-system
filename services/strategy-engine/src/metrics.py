@@ -152,6 +152,23 @@ FILLS_DROPPED = Counter(
     "Fills dropped due to full fill queue (backpressure)",
 )
 
+FILLS_BACKPRESSURE = Counter(
+    "engine_fills_backpressure_total",
+    "Fill queue near capacity (backpressure events)",
+)
+
+ORDER_PUBLISH_FAILURES = Counter(
+    "engine_order_publish_failures_total",
+    "Orders that failed to publish (Redis down, etc.)",
+    ["strategy_id", "reason"],
+)
+
+ORDER_RATE_LIMITED = Counter(
+    "engine_orders_rate_limited_total",
+    "Orders rejected by rate limiter",
+    ["strategy_id"],
+)
+
 TICK_QUEUE_SIZE = Gauge(
     "engine_tick_queue_size",
     "Current tick queue depth",

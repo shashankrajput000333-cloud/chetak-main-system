@@ -4,22 +4,75 @@ Orders are serialised with ``orjson`` and published to the ``orders:new``
 Redis channel.  The OMS subscribes to this channel and routes orders to
 the appropriate broker.
 
-Also subscribes to ``orders:fill`` to receive fill acknowledgements.
+Also subscribes to ``orders:fill`` and ``orders:ack`` to receive fill and
+acknowledgement messages.
 """
 
 from __future__ import annotations
 
 import asyncio
 import logging
+import time
 
 import orjson
 from chetak_infra_common import RedisManager
 from redis.asyncio import Redis
 
-from ..metrics import FILLS_DROPPED, FILLS_RECEIVED, ORDERS_PUBLISHED
+from ..metrics import (
+    FILLS_BACKPRESSURE,
+    FILLS_DROPPED,
+    FILLS_RECEIVED,
+    ORDER_PUBLISH_FAILURES,
+    ORDER_RATE_LIMITED,
+    ORDERS_PUBLISHED,
+)
 from ..models import OrderFill, OrderRequest, OrderSide
 
 logger = logging.getLogger(__name__)
+
+# Fill queue put timeout -- block briefly rather than drop immediately
+_FILL_PUT_TIMEOUT: float = 2.0
+
+# Heartbeat interval for OMS health check
+_HEARTBEAT_INTERVAL: float = 5.0
+_HEARTBEAT_TIMEOUT: float = 10.0
+
+
+class _RateLimiter:
+    """Token-bucket rate limiter for order publishing."""
+
+    def __init__(
+        self,
+        per_strategy_limit: int = 10,
+        aggregate_limit: int = 50,
+    ) -> None:
+        self._per_strategy_limit = per_strategy_limit
+        self._aggregate_limit = aggregate_limit
+        self._strategy_counts: dict[str, list[float]] = {}
+        self._aggregate_times: list[float] = []
+
+    def allow(self, strategy_id: str) -> bool:
+        """Check if an order is allowed under rate limits."""
+        now = time.monotonic()
+        window = 1.0  # 1 second window
+
+        # Aggregate check
+        self._aggregate_times = [t for t in self._aggregate_times if now - t < window]
+        if len(self._aggregate_times) >= self._aggregate_limit:
+            return False
+
+        # Per-strategy check
+        times = self._strategy_counts.get(strategy_id, [])
+        times = [t for t in times if now - t < window]
+        self._strategy_counts[strategy_id] = times
+        if len(times) >= self._per_strategy_limit:
+            return False
+
+        # Record
+        self._aggregate_times.append(now)
+        times.append(now)
+        self._strategy_counts[strategy_id] = times
+        return True
 
 
 class OrderPublisher:
@@ -42,26 +95,38 @@ class OrderPublisher:
         redis_url: str = "redis://pulse:6379/0",
         order_channel: str = "orders:new",
         fill_channel: str = "orders:fill",
+        ack_channel: str = "orders:ack",
         paper_mode: bool = False,
         paper_slippage_bps: float = 5.0,
         redis_manager: RedisManager | None = None,
         redis_db: int = 5,
+        rate_limit_per_strategy: int = 10,
+        rate_limit_aggregate: int = 50,
     ) -> None:
         self._redis_url = redis_url
         self._redis_manager = redis_manager
         self._redis_db = redis_db
         self._order_channel = order_channel
         self._fill_channel = fill_channel
+        self._ack_channel = ack_channel
         self._paper_mode = paper_mode
         self._paper_slippage_bps = paper_slippage_bps
         self._redis: Redis | None = None
         self._pubsub = None
         self._fill_task: asyncio.Task | None = None
+        self._ack_task: asyncio.Task | None = None
+        self._heartbeat_task: asyncio.Task | None = None
         self._paper_order_counter: int = 0
-        self.fill_queue: asyncio.Queue[OrderFill] = asyncio.Queue(maxsize=1_000)
+        self.fill_queue: asyncio.Queue[OrderFill] = asyncio.Queue(maxsize=10_000)
+        self.ack_queue: asyncio.Queue[dict] = asyncio.Queue(maxsize=1_000)
+        self._rate_limiter = _RateLimiter(
+            per_strategy_limit=rate_limit_per_strategy,
+            aggregate_limit=rate_limit_aggregate,
+        )
+        self._oms_available: bool = True
 
     async def connect(self) -> None:
-        """Connect to Redis and start fill subscription."""
+        """Connect to Redis and start fill + ack subscriptions."""
         if self._redis_manager:
             self._redis = await self._redis_manager.get(self._redis_db, decode_responses=False)
         else:
@@ -69,34 +134,73 @@ class OrderPublisher:
             await self._redis.ping()
         logger.info("OrderPublisher connected to Redis (db=%d)", self._redis_db)
 
-        # Subscribe to fills
+        # Subscribe to fills and acks
         self._pubsub = self._redis.pubsub()
-        await self._pubsub.subscribe(self._fill_channel)
+        await self._pubsub.subscribe(self._fill_channel, self._ack_channel)
         self._fill_task = asyncio.create_task(
             self._fill_listener(), name="fill-listener"
+        )
+
+        # Start OMS heartbeat monitor
+        self._heartbeat_task = asyncio.create_task(
+            self._heartbeat_monitor(), name="oms-heartbeat"
         )
 
     async def close(self) -> None:
         if self._fill_task:
             self._fill_task.cancel()
+        if self._ack_task:
+            self._ack_task.cancel()
+        if self._heartbeat_task:
+            self._heartbeat_task.cancel()
         if self._pubsub:
-            await self._pubsub.unsubscribe(self._fill_channel)
+            await self._pubsub.unsubscribe(self._fill_channel, self._ack_channel)
             await self._pubsub.close()
         if self._redis:
             await self._redis.close()
 
-    async def publish_order(self, order: OrderRequest) -> None:
+    async def publish_order(self, order: OrderRequest) -> bool:
         """Publish an order request to the OMS.
 
         In paper mode, simulates an immediate fill with slippage instead
         of publishing to Redis.
+
+        Returns True if published successfully, False if failed.
         """
         if self._paper_mode:
             await self._simulate_fill(order)
-            return
+            return True
 
         if self._redis is None:
-            raise RuntimeError("OrderPublisher not connected")
+            logger.critical(
+                "ORDER LOST: Redis not connected. strategy=%s symbol=%s side=%s qty=%d",
+                order.strategy_id, order.symbol, order.side.value, order.quantity,
+            )
+            ORDER_PUBLISH_FAILURES.labels(
+                strategy_id=order.strategy_id, reason="redis_disconnected",
+            ).inc()
+            return False
+
+        # Rate limiting
+        if not self._rate_limiter.allow(order.strategy_id):
+            logger.warning(
+                "Order rate-limited: strategy=%s symbol=%s",
+                order.strategy_id, order.symbol,
+            )
+            ORDER_RATE_LIMITED.labels(strategy_id=order.strategy_id).inc()
+            return False
+
+        # OMS availability check
+        if not self._oms_available:
+            logger.error(
+                "ORDER BLOCKED: OMS unavailable (heartbeat timeout). "
+                "strategy=%s symbol=%s",
+                order.strategy_id, order.symbol,
+            )
+            ORDER_PUBLISH_FAILURES.labels(
+                strategy_id=order.strategy_id, reason="oms_unavailable",
+            ).inc()
+            return False
 
         payload = orjson.dumps(
             {
@@ -115,7 +219,18 @@ class OrderPublisher:
                 "trailing_stop_pct": order.trailing_stop_pct,
             }
         )
-        await self._redis.publish(self._order_channel, payload)
+        try:
+            await self._redis.publish(self._order_channel, payload)
+        except Exception:
+            logger.critical(
+                "ORDER LOST: Redis publish failed. strategy=%s symbol=%s side=%s qty=%d",
+                order.strategy_id, order.symbol, order.side.value, order.quantity,
+            )
+            ORDER_PUBLISH_FAILURES.labels(
+                strategy_id=order.strategy_id, reason="redis_error",
+            ).inc()
+            return False
+
         ORDERS_PUBLISHED.labels(
             strategy_id=order.strategy_id, side=order.side.value
         ).inc()
@@ -127,6 +242,7 @@ class OrderPublisher:
             order.quantity,
             order.price,
         )
+        return True
 
     async def _simulate_fill(self, order: OrderRequest) -> None:
         """Simulate an immediate fill for paper trading."""
@@ -173,38 +289,104 @@ class OrderPublisher:
         )
 
     async def _fill_listener(self) -> None:
-        """Listen for fill messages from OMS."""
+        """Listen for fill and ack messages from OMS."""
         assert self._pubsub is not None
         try:
             async for message in self._pubsub.listen():
                 if message["type"] != "message":
                     continue
-                try:
-                    data = orjson.loads(message["data"])
-                    fill = OrderFill(
-                        order_id=data["order_id"],
-                        strategy_id=data["strategy_id"],
-                        symbol=data["symbol"],
-                        side=OrderSide(data["side"]),
-                        quantity=data["quantity"],
-                        fill_price=data["fill_price"],
-                        timestamp=data["timestamp"],
-                        fees=data.get("fees", 0.0),
-                    )
-                    try:
-                        self.fill_queue.put_nowait(fill)
-                        FILLS_RECEIVED.labels(
-                            strategy_id=fill.strategy_id
-                        ).inc()
-                    except asyncio.QueueFull:
-                        FILLS_DROPPED.inc()
-                        logger.warning(
-                            "Fill queue full (%d) -- fill dropped: %s order=%s",
-                            self.fill_queue.maxsize,
-                            fill.symbol,
-                            fill.order_id,
-                        )
-                except Exception:
-                    logger.exception("Error parsing fill message")
+
+                channel = message.get("channel", b"")
+                if isinstance(channel, bytes):
+                    channel = channel.decode()
+
+                if channel == self._ack_channel:
+                    await self._process_ack(message["data"])
+                elif channel == self._fill_channel:
+                    await self._process_fill(message["data"])
         except asyncio.CancelledError:
             pass
+
+    async def _process_fill(self, raw_data: bytes) -> None:
+        """Parse and enqueue a fill message."""
+        try:
+            data = orjson.loads(raw_data)
+            fill = OrderFill(
+                order_id=data["order_id"],
+                strategy_id=data["strategy_id"],
+                symbol=data["symbol"],
+                side=OrderSide(data["side"]),
+                quantity=data["quantity"],
+                fill_price=data["fill_price"],
+                timestamp=data["timestamp"],
+                fees=data.get("fees", 0.0),
+            )
+            try:
+                await asyncio.wait_for(
+                    self.fill_queue.put(fill), timeout=_FILL_PUT_TIMEOUT,
+                )
+                FILLS_RECEIVED.labels(strategy_id=fill.strategy_id).inc()
+            except asyncio.TimeoutError:
+                FILLS_DROPPED.inc()
+                FILLS_BACKPRESSURE.inc()
+                logger.error(
+                    "FILL DROPPED: queue full (%d) after %.1fs timeout: %s order=%s",
+                    self.fill_queue.maxsize,
+                    _FILL_PUT_TIMEOUT,
+                    fill.symbol,
+                    fill.order_id,
+                )
+        except Exception:
+            logger.exception("Error parsing fill message")
+
+    async def _process_ack(self, raw_data: bytes) -> None:
+        """Parse and enqueue an order acknowledgment message."""
+        try:
+            data = orjson.loads(raw_data)
+            try:
+                self.ack_queue.put_nowait(data)
+            except asyncio.QueueFull:
+                logger.warning(
+                    "Ack queue full -- ack dropped: order=%s status=%s",
+                    data.get("order_id", "?"),
+                    data.get("status", "?"),
+                )
+            # Log rejections at ERROR level
+            status = data.get("status", "")
+            if status in ("REJECTED", "rejected"):
+                logger.error(
+                    "Order REJECTED by OMS: order=%s strategy=%s reason=%s",
+                    data.get("order_id", "?"),
+                    data.get("strategy_id", "?"),
+                    data.get("reason", "unknown"),
+                )
+        except Exception:
+            logger.exception("Error parsing ack message")
+
+    async def _heartbeat_monitor(self) -> None:
+        """Monitor OMS availability via Redis heartbeat key."""
+        while True:
+            try:
+                await asyncio.sleep(_HEARTBEAT_INTERVAL)
+                if self._redis is None:
+                    self._oms_available = False
+                    continue
+                try:
+                    await self._redis.set(
+                        "engine:heartbeat", b"1", ex=int(_HEARTBEAT_TIMEOUT),
+                    )
+                    # Check if OMS heartbeat exists
+                    oms_hb = await self._redis.get("oms:heartbeat")
+                    was_available = self._oms_available
+                    self._oms_available = oms_hb is not None
+                    if not self._oms_available and was_available:
+                        logger.error(
+                            "OMS heartbeat lost -- blocking new orders until recovered"
+                        )
+                    elif self._oms_available and not was_available:
+                        logger.info("OMS heartbeat recovered -- resuming order flow")
+                except Exception:
+                    self._oms_available = False
+                    logger.error("Redis heartbeat check failed")
+            except asyncio.CancelledError:
+                break

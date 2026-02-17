@@ -6,6 +6,7 @@ Import this module to register all built-in checks.
 
 from __future__ import annotations
 
+import time
 from decimal import Decimal
 
 from chetak_models.order import OrderRequest
@@ -25,16 +26,24 @@ __all__ = [
 class DuplicateOrderCheck(RiskCheck):
     """Reject duplicate orders (same symbol+side+qty within window).
 
-    Cost: 1 (cheapest -- pure in-memory set lookup).
+    Cost: 1 (cheapest -- pure in-memory dict lookup).
+    Uses a TTL-based dict to prevent unbounded growth.
     """
 
     name = "duplicate_order"
     cost = 1
 
-    def __init__(self) -> None:
-        self._recent_keys: set[str] = set()
+    def __init__(self, window_sec: float = 1.0) -> None:
+        self._recent_keys: dict[str, float] = {}  # key -> timestamp
+        self._window_sec = window_sec
 
     def check(self, order: OrderRequest, context: RiskContext) -> RiskCheckResult:
+        now = time.monotonic()
+        # Purge expired entries
+        expired = [k for k, t in self._recent_keys.items() if now - t > self._window_sec]
+        for k in expired:
+            del self._recent_keys[k]
+
         key = f"{order.symbol}:{order.side.value}:{order.quantity}"
         if key in self._recent_keys:
             return RiskCheckResult(
@@ -42,7 +51,7 @@ class DuplicateOrderCheck(RiskCheck):
                 check_name=self.name,
                 reason=f"Duplicate order detected: {key}",
             )
-        self._recent_keys.add(key)
+        self._recent_keys[key] = now
         return RiskCheckResult(approved=True, check_name=self.name)
 
 

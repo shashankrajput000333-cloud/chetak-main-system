@@ -40,6 +40,7 @@ from ..metrics import (
     SHUTDOWN_ERRORS,
     TICK_LATENCY,
     TICKS_PROCESSED,
+    TICKS_REJECTED,
 )
 from ..models import NormalizedTick
 
@@ -75,6 +76,10 @@ class OptimizedFeedProcessor:
         # unbounded growth from symbol churn (e.g. options expiry rotation).
         self._last_sequences: collections.OrderedDict[str, int] = collections.OrderedDict()
         self._max_tracked_symbols: int = config.max_symbols
+
+        # Price tracking for deviation checks (symbol -> last valid price)
+        self._last_prices: dict[str, float] = {}
+        self._max_price_deviation_pct: float = 20.0  # circuit limit proxy
 
         # Background tasks (gap recovery etc.) -- tracked for shutdown cancellation
         self._background_tasks: set[asyncio.Task] = set()
@@ -153,8 +158,57 @@ class OptimizedFeedProcessor:
             except Exception:
                 logger.exception("Unexpected error in tick loop")
 
+    def _validate_tick(self, tick: NormalizedTick) -> bool:
+        """Sanity-check incoming tick data. Returns True if valid."""
+        # Price must be positive
+        if tick.price <= 0:
+            TICKS_REJECTED.labels(reason="negative_price").inc()
+            logger.warning("Tick rejected: non-positive price %.4f for %s", tick.price, tick.symbol)
+            return False
+
+        # Volume must be non-negative
+        if tick.volume < 0:
+            TICKS_REJECTED.labels(reason="negative_volume").inc()
+            logger.warning("Tick rejected: negative volume %d for %s", tick.volume, tick.symbol)
+            return False
+
+        # Timestamp must not be in the future (5s clock skew tolerance)
+        now_ms = int(time.time() * 1000)
+        if tick.timestamp > now_ms + 5000:
+            TICKS_REJECTED.labels(reason="future_timestamp").inc()
+            logger.warning(
+                "Tick rejected: future timestamp %d (now=%d) for %s",
+                tick.timestamp, now_ms, tick.symbol,
+            )
+            return False
+
+        # Bid <= Ask (if both present and non-zero)
+        if tick.bid > 0 and tick.ask > 0 and tick.bid > tick.ask:
+            TICKS_REJECTED.labels(reason="bid_gt_ask").inc()
+            logger.warning(
+                "Tick rejected: bid %.2f > ask %.2f for %s",
+                tick.bid, tick.ask, tick.symbol,
+            )
+            return False
+
+        # Price deviation from last tick (circuit limit proxy)
+        last_price = self._last_prices.get(tick.symbol)
+        if last_price is not None and last_price > 0:
+            deviation_pct = abs(tick.price - last_price) / last_price * 100
+            if deviation_pct > self._max_price_deviation_pct:
+                TICKS_REJECTED.labels(reason="price_deviation").inc()
+                logger.warning(
+                    "Tick rejected: price deviation %.1f%% for %s (last=%.2f, current=%.2f)",
+                    deviation_pct, tick.symbol, last_price, tick.price,
+                )
+                return False
+
+        # Update last valid price
+        self._last_prices[tick.symbol] = tick.price
+        return True
+
     async def _process_tick(self, tick: NormalizedTick) -> None:
-        """Process a single tick: sequence validation -> dispatch.
+        """Process a single tick: validation -> sequence check -> dispatch.
 
         P0 FIX: Sequence gap detection per symbol.
         """
@@ -162,6 +216,10 @@ class OptimizedFeedProcessor:
         symbol = tick.symbol
         if not symbol:
             return  # Skip empty ticks (subscription acks, heartbeats)
+
+        # Sanity validation
+        if not self._validate_tick(tick):
+            return
         seq = tick.sequence
 
         # -- Sequence validation (P0 fix) --------------------------------------

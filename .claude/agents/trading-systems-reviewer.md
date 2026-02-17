@@ -60,10 +60,13 @@ You are a trading systems specialist reviewing the Chetak Trading Platform. This
 ## Key Files
 
 - `services/backend/src/oms/` -- Order Management System
-  - `order_lifecycle.py` -- Main order submission flow
-  - `risk_manager.py` -- Pre-trade risk checks
+  - `lifecycle/order_lifecycle.py` -- Main order submission flow
+  - `risk/registry.py` + `risk/checks/builtin_checks.py` -- Risk check re-exports from chetak-risk-common
+  - `guards/kill_switch.py` -- Kill switch implementation
+  - `guards/risk_layer3.py` -- Final pre-submission risk checks
+  - `guards/slippage_monitor.py` -- Slippage monitoring
   - `models.py` -- OrderAck, OrderAckFactory
-  - `kill_switch.py` -- Kill switch implementation
+- `packages/chetak-risk-common/` -- Shared risk checks (RiskCheck ABC, RiskPipeline, 4 builtin checks)
 - `packages/chetak-strategies/src/chetak_strategies/` -- Strategy library
   - `indicators/` -- Technical indicators (RSI, EMA, etc.)
   - `builtin/` -- Built-in strategies

@@ -21,7 +21,11 @@
     "deny": [
       "Bash(chmod 777:*)",
       "Bash(git push --force:*)",
-      "Bash(git reset --hard:*)"
+      "Bash(git reset --hard:*)",
+      "Bash(rm -rf:*)",
+      "Bash(docker system prune:*)",
+      "Bash(docker compose down -v:*)",
+      "Bash(git clean -f:*)"
     ]
   },
   "hooks": {
@@ -49,7 +53,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash -c 'echo \"$CLAUDE_TOOL_INPUT\" | grep -qE \"\\\"file_path\\\".*[/\\\\\\\\](oms|strategies)[/\\\\\\\\].*\\.py\" && echo \"$CLAUDE_TOOL_INPUT\" | grep -qE \"import.*(asyncpg|aiokafka|grpcio|redis\\.asyncio|httpx)\" && echo \"WARNING: Infrastructure import detected in Logic layer. QCLAW requires zero infra imports in Logic layer.\" && exit 1 || exit 0'"
+            "command": "bash -c 'echo \"$CLAUDE_TOOL_INPUT\" | grep -qE \"\\\"file_path\\\".*[/\\\\\\\\](oms|strategies)[/\\\\\\\\].*\\.py\" && echo \"$CLAUDE_TOOL_INPUT\" | grep -qE \"import.*(asyncpg|aiokafka|grpcio|redis\\.asyncio|httpx|aioredis|confluent_kafka|requests|aiohttp|fyers_apiv3|kiteconnect|grpc)\" && echo \"WARNING: Infrastructure import detected in Logic layer. QCLAW requires zero infra imports in Logic layer.\" && exit 1 || exit 0'"
           }
         ]
       }

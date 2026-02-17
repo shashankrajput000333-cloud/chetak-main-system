@@ -97,14 +97,14 @@ services/backend/src/oms/
 
 ---
 
-## QCLAW v2.0 Architecture (Completed Feb 2026)
+## QCLAW v2.0 Architecture (Feb 2026)
 
-**Major Refactor**: Transitioned to Event Sourcing & CQRS.
+**Note**: Event Sourcing & CQRS packages (`chetak-events`, `chetak-projections`) are built and tested but NOT integrated into the live order path. The current write path uses Redis pub/sub + direct DB writes.
 
 | Component | Status | Details |
 |-----------|--------|---------|
-| **Event Sourcing** | ✅ DONE | `chetak-events` package, Kafka `orders`/`positions` topics |
-| **CQRS** | ✅ DONE | `chetak-projections` package, Redis/TimescaleDB views |
+| **Event Sourcing** | ⚠️ PACKAGE BUILT — NOT INTEGRATED | `chetak-events` package built. Actual order path: Redis pub/sub (engine→OMS) + direct DB writes (OMS→TimescaleDB). Kafka integration pending. |
+| **CQRS** | ⚠️ PACKAGE BUILT — NOT INTEGRATED | `chetak-projections` package built. Actual reads: direct DB + Redis snapshots. Projection consumer not wired to OMS events. |
 | **SEBI Compliance** | ✅ DONE | Algo Registry, Order Tagging, OTR Monitoring |
 | **Performance** | ✅ DONE | `orjson` serialization, 5ms linger, LZ4 compression |
 
@@ -115,6 +115,36 @@ services/backend/src/oms/
 - P4: async_retry utility, Generic Registry[T], 5 registry migrations
 - P5: structlog configuration, OTel trace spans on engine hot path
 - P6: Tick throughput benchmark (31K tps), k6 engine scenario
+
+### Kafka Topics Reference
+
+| Topic Name (Code) | Used By | Status |
+|-------------------|---------|--------|
+| `order-events` | OMS (hyphen-separated) | Active |
+| `trading.events.orders` | Projection consumer | Planned (not connected) |
+| `order.events` | HLD docs | Planned (docs only) |
+| `tick-data` | Feed processor | Active |
+
+> **Note**: There is a topic naming inconsistency between OMS code (`order-events`), projection consumer (`trading.events.orders`), and HLD docs (`order.events`). This must be reconciled when Event Sourcing is integrated.
+
+---
+
+## Comprehensive Audit Hardening (Feb 17, 2026)
+
+| Fix | Status | Details |
+|-----|--------|---------|
+| RedisOrderSubscriber field deserialization | ✅ DONE | Added `algo_id`, `idempotency_key`, `broker_id`, `stop_loss`, `target`, `trailing_stop_pct` |
+| Fill delivery guarantees | ✅ DONE | Queue 1K→10K, put_nowait→put with timeout, FILLS_BACKPRESSURE counter |
+| Redis connection failure handling | ✅ DONE | Graceful failure with CRITICAL log + ORDER_PUBLISH_FAILURES counter |
+| PositionManager Decimal migration | ✅ DONE | Money fields (avg_entry, pnl) use Decimal, not float |
+| Kill switch squareoff | ✅ DONE | `halt_engine()` triggers emergency squareoff via callback |
+| Position recovery on restart | ✅ DONE | Reads Redis snapshots on start, warns if open positions |
+| Order ack processing | ✅ DONE | Subscribes to `orders:ack`, logs rejections at ERROR |
+| Tick data validation | ✅ DONE | 5 sanity checks (price, volume, timestamp, bid/ask, deviation) |
+| Duplicate detection TTL | ✅ DONE | Time-based expiry replaces unbounded set in both risk layers |
+| OMS heartbeat | ✅ DONE | Engine publishes/checks heartbeat, blocks orders if OMS unavailable |
+| Protobuf zero-subscriber optimization | ✅ DONE | Short-circuits `broadcast_tick()` when no subscribers |
+| Order rate limiting | ✅ DONE | Token-bucket: 10/s per strategy, 50/s aggregate |
 
 ---
 

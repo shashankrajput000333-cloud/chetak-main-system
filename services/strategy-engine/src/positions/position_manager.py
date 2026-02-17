@@ -6,11 +6,14 @@ Responsibilities:
   * Track realised P&L when positions are closed
   * Determine position sizing for new orders
   * Expose position state for risk manager and reporting
+
+All monetary calculations use Decimal to prevent float accumulation errors.
 """
 
 from __future__ import annotations
 
 import logging
+from decimal import Decimal
 
 from chetak_strategies.position_sizing import (
     fixed_fractional,
@@ -23,6 +26,15 @@ from ..metrics import DAILY_PNL, OPEN_POSITIONS
 from ..models import Entry, NormalizedTick, OrderFill, OrderSide, Position
 
 logger = logging.getLogger(__name__)
+
+_ZERO = Decimal("0")
+
+
+def _to_decimal(value: float | Decimal | int) -> Decimal:
+    """Convert a numeric value to Decimal safely."""
+    if isinstance(value, Decimal):
+        return value
+    return Decimal(str(value))
 
 
 class PositionManager:
@@ -53,18 +65,19 @@ class PositionManager:
         self._sizing_method = sizing_method
         self._sizing_params = sizing_params or {}
         self._positions: dict[str, Position] = {}
-        self._daily_realized_pnl: float = 0.0
+        self._daily_realized_pnl: Decimal = _ZERO
         # Track for Kelly criterion
         self._win_count: int = 0
         self._loss_count: int = 0
-        self._total_wins: float = 0.0
-        self._total_losses: float = 0.0
+        self._total_wins: Decimal = _ZERO
+        self._total_losses: Decimal = _ZERO
 
     # ── Fill handling ──────────────────────────────────────────────────
 
     def on_fill(self, fill: OrderFill) -> None:
         """Update position state based on an order fill."""
         pos = self._positions.get(fill.symbol)
+        fill_price = _to_decimal(fill.fill_price)
 
         if pos is None:
             # New position
@@ -76,7 +89,7 @@ class PositionManager:
             self._positions[fill.symbol] = pos
 
         entry = Entry(
-            fill_price=fill.fill_price,
+            fill_price=fill_price,
             quantity=fill.quantity,
             timestamp=fill.timestamp,
             order_id=fill.order_id,
@@ -85,24 +98,24 @@ class PositionManager:
         if fill.side == pos.side or pos.current_qty == 0:
             # Adding to position
             pos.entries.append(entry)
-            total_cost = pos.avg_entry_price * pos.current_qty + fill.fill_price * fill.quantity
+            total_cost = pos.avg_entry_price * pos.current_qty + fill_price * fill.quantity
             pos.current_qty += fill.quantity
-            pos.avg_entry_price = total_cost / pos.current_qty if pos.current_qty > 0 else 0.0
+            pos.avg_entry_price = total_cost / pos.current_qty if pos.current_qty > 0 else _ZERO
             pos.side = fill.side
         else:
             # Reducing / closing position
             close_qty = min(fill.quantity, pos.current_qty)
             if pos.side == OrderSide.BUY:
-                realized = (fill.fill_price - pos.avg_entry_price) * close_qty
+                realized = (fill_price - pos.avg_entry_price) * close_qty
             else:
-                realized = (pos.avg_entry_price - fill.fill_price) * close_qty
+                realized = (pos.avg_entry_price - fill_price) * close_qty
 
             pos.realized_pnl += realized
             self._daily_realized_pnl += realized
             pos.current_qty -= close_qty
 
             if pos.current_qty == 0:
-                pos.avg_entry_price = 0.0
+                pos.avg_entry_price = _ZERO
                 pos.entries.clear()
 
             # If fill quantity exceeds position, flip direction
@@ -110,19 +123,19 @@ class PositionManager:
             if remaining > 0:
                 pos.side = fill.side
                 pos.current_qty = remaining
-                pos.avg_entry_price = fill.fill_price
-                pos.entries = [Entry(fill.fill_price, remaining, fill.timestamp, fill.order_id)]
+                pos.avg_entry_price = fill_price
+                pos.entries = [Entry(fill_price, remaining, fill.timestamp, fill.order_id)]
 
         OPEN_POSITIONS.labels(strategy_id=self.strategy_id).set(
             len(self.open_positions)
         )
         logger.info(
-            "[%s] Fill: %s %s %d @ %.2f -> qty=%d avg=%.2f",
+            "[%s] Fill: %s %s %d @ %s -> qty=%d avg=%s",
             self.strategy_id,
             fill.side.value,
             fill.symbol,
             fill.quantity,
-            fill.fill_price,
+            fill_price,
             pos.current_qty,
             pos.avg_entry_price,
         )
@@ -136,18 +149,19 @@ class PositionManager:
             return
 
         pos.last_price = tick.price
+        tick_price = _to_decimal(tick.price)
         if pos.side == OrderSide.BUY:
-            pos.unrealized_pnl = (tick.price - pos.avg_entry_price) * pos.current_qty
+            pos.unrealized_pnl = (tick_price - pos.avg_entry_price) * pos.current_qty
         else:
-            pos.unrealized_pnl = (pos.avg_entry_price - tick.price) * pos.current_qty
+            pos.unrealized_pnl = (pos.avg_entry_price - tick_price) * pos.current_qty
 
         # Track max favorable excursion
         if pos.unrealized_pnl > pos.max_favorable_excursion:
             pos.max_favorable_excursion = pos.unrealized_pnl
 
-        # Update Prometheus
-        total_pnl = self._daily_realized_pnl + sum(
-            p.unrealized_pnl for p in self._positions.values()
+        # Update Prometheus (convert to float for metrics)
+        total_pnl = float(self._daily_realized_pnl) + sum(
+            float(p.unrealized_pnl) for p in self._positions.values()
         )
         DAILY_PNL.labels(strategy_id=self.strategy_id).set(total_pnl)
 
@@ -232,11 +246,11 @@ class PositionManager:
 
     @property
     def daily_realized_pnl(self) -> float:
-        return self._daily_realized_pnl
+        return float(self._daily_realized_pnl)
 
     @property
     def total_unrealized_pnl(self) -> float:
-        return sum(p.unrealized_pnl for p in self._positions.values())
+        return float(sum(p.unrealized_pnl for p in self._positions.values()))
 
     @property
     def _win_rate(self) -> float:
@@ -245,23 +259,24 @@ class PositionManager:
 
     @property
     def _avg_win(self) -> float:
-        return self._total_wins / self._win_count if self._win_count > 0 else 1.0
+        return float(self._total_wins / self._win_count) if self._win_count > 0 else 1.0
 
     @property
     def _avg_loss(self) -> float:
-        return self._total_losses / self._loss_count if self._loss_count > 0 else 1.0
+        return float(self._total_losses / self._loss_count) if self._loss_count > 0 else 1.0
 
     def record_trade_result(self, pnl: float) -> None:
         """Record a trade result for Kelly criterion calculation."""
-        if pnl > 0:
+        d_pnl = _to_decimal(pnl)
+        if d_pnl > 0:
             self._win_count += 1
-            self._total_wins += pnl
-        elif pnl < 0:
+            self._total_wins += d_pnl
+        elif d_pnl < 0:
             self._loss_count += 1
-            self._total_losses += abs(pnl)
+            self._total_losses += abs(d_pnl)
 
     def reset_daily(self) -> None:
         """Called at start of trading day to reset daily P&L."""
-        self._daily_realized_pnl = 0.0
+        self._daily_realized_pnl = _ZERO
         for pos in self._positions.values():
-            pos.realized_pnl = 0.0
+            pos.realized_pnl = _ZERO

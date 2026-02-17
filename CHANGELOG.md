@@ -7,6 +7,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Comprehensive Audit & Hardening (2026-02-17)
+
+#### Fixed (CRITICAL — Money-Loss Prevention)
+- **RedisOrderSubscriber field deserialization**: Added `algo_id`, `idempotency_key`, `broker_id`, `stop_loss`, `target`, `trailing_stop_pct` — previously dropped during Redis→OMS deserialization, breaking SEBI compliance chain
+- **Fill delivery guarantees**: Fill queue increased from 1K to 10K, `put_nowait()` replaced with `put()` with 2s timeout, `FILLS_BACKPRESSURE` counter added for monitoring
+- **Redis connection failure handling**: `publish_order()` no longer raises `RuntimeError` — returns `False` with CRITICAL log + `ORDER_PUBLISH_FAILURES` counter
+- **PositionManager Decimal migration**: `avg_entry_price`, `unrealized_pnl`, `realized_pnl` migrated from `float` to `Decimal` to prevent accumulation errors over many trades
+- **Kill switch squareoff**: `halt_engine()` now triggers emergency position squareoff via callback to `EODHandler.execute_squareoff()`
+
+#### Fixed (HIGH — Architecture)
+- **Position recovery on restart**: Engine reads Redis position snapshots on startup and warns if open positions exist from a previous session
+- **Order acknowledgment processing**: Engine now subscribes to `orders:ack` channel and logs rejections at ERROR level
+- **Tick data validation**: Feed processor now validates: price>0, volume>=0, timestamp not in future, bid<=ask, price deviation <20%
+- **Duplicate detection unbounded growth**: Both `DuplicateOrderCheck` (chetak-risk-common) and `RiskLayer3` now use TTL-based dicts instead of ever-growing sets
+- **OMS heartbeat**: Engine publishes/checks heartbeat key in Redis, blocks new orders when OMS is unavailable
+- **Protobuf zero-subscriber optimization**: `broadcast_tick()` short-circuits when no gRPC subscribers exist, avoiding unnecessary protobuf object allocation
+- **Order rate limiting**: Token-bucket rate limiter added (10/s per strategy, 50/s aggregate) with `ORDER_RATE_LIMITED` counter
+
+#### Fixed (Documentation)
+- **Event Sourcing status corrected**: Architecture docs updated from "DONE" to "PACKAGE BUILT — NOT INTEGRATED" for both Event Sourcing and CQRS
+- **Strategy Engine Architecture doc**: Removed aspirational `EventPublisher` claims, clarified current Redis pub/sub write path
+- **OMS Architecture doc**: Removed "no direct DB writes" claim, documented actual write path
+- **HLD/LLD doc**: Corrected CQRS write path description
+- **IMPLEMENTATION_STATUS.md**: Added Kafka Topics reference table, audit hardening section with 12 fixes
+- **README.md**: Removed `cp .env.example .env` (file doesn't exist)
+
+#### Fixed (Agent/Skills/Hooks)
+- **performance-analyzer.md**: Fixed 4 broken Key File paths to match actual codebase structure
+- **compliance-reviewer.md**: Added YAML frontmatter, specific file paths for OTR/audit/kill-switch
+- **trading-systems-reviewer.md**: Fixed `risk_manager.py` → `risk/registry.py` + `guards/kill_switch.py`
+- **docker-reviewer.md**: Fixed package count 9→11
+- **strategy-scaffold SKILL.md**: Fixed `StrategyBase` → `BaseStrategy` (matches actual export)
+- **deploy-check SKILL.md**: Added gRPC health check and Redis connectivity check
+- **QCLAW hook**: Expanded prohibited imports to include `grpc`, `aioredis`, `confluent_kafka`, `requests`, `aiohttp`, `fyers_apiv3`, `kiteconnect`
+- **settings.json deny rules**: Added `rm -rf`, `docker system prune`, `docker compose down -v`, `git clean -f`
+- **settings.local.json**: Cleaned up ~20 session-artifact entries (shell fragments, tmp file paths, hook testing)
+
 ### Structural Refactoring Phase 2 (2026-02-17)
 
 #### Added

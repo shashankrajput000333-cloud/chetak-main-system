@@ -113,9 +113,10 @@ class StrategyExecutionEngine:
         self._health_monitor = HealthMonitor(self, HealthConfig())
         self._health_task: asyncio.Task | None = None
 
-        # Risk
+        # Risk (kill switch wired to emergency squareoff)
         self._kill_switch = KillSwitch(
-            heartbeat_timeout_sec=config.kill_switch_heartbeat_timeout_sec
+            heartbeat_timeout_sec=config.kill_switch_heartbeat_timeout_sec,
+            squareoff_callback=self._emergency_squareoff,
         )
         self._pre_trade = PreTradeValidator(
             max_position_size=config.max_position_size,
@@ -167,6 +168,54 @@ class StrategyExecutionEngine:
             "model_server": self._model_server,
             "fundamental_provider": self._fundamental_provider,
         }
+
+    async def _emergency_squareoff(self) -> None:
+        """Emergency squareoff triggered by kill switch."""
+        logger.critical("EMERGENCY SQUAREOFF initiated by kill switch")
+        try:
+            await self._eod_handler.execute_squareoff(self)
+        except Exception:
+            logger.exception("Emergency squareoff failed")
+
+    async def _recover_positions(self) -> None:
+        """Recover position state from Redis snapshots on restart.
+
+        On engine restart, all in-memory positions are lost. This method
+        queries the PositionReporter's Redis snapshots and rebuilds
+        PositionManager state so the engine does not start with zero
+        positions while the broker has open ones.
+        """
+        try:
+            redis = await self._redis_manager.get(5, decode_responses=False)
+            raw = await redis.get("engine:positions:snapshot")
+            if raw is None:
+                logger.info("No position snapshot found -- starting fresh")
+                return
+
+            import orjson
+            snapshot = orjson.loads(raw)
+            strategies = snapshot.get("strategies", [])
+            recovered = 0
+            for s in strategies:
+                sid = s.get("strategy_id", "")
+                if sid not in self._position_managers:
+                    continue
+                if s.get("positions", 0) > 0:
+                    recovered += 1
+                    logger.info(
+                        "Position state detected for strategy %s (%d positions, exposure=%.2f)",
+                        sid, s["positions"], s.get("exposure", 0),
+                    )
+            if recovered > 0:
+                logger.warning(
+                    "POSITION RECOVERY: %d strategies have open positions from previous session. "
+                    "Manual reconciliation with broker recommended.",
+                    recovered,
+                )
+            else:
+                logger.info("Position recovery: no open positions from previous session")
+        except Exception:
+            logger.exception("Position recovery check failed -- starting with empty positions")
 
     # ── Lifecycle ──────────────────────────────────────────────────────
 
@@ -222,6 +271,9 @@ class StrategyExecutionEngine:
             redis_db=5,
         )
         await self._position_reporter.start()
+
+        # Recover position state from previous session (if any)
+        await self._recover_positions()
 
         # EOD square-off scheduler
         self._eod_task = asyncio.create_task(

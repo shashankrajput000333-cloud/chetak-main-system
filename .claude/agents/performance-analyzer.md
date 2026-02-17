@@ -77,13 +77,13 @@ The hot path is `tick arrival → indicator update → strategy evaluate → sig
 
 ## Key Files
 
-- `services/feed-processor/src/feed_processor.py` -- WebSocket → gRPC bridge
+- `services/feed-processor/src/processing/processor.py` -- Main tick processing loop
+- `services/feed-processor/src/grpc/grpc_service.py` -- gRPC streaming server
 - `services/strategy-engine/src/engine.py` -- Main tick evaluation loop
-- `services/strategy-engine/src/tick_consumer.py` -- gRPC tick consumer
-- `services/strategy-engine/src/order_publisher.py` -- Signal → Kafka
-- `packages/chetak-strategies/src/chetak_strategies/indicators/` -- Indicator calculations
+- `services/strategy-engine/src/communication/grpc_tick_consumer.py` -- gRPC tick consumer
+- `services/strategy-engine/src/communication/order_publisher.py` -- Signal → OMS via Redis
+- `packages/chetak-strategies/src/chetak_strategies/indicators/engine.py` -- Indicator calculations
 - `packages/chetak-infra-common/src/chetak_infra_common/` -- Redis/Kafka managers
-- `tests/benchmarks/` -- Existing benchmarks
 
 ## Profiling Commands
 

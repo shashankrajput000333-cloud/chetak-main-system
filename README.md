@@ -27,8 +27,7 @@
 
 ```bash
 # 1. Clone and configure
-cp .env.example .env
-# Edit .env with your broker credentials
+# Edit docker-compose.yml environment variables for your broker credentials
 
 # 2. Start infrastructure
 make infra-up

@@ -22,12 +22,12 @@ Generate a new strategy registered via `@register_strategy("name")`.
 ```python
 from __future__ import annotations
 
-from chetak_strategies import StrategyBase, register_strategy
+from chetak_strategies import BaseStrategy, register_strategy
 from chetak_models import NormalizedTick, Signal, SignalType
 
 
 @register_strategy("{name}")
-class {ClassName}(StrategyBase):
+class {ClassName}(BaseStrategy):
     """Brief description of the strategy."""
 
     # Declare DI dependencies (optional):

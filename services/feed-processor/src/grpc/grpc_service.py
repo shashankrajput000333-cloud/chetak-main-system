@@ -159,14 +159,17 @@ class TickServicer:
 
         Non-blocking: if a subscriber queue is full the tick is dropped
         for that subscriber only (backpressure).
+        Short-circuits when no subscribers exist for the symbol to avoid
+        unnecessary protobuf object allocation.
         """
+        # Short-circuit: skip protobuf creation when no subscribers
+        queues = list(self._subscribers.get(tick.symbol, []))
+        if not queues:
+            return
+
         tick_proto = _tick_to_proto(tick)
         if tick_proto is None:
             return
-
-        # Snapshot the list to avoid RuntimeError if a subscriber
-        # connects/disconnects while we iterate (list is mutated under _lock).
-        queues = list(self._subscribers.get(tick.symbol, []))
         for queue in queues:
             try:
                 queue.put_nowait(tick_proto)
