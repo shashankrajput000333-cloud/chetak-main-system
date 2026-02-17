@@ -5,13 +5,17 @@
       "command": "npx",
       "args": [
         "-y",
-        "@modelcontextprotocol/server-postgres",
+        "@henkey/postgres-mcp-server",
+        "--connection-string",
         "postgresql://chetak:change-me-local@localhost:5432/trading_db"
       ]
     },
     "docker": {
       "command": "npx",
-      "args": ["-y", "docker-mcp"]
+      "args": ["-y", "docker-mcp"],
+      "env": {
+        "DOCKER_MCP_LOCAL": "true"
+      }
     }
   }
 }
