@@ -9,7 +9,7 @@
     "feature-dev@claude-plugins-official": true,
     "frontend-design@claude-plugins-official": false,
     "greptile@claude-plugins-official": true,
-    "hookify@claude-plugins-official": true,
+    "hookify@claude-plugins-official": false,
     "playwright@claude-plugins-official": false,
     "ralph-loop@claude-plugins-official": false,
     "security-guidance@claude-plugins-official": true,
