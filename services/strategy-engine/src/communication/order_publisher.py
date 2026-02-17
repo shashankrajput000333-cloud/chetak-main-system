@@ -29,7 +29,7 @@ class OrderPublisher:
 
     Usage::
 
-        pub = OrderPublisher(redis_url="redis://redis:6379/0")
+        pub = OrderPublisher(redis_url="redis://pulse:6379/0")
         await pub.connect()
         await pub.publish_order(order)
         # fills arrive in the fill_queue
@@ -38,7 +38,7 @@ class OrderPublisher:
 
     def __init__(
         self,
-        redis_url: str = "redis://redis:6379/0",
+        redis_url: str = "redis://pulse:6379/0",
         order_channel: str = "orders:new",
         fill_channel: str = "orders:fill",
         paper_mode: bool = False,

@@ -23,7 +23,7 @@ _configured = False
 
 def configure_tracing(
     service_name: str = "chetak-backend",
-    otlp_endpoint: str = "http://tempo:4317",
+    otlp_endpoint: str = "http://tracer:4317",
     environment: str = "development",
 ) -> None:
     """Initialize OpenTelemetry tracing with OTLP exporter."""

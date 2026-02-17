@@ -45,14 +45,14 @@ class ModelServer:
 
     Usage::
 
-        server = ModelServer(redis_url="redis://redis:6379/4")
+        server = ModelServer(redis_url="redis://pulse:6379/4")
         await server.load_models()
         score = server.predict(feature_vector)
     """
 
     def __init__(
         self,
-        redis_url: str = "redis://redis:6379/4",
+        redis_url: str = "redis://pulse:6379/4",
         model_types: tuple[str, ...] = _DEFAULT_MODEL_TYPES,
     ) -> None:
         self._redis_url = redis_url

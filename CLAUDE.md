@@ -18,14 +18,21 @@ Run `/auto-configure` to see detected profile or refresh detection.
 
 ## Quick Reference
 
-| Pod | Service | Port | Key Files |
-|-----|---------|------|-----------|
-| 5 | Backend/OMS | 8000 | `services/backend/src/` |
-| 6 | Strategy Engine | 8002 | `services/strategy-engine/src/` |
-| 4 | Feed Processor | 8001 | `services/feed-processor/src/` |
-| 7 | Worker/Celery | 9100 | `services/worker/src/` |
-| 8 | Simulation | 8003 | `services/simulation/src/` |
-| 9 | Frontend | 3000 | `services/frontend/src/` |
+| Pod | Service | Codename | Port | Key Files |
+|-----|---------|----------|------|-----------|
+| 1 | TimescaleDB | **vault** | 5432 | _(stock image)_ |
+| 2 | Redis | **pulse** | 6379 | _(stock image)_ |
+| 3 | Kafka | **herald** | 9092 | _(stock image)_ |
+| 4 | Feed Processor | **scout** | 8001 | `services/feed-processor/src/` |
+| 5 | Backend/OMS | **forge** | 8000 | `services/backend/src/` |
+| 6 | Strategy Engine | **brain** | 8002 | `services/strategy-engine/src/` |
+| 7a | Worker/Celery | **rider** | 9100 | `services/worker/src/` |
+| 7b | Worker ML | **guru** | - | `services/worker/src/` |
+| 7c | Projection | **scribe** | - | `services/worker/src/` |
+| 7d | Compliance | **sentinel** | - | `services/worker/src/` |
+| 8 | Simulation | **arena** | 8003 | `services/simulation/src/` |
+| 9 | Frontend | **visor** | 3000 | `services/frontend/src/` |
+| 10 | Monitoring | **watchtower/mirror/bugle** | 9090/3001/9094 | `monitoring/` |
 
 ## Architecture: QCLAW (Quantitative CLAW)
 
@@ -74,8 +81,11 @@ cd services/backend && pytest tests/ -v --ignore=tests/integration
 # Tests (frontend)
 cd services/frontend && npm test
 
-# Docker full stack
-docker-compose -f infrastructure/docker/docker-compose.yml up -d
+# Docker full stack (project name: chetak)
+./scripts/build.sh                  # Build deps-base + all services
+./scripts/build.sh --deps-only      # Only rebuild shared deps-base image
+./scripts/build.sh --no-deps        # Only rebuild service images (deps-base unchanged)
+docker compose -f infrastructure/docker/docker-compose.yml up -d
 
 # Lint
 ruff check services/ packages/
@@ -117,6 +127,9 @@ mypy services/backend/src/
 - **conftest.py loads everything**: `tests/conftest.py` imports `src.main` which triggers all OMS module imports. New test files in `tests/` inherit this.
 - **Python 3.12 UnionType**: `get_type_hints()` with `X | None` returns `types.UnionType`, not `typing.Union`. Handle both in type-checking tests.
 - **CI requirements path**: `services/backend/requirements/base.txt` (not root-level `requirements.txt`)
+- **nginx.conf hostnames**: `services/frontend/nginx.conf` has baked-in `proxy_pass` hostnames (e.g., `forge:8000`). Must rebuild visor image after any hostname change.
+- **Monitoring configs**: 6 files in `monitoring/` contain Docker hostnames -- check all when renaming services.
+- **Historical docs**: `docs/archive/` and `docs/progress/` are point-in-time records -- never update during renames.
 
 ## Redis DB Allocation
 

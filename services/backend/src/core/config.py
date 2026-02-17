@@ -14,7 +14,7 @@ class BackendConfig(ChetakBaseSettings):
     """Pod 5 configuration."""
 
     # Database
-    database_url: str = "postgresql+asyncpg://chetak:change-me-local@timescaledb:5432/trading_db"
+    database_url: str = "postgresql+asyncpg://chetak:change-me-local@vault:5432/trading_db"
     db_pool_min: int = 5
     db_pool_max: int = 20
     db_command_timeout: float = 30.0
@@ -37,7 +37,7 @@ class BackendConfig(ChetakBaseSettings):
     api_port: int = 8000
     cors_origins: str = "http://localhost:3000,http://localhost:5173"
     # Feed processor gRPC
-    feed_grpc_host: str = "feed-processor"
+    feed_grpc_host: str = "scout"
     feed_grpc_port: int = 50051
     # Engine
     engine_redis_channel: str = "orders:new"

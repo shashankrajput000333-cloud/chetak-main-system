@@ -54,12 +54,12 @@ route:
 receivers:
   - name: "default"
     webhook_configs:
-      - url: "http://backend:8000/api/v1/webhooks/alertmanager"
+      - url: "http://forge:8000/api/v1/webhooks/alertmanager"
         send_resolved: true
 
   - name: "critical-multi"
     webhook_configs:
-      - url: "http://backend:8000/api/v1/webhooks/alertmanager"
+      - url: "http://forge:8000/api/v1/webhooks/alertmanager"
         send_resolved: true
     email_configs:
       - to: "${ALERT_EMAIL_TO}"
@@ -69,7 +69,7 @@ receivers:
 
   - name: "risk-alerts"
     webhook_configs:
-      - url: "http://backend:8000/api/v1/webhooks/alertmanager"
+      - url: "http://forge:8000/api/v1/webhooks/alertmanager"
         send_resolved: true
     email_configs:
       - to: "${ALERT_EMAIL_TO}"
@@ -79,7 +79,7 @@ receivers:
 
   - name: "kill-switch"
     webhook_configs:
-      - url: "http://backend:8000/api/v1/webhooks/alertmanager"
+      - url: "http://forge:8000/api/v1/webhooks/alertmanager"
         send_resolved: true
     email_configs:
       - to: "${ALERT_EMAIL_TO}"

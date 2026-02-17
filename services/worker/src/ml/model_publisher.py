@@ -22,7 +22,7 @@ logger = logging.getLogger(__name__)
 class ModelPublisher:
     """Publish serialized ML models to Redis for online inference."""
 
-    def __init__(self, redis_url: str = "redis://redis:6379/4") -> None:
+    def __init__(self, redis_url: str = "redis://pulse:6379/4") -> None:
         self._redis_url = redis_url
         self._redis = None
 

@@ -19,11 +19,11 @@ class GrpcFeedAdapter(FeedAdapter):
 
     Usage::
 
-        adapter = GrpcFeedAdapter("feed-processor:50051")
+        adapter = GrpcFeedAdapter("scout:50051")
         coordinator = SubscriptionCoordinator(feed_adapter=adapter)
     """
 
-    def __init__(self, channel_address: str = "feed-processor:50051") -> None:
+    def __init__(self, channel_address: str = "scout:50051") -> None:
         self._address = channel_address
         self._channel: grpc.aio.Channel | None = None
         self._stub = None

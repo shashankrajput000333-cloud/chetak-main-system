@@ -26,25 +26,24 @@ other extensions without modifying core code.
 ## Architecture Overview
 
 Chetak follows a **10-pod microservice architecture** with shared packages.
-As of **QCLAW v2.0**, all order/position state changes flow through Event Sourcing
-(Kafka) and CQRS projections (Redis DB 5).
+As of **QCLAW v2.1 "Cavalry Edition"**, all order/position state changes flow through
+Event Sourcing (Kafka) and CQRS projections (Redis DB 5). Docker services use
+cavalry-themed codenames (see [`docs/README.md`](docs/README.md) for the full mapping).
 
 ```
-packages/              Shared libraries
+packages/              Shared libraries (pre-installed in chetak/deps-base:dev)
   chetak-models/       Domain models, DTOs
-  chetak-strategies/   Strategy base classes
+  chetak-strategies/   Strategy base classes + indicators
   chetak-events/       Event Sourcing (EventPublisher, Protobuf schemas)
   chetak-projections/  CQRS read-model projections
 services/
-  backend/             Pod 5 -- REST API, OMS, EventPublisher, orchestrator
-  strategy-engine/     Pod 6 -- Tick evaluation, signal generation
-  feed-processor/      Pod 4 -- Broker WebSocket adapters, tick normalization
-  worker/              Pod 7 -- Celery async tasks (EOD, ML, notifications)
-  worker-projection/   Pod 7 -- CQRS projection consumer
-  worker-compliance/   Pod 7 -- SEBI OTR monitor
-  simulation/          Pod 8 -- Backtesting, paper trading, scanner
-  frontend/            Pod 9 -- React + TypeScript SPA
-  monitoring/          Pod 10 -- Prometheus, Grafana, Loki, AlertManager
+  backend/             Pod 5  "forge"    -- REST API, OMS, EventPublisher
+  strategy-engine/     Pod 6  "brain"    -- Tick evaluation, signal generation
+  feed-processor/      Pod 4  "scout"    -- Broker WebSocket, tick normalization
+  worker/              Pod 7  "rider"    -- Celery async tasks (EOD, ML)
+  simulation/          Pod 8  "arena"    -- Backtesting, paper trading, scanner
+  frontend/            Pod 9  "visor"    -- React + TypeScript SPA
+  telegram-bot/              "messenger" -- Telegram notifications
 ```
 
 Every pod follows the **CLAW layering pattern** (see below).

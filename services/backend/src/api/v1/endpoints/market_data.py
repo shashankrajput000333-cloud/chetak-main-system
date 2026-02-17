@@ -134,7 +134,7 @@ async def trigger_download(req: DownloadRequest):
     try:
         from celery import Celery  # noqa: local import -- worker may not be co-located
 
-        worker_app = Celery("chetak-worker", broker="redis://redis:6379/0")
+        worker_app = Celery("chetak-worker", broker="redis://pulse:6379/0")
         result = worker_app.send_task(
             "worker.download_historical_data",
             kwargs={"symbol": req.symbol, "broker": req.broker, "days": req.days},

@@ -2,7 +2,7 @@ groups:
   - name: chetak_service_availability
     rules:
       - alert: ChetakServiceDown
-        expr: up{job=~"feed-processor|backend|strategy-engine|worker|simulation"} == 0
+        expr: up{job=~"scout|forge|brain|rider|arena"} == 0
         for: 1m
         labels:
           severity: critical

@@ -54,7 +54,7 @@ When tackling a bug, follow this strict sequence:
 
 1.  **Log Analysis**:
     ```bash
-    docker compose logs --tail=100 -f backend | grep "ERROR"
+    docker compose -f infrastructure/docker/docker-compose.yml logs --tail=100 -f forge | grep "ERROR"
     ```
 2.  **Isolation**:
     *   Is it a logic error? (Unit test it)
@@ -72,32 +72,50 @@ When tackling a bug, follow this strict sequence:
 ## 🐳 Docker Packaging & Deployment
 
 ### Build Workflow
-Always build from the project root to ensure shared packages (`packages/`) are accessible.
+
+All services share a base image (`chetak/deps-base:dev`) with pre-installed packages.
+Use the build script from the project root:
 
 ```bash
-# 1. Build specific service (e.g., backend)
-docker compose build backend
+# Full build (deps-base + all services)
+./scripts/build.sh
 
-# 2. Build everything
-docker compose build
+# Only rebuild deps-base (after package changes)
+./scripts/build.sh --deps-only
+
+# Only rebuild services (deps-base unchanged)
+./scripts/build.sh --no-deps
+
+# Build a single service
+docker compose -f infrastructure/docker/docker-compose.yml build forge
 ```
 
 ### Verification Steps
 After building, verify the container handles startup correctly:
 
 ```bash
-# 1. Start dependencies
-docker compose up -d timescaledb redis kafka
+# 1. Start infrastructure (vault=DB, pulse=Redis, herald=Kafka)
+docker compose -f infrastructure/docker/docker-compose.yml up -d vault pulse herald
 
-# 2. Start service
-docker compose up -d backend
+# 2. Start all services
+docker compose -f infrastructure/docker/docker-compose.yml up -d
 
 # 3. Check health
-curl http://localhost:8000/healthz
+curl http://localhost:8000/api/v1/health
 
 # 4. Check for immediate crash loops
-docker ps -a | grep backend
+docker compose -f infrastructure/docker/docker-compose.yml ps
 ```
+
+### Service Codenames (Cavalry Edition)
+
+| Codename | Service | Codename | Service |
+|----------|---------|----------|---------|
+| vault | TimescaleDB | forge | Backend API |
+| pulse | Redis | brain | Strategy Engine |
+| herald | Kafka | rider | Celery Worker |
+| scout | Feed Processor | guru | ML Worker |
+| arena | Simulation | visor | Frontend |
 
 ---
 
@@ -129,10 +147,11 @@ Before marking a task as "Done", run this gauntlet:
 
 | Action | Command |
 | :--- | :--- |
-| **Start Stack** | `docker compose up -d` |
-| **Stop Stack** | `docker compose down` |
-| **Rebuild & Start** | `docker compose up -d --build` |
+| **Build All** | `./scripts/build.sh` |
+| **Start Stack** | `docker compose -f infrastructure/docker/docker-compose.yml up -d` |
+| **Stop Stack** | `docker compose -f infrastructure/docker/docker-compose.yml down` |
+| **Rebuild & Start** | `./scripts/build.sh --no-deps && docker compose -f infrastructure/docker/docker-compose.yml up -d` |
 | **Run Migration** | `cd services/backend && alembic upgrade head` |
 | **Create Migration** | `cd services/backend && alembic revision --autogenerate -m "msg"` |
-| **Tail Logs** | `docker compose logs -f` |
+| **Tail Logs** | `docker compose -f infrastructure/docker/docker-compose.yml logs -f forge` |
 | **Frontend Dev** | `cd services/frontend && npm run dev` |

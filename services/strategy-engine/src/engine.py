@@ -130,7 +130,7 @@ class StrategyExecutionEngine:
 
         # ML
         self._model_server = ModelServer(
-            redis_url=f"redis://redis:6379/{config.redis_ml_db}"
+            redis_url=f"redis://pulse:6379/{config.redis_ml_db}"
         )
 
         # Communication

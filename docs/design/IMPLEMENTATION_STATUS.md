@@ -1,10 +1,26 @@
 # Chetak Trading Platform -- Implementation Status
 
-> **Last Updated:** 2026-02-17 | **Overall Progress:** 100% (QCLAW Refactor Complete)
+> **Last Updated:** 2026-02-17 | **Overall Progress:** 100% (QCLAW Refactor Complete + Cavalry Edition)
 
 ---
 
-## 🚀 QCLAW v2.0 Architecture (Completed Feb 2026)
+## Cavalry Edition v2.1 (Feb 17, 2026)
+
+**Docker rename + build optimization.**
+
+| Item | Status | Details |
+|------|--------|---------|
+| **Project `name: chetak`** | DONE | Images now `chetak/forge:dev`, `chetak/brain:dev`, etc. |
+| **Cavalry codenames** | DONE | 21 services renamed (vault, pulse, herald, scout, forge, brain, rider, guru, scribe, sentinel, arena, visor, watchtower, mirror, bugle, chronicle, tracker, tracer, messenger) |
+| **Hostname refs** | DONE | ~40 files updated (Python configs, monitoring, docker-compose, env, tests) |
+| **Shared base image** | DONE | `chetak/deps-base:dev` — 8 packages installed once |
+| **BuildKit cache** | DONE | All Dockerfiles use `--mount=type=cache` pip mounts |
+| **CPU-only PyTorch** | DONE | guru (worker-ml) ~1.5 GB vs ~6 GB |
+| **Build script** | DONE | `scripts/build.sh` (deps-base first, then parallel services) |
+
+---
+
+## QCLAW v2.0 Architecture (Completed Feb 2026)
 
 **Major Refactor**: Transitioned to Event Sourcing & CQRS.
 

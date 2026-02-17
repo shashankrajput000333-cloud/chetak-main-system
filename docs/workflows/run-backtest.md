@@ -6,7 +6,7 @@ Complete guide to backtesting a strategy against historical data using the Cheta
 ## Prerequisites
 - Historical OHLCV data loaded in TimescaleDB
 - Strategy registered in `STRATEGY_REGISTRY`
-- Simulation service running (`docker compose up simulation`)
+- Simulation service running (`docker compose -f infrastructure/docker/docker-compose.yml up -d arena`)
 - Authentication token
 
 ---

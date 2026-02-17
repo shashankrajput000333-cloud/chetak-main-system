@@ -12,7 +12,7 @@ logger = logging.getLogger(__name__)
 
 
 class KafkaClient:
-    def __init__(self, bootstrap_servers: str = "kafka:9092"):
+    def __init__(self, bootstrap_servers: str = "herald:9092"):
         self._bootstrap = bootstrap_servers
         self._producer = None
 

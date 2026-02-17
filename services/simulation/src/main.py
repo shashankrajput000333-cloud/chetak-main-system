@@ -26,7 +26,7 @@ def create_app():
     config = SimulationConfig()
 
     # OpenTelemetry distributed tracing (sends to Tempo via OTLP)
-    configure_tracing(service_name="chetak-simulation", otlp_endpoint="http://tempo:4317")
+    configure_tracing(service_name="chetak-simulation", otlp_endpoint="http://tracer:4317")
     instrument_redis()
 
     # Use health app as base (provides /health, /ready, /metrics)

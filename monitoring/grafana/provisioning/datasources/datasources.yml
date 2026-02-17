@@ -5,14 +5,14 @@ datasources:
   - name: Prometheus
     type: prometheus
     access: proxy
-    url: http://prometheus:9090
+    url: http://watchtower:9090
     isDefault: true
     editable: false
 
   - name: Loki
     type: loki
     access: proxy
-    url: http://loki:3100
+    url: http://chronicle:3100
     editable: false
     jsonData:
       derivedFields:
@@ -24,7 +24,7 @@ datasources:
   - name: Tempo
     type: tempo
     access: proxy
-    url: http://tempo:3200
+    url: http://tracer:3200
     uid: tempo
     editable: false
     jsonData:

@@ -1,26 +1,11 @@
 # ── Stage 1: Builder ─────────────────────────────────────────────
 # Build context: repo root (set in docker-compose.yml)
-FROM python:3.12-slim AS builder
+FROM chetak/deps-base:dev AS builder
 WORKDIR /build
 
-# Install shared packages from monorepo
-COPY packages/chetak-models /tmp/packages/chetak-models
-COPY packages/chetak-config-common /tmp/packages/chetak-config-common
-COPY packages/chetak-risk-common /tmp/packages/chetak-risk-common
-COPY packages/chetak-broker-common /tmp/packages/chetak-broker-common
-COPY packages/chetak-events /tmp/packages/chetak-events
-COPY packages/chetak-projections /tmp/packages/chetak-projections
-RUN pip install --no-cache-dir --prefix=/install \
-    /tmp/packages/chetak-models \
-    /tmp/packages/chetak-config-common \
-    /tmp/packages/chetak-risk-common \
-    /tmp/packages/chetak-broker-common \
-    /tmp/packages/chetak-events \
-    /tmp/packages/chetak-projections
-
-# Install service dependencies
+# Install service dependencies (BuildKit cache mount)
 COPY services/backend/requirements/ ./requirements/
-RUN pip install --no-cache-dir --prefix=/install -r requirements/base.txt
+RUN --mount=type=cache,target=/root/.cache/pip pip install --prefix=/install -r requirements/base.txt
 
 # ── Stage 2: Runtime ─────────────────────────────────────────────
 FROM python:3.12-slim

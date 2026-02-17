@@ -278,8 +278,8 @@ Add the new endpoint to `docs/API_REFERENCE.md`:
 ## Step 10: Test End-to-End
 
 ```bash
-# Start backend
-docker compose up -d backend
+# Start backend (forge)
+docker compose -f infrastructure/docker/docker-compose.yml up -d forge
 
 # Create
 curl -X POST http://localhost:8000/api/v1/things \

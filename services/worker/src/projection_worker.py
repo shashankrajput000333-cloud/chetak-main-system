@@ -22,8 +22,8 @@ logger = logging.getLogger("projection-worker")
 async def main() -> None:
     """Run the projection worker."""
     # Load configuration from environment
-    kafka_bootstrap = os.getenv("WORKER_KAFKA_BOOTSTRAP", "kafka:9092")
-    redis_url = os.getenv("WORKER_REDIS_URL", "redis://redis:6379/0")
+    kafka_bootstrap = os.getenv("WORKER_KAFKA_BOOTSTRAP", "herald:9092")
+    redis_url = os.getenv("WORKER_REDIS_URL", "redis://pulse:6379/0")
     database_url = os.getenv("WORKER_DATABASE_URL", "")
     
     if not database_url:

@@ -1,6 +1,6 @@
 # Chetak Trading Platform -- Documentation
 
-**QCLAW v2.0** | Updated: 2026-02-16
+**QCLAW v2.1 "Cavalry Edition"** | Updated: 2026-02-17
 
 ## Documentation Map
 
@@ -16,6 +16,30 @@
 | [`tdd/`](tdd/) | Technical Design Docs | OMS TDD |
 | [`broker-documentation/`](broker-documentation/) | Broker API reference | Fyers, Zerodha, Upstox, Shoonya endpoints & summaries |
 | [`archive/`](archive/) | Historical/stale docs | AI-generated status dumps, old completion reports |
+
+## Service Naming (Cavalry Edition)
+
+All Docker services use cavalry-themed codenames since v2.1:
+
+| Codename | Role | Port | Old Name |
+|----------|------|------|----------|
+| **vault** | TimescaleDB (PostgreSQL 14) | 5432 | timescaledb |
+| **pulse** | Redis 7.2+ | 6379 | redis |
+| **herald** | Kafka 3.6 (KRaft) | 9092 | kafka |
+| **scout** | Market Data Feed | 8001, 50051 | feed-processor |
+| **forge** | Backend API + OMS | 8000 | backend |
+| **brain** | Strategy Engine | 8002 | strategy-engine |
+| **rider** | Celery Worker | 9100 | worker |
+| **guru** | ML Worker | 9100 | worker-ml |
+| **scribe** | Projection Worker | -- | worker-projection |
+| **sentinel** | Compliance Worker | -- | worker-compliance |
+| **arena** | Simulation | 8003 | simulation |
+| **visor** | React Frontend | 3000 | frontend |
+| **watchtower** | Prometheus | 9090 | prometheus |
+| **mirror** | Grafana | 3001 | grafana |
+| **bugle** | AlertManager | 9094 | alertmanager |
+
+Container names follow the pattern `chetak-<codename>` (e.g., `chetak-forge`).
 
 ## Start Here
 

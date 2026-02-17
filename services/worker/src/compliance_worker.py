@@ -56,7 +56,7 @@ def _build_violation_publisher(
 async def main() -> None:
     """Run the compliance worker."""
     database_url = os.getenv("WORKER_DATABASE_URL", "")
-    kafka_bootstrap = os.getenv("WORKER_KAFKA_BOOTSTRAP", "kafka:9092")
+    kafka_bootstrap = os.getenv("WORKER_KAFKA_BOOTSTRAP", "herald:9092")
 
     if not database_url:
         logger.error("WORKER_DATABASE_URL environment variable not set")

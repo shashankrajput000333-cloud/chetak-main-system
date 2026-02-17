@@ -34,8 +34,8 @@ class BaseTaskWithRetry(Task):
 
 app = Celery(
     "chetak-worker",
-    broker="redis://redis:6379/0",
-    backend="redis://redis:6379/0",
+    broker="redis://pulse:6379/0",
+    backend="redis://pulse:6379/0",
     task_cls=BaseTaskWithRetry,
 )
 
@@ -192,7 +192,7 @@ def _on_worker_ready(**_kwargs) -> None:
     start_metrics_server(config.metrics_port)
 
     # OpenTelemetry distributed tracing
-    configure_tracing(service_name="chetak-worker", otlp_endpoint="http://tempo:4317")
+    configure_tracing(service_name="chetak-worker", otlp_endpoint="http://tracer:4317")
     instrument_redis()
 
     # Auto-instrument Celery tasks

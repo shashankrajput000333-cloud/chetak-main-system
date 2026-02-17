@@ -64,7 +64,7 @@ async def _load_strategies_from_db(config: EngineConfig) -> list[StrategyConfig]
     dsn = config.database_url
     if not dsn:
         # Fallback: construct from environment convention
-        dsn = "postgresql://chetak:change-me-local@timescaledb:5432/trading_db"
+        dsn = "postgresql://chetak:change-me-local@vault:5432/trading_db"
 
     db_reader = DatabaseReader(dsn=dsn)
     try:
@@ -79,7 +79,7 @@ async def _load_strategies_from_db(config: EngineConfig) -> list[StrategyConfig]
 
 async def _run(config: EngineConfig) -> None:
     # OpenTelemetry distributed tracing (sends to Tempo via OTLP)
-    otlp_endpoint = getattr(config, "otlp_endpoint", "") or "http://tempo:4317"
+    otlp_endpoint = getattr(config, "otlp_endpoint", "") or "http://tracer:4317"
     configure_tracing(service_name="chetak-strategy-engine", otlp_endpoint=otlp_endpoint)
     instrument_redis()
 

@@ -11,11 +11,11 @@ class EngineConfig(ChetakBaseSettings):
     """
 
     # gRPC connection to Feed Processor (Pod 4)
-    feed_grpc_host: str = "feed-processor"
+    feed_grpc_host: str = "scout"
     feed_grpc_port: int = 50051
 
     # Kafka -- engine-specific override of base field
-    kafka_bootstrap: str = "kafka:9092"
+    kafka_bootstrap: str = "herald:9092"
 
     # Order publishing (Redis channels)
     order_channel: str = "orders:new"

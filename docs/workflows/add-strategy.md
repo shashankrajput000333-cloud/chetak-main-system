@@ -4,7 +4,7 @@
 Step-by-step guide to add a new trading strategy to Chetak, from code to live deployment.
 
 ## Prerequisites
-- Python 3.11+ environment
+- Python 3.12+ environment
 - Understanding of the strategy's entry/exit logic
 - Access to historical data for backtesting
 

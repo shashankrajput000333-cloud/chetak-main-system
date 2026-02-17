@@ -109,7 +109,7 @@ class PaperTradingEngine:
         session_id: str = "",
         initial_capital: float = 1_000_000.0,
         oms_config: SimulatedOMSConfig | None = None,
-        redis_url: str = "redis://redis:6379",
+        redis_url: str = "redis://pulse:6379",
         redis_tick_db: int = 1,
     ) -> None:
         self._session_id = session_id or f"paper_{int(time.time())}"

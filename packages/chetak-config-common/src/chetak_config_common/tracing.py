@@ -5,7 +5,7 @@ Usage::
     from chetak_config_common.tracing import configure_tracing, trace_span
 
     # At service startup:
-    configure_tracing(service_name="chetak-strategy-engine", otlp_endpoint="http://tempo:4317")
+    configure_tracing(service_name="chetak-strategy-engine", otlp_endpoint="http://tracer:4317")
 
     # In business logic:
     with trace_span("process_signal", {"symbol": "NIFTY"}):
@@ -28,7 +28,7 @@ _configured = False
 
 def configure_tracing(
     service_name: str,
-    otlp_endpoint: str = "http://tempo:4317",
+    otlp_endpoint: str = "http://tracer:4317",
     environment: str = "development",
 ) -> bool:
     """Initialize OpenTelemetry with OTLP gRPC exporter to Tempo.

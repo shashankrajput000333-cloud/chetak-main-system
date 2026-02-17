@@ -399,7 +399,7 @@
       },
       "targets": [
         {
-          "expr": "sum(rate(process_cpu_seconds_total{job=~\"feed-processor|backend|strategy-engine|worker|simulation\"}[5m])) by (job)",
+          "expr": "sum(rate(process_cpu_seconds_total{job=~\"scout|forge|brain|rider|arena\"}[5m])) by (job)",
           "legendFormat": "{{job}}",
           "refId": "A"
         }
@@ -442,7 +442,7 @@
       },
       "targets": [
         {
-          "expr": "sum(process_resident_memory_bytes{job=~\"feed-processor|backend|strategy-engine|worker|simulation\"}) by (job)",
+          "expr": "sum(process_resident_memory_bytes{job=~\"scout|forge|brain|rider|arena\"}) by (job)",
           "legendFormat": "{{job}}",
           "refId": "A"
         }

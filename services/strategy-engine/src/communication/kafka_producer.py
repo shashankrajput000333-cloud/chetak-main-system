@@ -23,7 +23,7 @@ class KafkaEventProducer:
 
     Usage::
 
-        producer = KafkaEventProducer(bootstrap_servers="kafka:9092")
+        producer = KafkaEventProducer(bootstrap_servers="herald:9092")
         await producer.start()
         await producer.publish_signal(signal)
         await producer.publish_risk_event(event)

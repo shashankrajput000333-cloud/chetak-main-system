@@ -5,6 +5,21 @@ All notable changes to the Chetak Trading Platform will be documented in this fi
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.1.0] - 2026-02-17 (Cavalry Edition)
+
+### Project Rename + Cavalry Theme
+- **Docker Compose `name: chetak`**: Project now produces `chetak-*` image/container names (was `docker-*`).
+- **Cavalry-themed service codenames**: vault (TimescaleDB), pulse (Redis), herald (Kafka), scout (feed-processor), forge (backend), brain (strategy-engine), rider (worker), guru (worker-ml), scribe (worker-projection), sentinel (worker-compliance), arena (simulation), visor (frontend), watchtower (prometheus), mirror (grafana), bugle (alertmanager), chronicle (loki), tracker (promtail), tracer (tempo), messenger (telegram-bot).
+- **All hostname references updated**: Python config defaults, monitoring configs (Prometheus, AlertManager, Grafana datasources, Promtail, dashboards), `.env.example`, test assertions.
+- **Volume names updated**: vault-data, pulse-data, herald-data, watchtower-data, mirror-data, chronicle-data, tracer-data.
+
+### Build Optimization
+- **Shared base image `chetak/deps-base:dev`**: All 8 shared packages installed once; service Dockerfiles inherit via `FROM chetak/deps-base:dev`. Eliminates ~6 min redundant installs across 8 services.
+- **BuildKit pip cache mounts**: All Dockerfiles use `--mount=type=cache,target=/root/.cache/pip` for 30-60% faster rebuilds.
+- **CPU-only PyTorch**: `worker-ml` (guru) uses `--extra-index-url https://download.pytorch.org/whl/cpu` — image drops from ~6 GB to ~1.5 GB.
+- **Build script**: `scripts/build.sh` builds deps-base first, then all services in parallel.
+- **Named images**: All custom services now have explicit `image:` tags (e.g., `chetak/forge:dev`, `chetak/brain:dev`).
+
 ## [2.0.0] - 2026-02-16 (QCLAW Architecture)
 
 ### Major Architecture Upgrade

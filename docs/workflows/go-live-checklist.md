@@ -182,13 +182,13 @@ curl -X POST http://localhost:8000/api/v1/trading/kill-switch \
   -H "Authorization: Bearer $TOKEN"
 
 # Or stop strategy engine container
-docker stop chetak-strategy-engine
+docker stop chetak-brain
 ```
 
 ### Switch to Paper Mode
 ```bash
 # Update execution mode
-docker exec chetak-backend python -c "
+docker exec chetak-forge python -c "
 # Set all strategies to paper mode
 UPDATE strategies SET execution_mode = 'paper' WHERE is_active = true;
 "

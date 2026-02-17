@@ -8,7 +8,7 @@ logger = logging.getLogger(__name__)
 class LiveTickConsumer:
     """Consume live ticks from Redis Streams for paper trading evaluation."""
     
-    def __init__(self, redis_url: str = "redis://redis:6379/1"):
+    def __init__(self, redis_url: str = "redis://pulse:6379/1"):
         self._redis_url = redis_url
         self._redis = None
         self._running = False

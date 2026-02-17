@@ -28,7 +28,7 @@ class GrpcTickConsumer:
 
     Usage::
 
-        consumer = GrpcTickConsumer("feed-processor:50051", symbols)
+        consumer = GrpcTickConsumer("scout:50051", symbols)
         await consumer.start(tick_queue)
         # ticks flow into tick_queue until stop() is called
         await consumer.stop()
