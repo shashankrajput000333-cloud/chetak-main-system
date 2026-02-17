@@ -6,7 +6,7 @@ This module re-exports the subset that was historically imported via
 """
 from __future__ import annotations
 
-from .business_metrics import (  # noqa: F401  -- re-export
+from .monitoring.business_metrics import (  # noqa: F401  -- re-export
     orders_submitted as ORDERS_SUBMITTED,
     orders_filled as ORDERS_FILLED,
     orders_rejected as ORDERS_REJECTED,

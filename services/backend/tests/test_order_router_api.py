@@ -4,7 +4,7 @@ from __future__ import annotations
 import pytest
 from unittest.mock import AsyncMock, MagicMock
 
-from src.oms.order_router import OrderRouter
+from src.oms.lifecycle.order_router import OrderRouter
 
 
 @pytest.fixture()

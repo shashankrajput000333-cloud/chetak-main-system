@@ -4,7 +4,7 @@ from __future__ import annotations
 import types
 from typing import Any, Union, get_type_hints
 
-from src.oms.order_lifecycle import OrderLifecycle
+from src.oms.lifecycle.order_lifecycle import OrderLifecycle
 
 
 def _unwrap_optional(hint: Any) -> Any:

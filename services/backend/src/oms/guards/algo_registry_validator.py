@@ -13,7 +13,7 @@ from __future__ import annotations
 import logging
 import time
 
-from ..core.database import Database
+from ...core.database import Database
 
 logger = logging.getLogger(__name__)
 

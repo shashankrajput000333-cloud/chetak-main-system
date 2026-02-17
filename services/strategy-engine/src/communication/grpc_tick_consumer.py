@@ -127,7 +127,7 @@ class GrpcTickConsumer:
 
                 # Try to import generated stubs
                 try:
-                    from ..generated.marketdata.v1 import (  # type: ignore[import-not-found]
+                    from chetak_stubs.marketdata.v1 import (
                         tick_service_pb2,
                         tick_service_pb2_grpc,
                     )

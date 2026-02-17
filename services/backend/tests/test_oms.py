@@ -7,8 +7,8 @@ from chetak_models.enums import OrderSide, OrderType
 from chetak_models.order import OrderRequest
 
 from src.oms.gateway import LocalOMSGateway
-from src.oms.risk_layer3 import RiskLayer3
-from src.oms.slippage_monitor import SlippageMonitor
+from src.oms.guards.risk_layer3 import RiskLayer3
+from src.oms.guards.slippage_monitor import SlippageMonitor
 
 
 @pytest.fixture

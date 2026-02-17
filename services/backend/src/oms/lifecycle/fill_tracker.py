@@ -14,7 +14,7 @@ from typing import Any
 
 import orjson
 
-from .models import FillRecord, ManagedOrder, OrderStatus
+from ..models import FillRecord, ManagedOrder, OrderStatus
 
 logger = logging.getLogger(__name__)
 

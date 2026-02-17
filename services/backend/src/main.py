@@ -36,10 +36,10 @@ from .core.cache import app_cache
 from .core.tracing import configure_tracing, TracingMiddleware
 from .notifications.in_app_notifier import in_app_notifier
 from .oms import metrics as _oms_metrics  # noqa: F401 - register Prometheus collectors
-from .oms.fill_tracker import FillTracker
 from .oms.gateway import LocalOMSGateway
-from .oms.order_lifecycle import OrderLifecycle
-from .oms.order_router import OrderRouter
+from .oms.lifecycle.fill_tracker import FillTracker
+from .oms.lifecycle.order_lifecycle import OrderLifecycle
+from .oms.lifecycle.order_router import OrderRouter
 
 logger = logging.getLogger(__name__)
 

@@ -38,7 +38,7 @@ logger = logging.getLogger(__name__)
 # we define lightweight stand-in classes so the rest of the module can load.
 
 try:
-    from ..generated.marketdata.v1 import tick_service_pb2, tick_service_pb2_grpc
+    from chetak_stubs.marketdata.v1 import tick_service_pb2, tick_service_pb2_grpc
 
     _PROTO_AVAILABLE = True
 except Exception:

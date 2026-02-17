@@ -43,7 +43,7 @@ class GrpcFeedAdapter(FeedAdapter):
             )
             # Try to import generated stubs
             try:
-                from ..generated.marketdata.v1 import (  # type: ignore[import-not-found]
+                from chetak_stubs.marketdata.v1 import (
                     tick_service_pb2_grpc,
                 )
                 self._stub = tick_service_pb2_grpc.TickServiceStub(self._channel)
@@ -69,7 +69,7 @@ class GrpcFeedAdapter(FeedAdapter):
             return
 
         try:
-            from ..generated.marketdata.v1 import tick_service_pb2  # type: ignore[import-not-found]
+            from chetak_stubs.marketdata.v1 import tick_service_pb2
 
             request = tick_service_pb2.SubscribeRequest(symbols=symbols)
             await self._stub.Subscribe(request, timeout=10.0)
@@ -90,7 +90,7 @@ class GrpcFeedAdapter(FeedAdapter):
             return
 
         try:
-            from ..generated.marketdata.v1 import tick_service_pb2  # type: ignore[import-not-found]
+            from chetak_stubs.marketdata.v1 import tick_service_pb2
 
             request = tick_service_pb2.UnsubscribeRequest(symbols=symbols)
             await self._stub.Unsubscribe(request, timeout=10.0)

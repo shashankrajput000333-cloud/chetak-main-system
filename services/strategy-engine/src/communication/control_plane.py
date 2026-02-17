@@ -21,7 +21,7 @@ logger = logging.getLogger(__name__)
 
 # Try to import generated stubs; gracefully degrade if not available
 try:
-    from ..generated.orchestrator.v1 import (
+    from chetak_stubs.orchestrator.v1 import (
         orchestrator_service_pb2,
         orchestrator_service_pb2_grpc,
     )

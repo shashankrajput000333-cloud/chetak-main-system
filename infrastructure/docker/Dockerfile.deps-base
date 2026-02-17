@@ -10,7 +10,7 @@ WORKDIR /build
 # Build tools needed for C extensions (grpcio, numpy, etc.)
 RUN apt-get update && apt-get install -y --no-install-recommends gcc g++ && rm -rf /var/lib/apt/lists/*
 
-# Copy all 8 shared packages
+# Copy all 10 shared packages
 COPY packages/chetak-models          /tmp/packages/chetak-models
 COPY packages/chetak-config-common   /tmp/packages/chetak-config-common
 COPY packages/chetak-features        /tmp/packages/chetak-features
@@ -20,6 +20,7 @@ COPY packages/chetak-broker-common   /tmp/packages/chetak-broker-common
 COPY packages/chetak-events          /tmp/packages/chetak-events
 COPY packages/chetak-projections     /tmp/packages/chetak-projections
 COPY packages/chetak-infra-common    /tmp/packages/chetak-infra-common
+COPY packages/chetak-stubs           /tmp/packages/chetak-stubs
 
 # Install all shared packages into /install prefix (BuildKit cache mount)
 RUN --mount=type=cache,target=/root/.cache/pip pip install --prefix=/install \
@@ -31,4 +32,5 @@ RUN --mount=type=cache,target=/root/.cache/pip pip install --prefix=/install \
     /tmp/packages/chetak-broker-common \
     /tmp/packages/chetak-events \
     /tmp/packages/chetak-projections \
-    /tmp/packages/chetak-infra-common
+    /tmp/packages/chetak-infra-common \
+    /tmp/packages/chetak-stubs
