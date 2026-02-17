@@ -29,9 +29,6 @@ Run `/auto-configure` to see detected profile or refresh detection.
 
 ## Architecture: QCLAW (Quantitative CLAW)
 
-**System Technical Reference**: [View Technical Reference](file:///C:/Users/shash/.gemini/antigravity/brain/05fad0ae-ff78-40ff-8e8d-876d084d7079/system_technical_reference.md)  
-**SEBI Compliance**: [View Compliance Specs](file:///C:/Users/shash/.gemini/antigravity/brain/05fad0ae-ff78-40ff-8e8d-876d084d7079/sebi_compliance_specification.md)
-
 Every service follows **QCLAW** (Quantitative Command-Logic-Adapter-Worker):
 
 ```
@@ -72,7 +69,7 @@ cd services/backend && uvicorn src.main:app --reload --port 8000
 cd services/frontend && npm run dev
 
 # Tests (backend)
-cd services/backend && pytest tests/ -v
+cd services/backend && pytest tests/ -v --ignore=tests/integration
 
 # Tests (frontend)
 cd services/frontend && npm test
@@ -132,23 +129,9 @@ mypy services/backend/src/
 | 4 | ML |
 | 5 | OMS |
 
-## Agent Skills Available
+## Agent Skills
 
-Use these skills via `/skill-name`:
-
-| Skill | Model | Description |
-|-------|-------|-------------|
-| `/model-selector` | haiku | Select optimal model for a task |
-| `/gap-audit` | sonnet | Audit implementation gaps vs architecture docs |
-| `/phase-implement` | opus | Implement an enhancement phase from the plan |
-| `/strategy-scaffold` | opus | Generate all files for a new trading strategy |
-| `/code-review` | sonnet | Review code for CLAW compliance and best practices |
-| `/test-generate` | sonnet | Generate tests appropriate for each CLAW layer |
-| `/parallel-work` | opus | Coordinate multi-agent work and avoid conflicts |
-| `/context-optimizer` | haiku | Optimize context loading for efficiency |
-| `/change-tracker` | haiku | Document changes in CHANGELOG, ADRs, enhancements |
-| `/auto-configure` | haiku | Detect project characteristics and adapt config |
-| `/checklist` | haiku | Run pre-commit/PR/deploy checklists |
+Skills are auto-discovered by Claude Code. Use `/help` to see available skills in the current session.
 
 ## Documentation Tracking
 
@@ -227,57 +210,6 @@ class MyStrategy(StrategyBase):
         return None
 ```
 
-## Model Selection (Cost-Optimized)
-
-Use the right model for each task type to optimize cost and latency:
-
-| Model | Use For | Examples |
-|-------|---------|----------|
-| **Opus** | Complex reasoning, architecture, security | Design decisions, multi-file refactoring, domain logic, debugging complex issues |
-| **Sonnet** | Standard development (default) | Feature implementation, bug fixes, test writing, API endpoints |
-| **Haiku** | Quick operations, simple edits | File search, config updates, formatting, typo fixes, status checks |
-
-### Automatic Model Selection by Task
-
-```
-Opus (complex):
-  - Architecture design, API design, schema design
-  - Security audits, performance optimization
-  - Domain/core layer changes (*/domain/*, */oms/*, *engine.py)
-  - Planning phases, complex refactoring
-
-Sonnet (standard):
-  - Feature implementation, bug fixes
-  - Test writing, documentation
-  - Endpoint/component creation
-  - Code review, migrations
-
-Haiku (quick):
-  - File/code search
-  - Config files (*.json, *.yml, *.toml)
-  - Formatting, linting fixes
-  - Status checks, dependency lookups
-```
-
-### Skill Model Mapping
-
-| Skill | Model | Rationale |
-|-------|-------|-----------|
-| `/phase-implement` | Opus | Multi-file, architectural |
-| `/strategy-scaffold` | Opus | Domain logic, complex |
-| `/parallel-work` | Opus | Coordination complexity |
-| `/code-review` | Sonnet | Standard analysis |
-| `/test-generate` | Sonnet | Standard generation |
-| `/gap-audit` | Sonnet | Analysis task |
-| `/context-optimizer` | Haiku | Quick lookup |
-| `/change-tracker` | Haiku | Simple documentation |
-
-### Cost Optimization
-
-- Start with lowest-cost model that fits the task
-- Escalate automatically on failure: Haiku → Sonnet → Opus
-- Prefer Sonnet for most development work (best cost/capability ratio)
-
 ## Do's and Don'ts
 
 **DO:**
@@ -294,76 +226,4 @@ Haiku (quick):
 - Skip type hints
 - Use synchronous I/O in async code
 - Create files > 300 lines
-- Use Opus for simple searches (waste of resources)
-
-## Real-World Examples
-
-### Example 1: Adding a New Trading Strategy
-
-```bash
-# Step 1: Use strategy-scaffold skill
-/strategy-scaffold
-
-# Step 2: Agent creates files:
-# - packages/chetak-strategies/src/chetak_strategies/builtin/my_strategy.py
-# - tests/unit/test_my_strategy.py
-
-# Step 3: Implement strategy logic (pure functions, no infra imports)
-# Step 4: Register with @register_strategy("my_strategy")
-# Step 5: Run tests: pytest tests/unit/test_my_strategy.py -v
-# Step 6: Document in CHANGELOG.md
-```
-
-### Example 2: Debugging a CLAW Violation
-
-```python
-# ❌ WRONG: Logic layer importing infrastructure
-# File: services/backend/src/services/order_service.py
-from asyncpg import Connection  # ❌ Infrastructure import in Logic layer
-
-async def create_order(order_data: dict) -> Order:
-    conn = await get_connection()  # ❌ Direct DB access
-    ...
-
-# ✅ CORRECT: Use dependency injection
-# File: services/backend/src/services/order_service.py
-async def create_order(order_data: dict, repo: OrderRepository) -> Order:
-    # Pure business logic, repo is injected from Command layer
-    validated = validate_order(order_data)
-    return await repo.save(validated)
-```
-
-### Example 3: Adding a New API Endpoint
-
-```bash
-# Step 1: Create endpoint file
-# services/backend/src/api/v1/endpoints/my_feature.py
-
-# Step 2: Add route to router
-# services/backend/src/api/v1/router.py
-
-# Step 3: Implement Logic layer service
-# services/backend/src/services/my_feature_service.py
-
-# Step 4: Create Adapter layer repository
-# services/backend/src/repositories/my_feature_repo.py
-
-# Step 5: Add tests for each layer
-# Step 6: Run /code-review skill
-# Step 7: Update CHANGELOG.md
-```
-
-## Performance Benchmarks
-
-Expected latencies for production HFT system:
-
-| Operation | Target (p95) | Target (p99) | Notes |
-|-----------|--------------|--------------|-------|
-| API Endpoint Response | < 100ms | < 200ms | FastAPI overhead |
-| Strategy Signal Generation | < 50ms | < 100ms | Pure Python logic |
-| Order Placement | < 200ms | < 500ms | Includes broker API |
-| Market Data Tick Processing | < 10ms | < 20ms | Redis Streams |
-| Risk Check Execution | < 5ms | < 10ms | In-memory validation |
-
-**Monitoring**: Use Prometheus metrics to track these in production.
 

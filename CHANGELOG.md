@@ -32,6 +32,68 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Strategy Engine Architecture Upgrade (2026-02-17)
+
+#### Fixed (P0)
+- **EOD consolidation**: Merged duplicate `eod_manager.py` into `positions/eod_handler.py`; deleted `eod_manager.py`
+- **EOD pending order cancellation**: Implemented via Redis `orders:cancel` pub/sub channel
+- **ML strategy hardcode removed**: Replaced `if strategy_type == "ml_signal"` with DI pattern using `required_deps` class attribute + `_dep_registry`
+- **Silent data loss**: Added `TICKS_DROPPED`, `FILLS_DROPPED`, `TICK_QUEUE_SIZE`, `FILL_QUEUE_SIZE` Prometheus metrics; log warnings on drop
+
+#### Added (P1 — Autonomous Engine)
+- **Daily Lifecycle Orchestrator** (`lifecycle/daily_orchestrator.py`): Timer-based state machine with 6 market phases (OVERNIGHT → PRE_MARKET → PRE_OPEN → MARKET_OPEN → EOD → POST_MARKET)
+- **Self-Healing Health Monitor** (`lifecycle/health_monitor.py`): 5-level graduated response (HEALTHY → WARNING → THROTTLED → PAUSED → HALTED) with auto-restart
+- **Performance Tracker** (`analytics/performance_tracker.py`): Per-strategy metrics — win rate, Sharpe ratio, max drawdown, expectancy, profit factor, signal accuracy
+- **Strategy Warm-Up** (`lifecycle/warmup.py`): Replays last N candles from TimescaleDB to populate indicator state before live trading
+
+#### Added (P2 — Execution & Analytics)
+- **Shared IndicatorEngine**: Single engine in `StrategyExecutionEngine`, pre-computes indicators once per tick, injects via `_indicator_state`
+- **Advanced Position Sizing** (`position_manager.py`): Kelly, half-Kelly, volatility-adjusted, fixed-fractional methods from `chetak_strategies.position_sizing`
+- **Paper Trading Mode**: `paper_mode` config flag; `OrderPublisher` simulates fills with configurable slippage
+- **Strategy Scheduler** (`lifecycle/strategy_scheduler.py`): DB-driven auto-deploy with time windows, VIX conditions, expiry-day awareness
+- **Trade Journal** (`analytics/trade_journal.py`): Full signal → order → fill → exit lifecycle with R-multiple, MAE, MFE
+
+#### Added (P3 — New Features)
+- **Trailing Stop Engine** (`risk/stop_manager.py`): Fixed, trailing-%, trailing-ATR, time-based, Chandelier stop types
+- **ML Model Auto-Rotation** (`ml/model_server.py`): Champion/challenger pattern with accuracy tracking and auto-promotion
+- **Correlation Monitor** (`analytics/correlation_monitor.py`): Rolling Pearson correlation between strategy signals, diversification score
+- **ChartInk Auto-Scanner** (`external/chartink_scanner.py`): HTTP scanner at 9:20 AM IST, auto-injects results into ChartInk920Strategy
+- **A/B Testing Framework** (`lifecycle/ab_tester.py`): Live vs shadow variant comparison, auto-promote winner after N days
+
+#### Added (P4 — Infrastructure Hardening)
+- **Multi-Timeframe Indicators** (`config.py`, `engine.py`): Configurable `indicator_timeframes` (default `["1m", "5m", "15m"]`), `get_timeframe_indicators()` API
+- **Parameter Optimizer** (`optimization/param_optimizer.py`): Grid search and random search over strategy parameter space with Sharpe/PnL/profit factor fitness metrics
+- **Sandbox Hardening** (`strategies/custom.py`): 30+ forbidden modules, 12 forbidden builtins, AST-level escape pattern detection, 50KB code size limit
+- **Dynamic gRPC Subscription** (`communication/grpc_tick_consumer.py`): `subscribe()`/`unsubscribe()` with soft reconnect instead of full stream restart
+
+### Improvement Roadmap Phase 6 — Performance Benchmarks (2026-02-17)
+
+#### Added
+- **Tick throughput benchmark** (`tests/load/tick_throughput_bench.py`): In-process strategy engine benchmark measuring ticks/sec with configurable strategies, symbols, and tick count. Results: 31K ticks/sec (3 strategies, 10 symbols), 20K ticks/sec (5 strategies, 20 symbols)
+- **Strategy engine k6 scenario** (`tests/load/k6/scenarios/strategy-engine-bench.js`): Health polling and Prometheus metrics scrape load test for the engine's HTTP endpoints
+
+### Improvement Roadmap Phase 5 — Observability (2026-02-17)
+
+#### Added
+- **structlog configuration** (`chetak_config_common/logging.py`): Shared structured logging setup with JSON output (production) or colored console (dev), stdlib backward-compatibility via `ProcessorFormatter`, service-level context binding via contextvars
+- **structlog dependency** added to `chetak-config-common` (`structlog>=24.0`)
+- **OTel trace spans** on strategy engine hot path: `evaluate_tick` (indicator computation), `handle_signal` (signal → risk → order), `process_fill` (fill processing + P&L recording)
+- **15 new tests** for structlog configuration (`test_logging.py`): configure, get_logger, contextvars binding, stdlib compatibility
+
+### Improvement Roadmap Phase 4 — Shared Utilities (2026-02-17)
+
+#### Added
+- **async_retry utility** (`chetak_config_common/retry.py`): Decorator + helper for async retry with exponential backoff, jitter, configurable retryable exceptions — replaces 10+ hand-rolled retry implementations across the codebase
+- **Generic Registry[T]** (`chetak_config_common/registry.py`): Type-safe generic registry base class with `register()/get()/list_all()` — replaces 5 identical dict-based registry implementations
+
+#### Refactored
+- **Strategy registry** migrated to `Registry[BaseStrategy]` (chetak-strategies)
+- **Indicator registry** migrated to `Registry[BaseIndicator]` (chetak-strategies)
+- **Execution adapter registry** migrated to `Registry[BrokerExecutionBase]` (backend OMS)
+- **Order type registry** migrated to `Registry[OrderTypeHandler]` (backend OMS)
+- **Notification channel registry** migrated to `Registry[NotificationChannel]` (worker)
+- All migrations are backward-compatible — existing imports (`STRATEGY_REGISTRY`, `register_strategy`, etc.) continue to work unchanged
+
 ### Improvement Roadmap Phases 1-3 (2026-02-16)
 
 #### Refactored
