@@ -1,5 +1,5 @@
 # ── Chetak Shared Dependencies Base Image ─────────────────────────
-# Installs all 8 shared packages once. Service images inherit via:
+# Installs all 9 shared packages once. Service images inherit via:
 #   FROM chetak/deps-base:dev AS builder
 #
 # Build:

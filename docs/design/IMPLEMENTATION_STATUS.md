@@ -767,6 +767,19 @@ Extracted Redis and Kafka connection boilerplate from 6 services into a shared `
 
 **Grep audit (post-migration):** `AIOKafkaProducer(` → 0 matches in services. `Redis.from_url` → only in `else` fallback branches (backward compat for tests).
 
+**Docker Build Gotcha (fixed):** Shared packages (chetak-infra-common, chetak-config-common, etc.) must NOT appear in service `requirements.txt` files. The deps-base image pre-installs them into the `/install` prefix; when service Dockerfiles run `pip install --prefix=/install -r requirements.txt`, pip tries to resolve the package from PyPI and fails. Shared packages go only in `requirements-dev.txt` as `-e ../../packages/<name>` for local development.
+
+**Live Market Verification (2026-02-17 14:50 IST):**
+
+| Check | Result |
+|-------|--------|
+| All 15 containers healthy | PASS |
+| `chetak_infra_common` importable in forge, brain, arena | PASS |
+| `chetak_infra_common.kafka_producer` active in scout logs | PASS |
+| Feed ticks received (Fyers) | ~34/s, 0 dropped |
+| Engine ticks via gRPC | ~12/s |
+| Health endpoints (scout, brain, forge) | All `{"status":"alive"}` |
+
 ---
 
 ## Remaining Work

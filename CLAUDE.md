@@ -129,6 +129,7 @@ mypy services/backend/src/
 - **CI requirements path**: `services/backend/requirements/base.txt` (not root-level `requirements.txt`)
 - **nginx.conf hostnames**: `services/frontend/nginx.conf` has baked-in `proxy_pass` hostnames (e.g., `forge:8000`). Must rebuild visor image after any hostname change.
 - **Monitoring configs**: 6 files in `monitoring/` contain Docker hostnames -- check all when renaming services.
+- **Shared packages in requirements.txt**: Local shared packages (chetak-infra-common, chetak-config-common, etc.) must NOT be listed in service `requirements.txt` — they are pre-installed in `deps-base` `/install` prefix. Listing them causes Docker build failure (pip tries PyPI). Use `requirements-dev.txt` with `-e ../../packages/<name>` for local dev only.
 - **Historical docs**: `docs/archive/` and `docs/progress/` are point-in-time records -- never update during renames.
 
 ## Redis DB Allocation

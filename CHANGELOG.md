@@ -5,46 +5,6 @@ All notable changes to the Chetak Trading Platform will be documented in this fi
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [2.1.0] - 2026-02-17 (Cavalry Edition)
-
-### Project Rename + Cavalry Theme
-- **Docker Compose `name: chetak`**: Project now produces `chetak-*` image/container names (was `docker-*`).
-- **Cavalry-themed service codenames**: vault (TimescaleDB), pulse (Redis), herald (Kafka), scout (feed-processor), forge (backend), brain (strategy-engine), rider (worker), guru (worker-ml), scribe (worker-projection), sentinel (worker-compliance), arena (simulation), visor (frontend), watchtower (prometheus), mirror (grafana), bugle (alertmanager), chronicle (loki), tracker (promtail), tracer (tempo), messenger (telegram-bot).
-- **All hostname references updated**: Python config defaults, monitoring configs (Prometheus, AlertManager, Grafana datasources, Promtail, dashboards), `.env.example`, test assertions.
-- **Volume names updated**: vault-data, pulse-data, herald-data, watchtower-data, mirror-data, chronicle-data, tracer-data.
-
-### Build Optimization
-- **Shared base image `chetak/deps-base:dev`**: All 9 shared packages installed once (incl. chetak-infra-common); service Dockerfiles inherit via `FROM chetak/deps-base:dev`. Eliminates ~6 min redundant installs across 8 services.
-- **BuildKit pip cache mounts**: All Dockerfiles use `--mount=type=cache,target=/root/.cache/pip` for 30-60% faster rebuilds.
-- **CPU-only PyTorch**: `worker-ml` (guru) uses `--extra-index-url https://download.pytorch.org/whl/cpu` — image drops from ~6 GB to ~1.5 GB.
-- **Build script**: `scripts/build.sh` builds deps-base first, then all services in parallel.
-- **Named images**: All custom services now have explicit `image:` tags (e.g., `chetak/forge:dev`, `chetak/brain:dev`).
-
-## [2.0.0] - 2026-02-16 (QCLAW Architecture)
-
-### Major Architecture Upgrade
-- **Event Sourcing Framework**: Implemented `chetak-events` with Protobuf schemas and Kafka persistence.
-- **CQRS Pattern**: Separated Write (OMS) and Read (Redis/TimescaleDB) paths using `chetak-projections`.
-- **High Performance**: Switched serialization to `orjson`, optimized Kafka producer settings (5ms linger, LZ4).
-
-### SEBI Compliance Features
-- **Algo Registry**: Centralized registry for approved algorithms linked to Exchange Ref IDs.
-- **Order Tagging**: Enfaced `algo_id` requirement on all `OrderRequest` objects.
-- **OTR Monitoring**: Real-time `OTRCalculator` in `worker-compliance` service to track Order-to-Trade ratios.
-
-### Docker Infrastructure
-- Added `worker-projection` and `worker-compliance` services.
-- Configured Kafka in KRaft mode with 4 core topics (`orders`, `positions`, `signals`, `risk`).
-
-### Agentic Infrastructure
-- **Unified Config**: Established `.claude/project.json` as Single Source of Truth for all AI agents.
-- **Workflow Standardization**: Published `docs/AGENT_WORKFLOWS.md` for consistent Architect/Implementer/Debugger agent behavior.
-- **Container Audit**: Verified Docker implementation against QCLAW specs (score 9/10).
-
-### Container Enhancements
-- **Frontend Runtime Config**: Wired `lib/api.ts` to read `API_BASE_URL` from `window.__ENV__` runtime config (was hardcoded `/api/v1`). Build-once, deploy-anywhere pattern fully operational.
-- **Auto-Migrations**: Added `backend-migrator` init service to `docker-compose.yml`. Runs `alembic upgrade head` before backend starts. Backend now depends on migration completion.
-
 ## [Unreleased]
 
 ### Shared Infrastructure Consolidation (2026-02-17)
@@ -59,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Strategy engine Kafka compression bug**: `KafkaEventProducer` was creating `AIOKafkaProducer` without `compression_type="lz4"` and `acks="all"` — signals and risk events were sent uncompressed without full broker acknowledgement
 - **Feed processor Redis DB mismatch**: Was connecting to DB 0 instead of DB 1 (Feed/Ticks DB)
 - **Projection worker Redis DB mismatch**: Was connecting to DB 0 instead of designated DB
+- **Docker build failure**: Removed `chetak-infra-common` from 5 service `requirements.txt` files — shared packages are pre-installed in `deps-base` `/install` prefix and must not be listed in service requirements (pip tries PyPI resolution and fails). Added to `requirements-dev.txt` as `-e ../../packages/chetak-infra-common` for local development.
 
 #### Refactored
 - **Backend** (`redis_client.py`, `kafka_client.py`): Thin re-exports from `chetak_infra_common` (backward compatible)
@@ -67,6 +28,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Worker** (`projection_worker.py`, `maintenance_tasks.py`, `compliance_worker.py`): Redis/Kafka health checks and compliance publisher standardized
 - **Simulation** (`live_tick_consumer.py`, `engine.py`, `backtest_routes.py`): All Redis via `RedisManager.get(db)`
 - **Docker `Dockerfile.deps-base`**: Added 9th shared package to base image
+
+#### Verified
+- **Live market test (2026-02-17 14:50 IST)**: All 15 containers healthy after rebuild. `chetak_infra_common.kafka_producer` confirmed active in feed processor. Tick pipeline: ~34 ticks/s from Fyers, ~12 ticks/s to engine, 0 dropped.
 
 ### Strategy Engine Architecture Upgrade (2026-02-17)
 
@@ -156,6 +120,46 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **XGBoost JSON Serialization** (Task #3): `ModelPublisher` now uses XGBoost native `save_raw(raw_format="json")` instead of pickle for XGBoost models (versionable, secure, human-readable). Pickle fallback for LightGBM/sklearn. `ModelServer` auto-detects format via metadata
 - **Multi-Symbol ML Training** (Task #5): Added `train_models_batch` Celery task using `group()` fan-out for parallel training across 10 default symbols. Updated beat schedule from single-symbol to batch
 - **Shared OTel Tracing** (Task #6): Created `chetak_config_common.tracing` module with `configure_tracing()`, `trace_span()`, `instrument_fastapi()`, `instrument_redis()`. Wired into strategy-engine, simulation, and worker services. OTel deps added to 3 service requirements
+
+## [2.1.0] - 2026-02-17 (Cavalry Edition)
+
+### Project Rename + Cavalry Theme
+- **Docker Compose `name: chetak`**: Project now produces `chetak-*` image/container names (was `docker-*`).
+- **Cavalry-themed service codenames**: vault (TimescaleDB), pulse (Redis), herald (Kafka), scout (feed-processor), forge (backend), brain (strategy-engine), rider (worker), guru (worker-ml), scribe (worker-projection), sentinel (worker-compliance), arena (simulation), visor (frontend), watchtower (prometheus), mirror (grafana), bugle (alertmanager), chronicle (loki), tracker (promtail), tracer (tempo), messenger (telegram-bot).
+- **All hostname references updated**: Python config defaults, monitoring configs (Prometheus, AlertManager, Grafana datasources, Promtail, dashboards), `.env.example`, test assertions.
+- **Volume names updated**: vault-data, pulse-data, herald-data, watchtower-data, mirror-data, chronicle-data, tracer-data.
+
+### Build Optimization
+- **Shared base image `chetak/deps-base:dev`**: All 9 shared packages installed once (incl. chetak-infra-common); service Dockerfiles inherit via `FROM chetak/deps-base:dev`. Eliminates ~6 min redundant installs across 8 services.
+- **BuildKit pip cache mounts**: All Dockerfiles use `--mount=type=cache,target=/root/.cache/pip` for 30-60% faster rebuilds.
+- **CPU-only PyTorch**: `worker-ml` (guru) uses `--extra-index-url https://download.pytorch.org/whl/cpu` — image drops from ~6 GB to ~1.5 GB.
+- **Build script**: `scripts/build.sh` builds deps-base first, then all services in parallel.
+- **Named images**: All custom services now have explicit `image:` tags (e.g., `chetak/forge:dev`, `chetak/brain:dev`).
+
+## [2.0.0] - 2026-02-16 (QCLAW Architecture)
+
+### Major Architecture Upgrade
+- **Event Sourcing Framework**: Implemented `chetak-events` with Protobuf schemas and Kafka persistence.
+- **CQRS Pattern**: Separated Write (OMS) and Read (Redis/TimescaleDB) paths using `chetak-projections`.
+- **High Performance**: Switched serialization to `orjson`, optimized Kafka producer settings (5ms linger, LZ4).
+
+### SEBI Compliance Features
+- **Algo Registry**: Centralized registry for approved algorithms linked to Exchange Ref IDs.
+- **Order Tagging**: Enfaced `algo_id` requirement on all `OrderRequest` objects.
+- **OTR Monitoring**: Real-time `OTRCalculator` in `worker-compliance` service to track Order-to-Trade ratios.
+
+### Docker Infrastructure
+- Added `worker-projection` and `worker-compliance` services.
+- Configured Kafka in KRaft mode with 4 core topics (`orders`, `positions`, `signals`, `risk`).
+
+### Agentic Infrastructure
+- **Unified Config**: Established `.claude/project.json` as Single Source of Truth for all AI agents.
+- **Workflow Standardization**: Published `docs/AGENT_WORKFLOWS.md` for consistent Architect/Implementer/Debugger agent behavior.
+- **Container Audit**: Verified Docker implementation against QCLAW specs (score 9/10).
+
+### Container Enhancements
+- **Frontend Runtime Config**: Wired `lib/api.ts` to read `API_BASE_URL` from `window.__ENV__` runtime config (was hardcoded `/api/v1`). Build-once, deploy-anywhere pattern fully operational.
+- **Auto-Migrations**: Added `backend-migrator` init service to `docker-compose.yml`. Runs `alembic upgrade head` before backend starts. Backend now depends on migration completion.
 
 ### Docker Runtime Fixes (2026-02-16)
 

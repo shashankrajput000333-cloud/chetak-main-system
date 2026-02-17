@@ -4,6 +4,7 @@
 -e ../../packages/chetak-features
 -e ../../packages/chetak-strategies
 -e ../../packages/chetak-risk-common
+-e ../../packages/chetak-infra-common
 
 # Include all production deps
 -r requirements.txt

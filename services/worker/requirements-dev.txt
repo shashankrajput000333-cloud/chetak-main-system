@@ -3,6 +3,7 @@
 -e ../../packages/chetak-config-common
 -e ../../packages/chetak-features
 -e ../../packages/chetak-risk-common
+-e ../../packages/chetak-infra-common
 
 # Include all production deps
 -r requirements.txt
