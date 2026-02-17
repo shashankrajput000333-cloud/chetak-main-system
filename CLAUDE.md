@@ -236,15 +236,40 @@ Quick commands:
 - ADR template: `docs/adr/_TEMPLATE.md`
 - Enhancement template: `docs/enhancements/_TEMPLATE.md`
 
+## Reference Documentation
+
+| Document | Purpose |
+|----------|---------|
+| [`docs/TECHNICAL_SPEC.md`](docs/TECHNICAL_SPEC.md) | Authoritative module reference — all 7 services + 11 packages |
+| [`docs/DATA_FLOWS.md`](docs/DATA_FLOWS.md) | Redis keys, Kafka topics, gRPC, DB schema, order/tick flow traces |
+| `services/*/README.md` | Per-service agent landing pages (architecture, modules, patterns) |
+| `docs/design/IMPLEMENTATION_STATUS.md` | Current implementation status |
+| `docs/AGENT_WORKFLOWS.md` | Agent roles, workflows, debugging protocols |
+
+**Note:** `docs/design/IMPLEMENTATION_BLUEPRINT.md` is **deprecated** — it contains stale `app/` paths and structures. Use `TECHNICAL_SPEC.md` instead.
+
+## Common Workflow Quick Reference
+
+| Task | Files to Check |
+|------|---------------|
+| Modify order flow | `order_publisher.py` (brain) → `redis_order_subscriber.py` (forge) → `order_lifecycle.py` → `fill_tracker.py` → back to `order_publisher.py` |
+| Add API endpoint | `api/v1/endpoints/` + `api/v1/router.py` + `api/deps.py` + `repositories/base.py` + `repositories/postgres.py` |
+| Add strategy | `packages/chetak-strategies/builtin/` + `@register_strategy` + `required_deps` for DI |
+| Add broker | `oms/execution/adapters/` + `@register_execution_adapter` + `broker_adapters/` (scout) |
+| Add risk check | `packages/chetak-risk-common/checks.py` + `@register_risk_check` |
+| Add Celery task | `services/worker/src/tasks/` + beat schedule in `celery_app.py` |
+| Modify tick pipeline | `processor.py` → `dispatcher.py` → `grpc_service.py` (scout) |
+
 ## Context Loading Priority
 
 When starting work, read in this order:
 
 1. This file (`CLAUDE.md`) - already loaded
-2. `docs/design/IMPLEMENTATION_STATUS.md` - current status
-3. `docs/AGENT_WORKFLOWS.md` - agent roles & workflows
-4. `.cursor/rules/claw-architecture.mdc` - CLAW rules (if modifying Python)
-5. Specific service's `README.md` or main module
+2. `docs/TECHNICAL_SPEC.md` - authoritative module reference
+3. `docs/DATA_FLOWS.md` - inter-service communication reference
+4. `docs/design/IMPLEMENTATION_STATUS.md` - current status
+5. Specific service's `README.md` - service-level context
+6. `docs/AGENT_WORKFLOWS.md` - agent roles & workflows
 
 ## Parallel Work Guidelines
 

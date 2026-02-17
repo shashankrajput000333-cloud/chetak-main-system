@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Agent Knowledge Base & Documentation Overhaul (2026-02-17)
+
+#### Added
+- **`docs/TECHNICAL_SPEC.md`**: Comprehensive module-by-module reference covering all 7 services (79+40+15+25+20+30 modules), 11 shared packages, configuration classes, cross-cutting concerns, and 16 key gotchas. Replaces outdated IMPLEMENTATION_BLUEPRINT.md as the authoritative reference
+- **`docs/DATA_FLOWS.md`**: Complete inter-service data flow reference — Redis DB allocation + pub/sub channels, 8 Kafka topics, 2 gRPC services, HTTP inter-service calls, TimescaleDB schema, 8-step order flow trace, 6-step tick flow trace, serialization formats, network topology
+- **6 service READMEs**: Agent landing pages for backend, strategy-engine, feed-processor, worker, simulation, frontend — each with architecture overview, module map, configuration, external connections, key patterns, testing guide
+- **Reference Documentation sections**: Added to all 8 `.claude/agents/*.md` files linking to relevant service READMEs and TECHNICAL_SPEC
+- **Common Workflow Quick Reference**: Added to CLAUDE.md — 7 common tasks (add endpoint, add strategy, add broker, modify order flow, add Celery task, add risk check, modify indicators) with file lists
+
+#### Fixed (Documentation Anomalies)
+- **IMPLEMENTATION_BLUEPRINT.md**: Added deprecation header with 9 key differences from current code (app/→src/, flat→subdirs, 8→11 packages, PriceLevelTree not implemented)
+- **8 stale design docs**: Added CAUTION correction headers to SYSTEM_ARCHITECTURE, MARKET_DATA_FEED_ARCHITECTURE, DOMAIN_ANALYSIS, DOMAIN_GROUPING, ARCHITECTURE_REVIEW, OMS_ARCHITECTURE, STRATEGY_ENGINE_ARCHITECTURE docs
+- **AGENT_SETUP.md**: Complete rewrite — removed non-existent `.claude/project.json` reference, now points to CLAUDE.md + TECHNICAL_SPEC.md
+- **AGENT_WORKFLOWS.md**: Added 5 service-specific workflows (add endpoint, add strategy, add broker, modify order flow, add Celery task) with file-level guidance
+- **CLAUDE.md**: Added Reference Documentation table, updated Context Loading Priority to include new docs
+
 ### Comprehensive Audit & Hardening (2026-02-17)
 
 #### Fixed (CRITICAL — Money-Loss Prevention)

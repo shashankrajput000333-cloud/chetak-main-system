@@ -1,0 +1,407 @@
+# Chetak Trading Platform — Data Flows Reference
+
+> Authoritative reference for all inter-service communication. Updated 2026-02-17.
+
+---
+
+## High-Level Architecture
+
+```
+                          +-----------+
+                          |  visor    |
+                          | (frontend)|
+                          +-----+-----+
+                                |
+                          HTTP/WS :3000
+                                |
++----------+    gRPC     +------+------+    Redis pub/sub    +------------+
+|  scout   | ---------> |   brain     | ------------------> |   forge    |
+|  (feed)  |  :50051    | (strategy)  |   orders:new (DB5)  |  (backend) |
++----+-----+            +------+------+                     +------+-----+
+     |                         |                                   |
+     | Redis Streams (DB1)     | Redis (DB4, ML)                   | Kafka
+     | Kafka (ticks)           | Redis (DB5, positions)            | (order-events)
+     v                         v                                   v
++----------+            +------------+                      +------------+
+|  pulse   |            |   guru     |                      |  herald    |
+| (redis)  |            | (worker-ml)|                      |  (kafka)   |
++----------+            +------------+                      +------+-----+
+                                                                   |
+                        +------------------------------------------+
+                        |                    |                      |
+                  +-----+------+    +-------+------+    +----------+---+
+                  |   rider    |    |   scribe     |    |   sentinel   |
+                  |  (worker)  |    | (projection) |    | (compliance) |
+                  +------------+    +--------------+    +--------------+
+```
+
+---
+
+## 1. Redis DB Allocation
+
+| DB | Purpose | Key Patterns | TTL | Producers | Consumers |
+|----|---------|-------------|-----|-----------|-----------|
+| 0 | Celery/Worker | (Celery internal) | Varies | Celery | rider, guru, scribe, sentinel |
+| 1 | Feed/Ticks | `tick:{symbol}` (Redis Streams) | ~10K items/symbol (MAXLEN) | scout | brain, arena (paper trading) |
+| 2 | Sessions/Engine | `sub:sym:{symbol}`, `sub:strat:{strategy_id}`, `config:strategy_updated` (pub/sub) | None | forge | forge, brain |
+| 3 | Cache/Sim | `cache:{key}`, `backtest:result:{id}`, `backtest:index` | Configurable | forge, arena | forge, arena |
+| 4 | ML | `ml:model:{type}:champion`, `ml:model:{type}:meta`, `ml:model:updated` (pub/sub) | None (overwrite) | guru | brain (ModelServer) |
+| 5 | OMS | `oms:book:{symbol}`, `oms:heartbeat`, `engine:heartbeat`, `auth:refresh:revoked:{jti}`, `ws:session:{id}`, `ws:user_sessions:{user}`, `positions:{user_id}`, `position_details:{user_id}:{symbol}`, `open_orders:{user_id}` | Various (10s heartbeat, 3600s sessions) | forge, brain, scribe | forge, brain, visor |
+
+**Access Pattern**: All services use `RedisManager` from `chetak-infra-common` for multi-DB lazy connections. Never use raw `aioredis.from_url()`.
+
+---
+
+## 2. Redis Pub/Sub Channels
+
+| Channel | Message Format | Producer | Consumer | Purpose |
+|---------|---------------|----------|----------|---------|
+| `orders:new` | JSON (OrderRequest) | brain (OrderPublisher) | forge (RedisOrderSubscriber) | Order submission |
+| `orders:ack` | JSON (OrderAck) | forge (OrderLifecycle) | brain (OrderPublisher) | Order acceptance/rejection |
+| `orders:fill` | JSON (OrderFill) | forge (FillTracker) | brain (OrderPublisher) | Fill notifications |
+| `orders:state` | JSON (OrderStateChange) | forge (OrderLifecycle) | (optional) | Order state transitions |
+| `orders:cancel` | JSON (cancel request) | brain (EODHandler) | forge | EOD cancel-all |
+| `config:strategy_updated` | String (strategy_id) | forge | brain | Hot-reload strategy config |
+| `ml:model:updated` | String (model_type:role) | guru (ModelPublisher) | brain (ModelServer) | Model update notifications |
+| `auth:session_revoked` | String (jti) | forge (SessionRevocation) | forge | Logout broadcast |
+
+All pub/sub channels operate on **Redis DB 5** (OMS) unless otherwise noted. ML model notifications use **DB 4**.
+
+---
+
+## 3. Kafka Topics
+
+| Topic | Status | Producer | Consumer | Format | Retention | Purpose |
+|-------|--------|----------|----------|--------|-----------|---------|
+| `market-data.ticks` | **Active** | scout | rider (historical writer) | JSON (LZ4) | 7 days | Tick archival |
+| `order-events` | **Active** | forge (OrderLifecycle, FillTracker) | rider (tasks) | JSON | 90 days | Order state changes |
+| `trading.events.orders` | NOT LIVE | (planned) | scribe (EventConsumer) | Protobuf | 90 days | CQRS event stream |
+| `trading.events.positions` | NOT LIVE | (planned) | scribe | Protobuf | 90 days | Position events |
+| `trading.events.risk` | **Active** | sentinel (ComplianceWorker) | (monitoring) | JSON | 30 days | OTR violations |
+| `trading.events.dlq` | **Active** | scribe | (manual review) | JSON | 30 days | Dead letter queue |
+| `audit-events` | **Active** | forge (AuditLogger) | (monitoring) | JSON | 1 year | Audit trail |
+| `strategy.signals` | NOT LIVE | (planned) | (analytics) | JSON | 30 days | Strategy signals |
+
+**Producer config**: All Kafka producers use `KafkaProducerManager` from `chetak-infra-common` with `compression_type=lz4`, `acks=all`, `linger_ms=5`. Use `fire_and_forget()` for low-latency tick paths and `publish()` for durable order events.
+
+> **Event Sourcing Status**: `chetak-events` and `chetak-projections` packages are BUILT but NOT INTEGRATED into the live order path. The current write path is Redis pub/sub (engine to OMS) + direct DB writes (OMS to TimescaleDB). Topics marked "NOT LIVE" are planned for CQRS integration.
+
+---
+
+## 4. gRPC Services
+
+### TickService (marketdata.v1) — Port 50051
+
+- **Proto**: `proto/marketdata/v1/tick_service.proto`
+- **Server**: scout (`grpc/grpc_service.py`)
+- **Client**: brain (`communication/grpc_tick_consumer.py`), forge (`orchestrator/grpc_feed_adapter.py`)
+- **Stubs**: `packages/chetak-stubs/src/chetak_stubs/marketdata/v1/`
+
+| Method | Type | Request | Response | Purpose |
+|--------|------|---------|----------|---------|
+| StreamTicks | Server streaming | StreamTicksRequest | stream Tick | Real-time tick streaming |
+| Subscribe | Unary | SubscribeRequest | SubscribeResponse | Symbol subscription management |
+| GetHealth | Unary | Empty | HealthResponse | Health check |
+
+**Performance**: `broadcast_tick()` short-circuits when no subscribers (avoids protobuf allocation). Typical latency < 200us.
+
+### OrchestratorService (orchestrator.v1) — Port 50061
+
+- **Proto**: `proto/orchestrator/v1/orchestrator_service.proto`
+- **Server**: brain (`communication/control_plane.py`)
+- **Client**: forge (planned)
+
+| Method | Type | Request | Response | Purpose |
+|--------|------|---------|----------|---------|
+| StartStrategy | Unary | StartStrategyRequest | StrategyResponse | Deploy strategy |
+| StopStrategy | Unary | StopStrategyRequest | StrategyResponse | Stop strategy |
+| ListStrategies | Unary | ListStrategiesRequest | ListStrategiesResponse | List active strategies |
+
+---
+
+## 5. HTTP Inter-Service
+
+| Caller | Callee | Endpoint | Method | Auth | Purpose |
+|--------|--------|----------|--------|------|---------|
+| brain | forge | `/api/v1/market-data/fundamentals/{symbol}` | GET | Service token | Company fundamentals for strategies |
+| visor | forge | `/api/v1/*` | All | JWT Bearer | All frontend API calls |
+| visor | forge | `/ws` | WebSocket | JWT (query param) | Real-time order/position/tick updates |
+| forge | arena | `/backtest/run` | POST | Internal | Trigger backtests |
+| messenger | forge | `/api/v1/*` | GET/POST | Bot token | Telegram bot commands |
+
+**WebSocket Events** (visor <-> forge):
+
+| Event | Direction | Payload | Purpose |
+|-------|-----------|---------|---------|
+| `order_update` | Server -> Client | OrderAck JSON | Order status changes |
+| `position_update` | Server -> Client | Position JSON | Position changes |
+| `tick` | Server -> Client | NormalizedTick JSON | Live price updates |
+| `heartbeat` | Bidirectional | timestamp | Connection keepalive |
+
+---
+
+## 6. TimescaleDB Schema
+
+### Schema: `public`
+
+| Table | Type | Key Columns | Key Indexes | Purpose |
+|-------|------|-------------|-------------|---------|
+| users | Standard | id, username, email | username (unique) | User accounts |
+| strategies | Standard | id, strategy_id, strategy_type | strategy_id (unique) | Strategy configs |
+| strategy_sessions | Standard | id, session_id, strategy_id | session_id (unique) | Orchestrator tracking |
+| orders | Standard | id, order_id, strategy_id, symbol, algo_id | strategy_id, symbol, status, algo_id | OMS records |
+| fills | Standard | id, fill_id, order_id, strategy_id | order_id, strategy_id | Immutable fills |
+| positions | Standard | id, strategy_id, symbol | (strategy_id, symbol) unique | Position snapshots |
+| corporate_actions | Standard | id, symbol, action_type, ex_date | ex_date, symbol | Splits, dividends |
+| broker_credentials | Standard | id, user_id, broker_name | (user_id, broker_name) unique | AES-256-GCM encrypted |
+| risk_policies | Standard | id, scope, scope_id | (scope, scope_id) unique | Unified risk config |
+| strategy_versions | Standard | id, strategy_id, version | (strategy_id, version) unique | Immutable param history |
+| trade_journal | Standard | id, user_id, order_id | user_id, order_id | Trader annotations |
+| instruments | Standard | instrument_id, symbol, exchange | (symbol, exchange) unique | NSE instrument master |
+| fundamental_data | Standard | id, symbol | symbol (unique), sector | Company financials |
+| audit_log | Standard | id, action, user_id | action, user_id, created_at | Immutable audit trail |
+| algo_registry | Standard | algo_id (PK), strategy_name, approval_status | algo_id, approval_status | SEBI algo registration |
+
+### Schema: `market_data` (Hypertables)
+
+| Table | Chunk Interval | Compression | Retention | Purpose |
+|-------|---------------|-------------|-----------|---------|
+| historical_ticks | 1 hour | After 1 hour (segmentby=symbol) | 90 days | Tick archival |
+| ohlcv_1m | 1 day | After 7 days (segmentby=symbol) | None (permanent) | 1-minute candles |
+
+### Schema: `ml_features` (Hypertables)
+
+| Table | Chunk Interval | Retention | Purpose |
+|-------|---------------|-----------|---------|
+| feature_vectors | 7 days | 180 days | ML training features |
+
+### Schema: `analytics` (Hypertables)
+
+| Table | Chunk Interval | Purpose |
+|-------|---------------|---------|
+| strategy_performance | 1 day | Strategy metrics |
+
+**DB init file**: `infrastructure/timescaledb/init.sql`
+
+---
+
+## 7. Order Flow Trace
+
+```
++----------+     Signal      +-----------------+    Redis pub/sub    +------------------+
+|  brain   | -------------> | OrderPublisher  | -----------------> | RedisOrderSubscr.|
+| (engine) |                | (rate limited)  |   orders:new       |  (forge OMS)     |
++----------+                +-----------------+   (DB 5)           +--------+---------+
+                                                                            |
+                            +-----------------+                    +--------v---------+
+                            | OrderPublisher  | <----------------- | OrderLifecycle   |
+                            | (fill listener) |   orders:ack       | (submit_order)   |
+                            +--------+--------+   orders:fill      +--------+---------+
+                                     |              (DB 5)                  |
+                            +--------v--------+                    +--------v---------+
+                            | PositionManager |                    | Guards:          |
+                            | (Decimal math)  |                    |  kill_switch     |
+                            +-----------------+                    |  algo_registry   |
+                                                                   |  idempotency     |
+                                                                   |  risk_layer3     |
+                                                                   +--------+---------+
+                                                                            |
+                                                                   +--------v---------+
+                                                                   | OrderRouter      |
+                                                                   | -> Broker adapter|
+                                                                   +--------+---------+
+                                                                            |
+                                                                   +--------v---------+
+                                                                   | Kafka + DB write |
+                                                                   | order-events     |
+                                                                   | orders table     |
+                                                                   +------------------+
+```
+
+**Step-by-step with file references**:
+
+1. **Strategy generates Signal** — `engine.py: _handle_signal()`
+2. **Signal to OrderPublisher** — `communication/order_publisher.py`
+   - Rate limiter check: 10/s per strategy, 50/s aggregate
+   - Serialize `OrderRequest` to JSON
+   - Redis `PUBLISH orders:new` (DB 5)
+3. **RedisOrderSubscriber receives order** — `oms/adapters/redis_order_subscriber.py`
+   - Deserializes ALL fields: `algo_id`, `idempotency_key`, `broker_id`, `stop_loss`, `target`, `trailing_stop_pct`
+4. **OrderLifecycle.submit_order()** — `oms/lifecycle/order_lifecycle.py`
+   - Guard chain: kill_switch -> algo_registry -> idempotency -> risk_layer3
+   - `OrderRouter.route_order()` -> Broker adapter places order
+5. **OrderAck published** — Redis `PUBLISH orders:ack` (DB 5), Kafka `PRODUCE order-events`, DB `INSERT orders`
+6. **Fill received from broker** — `oms/lifecycle/fill_tracker.py`
+   - Redis `PUBLISH orders:fill` (DB 5), DB `INSERT fills`
+7. **Engine receives fill** — `communication/order_publisher.py` (fill queue, 10K max with backpressure)
+8. **PositionManager.on_fill()** — `positions/position_manager.py`
+   - Decimal-based `avg_entry_price`, `unrealized_pnl`, `realized_pnl`
+
+---
+
+## 8. Tick Flow Trace
+
+```
++----------------+     SDK callback     +-------------------+     asyncio.Queue
+| Broker WS      | --(thread)--------> | _bridge_tick()    | ----------------->
+| (Fyers/Zerodha)|                     | (threadsafe)      |
++----------------+                     +-------------------+
+                                                                        |
++----------------+     gRPC (<200us)   +-------------------+            |
+|    brain       | <------------------ | TieredDispatcher  | <----------+
+| (strategy eng) |                     |   dispatch(tick)  |  OptimizedFeedProcessor
++----------------+                     +--------+----------+  _validate_tick():
+                                                |               price>0, volume>=0,
+                  +-----------------------------+               timestamp sanity,
+                  |                             |               bid<=ask, 20% deviation
+                  v                             v
++----------------------------+   +----------------------------+
+| Redis Streams (<500us)     |   | Kafka (<10ms)              |
+| batch queue -> 5ms window  |   | market-data.ticks topic    |
+| BinaryTickCodec (40 bytes) |   | LZ4, 5ms linger            |
+| XADD tick:{symbol}         |   | (durable archival)         |
++----------------------------+   +----------------------------+
+```
+
+**Step-by-step**:
+
+1. **Broker WebSocket -> SDK callback (thread)** — `broker_adapters/{fyers,zerodha,upstox,shoonya}_adapter.py`
+   - `normalize()` produces `NormalizedTick` (use `tick.price`, NOT `tick.ltp`)
+2. **Thread-to-async bridge** — `base.py: _bridge_tick()` via `call_soon_threadsafe` -> `asyncio.Queue`
+3. **BrokerConnectionManager** — `broker_adapters/connection_manager.py` -> unified tick queue
+4. **OptimizedFeedProcessor.run()** — `processing/processor.py`
+   - `_validate_tick()`: 5 sanity checks (price > 0, volume >= 0, timestamp, bid <= ask, deviation < 20%)
+5. **TieredDispatcher.dispatch(tick)** — `processing/dispatcher.py`
+   - **gRPC** (< 200us): `broadcast_tick()` -> TickServicer -> brain; short-circuits when no subscribers
+   - **Redis** (< 500us): batch queue -> 5ms window -> `BinaryTickCodec` (40 bytes) -> `XADD tick:{symbol}`
+   - **Kafka** (< 10ms): queue -> `market-data.ticks` topic (LZ4, 5ms linger) for durable archival
+6. **GrpcTickConsumer receives tick** — `communication/grpc_tick_consumer.py`
+   - `engine.py: _evaluate_tick()` -> `strategy.on_tick()`
+   - Uses `_reconnect_event` for soft reconnect on symbol change
+
+---
+
+## 9. ML Model Pipeline
+
+```
++----------+    Train     +----------+    Redis DB4    +----------+    Inference
+| rider    | ----------> | guru     | ------------->  | brain    | ----------->
+| (celery  |  (schedule) | (ML wkr) |  model binary  | (ModelSvr)|  strategy
+|  trigger)|             +----+-----+  + metadata     +----------+
++----------+                  |
+                              | pub/sub: ml:model:updated
+                              +------------------------------> brain subscribes
+```
+
+| Step | Actor | Storage | Key |
+|------|-------|---------|-----|
+| Training trigger | rider (Celery beat) | - | Scheduled task |
+| Model training | guru | TimescaleDB `ml_features.feature_vectors` | Read features |
+| Model publish | guru | Redis DB 4 | `ml:model:{type}:champion` (binary), `ml:model:{type}:meta` (JSON) |
+| Update notification | guru | Redis DB 4 pub/sub | `ml:model:updated` channel |
+| Model load | brain (ModelServer) | Redis DB 4 | Subscribes to updates, loads champion |
+| Inference | brain | In-memory | Strategy calls `model_server.predict()` |
+
+---
+
+## 10. EOD (End of Day) Flow
+
+```
+DailyOrchestrator (brain)
+  |
+  | Phase: CLOSING (15:30 IST)
+  v
+EODHandler
+  |
+  +---> Redis PUBLISH orders:cancel (DB 5)  --> forge cancels pending orders
+  |
+  +---> PositionManager.square_off_all()
+  |       |
+  |       +---> OrderPublisher.publish_order() for each open position
+  |
+  +---> PositionManager.snapshot_to_redis()  --> Redis DB 5 positions:{user_id}
+  |
+  +---> PerformanceTracker.end_of_day()      --> Analytics
+```
+
+---
+
+## 11. Data Retention Summary
+
+| Data Type | Storage | Retention | Cleanup Method |
+|-----------|---------|-----------|----------------|
+| Live ticks | Redis Streams (DB 1) | ~10K items/symbol | MAXLEN approximate trim |
+| Tick archive | Kafka `market-data.ticks` | 7 days | Kafka topic retention |
+| Historical ticks | TimescaleDB hypertable | 90 days | TimescaleDB retention policy |
+| 1-min candles | TimescaleDB hypertable | Permanent | None |
+| Order events | Kafka `order-events` | 90 days | Kafka topic retention |
+| Audit log | TimescaleDB `audit_log` | Indefinite | Manual |
+| ML features | TimescaleDB hypertable | 180 days | TimescaleDB retention policy |
+| Strategy performance | TimescaleDB hypertable | Indefinite | Manual |
+| WebSocket sessions | Redis (DB 5) | 3600s | TTL expiry |
+| JWT revocations | Redis (DB 5) | Token expiry | TTL expiry |
+| ML models | Redis (DB 4) | Until overwritten | Manual |
+| Backtest results | Redis (DB 3) | Indefinite | Manual |
+| Celery tasks | Redis (DB 0) | Varies | Celery result backend TTL |
+
+---
+
+## 12. Network Topology (Docker)
+
+| Network | Purpose | Members |
+|---------|---------|---------|
+| `chetak-infra` | Infrastructure services | vault (pg), pulse (redis), herald (kafka) |
+| `chetak-app` | Application services | forge, brain, scout, rider, guru, scribe, sentinel, arena |
+| `chetak-edge` | Edge/external-facing | visor (nginx), messenger (telegram), watchtower, mirror, bugle |
+
+All `chetak-app` services can reach `chetak-infra`. Only `chetak-edge` services expose external ports.
+
+---
+
+## 13. Serialization Formats
+
+| Path | Format | Library | Compression | Notes |
+|------|--------|---------|-------------|-------|
+| Redis pub/sub (orders) | JSON | `orjson` | None | Fast serialize, human-readable |
+| Redis Streams (ticks) | Binary | `BinaryTickCodec` | None | 40 bytes/tick, custom struct |
+| Kafka (ticks) | JSON | `orjson` | LZ4 | Durable, schema-flexible |
+| Kafka (order events) | JSON | `orjson` | LZ4 | Durable, schema-flexible |
+| gRPC (ticks) | Protobuf | `grpcio` + `protobuf` | HTTP/2 | Lowest latency path |
+| WebSocket (frontend) | JSON | `orjson` | None | Browser-compatible |
+| ML models | Binary | `pickle` / `joblib` | None | Stored in Redis DB 4 |
+
+---
+
+## 14. Monitoring Data Flows
+
+```
++------------------+     /metrics     +--------------+     PromQL     +----------+
+| All services     | --------------> | watchtower   | ------------> | mirror   |
+| (Prometheus      |   :9090 scrape  | (prometheus) |               | (grafana)|
+|  client libs)    |                 +------+-------+               +----------+
++------------------+                        |
+                                            | alert rules
+                                            v
+                                     +------+-------+
+                                     |    bugle     |
+                                     | (alertmgr)  |
+                                     +------+-------+
+                                            |
+                                            v
+                                     +--------------+
+                                     |  messenger   |
+                                     | (telegram)   |
+                                     +--------------+
+```
+
+| Service | Metrics Port | Key Metrics |
+|---------|-------------|-------------|
+| forge (backend) | 8000 | `oms_orders_total`, `oms_latency_seconds`, `oms_active_positions` |
+| brain (engine) | 8002 | `engine_ticks_processed`, `engine_signals_generated`, `engine_strategy_errors` |
+| scout (feed) | 8001 | `feed_ticks_received`, `feed_dispatch_latency`, `feed_validation_errors` |
+| rider (worker) | 9100 | `worker_tasks_completed`, `worker_task_duration` |
+| guru (worker-ml) | 9100 | `ml_training_duration`, `ml_model_accuracy` |
+
+**Logging**: All services use `structlog` (configured via `chetak-config-common`). JSON format in production, console format in development. Logs collected by tracker (promtail) -> chronicle (loki) -> mirror (grafana).
+
+**Tracing**: OpenTelemetry spans on engine hot path (`evaluate_tick`, `handle_signal`, `process_fill`). Traces exported to tracer (tempo) via OTLP (port 4317).

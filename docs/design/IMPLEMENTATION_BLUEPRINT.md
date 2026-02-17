@@ -1,5 +1,18 @@
 # Chetak Trading Platform -- Implementation Blueprint
 
+> [!CAUTION]
+> **DEPRECATED (2026-02-17):** This document was the original build blueprint. The **authoritative module reference** is now [`docs/TECHNICAL_SPEC.md`](../TECHNICAL_SPEC.md). The **data flow reference** is [`docs/DATA_FLOWS.md`](../DATA_FLOWS.md). File paths and directory structures below may be outdated — the codebase has been restructured since this blueprint was written.
+>
+> **Key differences from current code:**
+> - All services use `src/` directory (not `app/`)
+> - OMS is restructured into `lifecycle/`, `guards/`, `monitoring/`, `execution/`, `risk/`, `order_types/` subdirectories
+> - Feed processor uses `processing/`, `grpc/`, `broker_adapters/` subdirectories
+> - Strategy engine uses `communication/`, `signal_pipeline/`, `positions/`, `risk/`, `lifecycle/`, `analytics/`, `ml/`, `optimization/` subdirectories
+> - 11 shared packages (not 8): chetak-infra-common, chetak-stubs, chetak-analytics-common added
+> - PriceLevelTree/OrderList/SymbolBook/BookManager are **planned but not implemented**
+> - chetak-config-common has additional modules: `registry.py`, `retry.py`, `logging.py`, `tracing.py`
+> - `.env.example` does not exist
+
 > **Version 1.1 (QCLAW)** | 10-Pod Production System | 2026-02-16
 
 > [!NOTE]

@@ -82,3 +82,9 @@ Only report findings at >80% confidence. For each finding:
 
 Verdict: APPROVE / WARNING / BLOCK
 ```
+
+## Reference Documentation
+
+- `docs/TECHNICAL_SPEC.md` — Authoritative module reference
+- `docs/DATA_FLOWS.md` — Redis keys, Kafka topics, DB schema
+- `services/backend/README.md` — Backend OMS architecture

@@ -2,6 +2,13 @@
 
 > **Version 1.1 (QCLAW)** | Domain-Driven Design | Subdomain Identification & Bounded Context Mapping | 2026-02-16
 
+> [!CAUTION]
+> **Corrections (2026-02-17):**
+> - All `app/oms/` paths should read `src/oms/` — the directory was renamed.
+> - PriceLevelTree/OrderList/SymbolBook are **planned but not implemented**.
+> - Event Sourcing (`chetak-events`, `chetak-projections`) is **built but NOT integrated** into the live order path.
+> - See [`docs/TECHNICAL_SPEC.md`](../TECHNICAL_SPEC.md) for accurate module paths.
+
 > [!NOTE]
 > **QCLAW v2.0 Addendum**: Two new shared packages added as DDD Shared Kernels: `chetak-events` (Event Sourcing write model) and `chetak-projections` (CQRS read model). These introduce a new `EventSourcingContext` bounded context spanning Pod 5 (OMS) and Pod 7 (Workers). See `SYSTEM_ARCHITECTURE.md` v3.0 for details.
 

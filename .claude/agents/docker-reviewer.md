@@ -91,3 +91,9 @@ When services are renamed, these files contain baked-in hostnames and must be up
 
 Build Health: PASS / WARNING / FAIL
 ```
+
+## Reference Documentation
+
+- `docs/TECHNICAL_SPEC.md` — Service map, configuration classes
+- `docs/DATA_FLOWS.md` — Inter-service connections, ports
+- `infrastructure/docker/docker-compose.yml` — Container definitions

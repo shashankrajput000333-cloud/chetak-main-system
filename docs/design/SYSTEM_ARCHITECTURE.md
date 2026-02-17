@@ -2,6 +2,13 @@
 
 > **Version 3.0 (QCLAW)** | 10-Pod Production Topology | 2026-02-16
 
+> [!CAUTION]
+> **Path & Status Corrections (2026-02-17):**
+> - All services use `src/` directory structure (not `app/`). See [`docs/TECHNICAL_SPEC.md`](../TECHNICAL_SPEC.md) for accurate module paths.
+> - **Event Sourcing is NOT LIVE**: `chetak-events` and `chetak-projections` packages are built but NOT integrated into the live order path. Current write path: Redis pub/sub + direct DB writes.
+> - References to `EventPublisher` in the OMS describe the **future architecture**, not the current implementation.
+> - PriceLevelTree, OrderList, SymbolBook data structures are **planned but not implemented**.
+
 > [!IMPORTANT]
 > **QCLAW v2.0 Upgrade (Feb 2026)**: This document has been updated to reflect the QCLAW (Quantitative Command-Logic-Adapter-Worker) architecture. Key changes:
 > - **Event Sourcing**: All order/position state changes flow through Kafka event topics (see Pod 3 topics below). The `chetak-events` package provides `EventPublisher`.

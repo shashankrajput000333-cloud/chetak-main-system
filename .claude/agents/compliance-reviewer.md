@@ -61,3 +61,9 @@ For each finding, report:
 - **Fix**: Suggested remediation
 
 Only report HIGH confidence findings. Do not flag style issues.
+
+## Reference Documentation
+
+- `docs/TECHNICAL_SPEC.md` — Authoritative module reference
+- `docs/DATA_FLOWS.md` — Order flow, Kafka topics, DB schema
+- `services/worker/README.md` — Worker/compliance architecture

@@ -424,6 +424,9 @@ class FillRecord:
 
 ## 6. Order Book Data Structures (PyLimitBook-Inspired)
 
+> [!CAUTION]
+> **NOT IMPLEMENTED (2026-02-17):** The PriceLevelTree, OrderList, SymbolBook, and BookManager classes described in this section are **planned data structures that have not been built**. The file `oms/order_book.py` does not exist. Current order tracking uses `redis_book_publisher.py` for Redis hash snapshots. See [`docs/TECHNICAL_SPEC.md`](../TECHNICAL_SPEC.md) for actual OMS module structure.
+
 **File:** `oms/order_book.py`
 
 Adopted from PyLimitBook's 4-layer architecture (`Book` → `Tree` → `OrderList` → `Order`), adapted for OMS order tracking (not exchange matching).

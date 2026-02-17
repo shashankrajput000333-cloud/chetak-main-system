@@ -105,3 +105,10 @@ You are a trading systems specialist reviewing the Chetak Trading Platform. This
 
 Risk Rating: LOW / MODERATE / HIGH / CRITICAL
 ```
+
+## Reference Documentation
+
+- `docs/TECHNICAL_SPEC.md` — Authoritative module reference
+- `docs/DATA_FLOWS.md` — Order flow trace, Redis channels, Kafka topics
+- `services/strategy-engine/README.md` — Strategy engine architecture
+- `services/backend/README.md` — OMS architecture

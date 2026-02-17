@@ -109,6 +109,13 @@ Produce a structured report with severity-classified findings:
 3. Defer: ...
 ```
 
+## Reference Documentation
+
+Before auditing, load these for accurate baselines:
+- `docs/TECHNICAL_SPEC.md` — Authoritative module reference (replaces IMPLEMENTATION_BLUEPRINT.md)
+- `docs/DATA_FLOWS.md` — Redis keys, Kafka topics, gRPC, DB schema
+- `services/*/README.md` — Per-service architecture and module maps
+
 ## Confidence Threshold
 
 Only report findings at >80% confidence. Do NOT flag:

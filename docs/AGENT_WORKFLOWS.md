@@ -155,3 +155,40 @@ Before marking a task as "Done", run this gauntlet:
 | **Create Migration** | `cd services/backend && alembic revision --autogenerate -m "msg"` |
 | **Tail Logs** | `docker compose -f infrastructure/docker/docker-compose.yml logs -f forge` |
 | **Frontend Dev** | `cd services/frontend && npm run dev` |
+
+---
+
+## Service-Specific Workflows
+
+### Add a New API Endpoint (forge)
+1. Create endpoint in `services/backend/src/api/v1/endpoints/`
+2. Register route in `services/backend/src/api/v1/router.py`
+3. Add DI deps in `services/backend/src/api/deps.py` if needed
+4. Add repository ABC in `repositories/base.py`, impl in `repositories/postgres.py`
+5. Add tests in `services/backend/tests/unit/`
+
+### Add a New Trading Strategy (brain)
+1. Create strategy in `packages/chetak-strategies/src/chetak_strategies/builtin/`
+2. Use `@register_strategy("name")` decorator
+3. Declare `required_deps` class attr for DI (e.g., `model_server`, `fundamental_provider`)
+4. Import in `services/strategy-engine/src/strategies/__init__.py`
+5. Add tests in `services/strategy-engine/tests/`
+
+### Add a New Broker (forge + scout)
+1. Create execution adapter in `services/backend/src/oms/execution/adapters/` with `@register_execution_adapter`
+2. Create feed adapter in `services/feed-processor/src/broker_adapters/` extending `BrokerAdapterBase`
+3. Add credentials schema to `packages/chetak-broker-common/`
+4. Add auth flow if needed (see `fyers_auth.py` for TOTP example)
+
+### Modify Order Flow
+Check these files in sequence: `order_publisher.py` (brain) → `redis_order_subscriber.py` (forge) → `order_lifecycle.py` → `fill_tracker.py` → back to `order_publisher.py`. See `docs/DATA_FLOWS.md` Section 7 for detailed trace.
+
+### Add a Celery Task (rider)
+1. Create task in `services/worker/src/tasks/`
+2. Add to beat schedule in `services/worker/src/celery_app.py`
+3. Register Celery imports in the task module
+
+### Reference Documents
+- `docs/TECHNICAL_SPEC.md` — Authoritative module reference
+- `docs/DATA_FLOWS.md` — Inter-service communication reference
+- `services/*/README.md` — Per-service architecture and patterns

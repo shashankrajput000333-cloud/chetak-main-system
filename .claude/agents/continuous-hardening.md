@@ -79,3 +79,9 @@ Result: X/6 PASS, Y WARN, Z FAIL
 ```
 
 Only report issues — don't report passing checks in detail unless all pass.
+
+## Reference Documentation
+
+- `docs/TECHNICAL_SPEC.md` — Authoritative module reference
+- `docs/DATA_FLOWS.md` — Redis keys, Kafka topics, data flow traces
+- `services/*/README.md` — Per-service module maps

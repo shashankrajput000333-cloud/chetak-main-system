@@ -2,44 +2,46 @@
 
 ## Overview
 
-This project uses **`.claude/project.json`** as the Single Source of Truth (SSOT) for all AI agent configurations, including Cursor, VS Code (Copilot), Claude Code, Gemini, and Antigravity.
+This project uses **`CLAUDE.md`** as the master context file for all AI agents. It is auto-loaded on session start for Claude Code, and should be the first file read by any other agent (Cursor, Copilot, Gemini, etc.).
 
-## How it Works
+## Context Loading Priority
 
-The `.claude/project.json` file defines:
-- **Project Metadata**: Name, description, repository info.
-- **Architecture**: CLAW pattern (Command-Logic-Adapter-Worker) definitions.
-- **Service Registry**: List of all microservices, ports, and frameworks.
-- **Extension Points**: Where and how to add new Strategies, Indicators, etc.
-- **Tooling**: Preferred linters, testers, and languages.
+When starting work, agents should read files in this order:
 
-## Configuring a New Agent
+1. **`CLAUDE.md`** — Master context: service map, QCLAW architecture, commands, patterns, gotchas
+2. **`docs/TECHNICAL_SPEC.md`** — Authoritative module-by-module reference (replaces IMPLEMENTATION_BLUEPRINT.md)
+3. **`docs/DATA_FLOWS.md`** — Redis keys, Kafka topics, gRPC, DB schema, order/tick flow traces
+4. **`docs/design/IMPLEMENTATION_STATUS.md`** — Current implementation status
+5. **`services/<service>/README.md`** — Service-specific agent landing page
+6. **`docs/AGENT_WORKFLOWS.md`** — Agent roles, workflows, debugging protocols
 
-When initializing a new AI agent session, the agent should be instructed to read the following files in order:
+## Key Files for Agents
 
-1.  **.cursorrules** (if available/auto-loaded)
-2.  **.claude/project.json** (The Master Config)
-3.  **CLAUDE.md** (Quick Context)
+| File | Purpose |
+|------|---------|
+| `CLAUDE.md` | Master context (auto-loaded) |
+| `docs/TECHNICAL_SPEC.md` | Module reference for all 7 services + 11 packages |
+| `docs/DATA_FLOWS.md` | Inter-service communication reference |
+| `services/*/README.md` | Per-service architecture, modules, patterns |
+| `.claude/agents/*.md` | Specialized review agents (security, trading, performance, etc.) |
+| `.claude/skills/*/SKILL.md` | Available agent skills |
+| `.claude/settings.json` | Hooks, deny rules, permissions |
 
-### For Custom Agents (e.g., Antigravity, Gemini)
+## Architecture Quick Reference
 
-If the agent allows custom system prompts or context loading, provide it with this instruction:
-
-> "You are working on the Chetak Trading Platform. Your configuration and architectural guidelines are defined in `.claude/project.json`. Read this file first to understand the service structure, CLAW layering rules, and available tools."
-
-## File Structure for Agents
-
-- **`.claude/`**: Core configuration.
-- **`.cursor/rules/`**: Detailed, domain-specific rules (e.g., `python-backend.mdc`, `react-frontend.mdc`).
-- **`.vscode/`**: Editor settings (linters, formatters) ensures agents writing code adhere to project standards.
+- **Pattern**: QCLAW (Quantitative Command-Logic-Adapter-Worker)
+- **Critical Rule**: Q-Logic layer must have ZERO infrastructure imports
+- **Services**: 10 pods with cavalry codenames (forge, brain, scout, rider, guru, arena, visor, etc.)
+- **Packages**: 11 shared packages in `packages/` directory
+- **Registry Pattern**: `@register_strategy`, `@register_indicator`, `@register_execution_adapter`, `@register_risk_check`
 
 ## Validation
 
-You can ask any agent:
-- "What is the architectural pattern for this project?" (Should answer: CLAW)
-- "Where should I add a new trading strategy?" (Should answer: `packages/chetak-strategies/...` using `@register_strategy`)
+Ask any agent:
+- "What is the architectural pattern?" → **QCLAW**
+- "Where to add a new strategy?" → `packages/chetak-strategies/builtin/` using `@register_strategy`
+- "Where to add a new broker?" → `services/backend/src/oms/execution/adapters/` using `@register_execution_adapter`
 
-## Workflows and Prompts
+## Workflows
 
-For detailed agent workflows, system prompts, and debugging protocols, see **[`docs/AGENT_WORKFLOWS.md`](docs/AGENT_WORKFLOWS.md)**.
-
+For detailed agent workflows, see **[`docs/AGENT_WORKFLOWS.md`](AGENT_WORKFLOWS.md)**.

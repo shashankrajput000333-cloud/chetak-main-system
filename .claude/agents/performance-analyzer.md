@@ -117,3 +117,10 @@ python -m pstats profile.stats
 
 Estimated tick-to-signal latency: Xms (target: <5ms)
 ```
+
+## Reference Documentation
+
+- `docs/TECHNICAL_SPEC.md` — Authoritative module reference
+- `docs/DATA_FLOWS.md` — Tick flow trace, Redis/Kafka config
+- `services/feed-processor/README.md` — Feed processor architecture
+- `services/strategy-engine/README.md` — Strategy engine hot path

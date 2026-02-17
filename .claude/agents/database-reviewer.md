@@ -100,3 +100,9 @@ FROM pg_stat_user_tables ORDER BY pg_total_relation_size(relid) DESC;
 
 Performance Score: X/10
 ```
+
+## Reference Documentation
+
+- `docs/TECHNICAL_SPEC.md` — Authoritative module reference
+- `docs/DATA_FLOWS.md` — DB schema, hypertable config, data retention
+- `infrastructure/timescaledb/init.sql` — Schema definition
