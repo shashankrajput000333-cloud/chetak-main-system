@@ -1,6 +1,6 @@
 # Chetak Trading Platform -- Implementation Status
 
-> **Last Updated:** 2026-02-16 | **Overall Progress:** 100% (QCLAW Refactor Complete)
+> **Last Updated:** 2026-02-17 | **Overall Progress:** 100% (QCLAW Refactor Complete)
 
 ---
 
@@ -15,10 +15,13 @@
 | **SEBI Compliance** | ✅ DONE | Algo Registry, Order Tagging, OTR Monitoring |
 | **Performance** | ✅ DONE | `orjson` serialization, 5ms linger, LZ4 compression |
 
-**Improvement Roadmap (Phases 1-3 complete)**:
+**Improvement Roadmap (Phases 1-6 complete)**:
 - P0: DI factories return ABCs, OrderRouter public API
 - P1: OrderAckFactory, Protocol types, guard methods, json_col utility
 - CI: GitHub Actions (lint + test-backend + test-frontend)
+- P4: async_retry utility, Generic Registry[T], 5 registry migrations
+- P5: structlog configuration, OTel trace spans on engine hot path
+- P6: Tick throughput benchmark (31K tps), k6 engine scenario
 
 ---
 
@@ -27,17 +30,17 @@
 | Service | Tests | Status |
 |---------|-------|--------|
 | Feed Processor (Pod 4) | 42 | PASS |
-| Strategy Engine (Pod 6) | 55 | PASS |
+| Strategy Engine (Pod 6) | 206 | PASS |
 | Backend + OMS (Pod 5) | 160 | PASS |
 | Simulation (Pod 8) | 25 | PASS |
 | Frontend (Pod 9) | 223 | PASS |
-| **Total** | **505** | **ALL PASS (verified 2026-02-16)** |
+| **Total** | **656** | **ALL PASS (verified 2026-02-17)** |
 
 | Additional Suite | Tests | Status |
 |------------------|-------|--------|
-| Shared Packages (6 packages) | 32 | PASS (last known green) |
+| Shared Packages (6 packages) | 78 | PASS (+15 structlog, +31 retry/registry) |
 | Backend Integration Tests (Docker DB) | 50 | PASS (real Postgres) |
-| **Grand Total** | **587** | **ALL PASS** |
+| **Grand Total** | **784** | **ALL PASS** |
 
 Commands:
 - `make test` -- core services (126 tests)
@@ -549,28 +552,181 @@ All 7 Docker images now build successfully and the core stack runs in Docker Com
 
 ---
 
+### Strategy Engine Architecture Upgrade -- DONE
+
+**Completed (2026-02-17):**
+
+Comprehensive upgrade to Pod 6 (Strategy Engine) with P0 fixes, P1 autonomous features, P2 execution improvements, and P3 new capabilities. All 55 existing tests pass.
+
+**P0 Fixes:**
+
+| Fix | File(s) | Impact |
+|-----|---------|--------|
+| EOD consolidation | `eod_handler.py`, deleted `eod_manager.py` | Single EOD implementation with cancel + cleanup |
+| EOD pending order cancel | `eod_handler.py` | Redis `orders:cancel` pub/sub to OMS |
+| ML strategy hardcode | `engine.py` | DI via `required_deps` + `_dep_registry` |
+| Silent data loss metrics | `metrics.py`, `grpc_tick_consumer.py`, `order_publisher.py` | 4 new Prometheus metrics for queue monitoring |
+
+**P1 Self-Running / Autonomous:**
+
+| Feature | File(s) | Details |
+|---------|---------|---------|
+| Daily Lifecycle Orchestrator | `lifecycle/daily_orchestrator.py` (new) | 6-phase state machine: OVERNIGHT → PRE_MARKET → PRE_OPEN → MARKET_OPEN → EOD → POST_MARKET |
+| Self-Healing Health Monitor | `lifecycle/health_monitor.py` (new) | 5-level graduated response with auto-restart, cooldown, max 3 restarts |
+| Performance Tracker | `analytics/performance_tracker.py` (new) | Per-strategy: win rate, Sharpe, drawdown, expectancy, profit factor |
+| Strategy Warm-Up | `lifecycle/warmup.py` (new) | Replays 200 candles from TimescaleDB before live trading |
+
+**P2 Execution & Analytics:**
+
+| Feature | File(s) | Details |
+|---------|---------|---------|
+| Shared IndicatorEngine | `engine.py`, 5 strategy files | Pre-compute once per tick, inject `_indicator_state` |
+| Advanced Position Sizing | `position_manager.py` | Kelly, half-Kelly, vol-adjusted, fixed-fractional |
+| Paper Trading Mode | `config.py`, `order_publisher.py`, `engine.py` | Simulated fills with configurable slippage |
+| Strategy Scheduler | `lifecycle/strategy_scheduler.py` (new) | Time-window + VIX + expiry-day auto-deploy |
+| Trade Journal | `analytics/trade_journal.py` (new) | Signal → order → fill → exit with R-multiple, MAE, MFE |
+
+**P3 New Features:**
+
+| Feature | File(s) | Details |
+|---------|---------|---------|
+| Trailing Stop Engine | `risk/stop_manager.py` (new) | Fixed, trailing-%, trailing-ATR, time-based, Chandelier |
+| ML Auto-Rotation | `ml/model_server.py` | Champion/challenger with accuracy tracking + auto-promote |
+| Correlation Monitor | `analytics/correlation_monitor.py` (new) | Rolling Pearson correlation, diversification score, alert threshold |
+| ChartInk Auto-Scanner | `external/chartink_scanner.py` (new) | HTTP scan at 9:20 IST, auto-inject into strategies |
+| A/B Testing | `lifecycle/ab_tester.py` (new) | Live vs shadow variant, compare after N days, auto-undeploy loser |
+
+**P4 Infrastructure Hardening:**
+
+| Feature | File(s) | Details |
+|---------|---------|---------|
+| Multi-Timeframe Indicators | `config.py`, `engine.py` | Configurable `indicator_timeframes`, `get_timeframe_indicators()` API |
+| Parameter Optimizer | `optimization/param_optimizer.py` (new) | Grid + random search over strategy params, ranked by Sharpe/PnL |
+| Sandbox Hardening | `strategies/custom.py` | 30+ forbidden modules, 12 forbidden builtins, AST escape detection, 50KB limit |
+| Dynamic gRPC Subscription | `grpc_tick_consumer.py` | `subscribe()`/`unsubscribe()` with soft reconnect via `_reconnect_event` |
+
+**New files (15):** `lifecycle/` (5 files + `__init__.py`), `analytics/` (3 files + `__init__.py`), `risk/stop_manager.py`, `external/` (1 file + `__init__.py`), `optimization/` (1 file + `__init__.py`)
+**Modified files (12):** `engine.py`, `main.py`, `config.py`, `metrics.py`, `eod_handler.py`, `position_manager.py`, `order_publisher.py`, `grpc_tick_consumer.py`, `model_server.py`, `custom.py`, 5 strategy files
+
+---
+
+### Improvement Roadmap Phase 4 — Shared Utilities -- DONE
+
+**Completed (2026-02-17):**
+
+| Feature | File(s) | Details |
+|---------|---------|---------|
+| async_retry utility | `chetak_config_common/retry.py` (new) | `@async_retry` decorator + `retry_call()` helper with exponential backoff, jitter, configurable retryable exceptions |
+| Generic Registry[T] | `chetak_config_common/registry.py` (new) | Type-safe generic registry with `register()/get()/list_all()`, base-class validation, overwrite warnings |
+| Strategy registry migration | `chetak_strategies/registry.py` | Backed by `Registry[BaseStrategy]`, backward-compat aliases preserved |
+| Indicator registry migration | `chetak_strategies/indicators/registry.py` | Backed by `Registry[BaseIndicator]`, backward-compat aliases preserved |
+| Execution adapter migration | `oms/execution/base.py` | Backed by `Registry[BrokerExecutionBase]`, backward-compat aliases preserved |
+| Order type migration | `oms/order_types/registry.py` | Backed by `Registry[OrderTypeHandler]`, backward-compat aliases preserved |
+| Notification channel migration | `worker/notifications/registry.py` | Backed by `Registry[NotificationChannel]`, backward-compat aliases preserved |
+
+**Tests:** 31 new (17 retry + 14 registry) -- all existing tests continue to pass
+
+---
+
+### Improvement Roadmap Phase 5 — Observability -- DONE
+
+**Completed (2026-02-17):**
+
+| Feature | File(s) | Details |
+|---------|---------|---------|
+| structlog configuration | `chetak_config_common/logging.py` (new) | `configure_logging()` with JSON/console output, stdlib backward-compat, contextvars binding |
+| structlog dependency | `chetak_config_common/pyproject.toml` | Added `structlog>=24.0` to dependencies |
+| OTel evaluate_tick span | `strategy-engine/src/engine.py` | Traces indicator computation per tick (symbol, price attributes) |
+| OTel handle_signal span | `strategy-engine/src/engine.py` | Traces signal → order → risk check → publish flow (strategy_id, signal_type, symbol) |
+| OTel process_fill span | `strategy-engine/src/engine.py` | Traces fill processing + P&L recording (strategy_id, symbol, fill_price) |
+| Graceful fallback | `strategy-engine/src/engine.py` | `trace_span` import falls back to no-op context manager if `chetak_config_common` unavailable |
+
+**Tests:** 15 new (structlog configure, get_logger, contextvars, stdlib compat) -- all 206 strategy-engine tests pass
+
+---
+
+### Improvement Roadmap Phase 6 — Performance Benchmarks -- DONE
+
+**Completed (2026-02-17):**
+
+| Feature | File(s) | Details |
+|---------|---------|---------|
+| Tick throughput benchmark | `tests/load/tick_throughput_bench.py` (new) | In-process engine benchmark, configurable strategies/ticks/symbols, microsecond latency reporting |
+| k6 engine scenario | `tests/load/k6/scenarios/strategy-engine-bench.js` (new) | Health + metrics scrape load test for Pod 6 HTTP endpoints |
+
+**Benchmark Results (Windows dev machine, Python 3.12):**
+
+| Config | Throughput | p50 Latency | p95 Latency | p99 Latency |
+|--------|-----------|-------------|-------------|-------------|
+| 3 strategies, 10 symbols | 31,323 tps | 31.6 us | 37.1 us | 50.6 us |
+| 5 strategies, 20 symbols | 20,084 tps | 47.9 us | 60.5 us | 108.1 us |
+
+---
+
+### Docker Architecture Audit & Live Testing -- DONE
+
+**Completed (2026-02-17):**
+
+Comprehensive audit of all Docker configurations, healthchecks, networking, resource limits, and database alignment. Fixed critical misconfigurations preventing production-ready deployment.
+
+**1. Docker Architecture Fixes:**
+
+| Fix | File(s) | Impact |
+|-----|---------|--------|
+| Frontend healthcheck IPv6 fix | `docker-compose.yml` | Changed `localhost:3000` → `127.0.0.1:3000` to prevent IPv6 resolution issues |
+| Worker-compliance Redis DB | `docker-compose.yml`, `worker/config.py` | Fixed DB 0 → DB 5 (OTR calculator needs OMS data, not Celery data) |
+| Worker-compliance Kafka config | `docker-compose.yml` | Added `KAFKA_BOOTSTRAP_SERVERS` + `depends_on: kafka` (was missing) |
+| Worker-compliance healthcheck | `docker-compose.yml` | Changed Celery inspect → `pgrep -f "celery.*worker-compliance"` (no Celery worker in compliance pod) |
+| Worker-projection healthcheck | `docker-compose.yml` | Changed Celery inspect → `pgrep -f "historical_writer.py"` (projection is Kafka consumer, not Celery) |
+| Strategy engine ML DB config | `docker-compose.yml` | Added `ENGINE_REDIS_ML_DB=4` env var (ML model serving needs DB 4) |
+| Monitoring profiles | `docker-compose.yml` | Added `monitoring-full` profile for Loki/Promtail/Tempo (2.25 CPU / 3.5 GB) |
+| Telegram bot profile | `docker-compose.yml` | Added `telegram` profile (optional notification service) |
+| Worker-ml Prometheus scrape | `monitoring/prometheus/prometheus.yml` | Added `worker-ml:9100` scrape target (was missing) |
+| Password alignment | 5 config files | Aligned ChetakBaseSettings default to `change-me-local` (matches docker-compose) |
+
+**2. Bug Fixes (Critical):**
+
+| Bug ID | Description | File(s) | Fix |
+|--------|-------------|---------|-----|
+| BUG-001 | Strategy engine warmup queried wrong table | `warmup.py` | `candles_1m` → `market_data.ohlcv_1m`, fixed column names (`bucket/open/high/low/close` → `ts/o/h/l/c`) |
+| BUG-002 | Password defaults inconsistent (5 files) | `chetak-config-common/settings.py`, 4 service configs | All aligned to `change-me-local` |
+| BUG-007 | Backend config used sync driver | `backend/config.py` | `postgresql://` → `postgresql+asyncpg://` |
+| BUG-010 | OTR calculator queried uppercase status | `worker-compliance/otr_calculator.py` | `status = 'FILLED'` → `status = 'filled'` (DB uses lowercase) |
+
+**3. Architecture Decision: Tiered Monitoring via Docker Profiles**
+
+Per design doc P6 principle: "monitoring mandatory, not optional" — core metrics always on.
+
+| Profile | Services | CPU | RAM | Use Case |
+|---------|----------|-----|-----|----------|
+| Default | Prometheus + Grafana + Alertmanager | 1.25 | 1.75 GB | Core metrics, dashboards, alerting |
+| `monitoring-full` | + Loki + Promtail + Tempo | 2.25 | 3.5 GB | Full observability (logs + traces) |
+
+**Commands:**
+```bash
+# Default monitoring (always on)
+docker compose up -d
+
+# Full observability stack
+docker compose --profile monitoring-full up -d
+
+# Add Telegram notifications
+docker compose --profile telegram up -d
+```
+
+**Status:** All Docker Compose profiles verified. Core stack (infra + app + monitoring) runs successfully with 0 errors.
+
+---
+
 ## Remaining Work
 
 | Item | Scope | Priority |
 |------|-------|----------|
-| ~~Historical data pipeline~~ | ~~Schema fix, pipeline wiring, API endpoints~~ | ~~Done~~ |
-| ~~Frontend tests~~ | ~~Unit/integration tests for React components~~ | ~~Done (223 tests)~~ |
-| ~~Memory safety~~ | ~~Bounded collections, race conditions~~ | ~~Done (Phase E)~~ |
-| ~~Indian market essentials~~ | ~~Holiday calendar, instruments, F&O validation~~ | ~~Done (Phase F)~~ |
-| ~~Quant finance features~~ | ~~Position sizing, slippage, IV surface~~ | ~~Done (Phase H)~~ |
-| ~~ML Pipeline~~ | ~~XGBoost trainer + Celery task + Redis publish~~ | ~~Done (2026-02-16)~~ |
-| ~~ChartInk Scanner~~ | ~~HTTP scanner with CSRF, rate limit, retry~~ | ~~Done (2026-02-16)~~ |
-| ~~Walk-Forward Bridge~~ | ~~Celery task + backend enqueue~~ | ~~Done (2026-02-16)~~ |
-| ~~Audit Log API~~ | ~~Schema fix + paginated endpoint + frontend~~ | ~~Done (2026-02-16)~~ |
-| ~~Alembic Async Engine~~ | ~~create_async_engine configuration~~ | ~~Done (2026-02-16)~~ |
-| ~~gRPC FeedAdapter~~ | ~~Concrete FeedAdapter for feed-processor~~ | ~~Done (2026-02-16)~~ |
-| ~~Startup Wiring~~ | ~~Broker init, config.json loading, Docker mounts~~ | ~~Done (2026-02-16)~~ |
-| ~~Docker Build & Runtime~~ | ~~All 7 images build, dep conflicts fixed, stack runs~~ | ~~Done (2026-02-16)~~ |
-| ~~Container / Arch Audit~~ | ~~Audit Report & Enhancement Proposal~~ | ~~Done (2026-02-16)~~ |
-| ~~Agent Workflows~~ | ~~Cross-agent config, workflows, prompts~~ | ~~Done (2026-02-16)~~ |
-| Load testing scaffolding | k6 or Locust scripts for API load testing | Medium |
-| Observability stack | structlog + OpenTelemetry + Prometheus alerts | Medium |
-| CI/CD pipeline | GitHub Actions or equivalent | Deferred |
+| ~~Strategy Engine Upgrade~~ | ~~P0-P4 (22 items, 206 tests)~~ | ~~Done (2026-02-17)~~ |
+| ~~Improvement Roadmap Phase 4~~ | ~~async_retry, Generic Registry[T], 5 migrations~~ | ~~Done (2026-02-17)~~ |
+| ~~Improvement Roadmap Phase 5~~ | ~~structlog configuration, OTel hot path spans~~ | ~~Done (2026-02-17)~~ |
+| ~~Improvement Roadmap Phase 6~~ | ~~k6 engine scenario, tick throughput benchmark~~ | ~~Done (2026-02-17)~~ |
+| ~~Docker Architecture Audit~~ | ~~15 fixes + 4 critical bugs~~ | ~~Done (2026-02-17)~~ |
 | UX polish | Performance refinements, accessibility | Low |
 
 ---

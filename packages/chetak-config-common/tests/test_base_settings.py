@@ -12,4 +12,4 @@ def test_default_values() -> None:
     assert settings.redis_tick_db == 1
     assert settings.kafka_bootstrap_servers == "kafka:9092"
     assert settings.kafka_ticks_topic == "market-data.ticks"
-    assert settings.postgres_url == "postgresql://chetak:chetak_dev@timescaledb:5432/trading_db"
+    assert settings.postgres_url == "postgresql://chetak:change-me-local@timescaledb:5432/trading_db"

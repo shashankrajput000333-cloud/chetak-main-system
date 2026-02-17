@@ -13,10 +13,13 @@
 # Pod 10: prometheus + grafana + loki + alertmanager (Monitoring all-in-one)
 #
 # Usage:
-#   docker compose up -d                    # Start all
-#   docker compose up -d timescaledb redis kafka  # Infrastructure only
-#   docker compose logs -f backend          # Follow backend logs
-#   docker compose down -v                  # Stop and remove volumes
+#   docker compose up -d                                          # Core stack (no Loki/Tempo/telegram)
+#   docker compose --profile monitoring-full up -d                # + Loki, Promtail, Tempo
+#   docker compose --profile telegram up -d                       # + Telegram bot
+#   docker compose --profile monitoring-full --profile telegram up -d  # Everything
+#   docker compose up -d timescaledb redis kafka                  # Infrastructure only
+#   docker compose logs -f backend                                # Follow backend logs
+#   docker compose down -v                                        # Stop and remove volumes
 
 services:
 
@@ -283,9 +286,12 @@ services:
       ENGINE_FEED_GRPC_HOST: feed-processor
       ENGINE_FEED_GRPC_PORT: 50051
       ENGINE_REDIS_URL: redis://redis:6379/2
+      ENGINE_POSTGRES_URL: postgresql://${POSTGRES_USER:-chetak}:${POSTGRES_PASSWORD:-change-me-local}@timescaledb:5432/${POSTGRES_DB:-trading_db}
+      ENGINE_KAFKA_BOOTSTRAP: kafka:9092
       ENGINE_ORDER_CHANNEL: orders:new
       ENGINE_FILL_CHANNEL: orders:fill
       ENGINE_METRICS_PORT: 8002
+      ENGINE_REDIS_ML_DB: 4
       ENGINE_ML_INFERENCE_ENABLED: "true"
       ENGINE_ML_CONFIDENCE_THRESHOLD: 0.6
       ENGINE_DAILY_LOSS_LIMIT: 50000
@@ -294,6 +300,8 @@ services:
       ENGINE_OTLP_ENDPOINT: http://tempo:4317
     depends_on:
       redis:
+        condition: service_healthy
+      timescaledb:
         condition: service_healthy
       feed-processor:
         condition: service_healthy
@@ -383,6 +391,11 @@ services:
     container_name: chetak-worker-projection
     restart: unless-stopped
     command: [ "python", "src/projection_worker.py" ]
+    healthcheck:
+      test: [ "CMD-SHELL", "python -c \"import os,signal; os.kill(1, 0)\" || exit 1" ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
     environment:
       WORKER_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-chetak}:${POSTGRES_PASSWORD:-change-me-local}@timescaledb:5432/${POSTGRES_DB:-trading_db}
       WORKER_REDIS_URL: redis://redis:6379/5
@@ -411,11 +424,21 @@ services:
     container_name: chetak-worker-compliance
     restart: unless-stopped
     command: [ "python", "src/compliance_worker.py" ]
+    healthcheck:
+      test: [ "CMD-SHELL", "python -c \"import os,signal; os.kill(1, 0)\" || exit 1" ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
     environment:
       WORKER_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-chetak}:${POSTGRES_PASSWORD:-change-me-local}@timescaledb:5432/${POSTGRES_DB:-trading_db}
-      WORKER_REDIS_URL: redis://redis:6379/0
+      WORKER_REDIS_URL: redis://redis:6379/5
+      WORKER_KAFKA_BOOTSTRAP: kafka:9092
     depends_on:
       timescaledb:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      kafka:
         condition: service_healthy
     networks:
       - chetak-infra
@@ -476,7 +499,7 @@ services:
       backend:
         condition: service_healthy
     healthcheck:
-      test: [ "CMD-SHELL", "wget --no-verbose --tries=1 --spider http://localhost:80/ || exit 1" ]
+      test: [ "CMD-SHELL", "wget --no-verbose --tries=1 --spider http://127.0.0.1:80/ || exit 1" ]
       interval: 10s
       timeout: 5s
       retries: 3
@@ -540,7 +563,9 @@ services:
           memory: 512M
 
   # Pod 10c: Loki (log aggregation)
+  # Opt-in: docker compose --profile monitoring-full up -d
   loki:
+    profiles: [ "monitoring-full" ]
     image: grafana/loki:2.9.0
     container_name: chetak-loki
     ports:
@@ -581,8 +606,10 @@ services:
           cpus: "0.25"
           memory: 256M
 
-  # Pod 10e: Promtail (log collector)
+  # Pod 10e: Promtail (log collector → Loki)
+  # Opt-in: docker compose --profile monitoring-full up -d
   promtail:
+    profiles: [ "monitoring-full" ]
     image: grafana/promtail:2.9.0
     container_name: chetak-promtail
     volumes:
@@ -602,7 +629,9 @@ services:
           memory: 256M
 
   # Pod 10f: Tempo (distributed tracing)
+  # Opt-in: docker compose --profile monitoring-full up -d
   tempo:
+    profiles: [ "monitoring-full" ]
     image: grafana/tempo:2.3.1
     container_name: chetak-tempo
     ports:
@@ -632,7 +661,9 @@ services:
   # ============================================================
 
   # Telegram Bot (CI/CD control via chat)
+  # Only starts with: docker compose --profile telegram up -d
   telegram-bot:
+    profiles: [ "telegram" ]
     build:
       context: ../..
       dockerfile: services/telegram-bot/Dockerfile

@@ -31,6 +31,8 @@ from .config import EngineConfig
 from .engine import StrategyExecutionEngine
 from .health import app as health_app
 from .health import configure as configure_health
+from .lifecycle.daily_orchestrator import DailyOrchestrator
+from .lifecycle.warmup import WarmupManager
 from .models import StrategyConfig
 
 logger = logging.getLogger(__name__)
@@ -62,7 +64,7 @@ async def _load_strategies_from_db(config: EngineConfig) -> list[StrategyConfig]
     dsn = config.database_url
     if not dsn:
         # Fallback: construct from environment convention
-        dsn = "postgresql://chetak:chetak@timescaledb:5432/trading_db"
+        dsn = "postgresql://chetak:change-me-local@timescaledb:5432/trading_db"
 
     db_reader = DatabaseReader(dsn=dsn)
     try:
@@ -102,6 +104,8 @@ async def _run(config: EngineConfig) -> None:
 
     kafka_producer: KafkaEventProducer | None = None
     control_plane: ControlPlaneServer | None = None
+    orchestrator: DailyOrchestrator | None = None
+    orch_task: asyncio.Task | None = None
 
     try:
         await engine.start()
@@ -171,6 +175,19 @@ async def _run(config: EngineConfig) -> None:
         except Exception:
             logger.warning("Failed to load risk policies from DB -- using config defaults")
 
+        # ── Warm up strategies with historical data ──────────────────
+        try:
+            warmup_mgr = WarmupManager(db_url=config.database_url)
+            warmup_results = await warmup_mgr.warmup_all(
+                engine._strategies, engine._strategy_configs,
+            )
+            for sid, syms in warmup_results.items():
+                total = sum(syms.values())
+                if total > 0:
+                    logger.info("Warmed up %s: %d candles across %d symbols", sid, total, len(syms))
+        except Exception:
+            logger.warning("Strategy warm-up failed -- starting cold")
+
         # ── Start consuming ticks from Pod 4 ──────────────────────────
         all_symbols: list[str] = []
         for cfg in engine._strategy_configs.values():
@@ -178,6 +195,10 @@ async def _run(config: EngineConfig) -> None:
         all_symbols = list(set(all_symbols))
 
         await engine.start_tick_consumer(all_symbols)
+
+        # ── Daily Lifecycle Orchestrator ──────────────────────────────
+        orchestrator = DailyOrchestrator(engine)
+        orch_task = asyncio.create_task(orchestrator.run(), name="daily-orchestrator")
 
         logger.info(
             "Strategy Engine (Pod 6) ready -- "
@@ -197,6 +218,12 @@ async def _run(config: EngineConfig) -> None:
     except Exception:
         logger.exception("Fatal error in strategy engine")
     finally:
+        # Cancel orchestrator
+        if orchestrator:
+            orchestrator.cancel()
+        if orch_task:
+            orch_task.cancel()
+
         # Graceful shutdown in order
         await engine.shutdown()
 

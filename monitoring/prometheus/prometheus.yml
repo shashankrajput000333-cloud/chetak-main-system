@@ -40,11 +40,20 @@ scrape_configs:
       - targets: ["strategy-engine:8002"]
     metrics_path: /metrics
 
-  # Pod 7: Workers
+  # Pod 7a: Workers -- Standard (Celery + Historical Writer)
   - job_name: "worker"
     static_configs:
       - targets: ["worker:9100"]
     metrics_path: /metrics
+
+  # Pod 7b: Workers -- ML Training
+  - job_name: "worker-ml"
+    static_configs:
+      - targets: ["worker-ml:9100"]
+    metrics_path: /metrics
+
+  # Pod 7c/7d: worker-projection and worker-compliance
+  # do not expose metrics endpoints yet (standalone scripts)
 
   # Pod 8: Simulation
   - job_name: "simulation"

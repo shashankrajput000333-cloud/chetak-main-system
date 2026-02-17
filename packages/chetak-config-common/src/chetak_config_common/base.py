@@ -26,7 +26,7 @@ class ChetakBaseSettings(BaseSettings):
     kafka_risk_topic: str = "risk.events"
 
     # TimescaleDB (Pod 1)
-    postgres_url: str = "postgresql://chetak:chetak_dev@timescaledb:5432/trading_db"
+    postgres_url: str = "postgresql://chetak:change-me-local@timescaledb:5432/trading_db"
 
     # Health / metrics
     metrics_port: int = 8000

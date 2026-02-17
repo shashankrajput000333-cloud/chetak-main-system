@@ -59,41 +59,8 @@ class OTRCalculator:
             
     async def calculate_all(self) -> None:
         """Calculate OTR for all active algos."""
-        # Query stats from the last checking window (e.g., today)
-        # For simplicity, we calculate cumulative OTR for the current day.
-        
-        query = text("""
-            WITH stats AS (
-                SELECT 
-                    algo_id,
-                    COUNT(*) FILTER (WHERE event_type IN ('PLACED', 'MODIFIED', 'CANCELLED')) as order_count,
-                    COUNT(*) FILTER (WHERE event_type = 'FILLED') as trade_count
-                FROM order_lifecycle_events
-                WHERE timestamp >= :start_of_day
-                GROUP BY algo_id
-            )
-            SELECT *,
-                   CASE 
-                       WHEN trade_count > 0 THEN order_count::float / trade_count 
-                       ELSE order_count::float 
-                   END as otr
-            FROM stats
-        """)
-        
-        # We need `order_lifecycle_events` or we can aggregate from `orders` table if it has status history.
-        # Assuming we have an `order_audit` or similar, or we query `orders` table counts.
-        # Let's use the `orders` table directly if it supports it, 
-        # BUT `orders` table usually has one row per order. 
-        # Modifies might be separate. 
-        # For this implementation, we'll approximate using the `orders` table for count of Placed+Cancelled.
-        
-        # Revised Query using `orders` table (approximate matches OTR definition of separate order requests)
-        # Note: SEBI counts every modification as a new order for OTR.
-        # If we don't track modifications separately in DB yet, we counts Orders + Cancels ?
-        # Actually OTR is roughly (New + Modified + Cancelled) / Trades.
-        
-        # Let's use the `algo_id` column we just added.
-        
+        # Calculate cumulative OTR for the current day using the orders table.
+        # OTR = total_orders / filled_orders (approximate; SEBI counts modifications too).
         today = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
         ts_ms = int(today.timestamp() * 1000)
         
@@ -105,7 +72,7 @@ class OTRCalculator:
             SELECT 
                 algo_id,
                 COUNT(*) as total_orders,
-                COUNT(*) FILTER (WHERE status = 'FILLED') as filled_count
+                COUNT(*) FILTER (WHERE status = 'filled') as filled_count
             FROM orders
             WHERE created_at >= :start_time
             GROUP BY algo_id

@@ -14,7 +14,7 @@ class BackendConfig(ChetakBaseSettings):
     """Pod 5 configuration."""
 
     # Database
-    database_url: str = "postgresql://chetak:chetak@timescaledb:5432/trading_db"
+    database_url: str = "postgresql+asyncpg://chetak:change-me-local@timescaledb:5432/trading_db"
     db_pool_min: int = 5
     db_pool_max: int = 20
     db_command_timeout: float = 30.0

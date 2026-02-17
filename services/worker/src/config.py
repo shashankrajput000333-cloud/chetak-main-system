@@ -4,7 +4,7 @@ from chetak_config_common.base import ChetakBaseSettings
 
 
 class WorkerConfig(ChetakBaseSettings):
-    database_url: str = "postgresql://chetak:chetak@timescaledb:5432/trading_db"
+    database_url: str = "postgresql+asyncpg://chetak:change-me-local@timescaledb:5432/trading_db"
     redis_url: str = "redis://redis:6379"
     kafka_bootstrap: str = "kafka:9092"
     kafka_group_id: str = "chetak-worker"
