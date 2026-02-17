@@ -178,6 +178,37 @@ Available DI deps: `model_server` (ML inference), `fundamental_provider` (compan
 
 Skills are auto-discovered by Claude Code. Use `/help` to see available skills in the current session.
 
+### Audit & Hardening Workflow
+
+| Asset | Path | Purpose |
+|-------|------|---------|
+| `/platform-audit` skill | `.claude/skills/platform-audit/SKILL.md` | 7-phase comprehensive audit (run weekly or after major changes) |
+| `platform-auditor` agent | `.claude/agents/platform-auditor.md` | Subagent for running the audit autonomously |
+| `continuous-hardening` agent | `.claude/agents/continuous-hardening.md` | Lightweight checks during everyday dev (haiku model) |
+
+**Audit phases**: Docs vs Code sync, Architecture review (quant/HFT), Agent/config validation, QCLAW layering, Test coverage, Context/memory sync, Report & remediate.
+
+### Review Agents
+
+| Agent | Focus |
+|-------|-------|
+| `security-reviewer` | OWASP Top 10, SEBI compliance, QCLAW layering, secret scanning |
+| `trading-systems-reviewer` | Order flow, risk checks, OTR, position sizing, strategy correctness |
+| `performance-analyzer` | Tick pipeline latency, hot path blocking I/O, Redis/Kafka configs |
+| `compliance-reviewer` | OTR calculator, audit log, kill switch, SEBI mandates |
+| `database-reviewer` | SQL injection, missing indexes, N+1 patterns, TimescaleDB |
+| `docker-reviewer` | deps-base compatibility, requirements.txt, container security |
+
+### Hooks (Auto-Enforced)
+
+| Hook | Trigger | Action |
+|------|---------|--------|
+| Sensitive file guard | PreToolUse Edit/Write | Blocks `.env`, credentials, secrets, keys |
+| Lock file guard | PreToolUse Edit/Write | Blocks manual edits to lock files |
+| QCLAW layering guard | PreToolUse Edit/Write | Blocks infra imports in Logic layer (oms/, strategies/) |
+| Deleted file guard | PreToolUse Write | Blocks recreation of `eod_manager.py`, per-service `generated/` dirs |
+| Ruff auto-fix | PostToolUse Edit/Write | Auto-runs `ruff check --fix` on edited `.py` files |
+
 ## Event Sourcing Status
 
 > **IMPORTANT**: `chetak-events` and `chetak-projections` packages are **BUILT but NOT INTEGRATED** into the live order path. The current write path is Redis pub/sub (engine→OMS) + direct DB writes (OMS→TimescaleDB). Do not claim Event Sourcing or CQRS is "live" in documentation.

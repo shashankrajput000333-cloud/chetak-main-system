@@ -56,6 +56,15 @@
             "command": "bash -c 'echo \"$CLAUDE_TOOL_INPUT\" | grep -qE \"\\\"file_path\\\".*[/\\\\\\\\](oms|strategies)[/\\\\\\\\].*\\.py\" && echo \"$CLAUDE_TOOL_INPUT\" | grep -qE \"import.*(asyncpg|aiokafka|grpcio|redis\\.asyncio|httpx|aioredis|confluent_kafka|requests|aiohttp|fyers_apiv3|kiteconnect|grpc)\" && echo \"WARNING: Infrastructure import detected in Logic layer. QCLAW requires zero infra imports in Logic layer.\" && exit 1 || exit 0'"
           }
         ]
+      },
+      {
+        "matcher": "Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash -c 'echo \"$CLAUDE_TOOL_INPUT\" | grep -qE \"eod_manager\\.py|generated/.*_pb2\" && echo \"BLOCKED: This file was deliberately deleted. eod_manager.py replaced by positions/eod_handler.py. Per-service generated/ dirs replaced by packages/chetak-stubs/.\" && exit 1 || exit 0'"
+          }
+        ]
       }
     ],
     "PostToolUse": [
