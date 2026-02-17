@@ -9,7 +9,7 @@
     "feature-dev@claude-plugins-official": true,
     "frontend-design@claude-plugins-official": true,
     "greptile@claude-plugins-official": true,
-    "hookify@claude-plugins-official": false,
+    "hookify@claude-plugins-official": true,
     "playwright@claude-plugins-official": true,
     "ralph-loop@claude-plugins-official": true,
     "security-guidance@claude-plugins-official": true,
@@ -41,6 +41,26 @@
           {
             "type": "command",
             "command": "bash -c 'echo \"$CLAUDE_TOOL_INPUT\" | grep -qE \"package-lock\\.json|poetry\\.lock|yarn\\.lock|pnpm-lock\\.yaml\" && echo \"BLOCKED: Do not manually edit lock files\" && exit 1 || exit 0'"
+          }
+        ]
+      },
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash -c 'FILE=$(echo \"$CLAUDE_TOOL_INPUT\" | python3 -c \"import sys,json; print(json.load(sys.stdin).get('\\''file_path'\\','\\'''\\'''))\" 2>/dev/null); echo \"$FILE\" | grep -qE \"/(oms|services|strategies)/.*\\.py$\" && echo \"$CLAUDE_TOOL_INPUT\" | grep -qE \"import.*(asyncpg|aiokafka|grpcio|redis\\.asyncio|httpx)\" && echo \"WARNING: Infrastructure import detected in Logic layer file ($FILE). QCLAW requires zero infra imports in Logic layer.\" && exit 1 || exit 0'"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash -c 'FILE=$(echo \"$CLAUDE_TOOL_INPUT\" | python3 -c \"import sys,json; print(json.load(sys.stdin).get('\\''file_path'\\','\\'''\\'''))\" 2>/dev/null); [ -n \"$FILE\" ] && echo \"$FILE\" | grep -qE \"\\.py$\" && ruff check --fix --quiet \"$FILE\" 2>/dev/null; exit 0'"
           }
         ]
       }
