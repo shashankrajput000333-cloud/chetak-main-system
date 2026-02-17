@@ -87,6 +87,9 @@ class BrokerConnectionManager:
             creds = self._load_credentials(name)
             adapter.store_credentials(creds)
 
+            # Inject credential refresher so reconnections get fresh tokens
+            adapter.set_credential_refresher(lambda n=name: self._load_credentials(n))
+
             logger.info("Starting %s adapter...", name)
             # SDK connect() is blocking -- run in thread pool
             await self._loop.run_in_executor(None, adapter.connect, creds)

@@ -14,6 +14,7 @@ Requires: grpcio-tools (pip install grpcio-tools)
 
 from __future__ import annotations
 
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -32,6 +33,34 @@ TARGET_SERVICES = [
     "strategy-engine",
     "backend",
 ]
+
+
+def _fix_grpc_imports(grpc_file: Path) -> None:
+    """Fix absolute imports to relative imports in generated gRPC stubs.
+
+    ``grpc_tools.protoc`` generates ``from marketdata.v1 import tick_service_pb2``
+    but when embedded inside ``src/generated/marketdata/v1/`` the import must
+    be relative: ``from . import tick_service_pb2``.
+    """
+    if not grpc_file.exists():
+        return
+    content = grpc_file.read_text(encoding="utf-8")
+    original = content
+
+    # Replace: from <package>.<version> import <module>_pb2 ...
+    # With:    from . import <module>_pb2 ...
+    # Handles: marketdata.v1, orchestrator.v1, etc.
+    # Excludes google.protobuf (real package, not generated).
+    content = re.sub(
+        r"^(from )(?!google\.)\w+\.\w+( import \w+_pb2\b.*)",
+        r"\1.\2",
+        content,
+        flags=re.MULTILINE,
+    )
+
+    if content != original:
+        grpc_file.write_text(content, encoding="utf-8")
+        print(f"    Fixed imports in {grpc_file.name}")
 
 
 def generate() -> None:
@@ -68,6 +97,10 @@ def generate() -> None:
             if result.returncode != 0:
                 print(f"    ERROR: {result.stderr.strip()}")
                 errors += 1
+            else:
+                # Post-process: fix absolute imports in _pb2_grpc.py
+                grpc_stub = pkg_dir / f"{proto_path.stem}_pb2_grpc.py"
+                _fix_grpc_imports(grpc_stub)
 
     if errors:
         print(f"\n{errors} error(s) during generation")

@@ -62,6 +62,7 @@ class BrokerAdapterBase(ABC):
         self._credentials: dict | None = None
         self._reconnect_attempts: int = 0
         self._auto_reconnect: bool = True
+        self._credential_refresher: callable | None = None
 
     # ── Lifecycle ──────────────────────────────────────────────────────
 
@@ -186,12 +187,26 @@ class BrokerAdapterBase(ABC):
             pass
 
     async def _do_reconnect(self) -> None:
-        """Perform the actual reconnection (runs on the event loop)."""
+        """Perform the actual reconnection (runs on the event loop).
+
+        If a credential refresher is set, calls it to get fresh credentials
+        (e.g. re-running Fyers auto-login when the token has expired).
+        """
         if self._credentials is None:
             return
         try:
             logger.info("[%s] Attempting reconnection...", self.broker_name)
             await self._loop.run_in_executor(None, self.disconnect)
+
+            # Refresh credentials (handles token expiry)
+            if self._credential_refresher is not None:
+                try:
+                    fresh_creds = self._credential_refresher()
+                    self._credentials = fresh_creds
+                    logger.info("[%s] Credentials refreshed for reconnection", self.broker_name)
+                except Exception:
+                    logger.exception("[%s] Credential refresh failed -- using cached", self.broker_name)
+
             await self._loop.run_in_executor(None, self.connect, self._credentials)
 
             # Re-subscribe to previously subscribed symbols
@@ -210,6 +225,14 @@ class BrokerAdapterBase(ABC):
     def store_credentials(self, credentials: dict) -> None:
         """Store credentials for use during reconnection."""
         self._credentials = credentials
+
+    def set_credential_refresher(self, refresher: callable) -> None:
+        """Set a callback that returns fresh credentials on reconnection.
+
+        Used by BrokerConnectionManager to inject auto-login logic so that
+        reconnections after token expiry get a fresh access token.
+        """
+        self._credential_refresher = refresher
 
     # ── Health ─────────────────────────────────────────────────────────
 

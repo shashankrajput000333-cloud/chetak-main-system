@@ -10,14 +10,11 @@ latency, and strategy preference, then delegates via the uniform interface.
 
 from __future__ import annotations
 
-import logging
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import Any
 
 from ..models import FillRecord, ManagedOrder
-
-logger = logging.getLogger(__name__)
 
 __all__ = [
     "BrokerExecutionBase",
@@ -111,51 +108,16 @@ class BrokerExecutionBase(ABC):
 
 
 # ---------------------------------------------------------------------------
-# Registry
+# Registry (backed by chetak_config_common.Registry[T])
 # ---------------------------------------------------------------------------
 
-EXECUTION_REGISTRY: dict[str, type[BrokerExecutionBase]] = {}
+from chetak_config_common.registry import Registry as _Registry
 
+_registry: _Registry[BrokerExecutionBase] = _Registry(
+    "execution adapter", base_class=BrokerExecutionBase
+)
 
-def register_execution_adapter(name: str):
-    """Decorator to register a broker execution adapter.
-
-    Usage::
-
-        @register_execution_adapter("fyers")
-        class FyersExecution(BrokerExecutionBase):
-            ...
-    """
-
-    def decorator(cls: type[BrokerExecutionBase]) -> type[BrokerExecutionBase]:
-        if not issubclass(cls, BrokerExecutionBase):
-            raise TypeError(
-                f"{cls.__name__} must extend BrokerExecutionBase to be registered"
-            )
-        if name in EXECUTION_REGISTRY:
-            logger.warning(
-                "Overwriting execution adapter '%s' (%s -> %s)",
-                name,
-                EXECUTION_REGISTRY[name].__name__,
-                cls.__name__,
-            )
-        EXECUTION_REGISTRY[name] = cls
-        cls.name = name
-        logger.debug("Registered execution adapter: %s -> %s", name, cls.__name__)
-        return cls
-
-    return decorator
-
-
-def get_execution_adapter(name: str) -> type[BrokerExecutionBase]:
-    """Retrieve a registered execution adapter class by broker name.
-
-    Raises:
-        KeyError: If the adapter is not registered.
-    """
-    if name not in EXECUTION_REGISTRY:
-        available = ", ".join(sorted(EXECUTION_REGISTRY.keys())) or "(none)"
-        raise KeyError(
-            f"Execution adapter '{name}' not registered. Available: {available}"
-        )
-    return EXECUTION_REGISTRY[name]
+# Backward-compat aliases
+EXECUTION_REGISTRY = _registry.entries
+register_execution_adapter = _registry.register
+get_execution_adapter = _registry.get

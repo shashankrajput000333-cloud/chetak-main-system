@@ -12,6 +12,7 @@ dependencies = [
     "fastapi>=0.100",
     "prometheus-client>=0.19",
     "httpx>=0.25",
+    "structlog>=24.0",
 ]
 
 [project.optional-dependencies]

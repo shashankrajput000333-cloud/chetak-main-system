@@ -9,14 +9,11 @@ dispatch without modification when new order types are added.
 
 from __future__ import annotations
 
-import logging
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import Any
 
 from ..models import FillRecord, ManagedOrder
-
-logger = logging.getLogger(__name__)
 
 __all__ = [
     "OrderTypeHandler",
@@ -97,51 +94,16 @@ class OrderTypeHandler(ABC):
 
 
 # ---------------------------------------------------------------------------
-# Registry
+# Registry (backed by chetak_config_common.Registry[T])
 # ---------------------------------------------------------------------------
 
-ORDER_TYPE_REGISTRY: dict[str, type[OrderTypeHandler]] = {}
+from chetak_config_common.registry import Registry as _Registry
 
+_registry: _Registry[OrderTypeHandler] = _Registry(
+    "order type", base_class=OrderTypeHandler
+)
 
-def register_order_type(name: str):
-    """Decorator to register an order type handler.
-
-    Usage::
-
-        @register_order_type("bracket")
-        class BracketOrderHandler(OrderTypeHandler):
-            ...
-    """
-
-    def decorator(cls: type[OrderTypeHandler]) -> type[OrderTypeHandler]:
-        if not issubclass(cls, OrderTypeHandler):
-            raise TypeError(
-                f"{cls.__name__} must extend OrderTypeHandler to be registered"
-            )
-        if name in ORDER_TYPE_REGISTRY:
-            logger.warning(
-                "Overwriting order type '%s' (%s -> %s)",
-                name,
-                ORDER_TYPE_REGISTRY[name].__name__,
-                cls.__name__,
-            )
-        ORDER_TYPE_REGISTRY[name] = cls
-        cls.name = name
-        logger.debug("Registered order type: %s -> %s", name, cls.__name__)
-        return cls
-
-    return decorator
-
-
-def get_order_type_handler(name: str) -> type[OrderTypeHandler]:
-    """Retrieve a registered order type handler by name.
-
-    Raises:
-        KeyError: If the handler is not registered.
-    """
-    if name not in ORDER_TYPE_REGISTRY:
-        available = ", ".join(sorted(ORDER_TYPE_REGISTRY.keys())) or "(none)"
-        raise KeyError(
-            f"Order type '{name}' not registered. Available: {available}"
-        )
-    return ORDER_TYPE_REGISTRY[name]
+# Backward-compat aliases
+ORDER_TYPE_REGISTRY = _registry.entries
+register_order_type = _registry.register
+get_order_type_handler = _registry.get
