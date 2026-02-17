@@ -4,11 +4,11 @@ P0 critical fix: uses xxhash (stable, collision-resistant) instead of
 Python's ``hash()`` which is NOT collision-free and varies between processes.
 
 Layout (little-endian, 40 bytes total):
-    timestamp   : uint64  (8 B) – exchange epoch-ms
-    price       : float64 (8 B) – LTP
-    volume      : float64 (8 B) – cumulative volume
-    sequence    : uint64  (8 B) – per-symbol monotonic sequence
-    symbol_hash : uint64  (8 B) – xxhash-derived stable ID
+    timestamp   : uint64  (8 B) -- exchange epoch-ms
+    price       : float64 (8 B) -- LTP
+    volume      : float64 (8 B) -- cumulative volume
+    sequence    : uint64  (8 B) -- per-symbol monotonic sequence
+    symbol_hash : uint64  (8 B) -- xxhash-derived stable ID
 """
 
 from __future__ import annotations
@@ -19,11 +19,11 @@ import threading
 
 import xxhash
 
-from .models import TickData
+from ..models import TickData
 
 logger = logging.getLogger(__name__)
 
-# ── Binary format ──────────────────────────────────────────────────────────
+# -- Binary format -------------------------------------------------------------
 #  <  = little-endian
 #  Q  = uint64  (timestamp, sequence, symbol_hash)
 #  d  = float64 (price, volume)
@@ -42,14 +42,14 @@ class BinaryTickCodec:
 
     Usage::
 
-        # At startup – register all tradeable symbols
+        # At startup -- register all tradeable symbols
         BinaryTickCodec.register_symbol("NSE:RELIANCE-EQ")
         BinaryTickCodec.register_symbol("NSE:NIFTY50-INDEX")
 
-        # Hot path – encode for Redis XADD
+        # Hot path -- encode for Redis XADD
         raw = BinaryTickCodec.encode("NSE:RELIANCE-EQ", ts, price, vol, seq)
 
-        # Consumer side – decode from Redis XREAD
+        # Consumer side -- decode from Redis XREAD
         tick = BinaryTickCodec.decode(raw)
         tick, symbol = BinaryTickCodec.decode_with_symbol(raw)
     """
@@ -59,7 +59,7 @@ class BinaryTickCodec:
     _id_to_symbol: dict[int, str] = {}
     _lock = threading.Lock()
 
-    # ── Symbol registration ────────────────────────────────────────────
+    # -- Symbol registration ---------------------------------------------------
 
     @classmethod
     def _stable_hash(cls, symbol: str) -> int:
@@ -124,7 +124,7 @@ class BinaryTickCodec:
         cls._symbol_to_id.clear()
         cls._id_to_symbol.clear()
 
-    # ── Encode / Decode ────────────────────────────────────────────────
+    # -- Encode / Decode -------------------------------------------------------
 
     @classmethod
     def encode(

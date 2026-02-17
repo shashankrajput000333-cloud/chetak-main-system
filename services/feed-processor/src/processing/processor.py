@@ -1,9 +1,9 @@
 """OptimizedFeedProcessor -- main orchestrator for Pod 4.
 
 Wires together:
-  * ``BrokerConnectionManager``  – receives ticks from 4 broker SDKs
-  * ``TieredDispatcher``         – dispatches to gRPC + Redis + Kafka
-  * ``TickServicer``             – gRPC streaming server
+  * ``BrokerConnectionManager``  -- receives ticks from 4 broker SDKs
+  * ``TieredDispatcher``         -- dispatches to gRPC + Redis + Kafka
+  * ``TickServicer``             -- gRPC streaming server
 
 Also owns:
   * Sequence gap detection (P0 fix)
@@ -21,12 +21,12 @@ import time
 from chetak_infra_common import RedisManager
 from redis.asyncio import Redis
 
-from .broker_adapters.connection_manager import BrokerConnectionManager
+from ..broker_adapters.connection_manager import BrokerConnectionManager
 from .codec import BinaryTickCodec
-from .config import FeedConfig
+from ..config import FeedConfig
 from .dispatcher import TieredDispatcher
-from .grpc_service import TickServicer, start_grpc_server
-from .metrics import (
+from ..grpc.grpc_service import TickServicer, start_grpc_server
+from ..metrics import (
     CRITICAL_ALERTS,
     DLQ_WRITES,
     DUPLICATE_TICKS,
@@ -41,7 +41,7 @@ from .metrics import (
     TICK_LATENCY,
     TICKS_PROCESSED,
 )
-from .models import NormalizedTick
+from ..models import NormalizedTick
 
 logger = logging.getLogger(__name__)
 
@@ -83,7 +83,7 @@ class OptimizedFeedProcessor:
         self._shutdown_event = asyncio.Event()
         self._started = False
 
-    # ── Lifecycle ──────────────────────────────────────────────────────
+    # -- Lifecycle -------------------------------------------------------------
 
     async def start(self) -> None:
         """Initialise and connect all components."""
@@ -164,7 +164,7 @@ class OptimizedFeedProcessor:
             return  # Skip empty ticks (subscription acks, heartbeats)
         seq = tick.sequence
 
-        # ── Sequence validation (P0 fix) ──────────────────────────────
+        # -- Sequence validation (P0 fix) --------------------------------------
         if seq > 0:  # 0 means "no sequence from broker"
             last_seq = self._last_sequences.get(symbol)
 
@@ -197,11 +197,11 @@ class OptimizedFeedProcessor:
             while len(self._last_sequences) > self._max_tracked_symbols:
                 self._last_sequences.popitem(last=False)
 
-        # ── Register symbol for binary codec if needed ─────────────────
+        # -- Register symbol for binary codec if needed ------------------------
         if not BinaryTickCodec.is_registered(symbol):
             BinaryTickCodec.register_symbol(symbol)
 
-        # ── Dispatch to all three paths ────────────────────────────────
+        # -- Dispatch to all three paths ---------------------------------------
         try:
             await self._dispatcher.dispatch(tick)
             TICKS_PROCESSED.labels(broker=tick.broker).inc()
@@ -213,7 +213,7 @@ class OptimizedFeedProcessor:
         elapsed = time.monotonic() - start
         TICK_LATENCY.labels(broker=tick.broker).observe(elapsed)
 
-    # ── Sequence gap handling (P0 fix) ─────────────────────────────────
+    # -- Sequence gap handling (P0 fix) ----------------------------------------
 
     async def _record_gap(
         self, symbol: str, start_seq: int, end_seq: int
@@ -282,7 +282,7 @@ class OptimizedFeedProcessor:
             logger.exception("Gap recovery failed for %s", symbol)
             GAP_RECOVERY_FAILURES.inc()
 
-    # ── Dead-letter queue ──────────────────────────────────────────────
+    # -- Dead-letter queue -----------------------------------------------------
 
     async def _send_to_dlq(
         self, tick: NormalizedTick, error: Exception
@@ -305,7 +305,7 @@ class OptimizedFeedProcessor:
         except Exception:
             logger.exception("DLQ write failed")
 
-    # ── Graceful shutdown (P0 fix) ─────────────────────────────────────
+    # -- Graceful shutdown (P0 fix) --------------------------------------------
 
     def request_shutdown(self) -> None:
         """Signal the processor to begin graceful shutdown."""

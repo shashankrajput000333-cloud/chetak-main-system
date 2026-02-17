@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from src.codec import TICK_BYTES, BinaryTickCodec
+from src.processing.codec import TICK_BYTES, BinaryTickCodec
 from src.models import TickData
 
 

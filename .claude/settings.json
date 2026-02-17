@@ -34,6 +34,15 @@
             "command": "bash -c 'echo \"$CLAUDE_TOOL_INPUT\" | grep -qE \"\\.env|credentials\\.json|secrets\\.ya?ml|\\.pem$|\\.key$\" && echo \"BLOCKED: Cannot write to sensitive files (.env, credentials, secrets, keys)\" && exit 1 || exit 0'"
           }
         ]
+      },
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash -c 'echo \"$CLAUDE_TOOL_INPUT\" | grep -qE \"package-lock\\.json|poetry\\.lock|yarn\\.lock|pnpm-lock\\.yaml\" && echo \"BLOCKED: Do not manually edit lock files\" && exit 1 || exit 0'"
+          }
+        ]
       }
     ]
   }

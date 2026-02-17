@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING
 from chetak_config_common.health import create_health_router
 
 if TYPE_CHECKING:
-    from .processor import OptimizedFeedProcessor
+    from .processing.processor import OptimizedFeedProcessor
 
 logger = logging.getLogger(__name__)
 

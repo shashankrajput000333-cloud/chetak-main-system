@@ -7,10 +7,10 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from src.codec import BinaryTickCodec
+from src.processing.codec import BinaryTickCodec
 from src.config import FeedConfig
 from src.models import NormalizedTick
-from src.processor import OptimizedFeedProcessor
+from src.processing.processor import OptimizedFeedProcessor
 
 
 @pytest.fixture
@@ -142,14 +142,14 @@ class TestGracefulShutdown:
         processor._dispatcher.kafka_queue_size = 0
         processor._grpc_server = AsyncMock()
         processor._grpc_server.stop = AsyncMock()
-        processor._redis = AsyncMock()
-        processor._redis.close = AsyncMock()
+        processor._redis_manager = AsyncMock()
+        processor._redis_manager.close_all = AsyncMock()
 
         await processor.shutdown()
 
         processor._broker_mgr.stop.assert_awaited_once()
         processor._dispatcher.shutdown.assert_awaited_once()
-        processor._redis.close.assert_awaited_once()
+        processor._redis_manager.close_all.assert_awaited_once()
 
     @pytest.mark.asyncio
     async def test_shutdown_handles_timeout(self, config: FeedConfig) -> None:

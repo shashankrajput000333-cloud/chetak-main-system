@@ -7,10 +7,10 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from src.codec import BinaryTickCodec
+from src.processing.codec import BinaryTickCodec
 from src.config import FeedConfig
-from src.dispatcher import TieredDispatcher
-from src.grpc_service import TickServicer
+from src.processing.dispatcher import TieredDispatcher
+from src.grpc.grpc_service import TickServicer
 from src.models import NormalizedTick
 
 

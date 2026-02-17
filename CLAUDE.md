@@ -12,9 +12,7 @@ This project auto-detects and adapts to:
 - **Frameworks**: FastAPI, React, Celery
 - **Tools**: ruff, mypy, pytest, eslint, vitest
 
-Run `/auto-configure` to see detected profile or refresh detection.
-
-**Agent Setup**: [View Setup Guide](file:///docs/AGENT_SETUP.md) | [View Workflows](file:///docs/AGENT_WORKFLOWS.md)
+**Agent Setup**: [View Setup Guide](docs/AGENT_SETUP.md) | [View Workflows](docs/AGENT_WORKFLOWS.md)
 
 ## Quick Reference
 
@@ -78,6 +76,16 @@ cd services/frontend && npm run dev
 # Tests (backend)
 cd services/backend && pytest tests/ -v --ignore=tests/integration
 
+# Tests (strategy engine)
+cd services/strategy-engine && pytest tests/ -v
+
+# Tests (simulation)
+cd services/simulation && pytest tests/ -v
+
+# Tests (shared packages)
+cd packages/chetak-infra-common && pytest tests/ -v
+cd packages/chetak-config-common && pytest tests/ -v
+
 # Tests (frontend)
 cd services/frontend && npm test
 
@@ -121,6 +129,25 @@ mypy services/backend/src/
 - **Protocols** (`order_lifecycle.py`): Use `DBPool`, `EventBus`, `PubSubChannel` -- never `Any` for infra deps
 - **Guard methods**: Kill-switch/algo/idempotency checks are private methods, not inline in `submit_order`
 
+## Strategy Engine DI Pattern
+
+Strategies declare dependencies via `required_deps` class attribute. Engine injects from `_dep_registry`:
+
+```python
+class MyStrategy(BaseStrategy):
+    required_deps = ("model_server", "fundamental_provider")
+    def __init__(self, model_server=None, fundamental_provider=None): ...
+```
+
+Available DI deps: `model_server` (ML inference), `fundamental_provider` (company financials via backend API).
+
+## Shared Infrastructure Patterns
+
+- **`RedisManager`** (`chetak-infra-common`): Multi-DB lazy connections. Use `await manager.get(db)` not raw `aioredis.from_url()`
+- **`KafkaProducerManager`** (`chetak-infra-common`): `publish()` (durable) or `fire_and_forget()` (low-latency ticks)
+- **`@async_retry()`** (`chetak-config-common`): Decorator for retryable async ops. Never hand-roll retry loops.
+- **`Registry[T]`** (`chetak-config-common`): Generic registry. Use for all dict-based registries.
+
 ## Gotchas
 
 - **Prometheus metrics**: `oms/metrics.py` re-exports from `business_metrics.py`. Never create duplicate metric names.
@@ -131,6 +158,8 @@ mypy services/backend/src/
 - **Monitoring configs**: 6 files in `monitoring/` contain Docker hostnames -- check all when renaming services.
 - **Shared packages in requirements.txt**: Local shared packages (chetak-infra-common, chetak-config-common, etc.) must NOT be listed in service `requirements.txt` — they are pre-installed in `deps-base` `/install` prefix. Listing them causes Docker build failure (pip tries PyPI). Use `requirements-dev.txt` with `-e ../../packages/<name>` for local dev only.
 - **Historical docs**: `docs/archive/` and `docs/progress/` are point-in-time records -- never update during renames.
+- **gRPC codegen**: `generate_protos.py` post-processes `_pb2_grpc.py` for relative imports. Use `grpcio-tools>=1.68.0,<1.69`. Codegen deps are in `scripts/requirements-codegen.txt`, NOT runtime requirements.
+- **NormalizedTick field**: Use `tick.price` not `tick.ltp` -- the field was renamed during the model consolidation.
 
 ## Redis DB Allocation
 
@@ -159,7 +188,6 @@ Skills are auto-discovered by Claude Code. Use `/help` to see available skills i
 | Session Work | Create `docs/progress/YYYY-MM-DD-NN.md` |
 
 Quick commands:
-- Use `/change-tracker` skill after completing any work
 - ADR template: `docs/adr/_TEMPLATE.md`
 - Enhancement template: `docs/enhancements/_TEMPLATE.md`
 
@@ -184,45 +212,9 @@ When multiple agents work concurrently:
 
 ## Common Patterns
 
-### Adding an API Endpoint
-
-```python
-# 1. Command layer: services/backend/src/api/v1/endpoints/feature.py
-@router.post("/feature", response_model=FeatureResponse)
-async def create_feature(
-    request: FeatureRequest,
-    user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
-):
-    # Delegate to Logic layer
-    result = await feature_service.create(request, user.id)
-    return FeatureResponse.model_validate(result)
-
-# 2. Logic layer: services/backend/src/services/feature_service.py
-async def create(request: FeatureRequest, user_id: int) -> Feature:
-    # Pure business logic, no DB/Redis imports
-    validate_feature(request)
-    return Feature(...)
-
-# 3. Adapter layer: services/backend/src/repositories/feature_repo.py
-class FeatureRepository:
-    async def save(self, feature: Feature) -> Feature:
-        # DB interaction here
-        ...
-```
-
-### Adding a Strategy
-
-```python
-# packages/chetak-strategies/src/chetak_strategies/builtin/my_strategy.py
-from chetak_strategies import StrategyBase, register_strategy
-
-@register_strategy("my_strategy")
-class MyStrategy(StrategyBase):
-    async def on_tick(self, tick) -> Signal | None:
-        # Pure logic, no infra imports
-        return None
-```
+- **Adding an API endpoint**: Command layer (`api/v1/endpoints/`) → Logic layer (`services/`) → Adapter layer (`repositories/`). Follow existing endpoints as templates.
+- **Adding a strategy**: Use `@register_strategy("name")` in `packages/chetak-strategies/builtin/`. Declare `required_deps` for DI.
+- **Adding a shared package dep**: Add to `Dockerfile.deps-base`, never to service `requirements.txt`.
 
 ## Do's and Don'ts
 

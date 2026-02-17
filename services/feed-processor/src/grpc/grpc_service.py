@@ -7,11 +7,11 @@ dispatch path in the tiered architecture.
 Typical flow::
 
     Strategy Engine (Pod 6)              Feed Processor (Pod 4)
-    ───────────────────────              ──────────────────────
-    StreamTicks(symbols) ────────────►   register subscriber queue
-                         ◄────────────   yield Tick protobuf messages
-                         ◄────────────   ...
-                         ◄────────────   (until client disconnects)
+    -------------------              ----------------------
+    StreamTicks(symbols) ------------>   register subscriber queue
+                         <------------   yield Tick protobuf messages
+                         <------------   ...
+                         <------------   (until client disconnects)
 
 Proto definition: ``main-system/proto/marketdata/v1/tick_service.proto``
 
@@ -28,17 +28,17 @@ from collections import defaultdict
 
 import grpc
 
-from .metrics import GRPC_BACKPRESSURE, GRPC_SUBSCRIBERS, GRPC_TICKS_SENT
-from .models import NormalizedTick
+from ..metrics import GRPC_BACKPRESSURE, GRPC_SUBSCRIBERS, GRPC_TICKS_SENT
+from ..models import NormalizedTick
 
 logger = logging.getLogger(__name__)
 
-# ── Try to load generated protobuf stubs ───────────────────────────────────
+# -- Try to load generated protobuf stubs --------------------------------------
 # If the stubs haven't been generated yet (``python -m grpc_tools.protoc``),
 # we define lightweight stand-in classes so the rest of the module can load.
 
 try:
-    from .generated.marketdata.v1 import tick_service_pb2, tick_service_pb2_grpc
+    from ..generated.marketdata.v1 import tick_service_pb2, tick_service_pb2_grpc
 
     _PROTO_AVAILABLE = True
 except Exception:
@@ -50,7 +50,7 @@ except Exception:
     )
 
 
-# ── Tick protobuf helper ──────────────────────────────────────────────────
+# -- Tick protobuf helper ------------------------------------------------------
 
 def _tick_to_proto(tick: NormalizedTick):
     """Convert a ``NormalizedTick`` to a protobuf ``Tick`` message."""
@@ -74,7 +74,7 @@ def _tick_to_proto(tick: NormalizedTick):
     )
 
 
-# ── TickServicer ──────────────────────────────────────────────────────────
+# -- TickServicer --------------------------------------------------------------
 
 class TickServicer:
     """gRPC server embedded in the Feed Processor.
@@ -89,7 +89,7 @@ class TickServicer:
         self._lock = asyncio.Lock()
         self._total_subscribers = 0
 
-    # ── RPC implementations ────────────────────────────────────────────
+    # -- RPC implementations ---------------------------------------------------
 
     async def StreamTicks(self, request, context):
         """Server-streaming RPC: yields ``Tick`` messages for requested symbols."""
@@ -152,7 +152,7 @@ class TickServicer:
             ticks_per_second=0,  # updated by metrics
         )
 
-    # ── Broadcast (called by TieredDispatcher) ─────────────────────────
+    # -- Broadcast (called by TieredDispatcher) --------------------------------
 
     async def broadcast_tick(self, tick: NormalizedTick) -> None:
         """Fan-out a tick to all gRPC subscribers for that symbol.
@@ -178,7 +178,7 @@ class TickServicer:
         return self._total_subscribers
 
 
-# ── Server lifecycle ──────────────────────────────────────────────────────
+# -- Server lifecycle ----------------------------------------------------------
 
 async def start_grpc_server(
     servicer: TickServicer,

@@ -7,11 +7,12 @@ Broker-specific credentials use the broker name as prefix
 
 from __future__ import annotations
 
+from chetak_config_common import ChetakBaseSettings
 from pydantic import Field
 from pydantic_settings import BaseSettings
 
 
-class FeedConfig(BaseSettings):
+class FeedConfig(ChetakBaseSettings):
     """All feed-processor environment variables (Pod 4)."""
 
     # ── gRPC ──────────────────────────────────────────────────────────

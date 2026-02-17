@@ -399,7 +399,7 @@ services:
     image: chetak/rider:dev
     container_name: chetak-scribe
     restart: unless-stopped
-    command: [ "python", "src/projection_worker.py" ]
+    command: [ "python", "-m", "src.projections.projection_worker" ]
     healthcheck:
       test: [ "CMD-SHELL", "python -c \"import os,signal; os.kill(1, 0)\" || exit 1" ]
       interval: 30s
@@ -433,7 +433,7 @@ services:
     image: chetak/rider:dev
     container_name: chetak-sentinel
     restart: unless-stopped
-    command: [ "python", "src/compliance_worker.py" ]
+    command: [ "python", "-m", "src.compliance.compliance_worker" ]
     healthcheck:
       test: [ "CMD-SHELL", "python -c \"import os,signal; os.kill(1, 0)\" || exit 1" ]
       interval: 30s

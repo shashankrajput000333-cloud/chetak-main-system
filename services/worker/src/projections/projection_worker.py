@@ -25,19 +25,19 @@ async def main() -> None:
     kafka_bootstrap = os.getenv("WORKER_KAFKA_BOOTSTRAP", "herald:9092")
     redis_url = os.getenv("WORKER_REDIS_URL", "redis://pulse:6379/0")
     database_url = os.getenv("WORKER_DATABASE_URL", "")
-    
+
     if not database_url:
         logger.error("WORKER_DATABASE_URL environment variable not set")
         return
 
     logger.info("Starting Projection Worker...")
-    
+
     # Initialize connections
     redis_mgr = RedisManager(base_url=redis_url.rsplit("/", 1)[0]
                              if redis_url.count("/") > 2 else redis_url)
     redis_client = await redis_mgr.get(0)
     db_engine = create_async_engine(database_url, echo=False)
-    
+
     # Initialize consumer
     consumer = EventConsumer(
         bootstrap_servers=kafka_bootstrap,
@@ -45,21 +45,21 @@ async def main() -> None:
         redis_client=redis_client,
         db_engine=db_engine,
     )
-    
+
     # Handle shutdown signals
     loop = asyncio.get_running_loop()
     stop_event = asyncio.Event()
-    
+
     def signal_handler() -> None:
         logger.info("Shutdown signal received")
         stop_event.set()
-        
+
     for sig in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(sig, signal_handler)
-    
+
     # Start consumer
     await consumer.start()
-    
+
     try:
         # Wait for stop signal
         await stop_event.wait()

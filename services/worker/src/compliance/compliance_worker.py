@@ -12,7 +12,7 @@ import orjson
 from chetak_infra_common import KafkaProducerManager
 from sqlalchemy.ext.asyncio import create_async_engine
 
-from compliance.otr_calculator import OTRCalculator
+from .otr_calculator import OTRCalculator
 
 # Configure logging
 logging.basicConfig(

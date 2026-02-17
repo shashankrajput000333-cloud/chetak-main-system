@@ -3,13 +3,13 @@
 For every incoming ``NormalizedTick`` the dispatcher writes to all three
 data paths **concurrently**:
 
-    ┌──────────────────────────────────────────────────────┐
-    │  Path        │ Target          │ Latency  │ Purpose  │
-    ├──────────────┼─────────────────┼──────────┼──────────┤
-    │ Critical     │ gRPC stream     │ <200 us  │ Strategy │
-    │ Fast         │ Redis Streams   │ <500 us  │ Consumers│
-    │ Durable      │ Kafka topic     │ <10 ms   │ History  │
-    └──────────────────────────────────────────────────────┘
+    +------------------------------------------------------+
+    |  Path        | Target          | Latency  | Purpose  |
+    +--------------+-----------------+----------+----------+
+    | Critical     | gRPC stream     | <200 us  | Strategy |
+    | Fast         | Redis Streams   | <500 us  | Consumers|
+    | Durable      | Kafka topic     | <10 ms   | History  |
+    +------------------------------------------------------+
 
 The Redis writer uses a **batched pipeline** (5 ms window, up to 50 items)
 with the 40-byte ``BinaryTickCodec`` encoding.
@@ -29,9 +29,9 @@ from chetak_infra_common import KafkaProducerManager, RedisManager
 from redis.asyncio import Redis
 
 from .codec import BinaryTickCodec
-from .config import FeedConfig
-from .grpc_service import TickServicer
-from .metrics import (
+from ..config import FeedConfig
+from ..grpc.grpc_service import TickServicer
+from ..metrics import (
     KAFKA_BACKPRESSURE,
     KAFKA_QUEUE_SIZE,
     KAFKA_SEND_ERRORS,
@@ -42,7 +42,7 @@ from .metrics import (
     REDIS_WRITE_ERRORS,
     REDIS_WRITES,
 )
-from .models import NormalizedTick
+from ..models import NormalizedTick
 
 logger = logging.getLogger(__name__)
 
@@ -112,7 +112,7 @@ class TieredDispatcher:
 
         dispatcher = TieredDispatcher(config, grpc_servicer)
         await dispatcher.start()
-        await dispatcher.dispatch(tick)      # hot path – called per tick
+        await dispatcher.dispatch(tick)      # hot path -- called per tick
         await dispatcher.shutdown()
     """
 
@@ -147,7 +147,7 @@ class TieredDispatcher:
         # Control
         self._shutdown_event = asyncio.Event()
 
-    # ── Lifecycle ──────────────────────────────────────────────────────
+    # -- Lifecycle -------------------------------------------------------------
 
     async def start(self) -> None:
         """Connect to Redis + Kafka and start background writer loops.
@@ -243,7 +243,7 @@ class TieredDispatcher:
             await self._redis.close()
             logger.info("Redis connection closed")
 
-    # ── Hot path (called per tick) ─────────────────────────────────────
+    # -- Hot path (called per tick) --------------------------------------------
 
     async def dispatch(self, tick: NormalizedTick) -> None:
         """Dispatch a single tick to all three paths.
@@ -252,10 +252,10 @@ class TieredDispatcher:
         gRPC is done inline (async broadcast); Redis and Kafka are queued
         for batched background writes.
         """
-        # ── Path 1: gRPC (Critical Path, <200 us) ─────────────────────
+        # -- Path 1: gRPC (Critical Path, <200 us) ----------------------------
         await self._grpc.broadcast_tick(tick)
 
-        # ── Path 2: Redis (Fast Path, queued for batched write) ────────
+        # -- Path 2: Redis (Fast Path, queued for batched write) ---------------
         try:
             self._redis_queue.put_nowait(
                 {
@@ -269,7 +269,7 @@ class TieredDispatcher:
         except asyncio.QueueFull:
             REDIS_BACKPRESSURE.inc()
 
-        # ── Path 3: Kafka (Durable Path, queued for batched send) ──────
+        # -- Path 3: Kafka (Durable Path, queued for batched send) -------------
         kafka_msg = orjson.dumps(
             {
                 "s": tick.symbol,
@@ -292,12 +292,12 @@ class TieredDispatcher:
         REDIS_QUEUE_SIZE.set(self._redis_queue.qsize())
         KAFKA_QUEUE_SIZE.set(self._kafka_queue.qsize())
 
-    # ── Redis batched writer ───────────────────────────────────────────
+    # -- Redis batched writer --------------------------------------------------
 
     async def _redis_writer_loop(self) -> None:
         """Drain ``_redis_queue`` in micro-batches (5 ms window, max 50 items).
 
-        Uses ``BinaryTickCodec.encode`` → 40-byte binary payloads for Redis
+        Uses ``BinaryTickCodec.encode`` -> 40-byte binary payloads for Redis
         Streams via ``XADD``.
         """
         batch_size = self._config.redis_batch_size
@@ -360,7 +360,7 @@ class TieredDispatcher:
 
             REDIS_QUEUE_SIZE.set(self._redis_queue.qsize())
 
-    # ── Kafka writer ───────────────────────────────────────────────────
+    # -- Kafka writer ----------------------------------------------------------
 
     async def _kafka_writer_loop(self) -> None:
         """Drain ``_kafka_queue`` and send to Kafka.
@@ -400,7 +400,7 @@ class TieredDispatcher:
 
             KAFKA_QUEUE_SIZE.set(self._kafka_queue.qsize())
 
-    # ── Properties for health checks ───────────────────────────────────
+    # -- Properties for health checks ------------------------------------------
 
     @property
     def redis_queue_size(self) -> int:
