@@ -1,6 +1,24 @@
 # Chetak Trading Platform -- Implementation Status
 
-> **Last Updated:** 2026-02-17 | **Overall Progress:** 100% (QCLAW Refactor Complete + Cavalry Edition + Infra Consolidation)
+> **Last Updated:** 2026-02-17 | **Overall Progress:** 100% (QCLAW Refactor Complete + Cavalry Edition + Infra Consolidation + Agent Tooling)
+
+---
+
+## Claude Code Agent Tooling + Financial Services (Feb 17, 2026)
+
+**Agent-assisted development tooling, compliance automation, fundamental data integration.**
+
+| Item | Status | Details |
+|------|--------|---------|
+| **5 Claude Code Agents** | DONE | security-reviewer, database-reviewer, trading-systems-reviewer, docker-reviewer, performance-analyzer |
+| **Portfolio Analysis Skill** | DONE | `/portfolio-analysis` — queries live DB via API or direct SQL |
+| **AgentShield Audit** | DONE | Grade B (75/100) — 0 critical, 0 high findings |
+| **Daily Performance Narrative** | DONE | Celery task `worker.send_daily_narrative` — 15:50 IST |
+| **Weekly Compliance Report** | DONE | Celery task `worker.generate_compliance_report` — Fridays 16:00 IST |
+| **Compliance Report API** | DONE | `POST /api/v1/audit/compliance-report` — async via Celery |
+| **Fundamental Data Model** | DONE | `FundamentalData` dataclass + DB table + repository |
+| **Fundamentals API** | DONE | `GET /api/v1/market-data/fundamentals/{symbol}` |
+| **NSE Data Ingestion** | DONE | `scripts/ingest_fundamentals.py` — NIFTY 50 fundamentals |
 
 ---
 

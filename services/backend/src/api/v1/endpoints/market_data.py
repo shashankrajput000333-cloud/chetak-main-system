@@ -74,6 +74,25 @@ class GapResponse(BaseModel):
     gap_count: int
 
 
+class FundamentalResponse(BaseModel):
+    symbol: str
+    pe_ratio: float | None = None
+    pb_ratio: float | None = None
+    market_cap: float | None = None
+    sector: str = ""
+    industry: str = ""
+    earnings_date: str | None = None
+    dividend_yield: float | None = None
+    eps: float | None = None
+    book_value: float | None = None
+    face_value: float | None = None
+    high_52w: float | None = None
+    low_52w: float | None = None
+    updated_at: str = ""
+
+    model_config = ConfigDict(from_attributes=True)
+
+
 class PipelineStatus(BaseModel):
     ohlcv_1m_latest_ts: str | None = None
     ohlcv_1m_row_count: int = 0
@@ -210,4 +229,38 @@ async def pipeline_status():
         ohlcv_1m_row_count=ohlcv_row["cnt"] if ohlcv_row else 0,
         ticks_latest_ts=ticks_row["latest"] if ticks_row else None,
         ticks_row_count=ticks_row["cnt"] if ticks_row else 0,
+    )
+
+
+@router.get("/fundamentals/{symbol}", response_model=FundamentalResponse, dependencies=[Depends(require_roles("user", "admin"))])
+async def get_fundamentals(symbol: str):
+    """Return fundamental data for a symbol (PE, market cap, sector, etc.)."""
+    db = Database.instance()
+    pool = db.pool
+    if pool is None:
+        raise HTTPException(status_code=503, detail="Database not available")
+
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow(
+            "SELECT * FROM fundamental_data WHERE symbol = $1", symbol,
+        )
+
+    if not row:
+        raise HTTPException(status_code=404, detail=f"No fundamental data for {symbol}")
+
+    return FundamentalResponse(
+        symbol=row["symbol"],
+        pe_ratio=float(row["pe_ratio"]) if row.get("pe_ratio") else None,
+        pb_ratio=float(row["pb_ratio"]) if row.get("pb_ratio") else None,
+        market_cap=float(row["market_cap"]) if row.get("market_cap") else None,
+        sector=row.get("sector", ""),
+        industry=row.get("industry", ""),
+        earnings_date=str(row["earnings_date"]) if row.get("earnings_date") else None,
+        dividend_yield=float(row["dividend_yield"]) if row.get("dividend_yield") else None,
+        eps=float(row["eps"]) if row.get("eps") else None,
+        book_value=float(row["book_value"]) if row.get("book_value") else None,
+        face_value=float(row["face_value"]) if row.get("face_value") else None,
+        high_52w=float(row["high_52w"]) if row.get("high_52w") else None,
+        low_52w=float(row["low_52w"]) if row.get("low_52w") else None,
+        updated_at=str(row.get("updated_at", "")),
     )

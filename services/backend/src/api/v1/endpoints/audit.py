@@ -1,13 +1,16 @@
 """Audit log API endpoints -- read-only access for admin users."""
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Query
+import logging
+
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
 from ....core.auth import require_roles
 from ...deps import get_db_pool
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
 
 
 class AuditEntryResponse(BaseModel):
@@ -122,3 +125,29 @@ async def list_audit_log(
         page=page,
         page_size=page_size,
     )
+
+
+class ComplianceReportResponse(BaseModel):
+    task_id: str
+    status: str = "generating"
+
+
+@router.post("/compliance-report", response_model=ComplianceReportResponse)
+async def generate_compliance_report(
+    _: dict = Depends(require_roles("admin")),
+    period_days: int = Query(7, ge=1, le=90),
+):
+    """Trigger async compliance report generation via worker. Returns task ID for polling."""
+    try:
+        from celery import Celery
+
+        worker_app = Celery("chetak-worker", broker="redis://pulse:6379/0")
+        result = worker_app.send_task(
+            "worker.generate_compliance_report",
+            args=[period_days],
+            queue="notifications",
+        )
+        return ComplianceReportResponse(task_id=result.id, status="generating")
+    except Exception as exc:
+        logger.exception("Failed to enqueue compliance report task")
+        raise HTTPException(status_code=500, detail=str(exc))

@@ -83,7 +83,15 @@
       "Bash(bash scripts/build.sh:*)",
       "Bash(ss:*)",
       "Bash(docker stop:*)",
-      "Bash(grep:*)"
+      "Bash(grep:*)",
+      "Bash(git worktree:*)",
+      "Bash(git worktree remove:*)",
+      "Bash(./scripts/build.sh:*)",
+      "WebFetch(domain:www.anthropic.com)",
+      "WebFetch(domain:claude.ai)",
+      "Bash(gh api:*)",
+      "WebFetch(domain:github.com)",
+      "WebSearch"
     ]
   }
 }

@@ -8,3 +8,5 @@ from . import notification_tasks  # noqa: F401
 from . import order_tasks  # noqa: F401
 from . import ml_tasks  # noqa: F401
 from . import simulation_tasks  # noqa: F401
+from . import daily_narrative  # noqa: F401
+from . import compliance_report  # noqa: F401

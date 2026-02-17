@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Claude Code Agent Tooling + Financial Services Enhancements (2026-02-17)
+
+#### Added
+- **5 specialized Claude Code agents** (`.claude/agents/`): security-reviewer, database-reviewer, trading-systems-reviewer, docker-reviewer, performance-analyzer — each with Chetak-specific review criteria and read-only tool access
+- **Portfolio analysis skill** (`.claude/skills/portfolio-analysis/`): User-invocable `/portfolio-analysis` skill that queries live TimescaleDB data via backend API or direct DB connection
+- **Daily performance narrative** (`services/worker/src/tasks/daily_narrative.py`): Rich strategy-attributed EOD report with P&L attribution, top movers, risk snapshot, open positions — sent via Telegram at 15:50 IST
+- **Compliance report generator** (`services/worker/src/tasks/compliance_report.py`): Automated weekly SEBI compliance reporting with OTR per algo, order quality metrics, risk events, execution quality — scheduled Fridays 16:00 IST
+- **Compliance report API endpoint** (`POST /api/v1/audit/compliance-report`): On-demand compliance report generation via Celery async task
+- **Fundamental data model** (`packages/chetak-models/src/chetak_models/fundamental.py`): `FundamentalData` dataclass for PE, PB, market cap, sector, earnings, dividend yield, 52-week range
+- **Fundamental data DB table** (`infrastructure/timescaledb/init.sql`): `fundamental_data` table with sector index
+- **Fundamental data repository** (`services/backend/src/repositories/`): `FundamentalDataRepository` ABC + `PgFundamentalDataRepository` implementation with upsert
+- **Fundamentals API endpoint** (`GET /api/v1/market-data/fundamentals/{symbol}`): Query fundamental data per symbol
+- **NSE fundamentals ingestion script** (`scripts/ingest_fundamentals.py`): Scrapes NSE India for NIFTY 50 fundamentals, upserts into DB
+- **Portfolio query script** (`scripts/portfolio_query.py`): CLI tool for quick portfolio analysis (summary, positions, pnl, risk, compliance)
+- **AgentShield security scan** (`docs/security/agentshield-report.md`): Baseline security audit of `.claude/` configuration — Grade B (75/100)
+
+#### Changed
+- **Celery beat schedule**: Added `daily-narrative-report` (15:50 IST) and `weekly-compliance-report` (Friday 16:00 IST) task schedules
+- **`.claude/settings.json`**: Added permissions deny rules for destructive operations (chmod 777, git push --force, git reset --hard)
+
 ### Shared Infrastructure Consolidation (2026-02-17)
 
 #### Added

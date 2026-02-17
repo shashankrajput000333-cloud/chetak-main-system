@@ -250,6 +250,27 @@ CREATE TABLE IF NOT EXISTS instruments (
 CREATE INDEX IF NOT EXISTS idx_instruments_symbol ON instruments (symbol, exchange);
 CREATE INDEX IF NOT EXISTS idx_instruments_expiry ON instruments (expiry_date) WHERE expiry_date IS NOT NULL;
 
+-- Fundamental data (company financials for strategy enrichment)
+CREATE TABLE IF NOT EXISTS fundamental_data (
+    id SERIAL PRIMARY KEY,
+    symbol VARCHAR(50) UNIQUE NOT NULL,
+    pe_ratio NUMERIC(10,2),
+    pb_ratio NUMERIC(10,2),
+    market_cap NUMERIC(20,2),       -- INR crores
+    sector VARCHAR(100) DEFAULT '',
+    industry VARCHAR(100) DEFAULT '',
+    earnings_date DATE,
+    dividend_yield NUMERIC(6,2),
+    eps NUMERIC(12,2),
+    book_value NUMERIC(12,2),
+    face_value NUMERIC(8,2),
+    high_52w NUMERIC(12,2),
+    low_52w NUMERIC(12,2),
+    updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_fundamental_sector ON fundamental_data (sector);
+
 -- Audit log
 CREATE TABLE IF NOT EXISTS audit_log (
     id SERIAL PRIMARY KEY,

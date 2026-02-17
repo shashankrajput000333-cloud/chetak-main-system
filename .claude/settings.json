@@ -16,5 +16,12 @@
     "superpowers@claude-plugins-official": true,
     "typescript-lsp@claude-plugins-official": true,
     "Notion@claude-plugins-official": true
+  },
+  "permissions": {
+    "deny": [
+      "Bash(chmod 777:*)",
+      "Bash(git push --force:*)",
+      "Bash(git reset --hard:*)"
+    ]
   }
 }

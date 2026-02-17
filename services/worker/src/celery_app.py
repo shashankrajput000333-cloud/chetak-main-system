@@ -156,6 +156,23 @@ app.conf.update(
             "kwargs": {"lookback_days": 90},
             "options": {"queue": "ml"},
         },
+
+        # ── Daily Narrative Report ─────────────────────────────────────────
+        # Rich performance report: 15:50 IST (after EOD summary at 15:45)
+        "daily-narrative-report": {
+            "task": "worker.send_daily_narrative",
+            "schedule": crontab(hour=15, minute=50),
+            "options": {"queue": "notifications"},
+        },
+
+        # ── Weekly Compliance Report ───────────────────────────────────────
+        # SEBI compliance report: Friday 16:00 IST
+        "weekly-compliance-report": {
+            "task": "worker.generate_compliance_report",
+            "schedule": crontab(day_of_week=5, hour=16, minute=0),
+            "args": [7],
+            "options": {"queue": "notifications"},
+        },
     },
 
     # Task routing
@@ -180,6 +197,8 @@ app.conf.update(
         "worker.notify_signal": {"queue": "notifications"},
         "worker.sync_positions": {"queue": "orders"},
         "worker.send_eod_summary": {"queue": "notifications"},
+        "worker.send_daily_narrative": {"queue": "notifications"},
+        "worker.generate_compliance_report": {"queue": "notifications"},
     },
 )
 

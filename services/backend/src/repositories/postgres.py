@@ -42,6 +42,8 @@ from .base import (
     FillRepository,
     InstrumentRecord,
     InstrumentRepository,
+    FundamentalDataRecord,
+    FundamentalDataRepository,
 )
 
 logger = logging.getLogger(__name__)
@@ -52,7 +54,7 @@ __all__ = [
     "PgPaperTradingSessionRepository", "PgMonteCarloResultRepository",
     "PgRiskSnapshotRepository", "PgPerformanceReportRepository",
     "PgTradeLogRepository", "PgMarginSnapshotRepository", "PgFillRepository",
-    "PgInstrumentRepository",
+    "PgInstrumentRepository", "PgFundamentalDataRepository",
 ]
 
 
@@ -874,4 +876,68 @@ class PgInstrumentRepository(InstrumentRepository):
             expiry_date=r.get("expiry_date"), strike_price=float(r["strike_price"]) if r.get("strike_price") else None,
             option_type=r.get("option_type"), sector=r.get("sector", ""),
             isin=r.get("isin", ""), is_active=r["is_active"],
+        )
+
+
+class PgFundamentalDataRepository(FundamentalDataRepository):
+    """asyncpg-backed fundamental data repository."""
+
+    def __init__(self, pool: asyncpg.Pool) -> None:
+        self._pool = pool
+
+    async def get_by_symbol(self, symbol: str) -> FundamentalDataRecord | None:
+        row = await self._pool.fetchrow(
+            "SELECT * FROM fundamental_data WHERE symbol = $1", symbol,
+        )
+        return self._to_record(row) if row else None
+
+    async def get_sector_peers(self, sector: str, limit: int = 20) -> list[FundamentalDataRecord]:
+        rows = await self._pool.fetch(
+            "SELECT * FROM fundamental_data WHERE sector = $1 ORDER BY market_cap DESC NULLS LAST LIMIT $2",
+            sector, limit,
+        )
+        return [self._to_record(r) for r in rows]
+
+    async def upsert(self, record: FundamentalDataRecord) -> int:
+        row = await self._pool.fetchrow(
+            """INSERT INTO fundamental_data
+                (symbol, pe_ratio, pb_ratio, market_cap, sector, industry,
+                 earnings_date, dividend_yield, eps, book_value, face_value,
+                 high_52w, low_52w)
+               VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+               ON CONFLICT (symbol)
+               DO UPDATE SET pe_ratio=$2, pb_ratio=$3, market_cap=$4, sector=$5,
+                industry=$6, earnings_date=$7, dividend_yield=$8, eps=$9,
+                book_value=$10, face_value=$11, high_52w=$12, low_52w=$13,
+                updated_at=NOW()
+               RETURNING id""",
+            record.symbol, record.pe_ratio, record.pb_ratio, record.market_cap,
+            record.sector, record.industry, record.earnings_date,
+            record.dividend_yield, record.eps, record.book_value,
+            record.face_value, record.high_52w, record.low_52w,
+        )
+        return row["id"] if row else 0
+
+    async def list_all(self, limit: int = 500) -> list[FundamentalDataRecord]:
+        rows = await self._pool.fetch(
+            "SELECT * FROM fundamental_data ORDER BY symbol LIMIT $1", limit,
+        )
+        return [self._to_record(r) for r in rows]
+
+    @staticmethod
+    def _to_record(r: asyncpg.Record) -> FundamentalDataRecord:
+        return FundamentalDataRecord(
+            id=r["id"], symbol=r["symbol"],
+            pe_ratio=float(r["pe_ratio"]) if r.get("pe_ratio") else None,
+            pb_ratio=float(r["pb_ratio"]) if r.get("pb_ratio") else None,
+            market_cap=float(r["market_cap"]) if r.get("market_cap") else None,
+            sector=r.get("sector", ""), industry=r.get("industry", ""),
+            earnings_date=r.get("earnings_date"),
+            dividend_yield=float(r["dividend_yield"]) if r.get("dividend_yield") else None,
+            eps=float(r["eps"]) if r.get("eps") else None,
+            book_value=float(r["book_value"]) if r.get("book_value") else None,
+            face_value=float(r["face_value"]) if r.get("face_value") else None,
+            high_52w=float(r["high_52w"]) if r.get("high_52w") else None,
+            low_52w=float(r["low_52w"]) if r.get("low_52w") else None,
+            updated_at=r.get("updated_at"),
         )
