@@ -13,6 +13,7 @@ import asyncio
 import logging
 
 import orjson
+from chetak_infra_common import RedisManager
 from redis.asyncio import Redis
 
 from ..metrics import FILLS_DROPPED, FILLS_RECEIVED, ORDERS_PUBLISHED
@@ -43,8 +44,12 @@ class OrderPublisher:
         fill_channel: str = "orders:fill",
         paper_mode: bool = False,
         paper_slippage_bps: float = 5.0,
+        redis_manager: RedisManager | None = None,
+        redis_db: int = 5,
     ) -> None:
         self._redis_url = redis_url
+        self._redis_manager = redis_manager
+        self._redis_db = redis_db
         self._order_channel = order_channel
         self._fill_channel = fill_channel
         self._paper_mode = paper_mode
@@ -57,9 +62,12 @@ class OrderPublisher:
 
     async def connect(self) -> None:
         """Connect to Redis and start fill subscription."""
-        self._redis = Redis.from_url(self._redis_url, decode_responses=False)
-        await self._redis.ping()
-        logger.info("OrderPublisher connected to Redis: %s", self._redis_url)
+        if self._redis_manager:
+            self._redis = await self._redis_manager.get(self._redis_db, decode_responses=False)
+        else:
+            self._redis = Redis.from_url(self._redis_url, decode_responses=False)
+            await self._redis.ping()
+        logger.info("OrderPublisher connected to Redis (db=%d)", self._redis_db)
 
         # Subscribe to fills
         self._pubsub = self._redis.pubsub()

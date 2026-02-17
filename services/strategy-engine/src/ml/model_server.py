@@ -25,6 +25,7 @@ import pickle
 import time
 
 import numpy as np
+from chetak_infra_common import RedisManager
 from redis.asyncio import Redis
 
 from ..metrics import ML_INFERENCE_LATENCY, ML_INFERENCES, ML_MODEL_LOADED
@@ -54,8 +55,12 @@ class ModelServer:
         self,
         redis_url: str = "redis://pulse:6379/4",
         model_types: tuple[str, ...] = _DEFAULT_MODEL_TYPES,
+        redis_manager: RedisManager | None = None,
+        redis_db: int = 4,
     ) -> None:
         self._redis_url = redis_url
+        self._redis_manager = redis_manager
+        self._redis_db = redis_db
         self._redis: Redis | None = None
         self._models: dict[str, object] = {}
         self._model_versions: dict[str, str] = {}
@@ -77,9 +82,12 @@ class ModelServer:
         self._accuracy_drop_days: int = 3  # days of low accuracy before retire
 
     async def connect(self) -> None:
-        self._redis = Redis.from_url(self._redis_url, decode_responses=False)
-        await self._redis.ping()
-        logger.info("ModelServer connected to Redis: %s", self._redis_url)
+        if self._redis_manager:
+            self._redis = await self._redis_manager.get(self._redis_db, decode_responses=False)
+        else:
+            self._redis = Redis.from_url(self._redis_url, decode_responses=False)
+            await self._redis.ping()
+        logger.info("ModelServer connected to Redis (db=%d)", self._redis_db)
 
     async def close(self) -> None:
         if self._redis:
@@ -224,8 +232,11 @@ class ModelServer:
         while True:
             sub_redis: Redis | None = None
             try:
-                sub_redis = Redis.from_url(self._redis_url, decode_responses=True)
-                await sub_redis.ping()
+                if self._redis_manager:
+                    sub_redis = await self._redis_manager.get(self._redis_db, decode_responses=True)
+                else:
+                    sub_redis = Redis.from_url(self._redis_url, decode_responses=True)
+                    await sub_redis.ping()
                 pubsub = sub_redis.pubsub()
                 await pubsub.subscribe(channel)
                 logger.info("Subscribed to '%s' for model expiry handling", channel)
@@ -263,7 +274,7 @@ class ModelServer:
                 await asyncio.sleep(retry_delay)
                 retry_delay = min(retry_delay * 2, max_retry_delay)
             finally:
-                if sub_redis is not None:
+                if sub_redis is not None and not self._redis_manager:
                     try:
                         await sub_redis.close()
                     except Exception:
@@ -277,8 +288,11 @@ class ModelServer:
         while True:
             sub_redis: Redis | None = None
             try:
-                sub_redis = Redis.from_url(self._redis_url, decode_responses=True)
-                await sub_redis.ping()
+                if self._redis_manager:
+                    sub_redis = await self._redis_manager.get(self._redis_db, decode_responses=True)
+                else:
+                    sub_redis = Redis.from_url(self._redis_url, decode_responses=True)
+                    await sub_redis.ping()
                 pubsub = sub_redis.pubsub()
                 await pubsub.subscribe(_RELOAD_CHANNEL)
                 logger.info("Subscribed to '%s' for model hot-reload", _RELOAD_CHANNEL)
@@ -308,7 +322,7 @@ class ModelServer:
                 await asyncio.sleep(retry_delay)
                 retry_delay = min(retry_delay * 2, max_retry_delay)
             finally:
-                if sub_redis is not None:
+                if sub_redis is not None and not self._redis_manager:
                     try:
                         await sub_redis.close()
                     except Exception:

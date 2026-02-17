@@ -14,7 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Volume names updated**: vault-data, pulse-data, herald-data, watchtower-data, mirror-data, chronicle-data, tracer-data.
 
 ### Build Optimization
-- **Shared base image `chetak/deps-base:dev`**: All 8 shared packages installed once; service Dockerfiles inherit via `FROM chetak/deps-base:dev`. Eliminates ~6 min redundant installs across 8 services.
+- **Shared base image `chetak/deps-base:dev`**: All 9 shared packages installed once (incl. chetak-infra-common); service Dockerfiles inherit via `FROM chetak/deps-base:dev`. Eliminates ~6 min redundant installs across 8 services.
 - **BuildKit pip cache mounts**: All Dockerfiles use `--mount=type=cache,target=/root/.cache/pip` for 30-60% faster rebuilds.
 - **CPU-only PyTorch**: `worker-ml` (guru) uses `--extra-index-url https://download.pytorch.org/whl/cpu` — image drops from ~6 GB to ~1.5 GB.
 - **Build script**: `scripts/build.sh` builds deps-base first, then all services in parallel.
@@ -46,6 +46,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Auto-Migrations**: Added `backend-migrator` init service to `docker-compose.yml`. Runs `alembic upgrade head` before backend starts. Backend now depends on migration completion.
 
 ## [Unreleased]
+
+### Shared Infrastructure Consolidation (2026-02-17)
+
+#### Added
+- **`chetak-infra-common` shared package** (`packages/chetak-infra-common/`): Centralized Redis and Kafka client management with production defaults
+- **`RedisManager`**: Multi-DB lazy connection manager keyed by `(db, decode_responses)` tuple, convenience properties for OMS(5)/cache(3)/feed(1)/ML(4), async context manager support
+- **`KafkaProducerManager`**: Managed `AIOKafkaProducer` with production defaults (lz4 compression, `acks="all"`, `linger_ms=5`, orjson value serializer), `publish()` (durable with `send_and_wait`) and `fire_and_forget()` (low-latency)
+- **17 new tests** for `chetak-infra-common`: 8 RedisManager + 9 KafkaProducerManager
+
+#### Fixed
+- **Strategy engine Kafka compression bug**: `KafkaEventProducer` was creating `AIOKafkaProducer` without `compression_type="lz4"` and `acks="all"` — signals and risk events were sent uncompressed without full broker acknowledgement
+- **Feed processor Redis DB mismatch**: Was connecting to DB 0 instead of DB 1 (Feed/Ticks DB)
+- **Projection worker Redis DB mismatch**: Was connecting to DB 0 instead of designated DB
+
+#### Refactored
+- **Backend** (`redis_client.py`, `kafka_client.py`): Thin re-exports from `chetak_infra_common` (backward compatible)
+- **Strategy Engine** (5 files): `KafkaEventProducer`, `OrderPublisher`, `PositionReporter`, `StrategyExecutionEngine`, `ModelServer` — all Redis/Kafka via injected managers
+- **Feed Processor** (`processor.py`, `dispatcher.py`): Redis via `RedisManager.get(1)`, Kafka via `KafkaProducerManager` with `enable_idempotence=True`
+- **Worker** (`projection_worker.py`, `maintenance_tasks.py`, `compliance_worker.py`): Redis/Kafka health checks and compliance publisher standardized
+- **Simulation** (`live_tick_consumer.py`, `engine.py`, `backtest_routes.py`): All Redis via `RedisManager.get(db)`
+- **Docker `Dockerfile.deps-base`**: Added 9th shared package to base image
 
 ### Strategy Engine Architecture Upgrade (2026-02-17)
 

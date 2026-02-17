@@ -17,6 +17,7 @@ import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
+from chetak_infra_common import RedisManager
 from chetak_models import NormalizedTick
 from chetak_models.enums import OrderSide, SignalType
 from chetak_strategies import STRATEGY_REGISTRY
@@ -111,10 +112,12 @@ class PaperTradingEngine:
         oms_config: SimulatedOMSConfig | None = None,
         redis_url: str = "redis://pulse:6379",
         redis_tick_db: int = 1,
+        redis_manager: RedisManager | None = None,
     ) -> None:
         self._session_id = session_id or f"paper_{int(time.time())}"
         self._redis_url = redis_url
         self._redis_tick_db = redis_tick_db
+        self._redis_manager = redis_manager or RedisManager(base_url=redis_url)
         self._oms = SimulatedOMS(oms_config)
         self.portfolio = VirtualPortfolio(
             initial_capital=initial_capital,
@@ -167,14 +170,8 @@ class PaperTradingEngine:
 
         # ── Connect to Redis ──────────────────────────────────────────
         try:
-            import redis.asyncio as aioredis
-            self._redis = aioredis.from_url(
-                self._redis_url,
-                db=self._redis_tick_db,
-                decode_responses=True,
-            )
-            await self._redis.ping()
-            logger.info("Connected to Redis for paper trading ticks")
+            self._redis = await self._redis_manager.get(self._redis_tick_db)
+            logger.info("Connected to Redis for paper trading ticks (db=%d)", self._redis_tick_db)
         except Exception as exc:
             logger.warning("Redis connection failed, paper trading will wait for manual ticks: %s", exc)
             self._redis = None
@@ -323,9 +320,8 @@ class PaperTradingEngine:
             await asyncio.gather(*self._tasks, return_exceptions=True)
         self._tasks.clear()
 
-        if self._redis:
-            await self._redis.close()
-            self._redis = None
+        await self._redis_manager.close_all()
+        self._redis = None
 
         self.portfolio.record_equity()
 

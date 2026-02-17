@@ -10,7 +10,7 @@ from __future__ import annotations
 import logging
 
 import asyncpg
-from redis.asyncio import Redis
+from chetak_infra_common import KafkaProducerManager, RedisManager
 
 from ..celery_app import app
 from ..config import WorkerConfig
@@ -98,10 +98,11 @@ async def _async_health_check() -> dict:
 
     # Redis
     try:
-        redis = Redis.from_url(f"{config.redis_url}/0", decode_responses=True)
-        await redis.ping()
+        redis_mgr = RedisManager(base_url=config.redis_url)
+        r = await redis_mgr.get(0)
+        await r.ping()
         checks["redis"] = True
-        await redis.close()
+        await redis_mgr.close_all()
     except Exception:
         logger.warning("Health check: Redis unreachable")
 
@@ -116,12 +117,10 @@ async def _async_health_check() -> dict:
 
     # Kafka
     try:
-        from aiokafka import AIOKafkaProducer
-
-        producer = AIOKafkaProducer(bootstrap_servers=config.kafka_bootstrap)
-        await producer.start()
+        kafka_mgr = KafkaProducerManager(bootstrap_servers=config.kafka_bootstrap)
+        await kafka_mgr.start()
         checks["kafka"] = True
-        await producer.stop()
+        await kafka_mgr.stop()
     except Exception:
         logger.warning("Health check: Kafka unreachable")
 

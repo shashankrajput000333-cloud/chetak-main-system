@@ -25,6 +25,7 @@ import time
 from enum import Enum
 
 import orjson
+from chetak_infra_common import KafkaProducerManager, RedisManager
 from redis.asyncio import Redis
 
 from .codec import BinaryTickCodec
@@ -119,9 +120,11 @@ class TieredDispatcher:
         self,
         config: FeedConfig,
         grpc_servicer: TickServicer,
+        redis_manager: RedisManager | None = None,
     ) -> None:
         self._config = config
         self._grpc = grpc_servicer
+        self._redis_manager = redis_manager
 
         # Redis
         self._redis: Redis | None = None
@@ -156,12 +159,15 @@ class TieredDispatcher:
         # Redis (retry up to 5 times)
         for attempt in range(5):
             try:
-                self._redis = Redis.from_url(
-                    self._config.redis_url,
-                    decode_responses=False,
-                    socket_keepalive=True,
-                )
-                await self._redis.ping()
+                if self._redis_manager:
+                    self._redis = await self._redis_manager.get(1, decode_responses=False)
+                else:
+                    self._redis = Redis.from_url(
+                        self._config.redis_url,
+                        decode_responses=False,
+                        socket_keepalive=True,
+                    )
+                    await self._redis.ping()
                 logger.info("Redis connected: %s", self._config.redis_url)
                 break
             except Exception:
@@ -175,19 +181,17 @@ class TieredDispatcher:
                 await asyncio.sleep(delay)
 
         # Kafka (retry up to 5 times)
-        from aiokafka import AIOKafkaProducer
-
+        self._kafka_mgr = KafkaProducerManager(
+            bootstrap_servers=self._config.kafka_bootstrap_servers,
+            compression_type=self._config.kafka_compression,
+            linger_ms=self._config.kafka_linger_ms,
+            max_batch_size=self._config.kafka_batch_size,
+            enable_idempotence=True,
+        )
         for attempt in range(5):
             try:
-                self._kafka_producer = AIOKafkaProducer(
-                    bootstrap_servers=self._config.kafka_bootstrap_servers,
-                    linger_ms=self._config.kafka_linger_ms,
-                    max_batch_size=self._config.kafka_batch_size,
-                    compression_type=self._config.kafka_compression,
-                    acks="all",
-                    enable_idempotence=True,
-                )
-                await self._kafka_producer.start()
+                await self._kafka_mgr.start()
+                self._kafka_producer = self._kafka_mgr._producer
                 logger.info("Kafka producer started: %s", self._config.kafka_bootstrap_servers)
                 break
             except Exception:
@@ -221,15 +225,21 @@ class TieredDispatcher:
                     task.cancel()
 
         # Flush Kafka
-        if self._kafka_producer is not None:
+        if hasattr(self, "_kafka_mgr"):
+            try:
+                await asyncio.wait_for(self._kafka_mgr.stop(), timeout=60)
+                logger.info("Kafka producer stopped")
+            except asyncio.TimeoutError:
+                logger.error("Kafka stop timed out")
+        elif self._kafka_producer is not None:
             try:
                 await asyncio.wait_for(self._kafka_producer.stop(), timeout=60)
                 logger.info("Kafka producer stopped")
             except asyncio.TimeoutError:
                 logger.error("Kafka stop timed out")
 
-        # Close Redis
-        if self._redis is not None:
+        # Close Redis (owned by RedisManager in processor.py -- skip if managed)
+        if self._redis is not None and not self._redis_manager:
             await self._redis.close()
             logger.info("Redis connection closed")
 

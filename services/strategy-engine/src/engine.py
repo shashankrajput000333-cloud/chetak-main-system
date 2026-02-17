@@ -23,6 +23,8 @@ import asyncio
 import logging
 import time
 
+from chetak_infra_common import RedisManager
+
 from .communication.grpc_tick_consumer import GrpcTickConsumer
 from .communication.order_publisher import OrderPublisher
 from .communication.position_reporter import PositionReporter
@@ -128,9 +130,16 @@ class StrategyExecutionEngine:
             max_exposure=config.max_exposure,
         )
 
+        # Shared Redis manager for all engine Redis needs
+        self._redis_manager = RedisManager(base_url=config.redis_url.rsplit("/", 1)[0]
+                                           if config.redis_url.count("/") > 2
+                                           else config.redis_url)
+
         # ML
         self._model_server = ModelServer(
-            redis_url=f"redis://pulse:6379/{config.redis_ml_db}"
+            redis_url=f"redis://pulse:6379/{config.redis_ml_db}",
+            redis_manager=self._redis_manager,
+            redis_db=config.redis_ml_db,
         )
 
         # Communication
@@ -179,6 +188,8 @@ class StrategyExecutionEngine:
             fill_channel=self._config.fill_channel,
             paper_mode=self._config.paper_mode,
             paper_slippage_bps=self._config.paper_slippage_bps,
+            redis_manager=self._redis_manager,
+            redis_db=5,
         )
         if not self._config.paper_mode:
             await self._order_publisher.connect()
@@ -194,6 +205,8 @@ class StrategyExecutionEngine:
         self._position_reporter = PositionReporter(
             redis_url=self._config.redis_url,
             portfolio=self._portfolio,
+            redis_manager=self._redis_manager,
+            redis_db=5,
         )
         await self._position_reporter.start()
 
@@ -631,6 +644,9 @@ class StrategyExecutionEngine:
         await self._model_server.stop_reload_listener()
         await self._model_server.close()
 
+        # Close shared Redis connections
+        await self._redis_manager.close_all()
+
         logger.info("Engine shutdown complete")
 
     # ── Config Hot Reload ────────────────────────────────────────────
@@ -639,14 +655,8 @@ class StrategyExecutionEngine:
         """Subscribe to Redis config updates for live strategy param reload."""
         import json
 
-        try:
-            import redis.asyncio as aioredis
-        except ImportError:
-            logger.warning("redis.asyncio not available; config hot reload disabled")
-            return
-
         async def _listen() -> None:
-            r = aioredis.from_url(self._config.redis_url, db=self._config.redis_session_db)
+            r = await self._redis_manager.get(self._config.redis_session_db)
             pubsub = r.pubsub()
             await pubsub.subscribe("config:strategy_updated")
             logger.info("Config hot reload listener started")
@@ -672,7 +682,6 @@ class StrategyExecutionEngine:
                 pass
             finally:
                 await pubsub.unsubscribe("config:strategy_updated")
-                await r.aclose()
 
         task = asyncio.create_task(_listen(), name="config-hot-reload")
         # Track for cleanup on shutdown

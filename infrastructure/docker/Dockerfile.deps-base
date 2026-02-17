@@ -19,6 +19,7 @@ COPY packages/chetak-risk-common     /tmp/packages/chetak-risk-common
 COPY packages/chetak-broker-common   /tmp/packages/chetak-broker-common
 COPY packages/chetak-events          /tmp/packages/chetak-events
 COPY packages/chetak-projections     /tmp/packages/chetak-projections
+COPY packages/chetak-infra-common    /tmp/packages/chetak-infra-common
 
 # Install all shared packages into /install prefix (BuildKit cache mount)
 RUN --mount=type=cache,target=/root/.cache/pip pip install --prefix=/install \
@@ -29,4 +30,5 @@ RUN --mount=type=cache,target=/root/.cache/pip pip install --prefix=/install \
     /tmp/packages/chetak-risk-common \
     /tmp/packages/chetak-broker-common \
     /tmp/packages/chetak-events \
-    /tmp/packages/chetak-projections
+    /tmp/packages/chetak-projections \
+    /tmp/packages/chetak-infra-common

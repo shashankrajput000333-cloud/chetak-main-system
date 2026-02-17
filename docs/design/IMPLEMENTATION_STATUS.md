@@ -1,6 +1,6 @@
 # Chetak Trading Platform -- Implementation Status
 
-> **Last Updated:** 2026-02-17 | **Overall Progress:** 100% (QCLAW Refactor Complete + Cavalry Edition)
+> **Last Updated:** 2026-02-17 | **Overall Progress:** 100% (QCLAW Refactor Complete + Cavalry Edition + Infra Consolidation)
 
 ---
 
@@ -13,7 +13,7 @@
 | **Project `name: chetak`** | DONE | Images now `chetak/forge:dev`, `chetak/brain:dev`, etc. |
 | **Cavalry codenames** | DONE | 21 services renamed (vault, pulse, herald, scout, forge, brain, rider, guru, scribe, sentinel, arena, visor, watchtower, mirror, bugle, chronicle, tracker, tracer, messenger) |
 | **Hostname refs** | DONE | ~40 files updated (Python configs, monitoring, docker-compose, env, tests) |
-| **Shared base image** | DONE | `chetak/deps-base:dev` — 8 packages installed once |
+| **Shared base image** | DONE | `chetak/deps-base:dev` — 9 packages installed once (incl. chetak-infra-common) |
 | **BuildKit cache** | DONE | All Dockerfiles use `--mount=type=cache` pip mounts |
 | **CPU-only PyTorch** | DONE | guru (worker-ml) ~1.5 GB vs ~6 GB |
 | **Build script** | DONE | `scripts/build.sh` (deps-base first, then parallel services) |
@@ -54,9 +54,9 @@
 
 | Additional Suite | Tests | Status |
 |------------------|-------|--------|
-| Shared Packages (6 packages) | 78 | PASS (+15 structlog, +31 retry/registry) |
+| Shared Packages (7 packages) | 95 | PASS (+17 infra-common, +15 structlog, +31 retry/registry) |
 | Backend Integration Tests (Docker DB) | 50 | PASS (real Postgres) |
-| **Grand Total** | **784** | **ALL PASS** |
+| **Grand Total** | **801** | **ALL PASS** |
 
 Commands:
 - `make test` -- core services (126 tests)
@@ -80,6 +80,7 @@ Commands:
 | `chetak-strategies` | Strategy framework | `BaseStrategy` ABC, `Signal`, `IndicatorEngine`, `ConditionEvaluator` |
 | `chetak-broker-common` | Broker abstraction | `BrokerCredentials`, `BrokerHealth`, `CircuitBreaker` |
 | `chetak-risk-common` | Risk management | `RiskPolicy`, `RiskThresholds`, `RiskCheckResult`, `PolicyLoader` |
+| `chetak-infra-common` | Shared Redis/Kafka clients | `RedisManager`, `KafkaProducerManager` |
 
 **Infrastructure:**
 - `infrastructure/timescaledb/init.sql` -- Complete DDL with hypertables, compression, retention policies, seed data
@@ -734,6 +735,40 @@ docker compose --profile telegram up -d
 
 ---
 
+### Shared Infrastructure Consolidation (`chetak-infra-common`) -- DONE
+
+**Completed (2026-02-17):**
+
+Extracted Redis and Kafka connection boilerplate from 6 services into a shared `chetak-infra-common` package. Fixes 3 bugs: strategy-engine Kafka missing compression/acks, feed-processor Redis wrong DB, projection-worker Redis wrong DB.
+
+**New Package: `packages/chetak-infra-common/`**
+
+| Component | File(s) | Details |
+|-----------|---------|---------|
+| `RedisManager` | `redis_manager.py` | Multi-DB lazy connection manager keyed by `(db, decode_responses)`, convenience properties for OMS(5)/cache(3)/feed(1)/ML(4), context manager support |
+| `KafkaProducerManager` | `kafka_producer.py` | Managed `AIOKafkaProducer` with production defaults (lz4 compression, acks=all, linger_ms=5, orjson serializer), `publish()` (durable) + `fire_and_forget()` (low-latency) |
+| Tests | `tests/` | 17 tests: 8 RedisManager (lazy connect, DB routing, URL parsing, context manager) + 9 KafkaProducerManager (lifecycle, publish, config) |
+
+**Migrations (18 files across 6 services):**
+
+| Service | File(s) | Migration |
+|---------|---------|-----------|
+| Backend (Pod 5) | `redis_client.py`, `kafka_client.py` | Thin re-exports from `chetak_infra_common` (backward compat) |
+| Strategy Engine (Pod 6) | `kafka_producer.py`, `order_publisher.py`, `position_reporter.py`, `engine.py`, `model_server.py` | **BUG FIX**: `KafkaEventProducer` now gets lz4+acks=all via `KafkaProducerManager` defaults; all Redis via injected `RedisManager` |
+| Feed Processor (Pod 4) | `processor.py`, `dispatcher.py` | Redis via `RedisManager.get(1)`, Kafka via `KafkaProducerManager` with `enable_idempotence=True` |
+| Worker (Pod 7) | `projection_worker.py`, `maintenance_tasks.py`, `compliance_worker.py` | Redis/Kafka health checks + compliance publisher standardized |
+| Simulation (Pod 8) | `live_tick_consumer.py`, `engine.py`, `backtest_routes.py` | All Redis via `RedisManager.get(db)` |
+| Docker | `Dockerfile.deps-base` | Added 9th package to shared base image |
+
+**Bugs Fixed:**
+- **Strategy engine `KafkaEventProducer`**: Was creating `AIOKafkaProducer` without `compression_type="lz4"` and `acks="all"` — signals/risk events sent uncompressed without broker ack
+- **Feed processor Redis**: Connecting to DB 0 instead of DB 1 (Feed DB)
+- **Projection worker Redis**: Connecting to DB 0 instead of designated DB
+
+**Grep audit (post-migration):** `AIOKafkaProducer(` → 0 matches in services. `Redis.from_url` → only in `else` fallback branches (backward compat for tests).
+
+---
+
 ## Remaining Work
 
 | Item | Scope | Priority |
@@ -743,6 +778,7 @@ docker compose --profile telegram up -d
 | ~~Improvement Roadmap Phase 5~~ | ~~structlog configuration, OTel hot path spans~~ | ~~Done (2026-02-17)~~ |
 | ~~Improvement Roadmap Phase 6~~ | ~~k6 engine scenario, tick throughput benchmark~~ | ~~Done (2026-02-17)~~ |
 | ~~Docker Architecture Audit~~ | ~~15 fixes + 4 critical bugs~~ | ~~Done (2026-02-17)~~ |
+| ~~Infra Consolidation~~ | ~~chetak-infra-common: RedisManager + KafkaProducerManager, 18 files migrated~~ | ~~Done (2026-02-17)~~ |
 | UX polish | Performance refinements, accessibility | Low |
 
 ---
@@ -751,10 +787,11 @@ docker compose --profile telegram up -d
 
 ```
                      ┌──────────────────────────────────────────────┐
-                     │            Shared Packages (6)               │
+                     │            Shared Packages (7)               │
                      │  chetak-models  chetak-config-common         │
                      │  chetak-features  chetak-strategies          │
                      │  chetak-broker-common  chetak-risk-common    │
+                     │  chetak-infra-common                         │
                      └──────────────────────────────────────────────┘
                                          │
                      ┌───────────────────┼───────────────────┐
@@ -787,14 +824,14 @@ docker compose --profile telegram up -d
 
               ┌────────────────────────────────────────────────┐
               │  Testing Infrastructure                        │
-              │  Backend Unit: 142 tests                       │
-              │  Strategy Engine: 55 tests                     │
+              │  Backend Unit: 160 tests                       │
+              │  Strategy Engine: 206 tests                    │
               │  Simulation: 25 tests                          │
               │  Frontend: 223 tests                           │
               │  Feed Processor: 42 tests                      │
               │  Integration: 50 tests (Docker Postgres/Redis) │
-              │  Packages: 32 tests                            │
-              │  Total: 569 tests                              │
+              │  Packages: 95 tests (7 shared packages)        │
+              │  Total: 801 tests                              │
               └────────────────────────────────────────────────┘
 ```
 

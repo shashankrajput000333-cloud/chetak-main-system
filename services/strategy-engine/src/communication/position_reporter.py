@@ -11,6 +11,7 @@ import asyncio
 import logging
 
 import orjson
+from chetak_infra_common import RedisManager
 from redis.asyncio import Redis
 
 from ..positions.portfolio_state import PortfolioState
@@ -30,11 +31,15 @@ class PositionReporter:
 
     def __init__(
         self,
-        redis_url: str,
-        portfolio: PortfolioState,
+        redis_url: str = "",
+        portfolio: PortfolioState | None = None,
         interval_sec: float = 5.0,
+        redis_manager: RedisManager | None = None,
+        redis_db: int = 5,
     ) -> None:
         self._redis_url = redis_url
+        self._redis_manager = redis_manager
+        self._redis_db = redis_db
         self._portfolio = portfolio
         self._interval = interval_sec
         self._redis: Redis | None = None
@@ -42,7 +47,10 @@ class PositionReporter:
         self._shutdown = asyncio.Event()
 
     async def start(self) -> None:
-        self._redis = Redis.from_url(self._redis_url, decode_responses=False)
+        if self._redis_manager:
+            self._redis = await self._redis_manager.get(self._redis_db, decode_responses=False)
+        else:
+            self._redis = Redis.from_url(self._redis_url, decode_responses=False)
         self._task = asyncio.create_task(self._report_loop(), name="pos-reporter")
 
     async def stop(self) -> None:

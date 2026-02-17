@@ -6,8 +6,8 @@ import os
 import signal
 from typing import Any
 
+from chetak_infra_common import RedisManager
 from sqlalchemy.ext.asyncio import create_async_engine
-import redis.asyncio as redis
 
 from chetak_projections import EventConsumer
 
@@ -33,7 +33,9 @@ async def main() -> None:
     logger.info("Starting Projection Worker...")
     
     # Initialize connections
-    redis_client = redis.Redis.from_url(redis_url)
+    redis_mgr = RedisManager(base_url=redis_url.rsplit("/", 1)[0]
+                             if redis_url.count("/") > 2 else redis_url)
+    redis_client = await redis_mgr.get(0)
     db_engine = create_async_engine(database_url, echo=False)
     
     # Initialize consumer
@@ -64,7 +66,7 @@ async def main() -> None:
     finally:
         logger.info("Shutting down...")
         await consumer.stop()
-        await redis_client.close()
+        await redis_mgr.close_all()
         await db_engine.dispose()
         logger.info("Shutdown complete")
 

@@ -18,6 +18,9 @@ structlog==24.4.0
 python-dotenv==1.0.1
 prometheus-client==0.21.0
 
+# ── Shared packages ──────────────────────────────────────────────
+chetak-infra-common
+
 # ── OpenTelemetry (Tracing) ──────────────────────────────────────
 opentelemetry-api==1.29.0
 opentelemetry-sdk==1.29.0

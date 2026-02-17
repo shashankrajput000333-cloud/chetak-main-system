@@ -11,6 +11,7 @@ import uuid
 from typing import Any
 
 import orjson
+from chetak_infra_common import RedisManager
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
@@ -25,16 +26,20 @@ _RESULT_TTL = 86400  # 24 hours
 _KEY_PREFIX = "backtest:result:"
 _INDEX_KEY = "backtest:index"
 _redis: Redis | None = None
+_redis_mgr: RedisManager | None = None
 
 
 async def _get_redis(request: Request) -> Redis:
     """Get or create Redis client from app state / config."""
-    global _redis  # noqa: PLW0603
+    global _redis, _redis_mgr  # noqa: PLW0603
     if _redis is not None:
         return _redis
     from ..config import SimulationConfig
     config = SimulationConfig()
-    _redis = Redis.from_url(config.redis_url, decode_responses=False)
+    _redis_mgr = RedisManager(base_url=config.redis_url.rsplit("/", 1)[0]
+                              if config.redis_url.count("/") > 2
+                              else config.redis_url)
+    _redis = await _redis_mgr.get(3, decode_responses=False)
     return _redis
 
 

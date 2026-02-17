@@ -9,7 +9,7 @@ import signal
 from typing import Any
 
 import orjson
-from aiokafka import AIOKafkaProducer
+from chetak_infra_common import KafkaProducerManager
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from compliance.otr_calculator import OTRCalculator
@@ -26,7 +26,7 @@ COMPLIANCE_TOPIC = "trading.events.risk"
 
 
 def _build_violation_publisher(
-    producer: AIOKafkaProducer,
+    producer: KafkaProducerManager,
 ) -> Any:
     """Return an async callback that publishes a violation dict to Kafka.
 
@@ -35,11 +35,10 @@ def _build_violation_publisher(
     """
 
     async def _publish_violation(violation: dict[str, Any]) -> None:
-        value = orjson.dumps(violation)
-        await producer.send_and_wait(
+        await producer.publish(
             topic=COMPLIANCE_TOPIC,
-            value=value,
-            key=violation.get("algo_id", "unknown").encode("utf-8"),
+            value=violation,
+            key=violation.get("algo_id", "unknown"),
         )
         logger.info(
             "ComplianceViolationEvent published to Kafka",
@@ -68,12 +67,7 @@ async def main() -> None:
     db_engine = create_async_engine(database_url, echo=False)
 
     # Initialize Kafka producer for compliance events
-    producer = AIOKafkaProducer(
-        bootstrap_servers=kafka_bootstrap,
-        compression_type="lz4",
-        acks="all",
-        linger_ms=5,
-    )
+    producer = KafkaProducerManager(bootstrap_servers=kafka_bootstrap)
     await producer.start()
     logger.info("Kafka producer started for compliance events")
 
@@ -106,7 +100,6 @@ async def main() -> None:
         except asyncio.CancelledError:
             pass
         await producer.stop()
-        logger.info("Kafka producer stopped")
         await db_engine.dispose()
         logger.info("Shutdown complete")
 

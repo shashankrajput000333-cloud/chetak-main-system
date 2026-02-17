@@ -18,6 +18,7 @@ import collections
 import logging
 import time
 
+from chetak_infra_common import RedisManager
 from redis.asyncio import Redis
 
 from .broker_adapters.connection_manager import BrokerConnectionManager
@@ -65,6 +66,9 @@ class OptimizedFeedProcessor:
         self._grpc_server = None
         self._dispatcher: TieredDispatcher | None = None
         self._broker_mgr: BrokerConnectionManager | None = None
+        self._redis_manager = RedisManager(base_url=config.redis_url.rsplit("/", 1)[0]
+                                           if config.redis_url.count("/") > 2
+                                           else config.redis_url)
         self._redis: Redis | None = None
 
         # Sequence tracking (P0 fix) -- bounded to max_symbols to prevent
@@ -92,11 +96,8 @@ class OptimizedFeedProcessor:
             }
         )
 
-        # 1. Redis (shared DLQ connection)
-        self._redis = Redis.from_url(
-            self._config.redis_url,
-            decode_responses=False,
-        )
+        # 1. Redis (shared DLQ connection -- Feed DB 1)
+        self._redis = await self._redis_manager.get(1, decode_responses=False)
 
         # 2. gRPC server
         try:
@@ -112,7 +113,9 @@ class OptimizedFeedProcessor:
             )
 
         # 3. Tiered dispatcher (Redis + Kafka + gRPC)
-        self._dispatcher = TieredDispatcher(self._config, self._grpc_servicer)
+        self._dispatcher = TieredDispatcher(
+            self._config, self._grpc_servicer, redis_manager=self._redis_manager,
+        )
         await self._dispatcher.start()
 
         # 4. Broker connection manager
@@ -366,14 +369,13 @@ class OptimizedFeedProcessor:
                 errors.append("grpc_timeout")
                 logger.error("  gRPC stop timed out")
 
-        # 4. Close Redis DLQ connection (5 s)
-        logger.info("4/5: Closing Redis DLQ connection...")
-        if self._redis is not None:
-            try:
-                await asyncio.wait_for(self._redis.close(), timeout=5)
-                logger.info("  Redis closed")
-            except asyncio.TimeoutError:
-                errors.append("redis_close_timeout")
+        # 4. Close Redis connections (5 s)
+        logger.info("4/5: Closing Redis connections...")
+        try:
+            await asyncio.wait_for(self._redis_manager.close_all(), timeout=5)
+            logger.info("  Redis closed")
+        except asyncio.TimeoutError:
+            errors.append("redis_close_timeout")
 
         # 5. Report
         elapsed = time.monotonic() - shutdown_start
