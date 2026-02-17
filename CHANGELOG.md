@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Structural Refactoring Phase 2 (2026-02-17)
+
+#### Added
+- **`chetak-stubs` shared package** (`packages/chetak-stubs/`): Consolidated gRPC/protobuf stubs from 3 service-local `generated/` directories into a single shared package. Services import via `from chetak_stubs.marketdata.v1 import tick_service_pb2`
+- **`chetak-analytics-common` shared package** (`packages/chetak-analytics-common/`): Canonical implementations of `sharpe_ratio()`, `max_drawdown_pct()`, `max_drawdown_abs()`, `profit_factor()`, `win_rate()`, `expectancy()`, `consecutive_streaks()` — parameterized for variance type, risk-free rate, and annualization factor
+- **28 new analytics tests** (`packages/chetak-analytics-common/tests/test_metrics.py`): Sharpe ratio (7 tests), drawdown (7), profit factor (4), win rate (3), expectancy (3), consecutive streaks (4)
+- **OMS `lifecycle/` subdir** (`services/backend/src/oms/lifecycle/`): `OrderRouter`, `OrderLifecycle`, `FillTracker` with re-export `__init__.py`
+- **OMS `guards/` subdir** (`services/backend/src/oms/guards/`): `KillSwitch`, `RiskLayer3`, `SlippageMonitor`, `AlgoRegistryValidator` with re-export `__init__.py`
+- **OMS `monitoring/` subdir** (`services/backend/src/oms/monitoring/`): `BusinessMetrics`, `Reconciliation` with re-export `__init__.py`
+
+#### Refactored
+- **Protobuf stub generation** (`scripts/generate_protos.py`): Rewritten to target single `packages/chetak-stubs/` location instead of 3 service directories
+- **Strategy engine analytics** (`analytics/performance_tracker.py`): `StrategyPerformance.sharpe_ratio` now delegates to `chetak_analytics_common.sharpe_ratio()` (sample variance, rf=0)
+- **Simulation analytics** (`backtesting/performance.py`): `PerformanceCalculator.calculate()` delegates Sharpe, drawdown, streaks to shared functions (population variance, rf=6%)
+- **Backend analytics** (`analytics/performance_attribution.py`): `PerformanceAttributionEngine` delegates Sharpe and drawdown to shared functions (population variance, rf=0)
+- **Risk checks extracted** to `chetak-risk-common`: `RiskCheck` ABC, `RiskContext`, `RiskPipeline`, 4 builtin checks (`DuplicateOrderCheck`, `MaxOrderValueCheck`, `DailyOrderLimitCheck`, `PositionConcentrationCheck`). Backend `oms/risk/registry.py` and `oms/risk/checks/builtin_checks.py` become thin re-exports
+- **Feed-processor restructured**: 4 orphan root files moved into `grpc/`, `processors/`, `config/` subdirs
+- **Worker restructured**: 6 orphan root files moved into `core/`, `projections/`, `compliance/` subdirs
+- **Indicator engine relocated**: `indicator_engine.py` moved from strategy-engine root to `indicators/` subdir
+- **Dockerfile.deps-base**: Updated from 9 to 11 shared packages (added chetak-stubs, chetak-analytics-common)
+
+#### Removed
+- **3 duplicate `generated/` directories**: gRPC stubs removed from `services/feed-processor/src/generated/`, `services/strategy-engine/src/generated/`, `services/backend/src/generated/` (replaced by `chetak-stubs`)
+- **~900 lines of duplicate analytics code**: Inline Sharpe ratio, drawdown, and streak calculations across 3 services replaced by shared function calls
+
 ### Fundamentals DI + CI Security Hardening (2026-02-17)
 
 #### Added
@@ -163,7 +188,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Volume names updated**: vault-data, pulse-data, herald-data, watchtower-data, mirror-data, chronicle-data, tracer-data.
 
 ### Build Optimization
-- **Shared base image `chetak/deps-base:dev`**: All 9 shared packages installed once (incl. chetak-infra-common); service Dockerfiles inherit via `FROM chetak/deps-base:dev`. Eliminates ~6 min redundant installs across 8 services.
+- **Shared base image `chetak/deps-base:dev`**: All 11 shared packages installed once; service Dockerfiles inherit via `FROM chetak/deps-base:dev`. Eliminates ~6 min redundant installs across 8 services.
 - **BuildKit pip cache mounts**: All Dockerfiles use `--mount=type=cache,target=/root/.cache/pip` for 30-60% faster rebuilds.
 - **CPU-only PyTorch**: `worker-ml` (guru) uses `--extra-index-url https://download.pytorch.org/whl/cpu` — image drops from ~6 GB to ~1.5 GB.
 - **Build script**: `scripts/build.sh` builds deps-base first, then all services in parallel.

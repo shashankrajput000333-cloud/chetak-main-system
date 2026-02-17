@@ -1,6 +1,6 @@
 # Chetak Trading Platform -- Implementation Status
 
-> **Last Updated:** 2026-02-17 | **Overall Progress:** 100% (QCLAW Refactor Complete + Cavalry Edition + Infra Consolidation + Agent Tooling + Fundamentals DI)
+> **Last Updated:** 2026-02-17 | **Overall Progress:** 100% (QCLAW Refactor Complete + Cavalry Edition + Infra Consolidation + Agent Tooling + Fundamentals DI + Structural Refactoring)
 
 ---
 
@@ -18,6 +18,48 @@
 | **PreToolUse Hooks** | DONE | `.claude/settings.json` — blocks writes to .env, credentials, secrets, keys |
 | **Strategy Engine Tests** | DONE | 214 passing (206 + 8 new) |
 | **Docker Rebuild** | DONE | All 15 containers healthy with new code |
+
+---
+
+## Structural Refactoring Phase 2 (Feb 17, 2026)
+
+**Codebase consolidation: stub unification, directory flattening, shared analytics extraction.**
+
+| Item | Status | Details |
+|------|--------|---------|
+| **Protobuf Stubs Consolidation** | DONE | Identical gRPC stubs from 3 services → single `packages/chetak-stubs/` (11th package). `scripts/generate_protos.py` rewritten to target single location |
+| **OMS Directory Flattening** | DONE | 18 root-level files reorganized into `lifecycle/`, `guards/`, `monitoring/` subdirs with re-export `__init__.py` |
+| **Risk Check Extraction** | DONE | `RiskCheck` ABC, `RiskPipeline`, 4 builtin checks moved to `chetak-risk-common/registry.py` + `checks.py`. Backend files become thin re-exports |
+| **Shared Analytics Extraction** | DONE | `packages/chetak-analytics-common/` — canonical `sharpe_ratio()`, `max_drawdown_pct()`, `profit_factor()`, `win_rate()`, `expectancy()`, `consecutive_streaks()`. 3 services updated to delegate |
+| **Feed-Processor Restructure** | DONE | 4 orphan root files moved into `grpc/`, `processors/`, `config/` subdirs |
+| **Worker Restructure** | DONE | 6 orphan root files moved into `core/`, `projections/`, `compliance/` subdirs |
+| **Indicator Engine Move** | DONE | `indicator_engine.py` relocated from strategy-engine root to `indicators/` subdir |
+| **CLAUDE.md Improvements** | DONE | 7 fixes: stale package count, missing extension points, hostname gotchas, Redis DB table |
+| **Tests** | DONE | 455 Python tests passing (160 backend, 214 engine, 25 sim, 28 analytics-common, 6 risk-common, 42 feed-proc) |
+
+**Net impact:** 59 files changed, 487 insertions, 1,310 deletions across first commit. 8 files changed in analytics extraction. Total reduction: ~900 lines of duplicate code eliminated.
+
+**New shared packages added:**
+
+| Package | Purpose |
+|---------|---------|
+| `chetak-stubs` | Consolidated gRPC/protobuf stubs (marketdata + orchestrator) |
+| `chetak-analytics-common` | Canonical Sharpe ratio, drawdown, profit factor, win rate calculations |
+
+**OMS new directory structure:**
+
+```
+services/backend/src/oms/
+├── lifecycle/          ← OrderRouter, OrderLifecycle, FillTracker
+├── guards/             ← KillSwitch, RiskLayer3, SlippageMonitor, AlgoRegistryValidator
+├── monitoring/         ← BusinessMetrics, Reconciliation
+├── risk/               ← RiskCheck ABC, RiskPipeline, BuiltinChecks (re-exports from chetak-risk-common)
+├── execution/          ← BrokerExecutionBase, adapters/
+├── order_types/        ← OrderTypeHandler, registry
+├── gateway.py          ← OMSGateway (assembles all above)
+├── models.py           ← ManagedOrder, OrderAck, OrderBook
+└── metrics.py          ← Prometheus metric re-exports
+```
 
 ---
 
@@ -48,7 +90,7 @@
 | **Project `name: chetak`** | DONE | Images now `chetak/forge:dev`, `chetak/brain:dev`, etc. |
 | **Cavalry codenames** | DONE | 21 services renamed (vault, pulse, herald, scout, forge, brain, rider, guru, scribe, sentinel, arena, visor, watchtower, mirror, bugle, chronicle, tracker, tracer, messenger) |
 | **Hostname refs** | DONE | ~40 files updated (Python configs, monitoring, docker-compose, env, tests) |
-| **Shared base image** | DONE | `chetak/deps-base:dev` — 9 packages installed once (incl. chetak-infra-common) |
+| **Shared base image** | DONE | `chetak/deps-base:dev` — 11 packages installed once (incl. chetak-stubs + chetak-analytics-common) |
 | **BuildKit cache** | DONE | All Dockerfiles use `--mount=type=cache` pip mounts |
 | **CPU-only PyTorch** | DONE | guru (worker-ml) ~1.5 GB vs ~6 GB |
 | **Build script** | DONE | `scripts/build.sh` (deps-base first, then parallel services) |
@@ -81,17 +123,17 @@
 | Service | Tests | Status |
 |---------|-------|--------|
 | Feed Processor (Pod 4) | 42 | PASS |
-| Strategy Engine (Pod 6) | 206 | PASS |
+| Strategy Engine (Pod 6) | 214 | PASS |
 | Backend + OMS (Pod 5) | 160 | PASS |
 | Simulation (Pod 8) | 25 | PASS |
 | Frontend (Pod 9) | 223 | PASS |
-| **Total** | **656** | **ALL PASS (verified 2026-02-17)** |
+| **Total** | **664** | **ALL PASS (verified 2026-02-17)** |
 
 | Additional Suite | Tests | Status |
 |------------------|-------|--------|
-| Shared Packages (7 packages) | 95 | PASS (+17 infra-common, +15 structlog, +31 retry/registry) |
+| Shared Packages (11 packages) | 129 | PASS (+17 infra-common, +15 structlog, +31 retry/registry, +6 risk-common, +28 analytics-common) |
 | Backend Integration Tests (Docker DB) | 50 | PASS (real Postgres) |
-| **Grand Total** | **801** | **ALL PASS** |
+| **Grand Total** | **843** | **ALL PASS** |
 
 Commands:
 - `make test` -- core services (126 tests)
@@ -110,12 +152,16 @@ Commands:
 | Package | Purpose | Key Types |
 |---------|---------|-----------|
 | `chetak-models` | Core DTOs | `NormalizedTick`, `OrderRequest`, `OrderFill`, `OrderAck`, `Signal`, `StrategyConfig`, `Position`, `Entry` |
-| `chetak-config-common` | Shared config | `ChetakBaseSettings`, `create_health_router()` |
+| `chetak-config-common` | Shared config, retry, registry, logging | `ChetakBaseSettings`, `@async_retry`, `Registry[T]`, `configure_logging()` |
 | `chetak-features` | Feature engineering | `FeatureComputer`, `FeatureRegistry`, `compute_psi()` |
 | `chetak-strategies` | Strategy framework | `BaseStrategy` ABC, `Signal`, `IndicatorEngine`, `ConditionEvaluator` |
 | `chetak-broker-common` | Broker abstraction | `BrokerCredentials`, `BrokerHealth`, `CircuitBreaker` |
-| `chetak-risk-common` | Risk management | `RiskPolicy`, `RiskThresholds`, `RiskCheckResult`, `PolicyLoader` |
+| `chetak-risk-common` | Risk management | `RiskPolicy`, `RiskThresholds`, `RiskCheck` ABC, `RiskPipeline`, 4 builtin checks |
 | `chetak-infra-common` | Shared Redis/Kafka clients | `RedisManager`, `KafkaProducerManager` |
+| `chetak-events` | Event sourcing DTOs | `BaseEvent`, `OrderEvent`, `PositionEvent` |
+| `chetak-projections` | CQRS read models | `ProjectionBase`, Redis/TimescaleDB views |
+| `chetak-stubs` | gRPC/protobuf stubs | `tick_service_pb2`, `orchestrator_service_pb2` |
+| `chetak-analytics-common` | Shared analytics calculations | `sharpe_ratio()`, `max_drawdown_pct()`, `profit_factor()`, `consecutive_streaks()` |
 
 **Infrastructure:**
 - `infrastructure/timescaledb/init.sql` -- Complete DDL with hypertables, compression, retention policies, seed data
@@ -138,10 +184,10 @@ Commands:
 ### Phase 3: Strategy Engine (Pod 6) -- DONE (42 tests)
 
 **3A: gRPC Proto Generation**
-- Generated Python stubs for all 3 services (12 files total)
+- Generated Python stubs — now consolidated into `packages/chetak-stubs/` (single source)
 - Fixed deprecated `python_generic_services` option
 - Fixed absolute-to-relative imports in generated `_grpc.py` files
-- Created `scripts/generate_protos.py` for reproducible generation
+- `scripts/generate_protos.py` targets single location; services import via `from chetak_stubs.marketdata.v1 import ...`
 
 **3B: Shared Package Migration**
 - Rewrote `models.py` to re-export all types from chetak-* packages
@@ -232,7 +278,7 @@ Commands:
 **Backtesting:**
 - `data_loader.py` -- Load OHLCV from TimescaleDB with `time_bucket`
 - `simulated_execution.py` -- Order fill simulation with slippage and fees
-- `performance.py` -- Sharpe ratio, max drawdown, win rate, profit factor
+- `performance.py` -- Sharpe ratio, max drawdown, win rate, profit factor (delegates to `chetak-analytics-common`)
 - `walk_forward.py` -- Walk-forward optimization windows
 
 **Paper Trading:**
@@ -793,7 +839,7 @@ Extracted Redis and Kafka connection boilerplate from 6 services into a shared `
 | Feed Processor (Pod 4) | `processor.py`, `dispatcher.py` | Redis via `RedisManager.get(1)`, Kafka via `KafkaProducerManager` with `enable_idempotence=True` |
 | Worker (Pod 7) | `projection_worker.py`, `maintenance_tasks.py`, `compliance_worker.py` | Redis/Kafka health checks + compliance publisher standardized |
 | Simulation (Pod 8) | `live_tick_consumer.py`, `engine.py`, `backtest_routes.py` | All Redis via `RedisManager.get(db)` |
-| Docker | `Dockerfile.deps-base` | Added 9th package to shared base image |
+| Docker | `Dockerfile.deps-base` | Added shared package to base image (now 11 total) |
 
 **Bugs Fixed:**
 - **Strategy engine `KafkaEventProducer`**: Was creating `AIOKafkaProducer` without `compression_type="lz4"` and `acks="all"` — signals/risk events sent uncompressed without broker ack
@@ -821,32 +867,30 @@ Extracted Redis and Kafka connection boilerplate from 6 services into a shared `
 
 | Item | Scope | Priority |
 |------|-------|----------|
-| ~~Strategy Engine Upgrade~~ | ~~P0-P4 (22 items, 206 tests)~~ | ~~Done (2026-02-17)~~ |
-| ~~Improvement Roadmap Phase 4~~ | ~~async_retry, Generic Registry[T], 5 migrations~~ | ~~Done (2026-02-17)~~ |
-| ~~Improvement Roadmap Phase 5~~ | ~~structlog configuration, OTel hot path spans~~ | ~~Done (2026-02-17)~~ |
-| ~~Improvement Roadmap Phase 6~~ | ~~k6 engine scenario, tick throughput benchmark~~ | ~~Done (2026-02-17)~~ |
-| ~~Docker Architecture Audit~~ | ~~15 fixes + 4 critical bugs~~ | ~~Done (2026-02-17)~~ |
-| ~~Infra Consolidation~~ | ~~chetak-infra-common: RedisManager + KafkaProducerManager, 18 files migrated~~ | ~~Done (2026-02-17)~~ |
-| UX polish | Performance refinements, accessibility | Low |
+| UX polish | Frontend performance refinements, accessibility | Low |
+| Frontend test coverage | Currently 0 frontend unit tests (223 are snapshot/integration) | Medium |
+| Production deployment guide | Docker Swarm / K8s manifests, TLS, secrets management | Medium |
 
 ---
 
-## Architecture Diagram (Current State: Phases 0-10 + Hardening 1-5 + Enhancement E-I + Stubs + Wiring Complete)
+## Architecture Diagram (Current State: All Phases + Structural Refactoring Complete)
 
 ```
                      ┌──────────────────────────────────────────────┐
-                     │            Shared Packages (7)               │
+                     │           Shared Packages (11)               │
                      │  chetak-models  chetak-config-common         │
                      │  chetak-features  chetak-strategies          │
                      │  chetak-broker-common  chetak-risk-common    │
-                     │  chetak-infra-common                         │
+                     │  chetak-infra-common  chetak-events          │
+                     │  chetak-projections  chetak-stubs            │
+                     │  chetak-analytics-common                     │
                      └──────────────────────────────────────────────┘
                                          │
                      ┌───────────────────┼───────────────────┐
                      │                   │                   │
               ┌──────▼──────┐    ┌───────▼──────┐    ┌──────▼──────┐
               │  Pod 4: MDF │    │ Pod 6: Engine│    │ Pod 5: OMS  │
-              │  42 tests   │───>│  55 tests    │───>│  140 tests  │
+              │  42 tests   │───>│  214 tests   │───>│  160 tests  │
               │  gRPC/Redis │    │  Strategies  │    │  API/Orch   │
               │  Kafka      │    │  Risk/ML     │    │  DI/Cache   │
               └─────────────┘    └──────────────┘    └──────┬──────┘
@@ -873,13 +917,13 @@ Extracted Redis and Kafka connection boilerplate from 6 services into a shared `
               ┌────────────────────────────────────────────────┐
               │  Testing Infrastructure                        │
               │  Backend Unit: 160 tests                       │
-              │  Strategy Engine: 206 tests                    │
+              │  Strategy Engine: 214 tests                    │
               │  Simulation: 25 tests                          │
               │  Frontend: 223 tests                           │
               │  Feed Processor: 42 tests                      │
               │  Integration: 50 tests (Docker Postgres/Redis) │
-              │  Packages: 95 tests (7 shared packages)        │
-              │  Total: 801 tests                              │
+              │  Packages: 129 tests (11 shared packages)      │
+              │  Total: 843 tests                              │
               └────────────────────────────────────────────────┘
 ```
 
