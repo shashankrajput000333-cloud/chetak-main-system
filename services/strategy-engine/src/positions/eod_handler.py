@@ -1,11 +1,13 @@
 """EOD (End of Day) square-off handler.
 
 At 15:15 IST:
-1. Cancel all pending orders
+1. Cancel all pending orders via Redis cancel channel
 2. Close all open MIS positions at market
-3. Publish summary to Kafka and Redis
+3. Clean up session state (reset daily counters)
+4. Publish summary to Kafka and Redis
 
 This runs as an asyncio task inside the Strategy Execution Engine.
+Consolidates the former ``EODManager`` and ``EODHandler`` into a single class.
 """
 from __future__ import annotations
 
@@ -13,8 +15,7 @@ import asyncio
 import logging
 from datetime import datetime, time as dt_time, timezone, timedelta
 
-from ..models import NormalizedTick, OrderRequest, OrderSide, OrderType, Signal, SignalType
-from ..positions.position_manager import PositionManager
+from ..models import OrderRequest, OrderSide, OrderType
 
 logger = logging.getLogger(__name__)
 
@@ -41,7 +42,7 @@ def _time_until_eod() -> float:
 
 
 class EODHandler:
-    """Manages end-of-day position square-off.
+    """Manages end-of-day position square-off and session cleanup.
 
     Usage::
 
@@ -83,7 +84,7 @@ class EODHandler:
             await asyncio.sleep(60)
 
     async def execute_squareoff(self, engine) -> dict:
-        """Execute the EOD square-off: cancel pending, close all positions.
+        """Execute the EOD square-off: cancel pending, close all positions, cleanup.
 
         Returns summary dict with counts of cancelled/closed.
         """
@@ -97,26 +98,23 @@ class EODHandler:
         closed_count = 0
         errors = 0
 
-        # TODO: Step 0 -- Cancel pending (unfilled) orders via OMS.
-        # Currently the engine does not track pending order IDs, so we cannot
-        # cancel them.  Requires OrderPublisher to expose a cancel API or
-        # publish cancel messages to a dedicated Redis channel.
-        logger.warning("EOD: pending order cancellation not yet implemented")
-        for sid, pm in list(engine._position_managers.items()):
-            strategy = engine._strategies.get(sid)
+        # Step 0: Cancel pending (unfilled) orders via OMS cancel channel
+        cancelled_count = await self._cancel_pending_orders(engine)
 
+        # Step 1: Close all open positions
+        for sid, pm in list(engine._position_managers.items()):
             for pos in pm.open_positions:
                 if pos.current_qty == 0:
                     continue
 
-                # Create a market exit order
                 exit_side = OrderSide.SELL if pos.side == OrderSide.BUY else OrderSide.BUY
+                price = pos.last_price if pos.last_price > 0 else pos.avg_entry_price
                 order = OrderRequest(
                     strategy_id=sid,
                     symbol=pos.symbol,
                     side=exit_side,
                     quantity=abs(pos.current_qty),
-                    price=0.0,  # market order
+                    price=price,
                     order_type=OrderType.MARKET,
                     tag="eod_squareoff",
                 )
@@ -125,8 +123,8 @@ class EODHandler:
                     if published:
                         closed_count += 1
                         logger.info(
-                            "EOD close: %s %s qty=%d (strategy=%s)",
-                            pos.symbol, exit_side.value, abs(pos.current_qty), sid,
+                            "EOD close: %s %s qty=%d @ %.2f (strategy=%s)",
+                            pos.symbol, exit_side.value, abs(pos.current_qty), price, sid,
                         )
                     else:
                         errors += 1
@@ -134,6 +132,9 @@ class EODHandler:
                 except Exception:
                     errors += 1
                     logger.exception("EOD close error: %s", pos.symbol)
+
+        # Step 2: Session cleanup -- reset daily counters
+        self._cleanup_session(engine)
 
         summary = {
             "event": "eod_squareoff",
@@ -148,9 +149,61 @@ class EODHandler:
         )
         return summary
 
+    async def _cancel_pending_orders(self, engine) -> int:
+        """Cancel all pending orders via Redis cancel channel.
+
+        Publishes a ``cancel_all`` message to the ``orders:cancel`` Redis
+        channel.  The OMS (Pod 5) listens on this channel and cancels all
+        pending orders for each strategy.
+
+        Returns count of cancel requests sent.
+        """
+        import orjson
+
+        publisher = engine._order_publisher
+        if publisher is None or publisher._redis is None:
+            logger.warning("EOD: cannot cancel pending orders -- publisher not connected")
+            return 0
+
+        cancelled = 0
+        cancel_channel = "orders:cancel"
+
+        for sid in list(engine._strategy_configs.keys()):
+            try:
+                payload = orjson.dumps({
+                    "action": "cancel_all",
+                    "strategy_id": sid,
+                    "reason": "eod_squareoff",
+                    "timestamp": int(_ist_now().timestamp() * 1000),
+                })
+                await publisher._redis.publish(cancel_channel, payload)
+                cancelled += 1
+                logger.info("EOD: cancel_all sent for strategy %s", sid)
+            except Exception:
+                logger.exception("EOD: failed to cancel orders for %s", sid)
+
+        if cancelled > 0:
+            logger.info("EOD: sent cancel_all for %d strategies", cancelled)
+        return cancelled
+
+    @staticmethod
+    def _cleanup_session(engine) -> None:
+        """Archive positions, reset daily counters."""
+        engine.portfolio.reset_daily()
+        logger.info("EOD session cleanup complete: daily counters reset")
+
     def cancel(self) -> None:
         """Cancel the EOD schedule (called on engine shutdown)."""
         self._cancel_event.set()
+
+    def reset_daily(self) -> None:
+        """Reset for next trading day.
+
+        Without this, _squared_off_today stays True and no squareoff will fire
+        on subsequent trading days.
+        """
+        self._squared_off_today = False
+        logger.info("EODHandler reset for new trading day")
 
     @staticmethod
     def is_market_hours() -> bool:

@@ -38,17 +38,29 @@ from .metrics import (
     TICKS_RECEIVED,
 )
 from .ml.model_server import ModelServer
-from .models import NormalizedTick, OrderRequest, StrategyConfig, StrategyState
+from .models import NormalizedTick, OrderRequest, OrderSide, StrategyConfig, StrategyState
 from .positions.portfolio_state import PortfolioState
 from .positions.position_manager import PositionManager
 from .positions.eod_handler import EODHandler
 from .positions.exit_manager import ExitConfig, ExitManager
 from .positions.trailing_stop import StopConfig, TrailingStopManager
+from .analytics.performance_tracker import PerformanceTracker, TradeRecord
+from .lifecycle.health_monitor import HealthConfig, HealthMonitor
 from .risk.kill_switch import KillSwitch
 from .risk.pre_trade_validator import PreTradeValidator
 from .risk.realtime_monitor import RealTimeMonitor
+from .signal_pipeline.indicator_engine import IndicatorEngine
 from .strategies import STRATEGY_REGISTRY
 from .strategies.base import BaseStrategy
+
+try:
+    from chetak_config_common.tracing import trace_span
+except ImportError:  # pragma: no cover
+    from contextlib import contextmanager as _cm
+
+    @_cm
+    def trace_span(name, attributes=None):  # type: ignore[misc]
+        yield None
 
 logger = logging.getLogger(__name__)
 
@@ -74,6 +86,13 @@ class StrategyExecutionEngine:
         # O(1) symbol -> strategy lookup index
         self._symbol_index: dict[str, list[str]] = {}
 
+        # Shared indicator engine: computes indicators once per symbol per tick
+        self._shared_indicators = IndicatorEngine(
+            timeframes=config.indicator_timeframes,
+        )
+        # Cache indicators for current tick to avoid recomputation
+        self._indicator_cache: dict[str, dict[str, float]] = {}
+
         # Position management (one per strategy)
         self._position_managers: dict[str, PositionManager] = {}
         self._trailing_stops: dict[str, TrailingStopManager] = {}
@@ -83,6 +102,13 @@ class StrategyExecutionEngine:
         # EOD handler
         self._eod_handler = EODHandler()
         self._eod_task: asyncio.Task | None = None
+
+        # Performance tracking
+        self._performance_tracker = PerformanceTracker()
+
+        # Health monitoring
+        self._health_monitor = HealthMonitor(self, HealthConfig())
+        self._health_task: asyncio.Task | None = None
 
         # Risk
         self._kill_switch = KillSwitch(
@@ -121,6 +147,11 @@ class StrategyExecutionEngine:
         # Track background tasks per strategy for clean undeploy
         self._strategy_tasks: dict[str, list[asyncio.Task]] = {}
 
+        # DI registry: strategies declare required_deps and engine injects them
+        self._dep_registry: dict[str, object] = {
+            "model_server": self._model_server,
+        }
+
     # ── Lifecycle ──────────────────────────────────────────────────────
 
     async def start(self) -> None:
@@ -146,8 +177,13 @@ class StrategyExecutionEngine:
             redis_url=self._config.redis_url,
             order_channel=self._config.order_channel,
             fill_channel=self._config.fill_channel,
+            paper_mode=self._config.paper_mode,
+            paper_slippage_bps=self._config.paper_slippage_bps,
         )
-        await self._order_publisher.connect()
+        if not self._config.paper_mode:
+            await self._order_publisher.connect()
+        else:
+            logger.info("PAPER TRADING MODE -- orders will be simulated locally")
 
         # Start fill processor
         self._fill_task = asyncio.create_task(
@@ -166,10 +202,35 @@ class StrategyExecutionEngine:
             self._eod_handler.schedule(self), name="eod-handler"
         )
 
+        # Health monitor
+        self._health_task = asyncio.create_task(
+            self._health_monitor.run(), name="health-monitor"
+        )
+
         logger.info("Strategy Execution Engine started")
 
+    def _create_strategy(self, cls: type[BaseStrategy]) -> BaseStrategy:
+        """Instantiate a strategy, injecting any declared dependencies."""
+        required = getattr(cls, "required_deps", ())
+        if not required:
+            return cls()
+        kwargs = {}
+        for dep_name in required:
+            dep = self._dep_registry.get(dep_name)
+            if dep is None:
+                raise ValueError(
+                    f"Strategy {cls.__name__} requires '{dep_name}' "
+                    f"but it is not in the engine dep registry"
+                )
+            kwargs[dep_name] = dep
+        return cls(**kwargs)
+
     async def deploy_strategy(self, config: StrategyConfig) -> None:
-        """Deploy a strategy instance."""
+        """Deploy a strategy instance.
+
+        Strategies that declare ``required_deps`` (e.g. MLSignalStrategy) get
+        their dependencies injected automatically from the engine's dep registry.
+        """
         sid = config.strategy_id
         strategy_type = config.strategy_type
 
@@ -177,21 +238,18 @@ class StrategyExecutionEngine:
         if cls is None:
             raise ValueError(f"Unknown strategy type: {strategy_type}")
 
-        # MLSignal needs model_server injection
-        if strategy_type == "ml_signal":
-            from .strategies.ml_signal import MLSignalStrategy
-
-            strategy = MLSignalStrategy(self._model_server)
-        else:
-            strategy = cls()
+        # DI: inject dependencies declared by the strategy class
+        strategy = self._create_strategy(cls)
 
         strategy.on_start(config)
 
-        # Create position manager
+        # Create position manager with configurable sizing
         pm = PositionManager(
             strategy_id=sid,
             max_position_size=config.max_position_size,
             risk_budget=config.risk_budget,
+            sizing_method=config.params.get("sizing_method", "simple"),
+            sizing_params=config.params.get("sizing_params", {}),
         )
         tsm = TrailingStopManager(StopConfig())
 
@@ -216,6 +274,9 @@ class StrategyExecutionEngine:
         # Build symbol -> strategy_id index for O(1) tick dispatch
         for sym in config.symbols:
             self._symbol_index.setdefault(sym, []).append(sid)
+        # Register with health monitor
+        self._health_monitor.register(sid)
+
         ACTIVE_STRATEGIES.inc()
         STRATEGY_STATE.labels(strategy_id=sid).set(1)
         logger.info("Deployed strategy: %s (%s)", sid, strategy_type)
@@ -247,6 +308,7 @@ class StrategyExecutionEngine:
         self._trailing_stops.pop(strategy_id, None)
         self._exit_managers.pop(strategy_id, None)
         self._portfolio.unregister(strategy_id)
+        self._health_monitor.unregister(strategy_id)
 
         ACTIVE_STRATEGIES.dec()
         STRATEGY_STATE.labels(strategy_id=strategy_id).set(0)
@@ -290,8 +352,13 @@ class StrategyExecutionEngine:
         """Evaluate strategies subscribed to this tick's symbol (O(1) lookup)."""
         start = time.monotonic()
 
-        # Use symbol index for O(1) dispatch instead of iterating all strategies
-        candidate_sids = self._symbol_index.get(tick.symbol, [])
+        with trace_span("evaluate_tick", {"symbol": tick.symbol, "price": tick.price}):
+            # Compute shared indicators once per symbol per tick (dedup)
+            shared_indicators = self._shared_indicators.on_tick(tick) or {}
+            self._indicator_cache[tick.symbol] = shared_indicators
+
+            # Use symbol index for O(1) dispatch instead of iterating all strategies
+            candidate_sids = self._symbol_index.get(tick.symbol, [])
 
         for sid in candidate_sids:
             strat_start = time.monotonic()
@@ -328,11 +395,14 @@ class StrategyExecutionEngine:
                             if exit_signal:
                                 await self._handle_signal(exit_signal, sid)
 
-            # Evaluate strategy
+            # Evaluate strategy (inject shared indicators)
+            strategy._indicator_state = shared_indicators
             try:
                 signal = strategy.on_tick(tick)
+                self._health_monitor.heartbeat(sid)
             except Exception:
                 logger.exception("Strategy %s error on tick", sid)
+                self._health_monitor.record_error(sid)
                 continue
 
             if signal is not None:
@@ -367,61 +437,68 @@ class StrategyExecutionEngine:
 
     async def _handle_signal(self, signal, strategy_id: str) -> None:
         """Process a signal: generate order -> risk check -> publish."""
-        SIGNALS_GENERATED.labels(
-            strategy_id=strategy_id,
-            signal_type=signal.signal_type.value,
-        ).inc()
-
-        strategy = self._strategies.get(strategy_id)
-        if strategy is None:
-            return
-
-        # Convert signal to order
-        order = strategy.on_signal(signal)
-        if order is None:
-            return
-
-        # Stamp algo_id from strategy config (SEBI compliance)
-        config = self._strategy_configs.get(strategy_id)
-        order = self._stamp_algo_id(order, config)
-
-        # Size the order
-        pm = self._position_managers.get(strategy_id)
-        if pm and order.quantity == 0:
-            qty = pm.calculate_quantity(signal.symbol, signal.price)
-            if qty <= 0:
-                return
-            order = OrderRequest(
-                strategy_id=order.strategy_id,
-                symbol=order.symbol,
-                side=order.side,
-                quantity=qty,
-                price=order.price,
-                order_type=order.order_type,
-                stop_loss=order.stop_loss,
-                target=order.target,
-                algo_id=order.algo_id,
-            )
-
-        # Pre-trade risk check
-        current_pos = pm.get_position(signal.symbol) if pm else None
-        current_qty = current_pos.current_qty if current_pos else 0
-        exposure = pm.total_exposure if pm else 0.0
-        ltp = signal.price
-
-        result = self._pre_trade.validate(
-            order, current_qty, exposure, ltp
-        )
-        if not result.approved:
-            SIGNALS_REJECTED.labels(
+        with trace_span("handle_signal", {
+            "strategy_id": strategy_id,
+            "signal_type": signal.signal_type.value,
+            "symbol": signal.symbol,
+        }):
+            SIGNALS_GENERATED.labels(
                 strategy_id=strategy_id,
-                reason=result.check_name,
+                signal_type=signal.signal_type.value,
             ).inc()
-            return
 
-        # Publish to OMS
-        if self._order_publisher:
-            await self._order_publisher.publish_order(order)
+            strategy = self._strategies.get(strategy_id)
+            if strategy is None:
+                return
+
+            # Convert signal to order
+            order = strategy.on_signal(signal)
+            if order is None:
+                return
+
+            # Stamp algo_id from strategy config (SEBI compliance)
+            config = self._strategy_configs.get(strategy_id)
+            order = self._stamp_algo_id(order, config)
+
+            # Size the order (pass ATR from shared indicators for vol-adjusted sizing)
+            pm = self._position_managers.get(strategy_id)
+            if pm and order.quantity == 0:
+                cached = self._indicator_cache.get(signal.symbol, {})
+                atr = cached.get("atr_14", 0.0)
+                qty = pm.calculate_quantity(signal.symbol, signal.price, atr=atr)
+                if qty <= 0:
+                    return
+                order = OrderRequest(
+                    strategy_id=order.strategy_id,
+                    symbol=order.symbol,
+                    side=order.side,
+                    quantity=qty,
+                    price=order.price,
+                    order_type=order.order_type,
+                    stop_loss=order.stop_loss,
+                    target=order.target,
+                    algo_id=order.algo_id,
+                )
+
+            # Pre-trade risk check
+            current_pos = pm.get_position(signal.symbol) if pm else None
+            current_qty = current_pos.current_qty if current_pos else 0
+            exposure = pm.total_exposure if pm else 0.0
+            ltp = signal.price
+
+            result = self._pre_trade.validate(
+                order, current_qty, exposure, ltp
+            )
+            if not result.approved:
+                SIGNALS_REJECTED.labels(
+                    strategy_id=strategy_id,
+                    reason=result.check_name,
+                ).inc()
+                return
+
+            # Publish to OMS
+            if self._order_publisher:
+                await self._order_publisher.publish_order(order)
 
     async def publish_order(self, order: OrderRequest) -> bool:
         """Publish an order (e.g. EOD squareoff) with pre-trade validation.
@@ -467,13 +544,48 @@ class StrategyExecutionEngine:
             except asyncio.CancelledError:
                 break
 
-            pm = self._position_managers.get(fill.strategy_id)
-            if pm:
-                pm.on_fill(fill)
+            with trace_span("process_fill", {
+                "strategy_id": fill.strategy_id,
+                "symbol": fill.symbol,
+                "fill_price": fill.fill_price,
+            }):
+                pm = self._position_managers.get(fill.strategy_id)
+                if pm:
+                    # Check if this fill closes a position (for trade recording)
+                    pos_before = pm.get_position(fill.symbol)
+                    had_position = pos_before is not None and pos_before.current_qty > 0
+                    entry_price = pos_before.avg_entry_price if pos_before else 0.0
 
-            strategy = self._strategies.get(fill.strategy_id)
-            if strategy:
-                strategy.on_fill(fill)
+                    pm.on_fill(fill)
+
+                    # Record completed trade in performance tracker
+                    pos_after = pm.get_position(fill.symbol)
+                    position_closed = had_position and (
+                        pos_after is None or pos_after.current_qty == 0
+                    )
+                    if position_closed and entry_price > 0:
+                        if fill.side == OrderSide.SELL:
+                            pnl = (fill.fill_price - entry_price) * fill.quantity
+                        else:
+                            pnl = (entry_price - fill.fill_price) * fill.quantity
+                        self._performance_tracker.record_trade(
+                            TradeRecord(
+                                strategy_id=fill.strategy_id,
+                                symbol=fill.symbol,
+                                side=fill.side.value,
+                                entry_price=entry_price,
+                                exit_price=fill.fill_price,
+                                quantity=fill.quantity,
+                                entry_time=0,
+                                exit_time=fill.timestamp,
+                                pnl=pnl,
+                                fees=fill.fees,
+                            )
+                        )
+
+                strategy = self._strategies.get(fill.strategy_id)
+                if strategy:
+                    strategy.on_fill(fill)
 
     # ── Shutdown ───────────────────────────────────────────────────────
 
@@ -484,6 +596,11 @@ class StrategyExecutionEngine:
         """Graceful shutdown: stop all components."""
         logger.info("Engine shutdown initiated")
         self._shutdown_event.set()
+
+        # Stop health monitor
+        self._health_monitor.cancel()
+        if self._health_task:
+            self._health_task.cancel()
 
         # Stop EOD handler
         self._eod_handler.cancel()
@@ -578,3 +695,22 @@ class StrategyExecutionEngine:
     @property
     def portfolio(self) -> PortfolioState:
         return self._portfolio
+
+    @property
+    def performance_tracker(self) -> PerformanceTracker:
+        return self._performance_tracker
+
+    @property
+    def health_monitor(self) -> HealthMonitor:
+        return self._health_monitor
+
+    def get_timeframe_indicators(
+        self, symbol: str, timeframe: str = "1m"
+    ) -> dict[str, float]:
+        """Get indicators for a specific symbol and timeframe on demand."""
+        return self._shared_indicators.get_indicators(symbol, timeframe)
+
+    @property
+    def indicator_timeframes(self) -> list[str]:
+        """Return configured indicator timeframes."""
+        return self._config.indicator_timeframes

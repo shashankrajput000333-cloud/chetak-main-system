@@ -39,7 +39,7 @@ class MomentumIntradayStrategy(BaseStrategy):
         self._momentum_pct = config.params.get("momentum_threshold_pct", 1.5)
 
     def on_tick(self, tick: NormalizedTick) -> Signal | None:
-        indicators = self._indicator_engine.on_tick(tick)
+        indicators = self._indicator_state or self._indicator_engine.on_tick(tick)
         symbol = tick.symbol
         sid = self.config.strategy_id if self.config else ""
 

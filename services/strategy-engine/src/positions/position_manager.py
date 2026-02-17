@@ -12,6 +12,13 @@ from __future__ import annotations
 
 import logging
 
+from chetak_strategies.position_sizing import (
+    fixed_fractional,
+    half_kelly,
+    kelly_criterion,
+    volatility_adjusted,
+)
+
 from ..metrics import DAILY_PNL, OPEN_POSITIONS
 from ..models import Entry, NormalizedTick, OrderFill, OrderSide, Position
 
@@ -37,12 +44,21 @@ class PositionManager:
         strategy_id: str,
         max_position_size: int = 100,
         risk_budget: float = 50_000.0,
+        sizing_method: str = "simple",
+        sizing_params: dict | None = None,
     ) -> None:
         self.strategy_id = strategy_id
         self.max_position_size = max_position_size
         self.risk_budget = risk_budget
+        self._sizing_method = sizing_method
+        self._sizing_params = sizing_params or {}
         self._positions: dict[str, Position] = {}
         self._daily_realized_pnl: float = 0.0
+        # Track for Kelly criterion
+        self._win_count: int = 0
+        self._loss_count: int = 0
+        self._total_wins: float = 0.0
+        self._total_losses: float = 0.0
 
     # ── Fill handling ──────────────────────────────────────────────────
 
@@ -137,19 +153,62 @@ class PositionManager:
 
     # ── Position sizing ────────────────────────────────────────────────
 
-    def calculate_quantity(self, symbol: str, price: float) -> int:
-        """Determine order quantity based on risk budget and max position size.
+    def calculate_quantity(
+        self, symbol: str, price: float, atr: float = 0.0,
+    ) -> int:
+        """Determine order quantity based on configured sizing method.
 
-        Uses a simple fixed-fraction approach: risk_budget / price, capped
-        at max_position_size.
+        Sizing methods:
+            simple: risk_budget / price (default)
+            fixed_fractional: risk fixed % of capital using stop distance
+            kelly: Kelly criterion based on historical win rate
+            half_kelly: Conservative half-Kelly
+            volatility_adjusted: ATR-based sizing
+
+        Args:
+            symbol: Trading symbol.
+            price: Current price.
+            atr: Average True Range (required for volatility_adjusted sizing).
         """
         if price <= 0:
             return 0
         pos = self._positions.get(symbol)
         current_qty = pos.current_qty if pos else 0
         available = self.max_position_size - current_qty
-        budget_qty = int(self.risk_budget / price)
-        return max(0, min(available, budget_qty))
+
+        if self._sizing_method == "fixed_fractional":
+            risk_pct = self._sizing_params.get("risk_pct", 1.0)
+            stop_distance = self._sizing_params.get("stop_distance", price * 0.02)
+            if atr > 0:
+                stop_distance = atr * 2
+            qty = fixed_fractional(self.risk_budget, risk_pct, stop_distance)
+
+        elif self._sizing_method == "kelly":
+            win_rate = self._win_rate
+            avg_win = self._avg_win
+            avg_loss = self._avg_loss
+            fraction = kelly_criterion(win_rate, avg_win, avg_loss)
+            qty = int(float(fraction) * self.risk_budget / price)
+
+        elif self._sizing_method == "half_kelly":
+            win_rate = self._win_rate
+            avg_win = self._avg_win
+            avg_loss = self._avg_loss
+            fraction = half_kelly(win_rate, avg_win, avg_loss)
+            qty = int(float(fraction) * self.risk_budget / price)
+
+        elif self._sizing_method == "volatility_adjusted":
+            risk_per_trade = self._sizing_params.get("risk_per_trade", self.risk_budget * 0.01)
+            if atr > 0:
+                qty = volatility_adjusted(atr, risk_per_trade)
+            else:
+                qty = int(self.risk_budget / price)
+
+        else:
+            # Default simple sizing
+            qty = int(self.risk_budget / price)
+
+        return max(0, min(available, qty))
 
     # ── Queries ────────────────────────────────────────────────────────
 
@@ -178,6 +237,28 @@ class PositionManager:
     @property
     def total_unrealized_pnl(self) -> float:
         return sum(p.unrealized_pnl for p in self._positions.values())
+
+    @property
+    def _win_rate(self) -> float:
+        total = self._win_count + self._loss_count
+        return self._win_count / total if total > 0 else 0.5
+
+    @property
+    def _avg_win(self) -> float:
+        return self._total_wins / self._win_count if self._win_count > 0 else 1.0
+
+    @property
+    def _avg_loss(self) -> float:
+        return self._total_losses / self._loss_count if self._loss_count > 0 else 1.0
+
+    def record_trade_result(self, pnl: float) -> None:
+        """Record a trade result for Kelly criterion calculation."""
+        if pnl > 0:
+            self._win_count += 1
+            self._total_wins += pnl
+        elif pnl < 0:
+            self._loss_count += 1
+            self._total_losses += abs(pnl)
 
     def reset_daily(self) -> None:
         """Called at start of trading day to reset daily P&L."""

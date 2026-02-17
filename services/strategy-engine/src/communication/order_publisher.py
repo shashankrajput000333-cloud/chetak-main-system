@@ -15,7 +15,7 @@ import logging
 import orjson
 from redis.asyncio import Redis
 
-from ..metrics import FILLS_RECEIVED, ORDERS_PUBLISHED
+from ..metrics import FILLS_DROPPED, FILLS_RECEIVED, ORDERS_PUBLISHED
 from ..models import OrderFill, OrderRequest, OrderSide
 
 logger = logging.getLogger(__name__)
@@ -23,6 +23,9 @@ logger = logging.getLogger(__name__)
 
 class OrderPublisher:
     """Publish orders to OMS and receive fills via Redis pub/sub.
+
+    In paper mode, orders are not published to Redis. Instead, fills are
+    simulated locally with configurable slippage.
 
     Usage::
 
@@ -38,13 +41,18 @@ class OrderPublisher:
         redis_url: str = "redis://redis:6379/0",
         order_channel: str = "orders:new",
         fill_channel: str = "orders:fill",
+        paper_mode: bool = False,
+        paper_slippage_bps: float = 5.0,
     ) -> None:
         self._redis_url = redis_url
         self._order_channel = order_channel
         self._fill_channel = fill_channel
+        self._paper_mode = paper_mode
+        self._paper_slippage_bps = paper_slippage_bps
         self._redis: Redis | None = None
         self._pubsub = None
         self._fill_task: asyncio.Task | None = None
+        self._paper_order_counter: int = 0
         self.fill_queue: asyncio.Queue[OrderFill] = asyncio.Queue(maxsize=1_000)
 
     async def connect(self) -> None:
@@ -70,7 +78,15 @@ class OrderPublisher:
             await self._redis.close()
 
     async def publish_order(self, order: OrderRequest) -> None:
-        """Publish an order request to the OMS."""
+        """Publish an order request to the OMS.
+
+        In paper mode, simulates an immediate fill with slippage instead
+        of publishing to Redis.
+        """
+        if self._paper_mode:
+            await self._simulate_fill(order)
+            return
+
         if self._redis is None:
             raise RuntimeError("OrderPublisher not connected")
 
@@ -104,6 +120,50 @@ class OrderPublisher:
             order.price,
         )
 
+    async def _simulate_fill(self, order: OrderRequest) -> None:
+        """Simulate an immediate fill for paper trading."""
+        import time as _time
+
+        self._paper_order_counter += 1
+
+        # Apply slippage: BUY fills higher, SELL fills lower
+        slippage_mult = self._paper_slippage_bps / 10_000
+        if order.side == OrderSide.BUY:
+            fill_price = order.price * (1 + slippage_mult)
+        else:
+            fill_price = order.price * (1 - slippage_mult)
+
+        fill = OrderFill(
+            order_id=f"paper-{self._paper_order_counter}",
+            strategy_id=order.strategy_id,
+            symbol=order.symbol,
+            side=order.side,
+            quantity=order.quantity,
+            fill_price=round(fill_price, 2),
+            timestamp=int(_time.time() * 1000),
+            fees=0.0,
+        )
+
+        try:
+            self.fill_queue.put_nowait(fill)
+            FILLS_RECEIVED.labels(strategy_id=fill.strategy_id).inc()
+        except asyncio.QueueFull:
+            FILLS_DROPPED.inc()
+            logger.warning("Paper fill queue full -- fill dropped")
+
+        ORDERS_PUBLISHED.labels(
+            strategy_id=order.strategy_id, side=order.side.value
+        ).inc()
+        logger.info(
+            "[PAPER] Fill simulated: %s %s %s qty=%d @ %.2f (slippage=%.1fbps)",
+            order.strategy_id,
+            order.side.value,
+            order.symbol,
+            order.quantity,
+            fill_price,
+            self._paper_slippage_bps,
+        )
+
     async def _fill_listener(self) -> None:
         """Listen for fill messages from OMS."""
         assert self._pubsub is not None
@@ -129,7 +189,13 @@ class OrderPublisher:
                             strategy_id=fill.strategy_id
                         ).inc()
                     except asyncio.QueueFull:
-                        logger.warning("Fill queue full -- fill dropped")
+                        FILLS_DROPPED.inc()
+                        logger.warning(
+                            "Fill queue full (%d) -- fill dropped: %s order=%s",
+                            self.fill_queue.maxsize,
+                            fill.symbol,
+                            fill.order_id,
+                        )
                 except Exception:
                     logger.exception("Error parsing fill message")
         except asyncio.CancelledError:

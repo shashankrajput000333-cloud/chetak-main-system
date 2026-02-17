@@ -139,3 +139,25 @@ OPEN_POSITIONS = Gauge(
     "Number of open positions",
     ["strategy_id"],
 )
+
+# ── Queue backpressure ────────────────────────────────────────────────────
+
+TICKS_DROPPED = Counter(
+    "engine_ticks_dropped_total",
+    "Ticks dropped due to full tick queue (backpressure)",
+)
+
+FILLS_DROPPED = Counter(
+    "engine_fills_dropped_total",
+    "Fills dropped due to full fill queue (backpressure)",
+)
+
+TICK_QUEUE_SIZE = Gauge(
+    "engine_tick_queue_size",
+    "Current tick queue depth",
+)
+
+FILL_QUEUE_SIZE = Gauge(
+    "engine_fill_queue_size",
+    "Current fill queue depth",
+)

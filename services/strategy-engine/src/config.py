@@ -34,6 +34,13 @@ class EngineConfig(ChetakBaseSettings):
     ml_inference_enabled: bool = True
     ml_confidence_threshold: float = 0.6
 
+    # Multi-timeframe indicators
+    indicator_timeframes: list[str] = ["1m", "5m", "15m"]
+
+    # Paper trading
+    paper_mode: bool = False
+    paper_slippage_bps: float = 5.0  # simulated slippage in basis points
+
     # Metrics (override base default of 8000)
     metrics_port: int = 8002
 

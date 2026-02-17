@@ -24,12 +24,14 @@ class MLSignalStrategy(BaseStrategy):
 
     name = "ml_signal"
     version = "1.0.0"
+    # Declares dependency keys that engine.deploy_strategy() will inject
+    required_deps: tuple[str, ...] = ("model_server",)
 
-    def __init__(self, model_server: ModelServer) -> None:
+    def __init__(self, model_server: ModelServer | None = None) -> None:
         super().__init__()
         self._indicator_engine = IndicatorEngine()
         self._feature_computer = FeatureComputer()
-        self._model_server = model_server
+        self._model_server = model_server or ModelServer()
         self._signal_scorer = SignalScorer()
         self._confidence_threshold: float = 0.6
 
@@ -44,8 +46,8 @@ class MLSignalStrategy(BaseStrategy):
         if not self._model_server.has_models:
             return None
 
-        # Compute indicators
-        indicators = self._indicator_engine.on_tick(tick)
+        # Use shared indicators from engine, else compute locally
+        indicators = self._indicator_state or self._indicator_engine.on_tick(tick)
         if not indicators:
             return None
 

@@ -36,7 +36,7 @@ class MeanReversionStrategy(BaseStrategy):
         self._rsi_overbought = config.params.get("rsi_overbought", 70.0)
 
     def on_tick(self, tick: NormalizedTick) -> Signal | None:
-        indicators = self._indicator_engine.on_tick(tick)
+        indicators = self._indicator_state or self._indicator_engine.on_tick(tick)
         if not indicators:
             return None
 

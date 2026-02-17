@@ -5,7 +5,7 @@ yields ``NormalizedTick`` objects into an asyncio queue for the engine.
 
 Handles:
   * Automatic reconnection with exponential backoff
-  * Configurable symbol subscriptions
+  * Dynamic symbol subscribe/unsubscribe (soft reconnect)
   * Prometheus metrics for tick rate and latency
 """
 
@@ -17,7 +17,7 @@ import time
 
 import grpc
 
-from ..metrics import TICKS_RECEIVED
+from ..metrics import TICKS_DROPPED, TICKS_RECEIVED
 from ..models import NormalizedTick
 
 logger = logging.getLogger(__name__)
@@ -32,6 +32,10 @@ class GrpcTickConsumer:
         await consumer.start(tick_queue)
         # ticks flow into tick_queue until stop() is called
         await consumer.stop()
+
+        # Dynamic subscription:
+        await consumer.subscribe(["NSE:TCS", "NSE:INFY"])
+        await consumer.unsubscribe(["NSE:TCS"])
     """
 
     def __init__(
@@ -41,11 +45,17 @@ class GrpcTickConsumer:
         max_reconnect_delay: float = 60.0,
     ) -> None:
         self._address = feed_address
-        self._symbols = symbols
+        self._symbols = set(symbols)
         self._max_reconnect_delay = max_reconnect_delay
         self._channel: grpc.aio.Channel | None = None
         self._task: asyncio.Task | None = None
         self._shutdown = asyncio.Event()
+        self._reconnect_event = asyncio.Event()
+
+    @property
+    def symbols(self) -> list[str]:
+        """Currently subscribed symbols."""
+        return sorted(self._symbols)
 
     async def start(self, tick_queue: asyncio.Queue[NormalizedTick]) -> None:
         """Start consuming ticks in a background task."""
@@ -56,6 +66,7 @@ class GrpcTickConsumer:
     async def stop(self) -> None:
         """Stop the consumer and close the gRPC channel."""
         self._shutdown.set()
+        self._reconnect_event.set()  # unblock any wait
         if self._task:
             self._task.cancel()
             try:
@@ -65,13 +76,46 @@ class GrpcTickConsumer:
         if self._channel:
             await self._channel.close()
 
+    async def subscribe(self, symbols: list[str]) -> None:
+        """Add symbols to subscription. Triggers soft reconnect."""
+        added = set(symbols) - self._symbols
+        if not added:
+            return
+        self._symbols |= added
+        logger.info("Subscribing to %d new symbols: %s", len(added), added)
+        self._trigger_reconnect()
+
+    async def unsubscribe(self, symbols: list[str]) -> None:
+        """Remove symbols from subscription. Triggers soft reconnect."""
+        removed = set(symbols) & self._symbols
+        if not removed:
+            return
+        self._symbols -= removed
+        logger.info("Unsubscribing from %d symbols: %s", len(removed), removed)
+        self._trigger_reconnect()
+
+    def update_symbols(self, symbols: list[str]) -> None:
+        """Replace subscribed symbols entirely. Triggers soft reconnect."""
+        new_set = set(symbols)
+        if new_set == self._symbols:
+            return
+        self._symbols = new_set
+        logger.info("Updated symbol subscription to %d symbols", len(new_set))
+        self._trigger_reconnect()
+
+    def _trigger_reconnect(self) -> None:
+        """Signal the consume loop to reconnect with updated symbols."""
+        self._reconnect_event.set()
+
     async def _consume_loop(
         self, tick_queue: asyncio.Queue[NormalizedTick]
     ) -> None:
-        """Reconnecting consume loop."""
+        """Reconnecting consume loop with dynamic symbol support."""
         backoff = 1.0
 
         while not self._shutdown.is_set():
+            self._reconnect_event.clear()
+
             try:
                 self._channel = grpc.aio.insecure_channel(
                     self._address,
@@ -90,7 +134,7 @@ class GrpcTickConsumer:
 
                     stub = tick_service_pb2_grpc.TickServiceStub(self._channel)
                     request = tick_service_pb2.StreamTicksRequest(
-                        symbols=self._symbols
+                        symbols=sorted(self._symbols)
                     )
                 except ImportError:
                     logger.error(
@@ -110,6 +154,13 @@ class GrpcTickConsumer:
                     if self._shutdown.is_set():
                         break
 
+                    # Check if reconnect was requested (symbol change)
+                    if self._reconnect_event.is_set():
+                        logger.info(
+                            "Symbol subscription changed, reconnecting..."
+                        )
+                        break
+
                     tick = NormalizedTick(
                         symbol=tick_proto.symbol,
                         timestamp=tick_proto.exchange_ts.ToMilliseconds()
@@ -126,7 +177,12 @@ class GrpcTickConsumer:
                         tick_queue.put_nowait(tick)
                         TICKS_RECEIVED.inc()
                     except asyncio.QueueFull:
-                        pass  # backpressure -- tick dropped
+                        TICKS_DROPPED.inc()
+                        logger.warning(
+                            "Tick queue full (%d) -- tick dropped: %s",
+                            tick_queue.maxsize,
+                            tick.symbol,
+                        )
 
                     backoff = 1.0  # reset on success
 
@@ -141,10 +197,18 @@ class GrpcTickConsumer:
             except Exception:
                 logger.exception("Unexpected error in gRPC consumer")
 
-            if not self._shutdown.is_set():
-                await asyncio.sleep(backoff)
-                backoff = min(backoff * 2, self._max_reconnect_delay)
+            # Close current channel before reconnect
+            if self._channel:
+                try:
+                    await self._channel.close()
+                except Exception:
+                    pass
+                self._channel = None
 
-    def update_symbols(self, symbols: list[str]) -> None:
-        """Update subscribed symbols (requires reconnect)."""
-        self._symbols = symbols
+            if not self._shutdown.is_set():
+                # If reconnect was requested (symbol change), reconnect immediately
+                if self._reconnect_event.is_set():
+                    backoff = 0.1
+                await asyncio.sleep(backoff)
+                if not self._reconnect_event.is_set():
+                    backoff = min(backoff * 2, self._max_reconnect_delay)
