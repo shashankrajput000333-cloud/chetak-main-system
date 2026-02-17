@@ -12,10 +12,11 @@ Publishes to Redis (frontend dashboard) and provides data for Kafka historical.
 from __future__ import annotations
 
 import logging
-import math
 import time
 from collections import deque
 from dataclasses import dataclass, field
+
+from chetak_analytics_common import sharpe_ratio as _sharpe_ratio
 
 logger = logging.getLogger(__name__)
 
@@ -111,15 +112,12 @@ class StrategyPerformance:
     @property
     def sharpe_ratio(self) -> float:
         """Annualized Sharpe ratio from daily returns (risk-free = 0)."""
-        if len(self.daily_returns) < 2:
-            return 0.0
-        returns = list(self.daily_returns)
-        mean = sum(returns) / len(returns)
-        variance = sum((r - mean) ** 2 for r in returns) / (len(returns) - 1)
-        std = math.sqrt(variance) if variance > 0 else 0.0
-        if std == 0:
-            return 0.0
-        return (mean / std) * math.sqrt(252)
+        return _sharpe_ratio(
+            list(self.daily_returns),
+            risk_free_rate=0.0,
+            periods_per_year=252,
+            sample_variance=True,
+        )
 
     @property
     def signal_accuracy(self) -> float:
