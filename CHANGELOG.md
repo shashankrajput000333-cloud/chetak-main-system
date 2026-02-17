@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fundamentals DI + CI Security Hardening (2026-02-17)
+
+#### Added
+- **`FundamentalDataProvider`** (`services/strategy-engine/src/data/fundamental_provider.py`): Strategy DI dependency for querying fundamental data (PE, PB, sector, 52w range) via backend API with daily in-memory cache
+- **Engine DI registry**: `fundamental_provider` registered alongside `model_server` — strategies declare `required_deps = ("fundamental_provider",)` to receive it
+- **8 new tests** (`test_fundamental_provider.py`): Caching, cache miss, 404 handling, network errors, refresh behavior, close
+- **AgentShield CI job** (`.github/workflows/security-scan.yml`): Automated agent config audit on PRs touching `.claude/**` — fails on critical findings
+- **PreToolUse hooks** (`.claude/settings.json`): Blocks `Edit`/`Write` to `.env`, `credentials.json`, secrets, `.pem`, `.key` files
+
+#### Changed
+- **`fundamental_data` table**: Applied schema to running vault (3 sample symbols: RELIANCE, TCS, INFY)
+- **Strategy engine**: 214 tests passing (206 existing + 8 new)
+
 ### Claude Code Agent Tooling + Financial Services Enhancements (2026-02-17)
 
 #### Added

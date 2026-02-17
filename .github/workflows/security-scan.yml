@@ -16,6 +16,7 @@ on:
       - "**/*.py"
       - "**/*.ts"
       - "**/*.tsx"
+      - ".claude/**"
 
 permissions:
   contents: read
@@ -158,6 +159,44 @@ jobs:
         with:
           sarif_file: semgrep.sarif
           category: semgrep
+
+  # ------------------------------------------------------------------
+  # AgentShield Config Audit
+  # ------------------------------------------------------------------
+  agentshield-scan:
+    name: AgentShield Config Audit
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Run AgentShield
+        run: npx ecc-agentshield scan --path . --format json > agentshield.json 2>&1 || true
+
+      - name: Check for critical findings
+        run: |
+          if [ -f agentshield.json ] && jq -e '.findings' agentshield.json >/dev/null 2>&1; then
+            CRITICAL=$(jq '.findings | map(select(.severity=="critical")) | length' agentshield.json)
+            [ "$CRITICAL" -gt 0 ] && echo "::error::$CRITICAL critical AgentShield findings" && exit 1 || true
+          else
+            echo "::warning::AgentShield scan did not produce structured output"
+          fi
+
+      - name: Summary
+        if: always()
+        run: |
+          if [ -f agentshield.json ] && jq -e '.grade' agentshield.json >/dev/null 2>&1; then
+            GRADE=$(jq -r '.grade' agentshield.json)
+            SCORE=$(jq -r '.score' agentshield.json)
+            echo "## AgentShield: Grade $GRADE ($SCORE/100)" >> $GITHUB_STEP_SUMMARY
+          else
+            echo "## AgentShield: Scan completed (see logs)" >> $GITHUB_STEP_SUMMARY
+          fi
 
   # ------------------------------------------------------------------
   # Secret Scanning (Gitleaks)

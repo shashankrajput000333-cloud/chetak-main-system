@@ -23,5 +23,18 @@
       "Bash(git push --force:*)",
       "Bash(git reset --hard:*)"
     ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash -c 'echo \"$CLAUDE_TOOL_INPUT\" | grep -qE \"\\.env|credentials\\.json|secrets\\.ya?ml|\\.pem$|\\.key$\" && echo \"BLOCKED: Cannot write to sensitive files (.env, credentials, secrets, keys)\" && exit 1 || exit 0'"
+          }
+        ]
+      }
+    ]
   }
 }

@@ -26,6 +26,7 @@ import time
 from chetak_infra_common import RedisManager
 
 from .communication.grpc_tick_consumer import GrpcTickConsumer
+from .data.fundamental_provider import FundamentalDataProvider
 from .communication.order_publisher import OrderPublisher
 from .communication.position_reporter import PositionReporter
 from .config import EngineConfig
@@ -142,6 +143,11 @@ class StrategyExecutionEngine:
             redis_db=config.redis_ml_db,
         )
 
+        # Fundamental data (fetched from backend API, cached daily)
+        self._fundamental_provider = FundamentalDataProvider(
+            base_url="http://forge:8000",
+        )
+
         # Communication
         self._tick_queue: asyncio.Queue[NormalizedTick] = asyncio.Queue(
             maxsize=10_000
@@ -159,6 +165,7 @@ class StrategyExecutionEngine:
         # DI registry: strategies declare required_deps and engine injects them
         self._dep_registry: dict[str, object] = {
             "model_server": self._model_server,
+            "fundamental_provider": self._fundamental_provider,
         }
 
     # ── Lifecycle ──────────────────────────────────────────────────────
@@ -180,6 +187,12 @@ class StrategyExecutionEngine:
                 await self._model_server.start_reload_listener()
             except Exception:
                 logger.warning("ML model loading failed -- inference disabled")
+
+        # Pre-populate fundamental data cache
+        try:
+            await self._fundamental_provider.refresh()
+        except Exception:
+            logger.warning("Fundamental data pre-fetch failed -- strategies will fetch on demand")
 
         # Order publisher
         self._order_publisher = OrderPublisher(
@@ -643,6 +656,9 @@ class StrategyExecutionEngine:
         # Close ML
         await self._model_server.stop_reload_listener()
         await self._model_server.close()
+
+        # Close fundamental provider HTTP client
+        await self._fundamental_provider.close()
 
         # Close shared Redis connections
         await self._redis_manager.close_all()

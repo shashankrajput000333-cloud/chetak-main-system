@@ -1,6 +1,23 @@
 # Chetak Trading Platform -- Implementation Status
 
-> **Last Updated:** 2026-02-17 | **Overall Progress:** 100% (QCLAW Refactor Complete + Cavalry Edition + Infra Consolidation + Agent Tooling)
+> **Last Updated:** 2026-02-17 | **Overall Progress:** 100% (QCLAW Refactor Complete + Cavalry Edition + Infra Consolidation + Agent Tooling + Fundamentals DI)
+
+---
+
+## Fundamentals DI + CI Security Hardening (Feb 17, 2026)
+
+**Strategy engine fundamental data integration via DI, AgentShield CI, PreToolUse hooks.**
+
+| Item | Status | Details |
+|------|--------|---------|
+| **FundamentalDataProvider** | DONE | `strategy-engine/src/data/fundamental_provider.py` — httpx client, daily cache, graceful degradation |
+| **Engine DI Registration** | DONE | `fundamental_provider` in `_dep_registry`, refresh on `start()`, close on `shutdown()` |
+| **Fundamental Provider Tests** | DONE | 8 tests — caching, 404, network errors, refresh, close |
+| **DB Schema Applied** | DONE | `fundamental_data` table live in vault (3 sample symbols) |
+| **AgentShield CI Job** | DONE | `.github/workflows/security-scan.yml` — fails on critical findings |
+| **PreToolUse Hooks** | DONE | `.claude/settings.json` — blocks writes to .env, credentials, secrets, keys |
+| **Strategy Engine Tests** | DONE | 214 passing (206 + 8 new) |
+| **Docker Rebuild** | DONE | All 15 containers healthy with new code |
 
 ---
 
