@@ -78,7 +78,7 @@ All pub/sub channels operate on **Redis DB 5** (OMS) unless otherwise noted. ML 
 | `trading.events.orders` | NOT LIVE | (planned) | scribe (EventConsumer) | Protobuf | 90 days | CQRS event stream |
 | `trading.events.positions` | NOT LIVE | (planned) | scribe | Protobuf | 90 days | Position events |
 | `trading.events.risk` | **Active** | sentinel (ComplianceWorker) | (monitoring) | JSON | 30 days | OTR violations |
-| `trading.events.dlq` | **Active** | scribe | (manual review) | JSON | 30 days | Dead letter queue |
+| `trading.events.dlq` | PLANNED | scribe | (manual review) | JSON | 30 days | Dead letter queue (not yet in code) |
 | `audit-events` | **Active** | forge (AuditLogger) | (monitoring) | JSON | 1 year | Audit trail |
 | `strategy.signals` | NOT LIVE | (planned) | (analytics) | JSON | 30 days | Strategy signals |
 

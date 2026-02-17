@@ -43,7 +43,8 @@ Codename: **brain** | Ports: **8002** (health), **50061** (gRPC control plane) |
 | Service | Protocol | Details |
 |---------|----------|---------|
 | Feed Processor (scout) | gRPC :50051 | Tick stream subscription (client) |
-| Redis (pulse) DB 2 | TCP :6379 | Session state, order pub/sub (`orders:submit`, `orders:ack`, `orders:cancel`) |
+| Redis (pulse) DB 2 | TCP :6379 | Session state, config pub/sub (`config:strategy_updated`) |
+| Redis (pulse) DB 5 | TCP :6379 | Order pub/sub (`orders:new`, `orders:ack`, `orders:fill`, `orders:cancel`) |
 | Redis (pulse) DB 4 | TCP :6379 | ML model store (hot-reload) |
 | Redis (pulse) DB 5 | TCP :6379 | Position snapshots for recovery |
 | Kafka (herald) | TCP :9092 | Event publishing (`order-events`) |

@@ -556,6 +556,10 @@ class StrategyExecutionEngine:
                     stop_loss=order.stop_loss,
                     target=order.target,
                     algo_id=order.algo_id,
+                    trailing_stop_pct=order.trailing_stop_pct,
+                    broker_id=order.broker_id,
+                    idempotency_key=order.idempotency_key,
+                    tag=order.tag,
                 )
 
             # Pre-trade risk check

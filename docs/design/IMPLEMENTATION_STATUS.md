@@ -123,7 +123,7 @@ services/backend/src/oms/
 | `order-events` | OMS (hyphen-separated) | Active |
 | `trading.events.orders` | Projection consumer | Planned (not connected) |
 | `order.events` | HLD docs | Planned (docs only) |
-| `tick-data` | Feed processor | Active |
+| `market-data.ticks` | Feed processor | Active |
 
 > **Note**: There is a topic naming inconsistency between OMS code (`order-events`), projection consumer (`trading.events.orders`), and HLD docs (`order.events`). This must be reconciled when Event Sourcing is integrated.
 

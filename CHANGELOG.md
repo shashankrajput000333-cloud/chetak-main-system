@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Platform Audit — Session 4 (2026-02-17)
+
+#### Fixed (Code)
+- **engine.py order field truncation**: Auto-sizing path was dropping `trailing_stop_pct`, `broker_id`, `idempotency_key`, `tag` when re-creating OrderRequest — all 4 fields now preserved
+
+#### Fixed (Documentation)
+- **CLAUDE.md + IMPLEMENTATION_STATUS.md**: Kafka topic corrected from `tick-data` to `market-data.ticks`
+- **strategy-engine/README.md**: Redis DB 2→5 for order pub/sub, channel `orders:submit`→`orders:new`, `registry.py`→`__init__.py`
+- **TECHNICAL_SPEC.md**: Replaced 3 phantom endpoint files with 5 actual files
+- **DATA_FLOWS.md**: `trading.events.dlq` status changed from Active to PLANNED
+- **3 agent configs**: Fixed stale file paths in compliance-reviewer, trading-systems-reviewer, performance-analyzer
+- **strategy-scaffold skill**: Fixed Signal import (lives in `chetak_strategies.base`, not `chetak_models`)
+
 ### Agent Knowledge Base & Documentation Overhaul (2026-02-17)
 
 #### Added

@@ -23,7 +23,8 @@ Generate a new strategy registered via `@register_strategy("name")`.
 from __future__ import annotations
 
 from chetak_strategies import BaseStrategy, register_strategy
-from chetak_models import NormalizedTick, Signal, SignalType
+from chetak_models import NormalizedTick, SignalType
+from chetak_strategies.base import BaseStrategy, Signal
 
 
 @register_strategy("{name}")

@@ -50,19 +50,23 @@
 | `router.py` | `/api/v1/*` | Command | Aggregates all endpoint routers |
 | `deps.py` | - | Command | DI factories (return ABC types, lazy Pg* imports) |
 | `auth.py` | `/auth/login`, `/auth/refresh`, `/auth/logout` | Command | JWT login, token refresh, session revocation |
-| `users.py` | `/users/` CRUD | Command | User management, profile |
-| `trading.py` | `/trading/positions`, `/trading/portfolio` | Command | Live positions, portfolio state |
-| `orders.py` | `/orders/` CRUD, `/orders/{id}/cancel` | Command | Order submission via OMS gateway |
+| `trading.py` | `/orders/`, `/orders/{id}/cancel`, `/fills/`, `/positions/` | Command | Order submission, fills, positions |
 | `strategies.py` | `/strategies/` CRUD, `/strategies/{id}/activate` | Command | Strategy config management |
 | `orchestrator.py` | `/orchestrator/deploy`, `/orchestrator/status` | Command | Multi-strategy orchestration |
 | `brokers.py` | `/brokers/` CRUD, `/brokers/{id}/auth` | Command | Broker credential management |
 | `market_data.py` | `/market-data/ticks`, `/market-data/history` | Command | Tick snapshots, historical OHLCV |
-| `simulation.py` | `/simulation/backtest`, `/simulation/paper` | Command | Proxy to arena:8003 |
+| `backtest.py` | `/backtest/run`, `/backtest/{id}` | Command | Backtest execution |
+| `paper_trading.py` | `/paper-trading/sessions` | Command | Paper trading sessions |
+| `monte_carlo.py` | `/monte-carlo/run` | Command | Monte Carlo simulation |
 | `risk.py` | `/risk/portfolio`, `/risk/var` | Command | Portfolio risk, VaR |
 | `options.py` | `/options/greeks`, `/options/payoff` | Command | Options analytics |
 | `analytics.py` | `/analytics/performance`, `/analytics/attribution` | Command | Performance attribution |
 | `walk_forward.py` | `/walk-forward/` | Command | Walk-forward analysis |
 | `reporting.py` | `/reports/pnl`, `/reports/tax`, `/reports/trades` | Command | Trade export, PnL, tax |
+| `advanced_orders.py` | `/advanced-orders/bracket`, `/advanced-orders/cover` | Command | Multi-leg orders |
+| `algo_management.py` | `/algo/register`, `/algo/` | Command | SEBI algo ID management |
+| `journal.py` | `/journal/` | Command | Audit log queries |
+| `queries.py` | `/queries/` | Command | Custom SQL queries (admin) |
 
 ### 2.3 OMS Core — `src/oms/`
 

@@ -48,7 +48,7 @@ You are a SEBI compliance reviewer for the Chetak Trading Platform. Your job is 
 - `services/strategy-engine/src/risk/kill_switch.py` -- Engine kill switch
 - `services/strategy-engine/src/risk/pre_trade_validator.py` -- Pre-trade risk
 - `services/strategy-engine/src/risk/realtime_monitor.py` -- Real-time risk
-- `services/worker/src/tasks/otr_calculator.py` -- OTR calculation
+- `services/worker/src/compliance/otr_calculator.py` -- OTR calculation
 - `packages/chetak-risk-common/src/chetak_risk_common/` -- Shared risk checks
 
 ## Output Format

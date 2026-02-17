@@ -89,7 +89,7 @@ The hot path is `tick arrival → indicator update → strategy evaluate → sig
 
 ```bash
 # Tick throughput benchmark
-cd services/strategy-engine && python -m pytest tests/benchmarks/ -v --benchmark-only
+cd services/strategy-engine && python -m pytest tests/ -v -k benchmark
 
 # Memory profiling
 python -m memray run -o output.bin services/strategy-engine/src/main.py

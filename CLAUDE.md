@@ -218,7 +218,7 @@ Skills are auto-discovered by Claude Code. Use `/help` to see available skills i
 | Topic | Used By | Status |
 |-------|---------|--------|
 | `order-events` | OMS code | Active |
-| `tick-data` | Feed processor | Active |
+| `market-data.ticks` | Feed processor | Active |
 | `trading.events.orders` | Projection consumer | Planned (not connected) |
 
 ## Documentation Tracking

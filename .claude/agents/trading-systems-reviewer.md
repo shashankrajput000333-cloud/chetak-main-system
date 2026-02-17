@@ -74,7 +74,7 @@ You are a trading systems specialist reviewing the Chetak Trading Platform. This
 - `services/strategy-engine/src/` -- Strategy engine
   - `engine.py` -- Main evaluation loop
   - `positions/` -- Position management
-  - `daily_orchestrator.py` -- Market hours orchestration
+  - `lifecycle/daily_orchestrator.py` -- Market hours orchestration
 - `services/worker/src/tasks/` -- Worker tasks
   - `order_tasks.py` -- Reconciliation, settlement
 
