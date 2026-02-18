@@ -130,6 +130,10 @@ mypy services/backend/src/
 - **json_col** (`repositories/mapper.py`): Use `json_col(row, "field")` -- never inline `json.loads(row["x"]) if isinstance(...)`
 - **Protocols** (`order_lifecycle.py`): Use `DBPool`, `EventBus`, `PubSubChannel` -- never `Any` for infra deps
 - **Guard methods**: Kill-switch/algo/idempotency checks are private methods, not inline in `submit_order`
+- **Guard chain** (`submit_order`): kill_switch → algo_id → idempotency → risk_layer3 → broker routing. All guards return `OrderAck | None`.
+- **RiskLayer3** (`oms/guards/risk_layer3.py`): Daily limit, max value (Decimal), duplicate TTL, lot size, circuit limit. Wired into `submit_order` — do NOT remove.
+- **Lifecycle from_state**: Always capture `prev_status = managed.status` BEFORE updating status, then pass correct `OrderState` to `lifecycle.transition()`.
+- **BaseEvent auto-populate**: Passing `event_id=""` and `timestamp=0` is intentional — `BaseEvent.__post_init__` fills them with UUID + epoch ms.
 
 ## Strategy Engine DI Pattern
 
@@ -162,6 +166,9 @@ Available DI deps: `model_server` (ML inference), `fundamental_provider` (compan
 - **Historical docs**: `docs/archive/` and `docs/progress/` are point-in-time records -- never update during renames.
 - **gRPC codegen**: `generate_protos.py` post-processes `_pb2_grpc.py` for relative imports. Use `grpcio-tools>=1.68.0,<1.69`. Codegen deps are in `scripts/requirements-codegen.txt`, NOT runtime requirements.
 - **NormalizedTick field**: Use `tick.price` not `tick.ltp` -- the field was renamed during the model consolidation.
+- **Kafka topic names**: `order-events` (hyphen) is the EventBus topic, `trading.events.orders` (dots) is the EventPublisher topic. Both must exist in herald-init. Topic `audit-events` is used by `core/audit.py`.
+- **Docker container names**: All containers are project-prefixed: `chetak-vault`, `chetak-pulse`, `chetak-herald`, etc. Never use bare names (`vault`) in skills or docs.
+- **RiskLayer3 duplicate detection**: 1-second TTL window. Tests submitting identical orders (same strategy/symbol/side/qty) within 1s will be rejected. Use distinct orders in tests.
 
 ## Redis DB Allocation
 
@@ -218,6 +225,7 @@ Skills are auto-discovered by Claude Code. Use `/help` to see available skills i
 | Topic | Used By | Status |
 |-------|---------|--------|
 | `order-events` | OMS (OrderLifecycle, FillTracker via EventBus) | Active |
+| `audit-events` | AuditLogger (core/audit.py) | Active |
 | `market-data.ticks` | Feed processor | Active |
 | `trading.events.orders` | EventPublisher (gateway, fill_tracker, order_lifecycle) | Active (write); projection consumer not yet reading |
 | `trading.events.positions` | EventPublisher (fill_tracker) | Active (write); projection consumer not yet reading |
