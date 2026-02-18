@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Platform Audit Critical Fixes (2026-02-19)
+
+#### Fixed (OMS — CRITICAL)
+- **gateway.py**: Wired `RiskLayer3` into live `submit_order()` path — daily order limit, max order value, duplicate detection, lot size, and circuit limit checks were instantiated but never called (C1)
+- **fill_tracker.py**: Fixed `is_partial` always-False bug — was comparing `total_filled_qty < fill_qty` (cumulative vs current, always False); now correctly compares against `requested_quantity` from managed order (C4)
+- **risk_layer3.py**: Migrated order value calculation from `float` to `Decimal` arithmetic for money-critical precision (C5)
+
+#### Fixed (OMS — HIGH)
+- **gateway.py**: Fixed lifecycle `from_state` for single-fill orders — was always passing `PARTIAL` even when order went `SUBMITTED→FILLED` directly; now uses actual `prev_status` for correct audit trail
+- **gateway.py**: Replaced inline `OrderAck(...)` in `cancel_order` with `OrderAckFactory.rejected()` (code pattern compliance)
+
+#### Fixed (Kafka — CRITICAL)
+- **docker-compose.yml**: Fixed herald-init topic name `order.events` → `order-events` to match actual code publish targets in fill_tracker.py and order_lifecycle.py (C2)
+- **docker-compose.yml**: Added `audit-events` topic to herald-init — `core/audit.py` publishes to it but topic was never provisioned (C3)
+
+#### Fixed (Documentation — HIGH)
+- **IMPLEMENTATION_STATUS.md**: Downgraded CQRS (read) status from "INTEGRATED" to "BUILT, NOT LIVE" — projection consumer is not yet reading from live Kafka topics (H3)
+
+#### Changed
+- **settings.local.json**: Removed stale session-specific allow entries (git log with dates, /tmp paths) (H8)
+- **test_oms_gateway.py**: Updated tests to use genuinely distinct orders (different symbols) to avoid false-positive collision with RiskLayer3 duplicate detection; added `TestRiskLayer3` class with 2 new tests
+
 ### Cross-Domain Audit & Hardening (2026-02-19)
 
 #### Fixed (CI/CD)

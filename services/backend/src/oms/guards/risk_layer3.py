@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import logging
 import time
+from decimal import Decimal
 
 from chetak_models.order import OrderRequest
 from chetak_risk_common.result import RiskCheckResult
@@ -64,7 +65,7 @@ class RiskLayer3:
         max_order_value: float = 500_000.0,
         max_daily_orders: int = 1000,
     ) -> None:
-        self._max_value = max_order_value
+        self._max_value = Decimal(str(max_order_value))
         self._max_daily = max_daily_orders
         self._daily_count = 0
         self._recent_keys: dict[str, float] = {}  # key -> timestamp
@@ -100,8 +101,8 @@ class RiskLayer3:
                 check_name="daily_limit",
                 reason=f"Daily limit {self._max_daily} reached",
             )
-        # Check order value
-        value = order.quantity * order.price
+        # Check order value (Decimal arithmetic for money-critical calculation)
+        value = Decimal(str(order.quantity)) * Decimal(str(order.price))
         if value > self._max_value:
             return RiskCheckResult(
                 approved=False,

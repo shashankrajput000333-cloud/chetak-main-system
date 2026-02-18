@@ -16,11 +16,13 @@ from decimal import Decimal
 from typing import Any
 
 from chetak_events import EventPublisher, OrderPlacedEvent
+from chetak_models.enums import OrderSide, OrderType
 from chetak_models.order import OrderAck, OrderRequest
 
 from .gateway_abc import OMSGateway
 from .guards.algo_registry_validator import AlgoRegistryValidator
 from .guards.kill_switch import KillSwitch
+from .guards.risk_layer3 import RiskLayer3
 from .lifecycle.fill_tracker import FillTracker
 from .lifecycle.order_lifecycle import OrderLifecycle, OrderState
 from .lifecycle.order_router import OrderRouter
@@ -67,6 +69,7 @@ class LocalOMSGateway(OMSGateway):
         self._fill_tracker: FillTracker | None = None
         self._algo_validator: AlgoRegistryValidator | None = None
         self._event_publisher: EventPublisher | None = None
+        self._risk_layer3: RiskLayer3 = RiskLayer3()
         self._kill_switch: KillSwitch = KillSwitch()
         self._reconciliation: ReconciliationEngine = ReconciliationEngine()
         self._kill_switch_lock = asyncio.Lock()
@@ -88,6 +91,7 @@ class LocalOMSGateway(OMSGateway):
         fill_tracker: FillTracker,
         algo_validator: AlgoRegistryValidator | None = None,
         event_publisher: EventPublisher | None = None,
+        risk_layer3: RiskLayer3 | None = None,
     ) -> None:
         """Wire internal components. Call once during app startup."""
         self._router = router
@@ -95,10 +99,13 @@ class LocalOMSGateway(OMSGateway):
         self._fill_tracker = fill_tracker
         self._algo_validator = algo_validator
         self._event_publisher = event_publisher
+        if risk_layer3 is not None:
+            self._risk_layer3 = risk_layer3
         logger.info(
             "LocalOMSGateway configured with router + lifecycle + fill_tracker"
             + (" + algo_validator" if algo_validator else "")
-            + (" + event_publisher" if event_publisher else ""),
+            + (" + event_publisher" if event_publisher else "")
+            + (" + risk_layer3" if risk_layer3 else ""),
         )
 
     def _evict_completed_orders(self) -> None:
@@ -148,6 +155,17 @@ class LocalOMSGateway(OMSGateway):
             existing_id, request, existing.status.value if existing else "accepted"
         )
 
+    def _check_risk_layer3(self, request: OrderRequest) -> OrderAck | None:
+        """Return rejection OrderAck if Layer 3 risk checks fail, else None."""
+        result = self._risk_layer3.check(request)
+        if not result.approved:
+            logger.warning(
+                "Order rejected by RiskLayer3 -- %s (strategy=%s symbol=%s)",
+                result.reason, request.strategy_id, request.symbol,
+            )
+            return OrderAckFactory.rejected(request, f"risk_layer3: {result.reason}")
+        return None
+
     # ── Order submission ──────────────────────────────────────────
 
     async def submit_order(self, request: OrderRequest) -> OrderAck:
@@ -157,6 +175,8 @@ class LocalOMSGateway(OMSGateway):
         if ack := await self._check_algo_id(request):
             return ack
         if ack := self._check_idempotency(request):
+            return ack
+        if ack := self._check_risk_layer3(request):
             return ack
 
         order_id = str(uuid.uuid4())
@@ -218,13 +238,13 @@ class LocalOMSGateway(OMSGateway):
     async def cancel_order(self, order_id: str, reason: str = "user_cancel") -> OrderAck:
         managed = self._orders.get(order_id)
         if not managed:
-            return OrderAck(
-                order_id=order_id,
-                strategy_id="",
-                symbol="",
-                idempotency_key="",
-                status="rejected",
-                reason="order not found",
+            # Construct a minimal request for the factory (order not in cache)
+            not_found_request = OrderRequest(
+                strategy_id="", symbol="", side=OrderSide.BUY,
+                quantity=0, price=0, order_type=OrderType.MARKET,
+            )
+            return OrderAckFactory.rejected(
+                not_found_request, "order not found", order_id=order_id,
             )
 
         # Cancel on broker
@@ -273,15 +293,21 @@ class LocalOMSGateway(OMSGateway):
         if managed:
             managed.latency_waterfall["fill_received"] = int(_time.time() * 1000)
             record_waterfall_phase(managed.latency_waterfall)
+            prev_status = managed.status
             managed.filled_qty += fill_qty
             prev_qty = managed.filled_qty - fill_qty
             total_cost = managed.avg_fill_price * Decimal(str(prev_qty)) + d_fill_price * Decimal(str(fill_qty))
             managed.avg_fill_price = total_cost / Decimal(str(managed.filled_qty)) if managed.filled_qty else Decimal("0")
             if managed.filled_qty >= managed.request.quantity:
+                # Use actual previous state for correct audit trail
+                from_state = (
+                    OrderState.PARTIAL if prev_status == OrderStatus.PARTIAL
+                    else OrderState.SUBMITTED
+                )
                 managed.status = OrderStatus.FILLED
                 if self._lifecycle:
                     await self._lifecycle.transition(
-                        order_id, OrderState.PARTIAL, OrderState.FILLED,
+                        order_id, from_state, OrderState.FILLED,
                         symbol=managed.request.symbol,
                     )
             elif managed.status != OrderStatus.PARTIAL:

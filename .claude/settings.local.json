@@ -22,14 +22,13 @@
       "Bash(gh issue:*)",
       "Bash(gh repo:*)",
       "Bash(gh api:*)",
+      "Bash(gh run view:*)",
       "Bash(python:*)",
       "Bash(python -m pytest:*)",
       "Bash(python -c:*)",
-      "Bash(python3:*)",
       "Bash(pip install:*)",
       "Bash(pip show:*)",
       "Bash(pip index:*)",
-      "Bash(pip3 list:*)",
       "Bash(npm test:*)",
       "Bash(npm run:*)",
       "Bash(npm ci)",
@@ -71,14 +70,7 @@
       "Bash(docker context inspect:*)",
       "Bash(bash scripts/build.sh:*)",
       "Bash(./scripts/build.sh:*)",
-      "mcp__claude_ai_Notion__notion-search",
-      "mcp__claude_ai_Notion__notion-create-pages",
-      "mcp__claude_ai_Notion__notion-create-database",
-      "mcp__claude_ai_Notion__notion-update-data-source",
-      "mcp__claude_ai_Notion__notion-fetch",
-      "mcp__claude_ai_Notion__notion-update-page",
-      "mcp__plugin_context7_context7__resolve-library-id",
-      "mcp__plugin_context7_context7__query-docs",
+      "Bash(dir:*)",
       "Skill(claude-md-management:revise-claude-md)",
       "Skill(code-review:code-review)",
       "WebFetch(domain:www.anthropic.com)",
@@ -87,5 +79,9 @@
       "WebFetch(domain:raw.githubusercontent.com)",
       "WebSearch"
     ]
-  }
+  },
+  "enableAllProjectMcpServers": true,
+  "enabledMcpjsonServers": [
+    "postgres"
+  ]
 }

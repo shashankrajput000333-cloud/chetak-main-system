@@ -133,6 +133,7 @@ class FillTracker:
             event["strategy_id"] = managed_order.request.strategy_id
             event["symbol"] = managed_order.request.symbol
             event["side"] = managed_order.request.side.value
+            event["requested_quantity"] = managed_order.request.quantity
 
         # ── Redis pub/sub ─────────────────────────────────────────────
         await self._publish_redis(event)
@@ -230,6 +231,8 @@ class FillTracker:
         if self._event_publisher is None:
             return
         try:
+            total_filled = event_data.get("total_filled_qty", 0)
+            requested_qty = event_data.get("requested_quantity", total_filled)
             fill_event = OrderFilledEvent(
                 event_id="",
                 timestamp=0,
@@ -240,8 +243,8 @@ class FillTracker:
                 fill_quantity=float(event_data.get("fill_qty", 0)),
                 fill_price=float(event_data.get("fill_price", 0)),
                 fill_id=event_data.get("broker_fill_id", ""),
-                is_partial=event_data.get("total_filled_qty", 0) < event_data.get("fill_qty", 0),
-                remaining_quantity=0.0,
+                is_partial=total_filled < requested_qty,
+                remaining_quantity=float(max(0, requested_qty - total_filled)),
             )
             await self._event_publisher.publish(fill_event)
         except Exception:

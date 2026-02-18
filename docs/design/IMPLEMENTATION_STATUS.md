@@ -24,7 +24,7 @@
 | Component | Status | Notes |
 |-----------|--------|-------|
 | **Event Sourcing (write)** | INTEGRATED | `chetak-events` wired into gateway.py, fill_tracker.py, order_lifecycle.py via fire-and-forget EventPublisher |
-| **CQRS (read)** | INTEGRATED | `chetak-projections` consumer wired: scribe depends on herald-init, Redis DB 5 for position/order views, Prometheus metrics |
+| **CQRS (read)** | BUILT, NOT LIVE | `chetak-projections` package built + 15 tests passing. Scribe container runs with Prometheus metrics on :9101, but projection consumer is **not yet reading** from live Kafka topics |
 | **SEBI Compliance** | DONE | Algo Registry, Order Tagging, OTR Monitoring |
 | **Performance** | DONE | `orjson` + LZ4 + 5ms linger; 31K tps benchmark (3 strategies, 10 symbols) |
 
