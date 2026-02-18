@@ -41,6 +41,17 @@ logging.basicConfig(
 logger = logging.getLogger("projection-worker")
 
 
+def _on_event_processed(event_type: str, lag_seconds: float) -> None:
+    """Prometheus callback for successfully processed events."""
+    PROJECTION_EVENTS_PROCESSED.labels(event_type=event_type).inc()
+    PROJECTION_LAG_SECONDS.set(lag_seconds)
+
+
+def _on_event_error(error_type: str) -> None:
+    """Prometheus callback for event processing errors."""
+    PROJECTION_ERRORS.labels(error_type=error_type).inc()
+
+
 async def main() -> None:
     """Run the projection worker."""
     # Load configuration from environment
@@ -58,15 +69,18 @@ async def main() -> None:
     # Initialize connections
     redis_mgr = RedisManager(base_url=redis_url.rsplit("/", 1)[0]
                              if redis_url.count("/") > 2 else redis_url)
-    redis_client = await redis_mgr.get(0)
+    # DB 5 = OMS data — projections write position/order views alongside OMS state
+    redis_client = await redis_mgr.get(5)
     db_engine = create_async_engine(database_url, echo=False)
 
-    # Initialize consumer
+    # Initialize consumer with metrics callback
     consumer = EventConsumer(
         bootstrap_servers=kafka_bootstrap,
         group_id="projection-worker-v1",
         redis_client=redis_client,
         db_engine=db_engine,
+        on_event_processed=_on_event_processed,
+        on_event_error=_on_event_error,
     )
 
     # Handle shutdown signals

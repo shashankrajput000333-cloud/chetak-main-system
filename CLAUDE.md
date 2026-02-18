@@ -211,7 +211,7 @@ Skills are auto-discovered by Claude Code. Use `/help` to see available skills i
 
 ## Event Sourcing Status
 
-> **IMPORTANT**: `chetak-events` is **INTEGRATED** into the live order path. `LocalOMSGateway` (gateway.py), `FillTracker` (fill_tracker.py), and `OrderLifecycle` (order_lifecycle.py) all publish events via fire-and-forget `EventPublisher` to Kafka. `chetak-projections` (the CQRS read side) remains **BUILT but NOT INTEGRATED** — `projection_worker.py` runs with metrics on :9101 but is not consuming from the live event topics.
+> **IMPORTANT**: `chetak-events` is **INTEGRATED** into the live order path. `LocalOMSGateway` (gateway.py), `FillTracker` (fill_tracker.py), and `OrderLifecycle` (order_lifecycle.py) all publish events via fire-and-forget `EventPublisher` to Kafka. `chetak-projections` (the CQRS read side) is **INTEGRATED** — `projection_worker.py` (scribe) consumes from `trading.events.orders` + `trading.events.positions`, routes to OrderBookView/PositionView (Redis DB 5) and PnLView (TimescaleDB), with Prometheus metrics on :9101.
 
 ## Kafka Topics Reference
 

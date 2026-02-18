@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+_No unreleased changes._
+
+## [2.2.0] - 2026-02-19 (Event Sourcing + Strategies + PM Overhaul)
+
 ### Feature Implementation — 6-Phase Plan (2026-02-18)
 
 #### Added
