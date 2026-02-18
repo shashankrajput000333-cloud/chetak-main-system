@@ -1,6 +1,6 @@
 # Chetak Trading Platform -- Implementation Status
 
-> **Last Updated:** 2026-02-17 | **Overall Progress:** 100% (QCLAW Refactor Complete + Cavalry Edition + Infra Consolidation + Agent Tooling + Fundamentals DI + Structural Refactoring)
+> **Last Updated:** 2026-02-18 | **Overall Progress:** 100% (QCLAW Refactor + Cavalry Edition + Infra Consolidation + Agent Tooling + Event Sourcing Integration + 4 New Strategies + Worker Metrics + Paper Trading E2E + Integration Tests)
 
 ---
 
@@ -99,33 +99,39 @@ services/backend/src/oms/
 
 ## QCLAW v2.0 Architecture (Feb 2026)
 
-**Note**: Event Sourcing & CQRS packages (`chetak-events`, `chetak-projections`) are built and tested but NOT integrated into the live order path. The current write path uses Redis pub/sub + direct DB writes.
-
 | Component | Status | Details |
 |-----------|--------|---------|
-| **Event Sourcing** | ⚠️ PACKAGE BUILT — NOT INTEGRATED | `chetak-events` package built. Actual order path: Redis pub/sub (engine→OMS) + direct DB writes (OMS→TimescaleDB). Kafka integration pending. |
-| **CQRS** | ⚠️ PACKAGE BUILT — NOT INTEGRATED | `chetak-projections` package built. Actual reads: direct DB + Redis snapshots. Projection consumer not wired to OMS events. |
+| **Event Sourcing (write)** | ✅ INTEGRATED | `chetak-events` integrated into forge: gateway.py (OrderPlacedEvent), fill_tracker.py (OrderFilledEvent), order_lifecycle.py (OrderCancelledEvent, OrderRejectedEvent). All fire-and-forget via EventPublisher. |
+| **CQRS (read)** | ⚠️ PACKAGE BUILT — NOT INTEGRATED | `chetak-projections` package built. projection_worker.py runs with metrics on :9101 but not consuming from live order events. |
 | **SEBI Compliance** | ✅ DONE | Algo Registry, Order Tagging, OTR Monitoring |
 | **Performance** | ✅ DONE | `orjson` serialization, 5ms linger, LZ4 compression |
 
 **Improvement Roadmap (Phases 1-6 complete)**:
 - P0: DI factories return ABCs, OrderRouter public API
 - P1: OrderAckFactory, Protocol types, guard methods, json_col utility
-- CI: GitHub Actions (lint + test-backend + test-frontend)
+- CI: GitHub Actions (lint + test-backend + test-frontend + integration)
 - P4: async_retry utility, Generic Registry[T], 5 registry migrations
 - P5: structlog configuration, OTel trace spans on engine hot path
 - P6: Tick throughput benchmark (31K tps), k6 engine scenario
+
+**Feature Implementation (2026-02-18)**:
+- Event Sourcing Integration: chetak-events wired into OMS (gateway, fill_tracker, order_lifecycle)
+- 4 New Strategies: VwapReversion, MacdMomentum, SupertrendFollow, StochasticScalper + Supertrend indicator
+- Worker Metrics: scribe (9101), sentinel (9102) Prometheus endpoints
+- Paper Trading E2E: session_registry, live_tick_consumer (pub/sub), wired routes
+- Integration Tests: conftest.py, test_order_flow, test_tick_pipeline, test_paper_trading
 
 ### Kafka Topics Reference
 
 | Topic Name (Code) | Used By | Status |
 |-------------------|---------|--------|
-| `order-events` | OMS (hyphen-separated) | Active |
-| `trading.events.orders` | Projection consumer | Planned (not connected) |
-| `order.events` | HLD docs | Planned (docs only) |
+| `order-events` | OMS (OrderLifecycle EventBus) | Active |
+| `trading.events.orders` | EventPublisher (gateway, fill_tracker, order_lifecycle) | **Active (write)** — projection consumer not yet reading |
+| `trading.events.positions` | EventPublisher (fill_tracker) | **Active (write)** — projection consumer not yet reading |
+| `order.events` | HLD docs | Stale (docs only) |
 | `market-data.ticks` | Feed processor | Active |
 
-> **Note**: There is a topic naming inconsistency between OMS code (`order-events`), projection consumer (`trading.events.orders`), and HLD docs (`order.events`). This must be reconciled when Event Sourcing is integrated.
+> **Note**: `order-events` (OMS raw EventBus) and `trading.events.orders` (EventPublisher structured events) coexist. `order.events` in HLD docs is stale.
 
 ---
 
@@ -471,15 +477,18 @@ Commands:
 
 | Component | File(s) | Details |
 |-----------|---------|---------|
-| Docker test environment | `infrastructure/docker/docker-compose.test.yml` | Isolated TimescaleDB (port 15432) + Redis (port 16379), tmpfs for speed |
-| Test fixtures | `tests/integration/conftest.py` | Session-scoped pool, auto schema apply (9 migrations), per-test rollback, `_SingleConnPool` adapter |
+| Docker test environment | `infrastructure/docker/docker-compose.test.yml` | Isolated TimescaleDB (port 15432) + Redis (port 16379) + Kafka (port 19092), tmpfs for speed |
+| Test fixtures | `tests/integration/conftest.py` | Session-scoped pool, auto schema apply (10 migrations incl. projection tables), per-test rollback, `_SingleConnPool` adapter |
 | Order repo tests | `tests/integration/test_order_repo.py` | 13 tests: CRUD, filters, batch fetch, active counts |
 | Strategy repo tests | `tests/integration/test_strategy_repo.py` | 10 tests: CRUD, list filters |
 | Fill repo tests | `tests/integration/test_fill_repo.py` | 7 tests: insert, get, batch fetch |
 | Trade log repo tests | `tests/integration/test_trade_log_repo.py` | 8 tests: aggregation, monthly P&L, by-strategy |
 | Schema constraint tests | `tests/integration/test_schema_constraints.py` | 12 tests: CHECK, triggers, audit immutability |
 | Test runner scripts | `scripts/run-integration-tests.ps1`, `.sh` | Docker lifecycle + pytest automation |
-| **Total integration tests** | | **50 tests** |
+| Order flow tests | `tests/integration/test_order_flow.py` | 7 tests: roundtrip, transitions, concurrency, pub/sub, fills |
+| Tick pipeline tests | `tests/integration/test_tick_pipeline.py` | 5 tests: pub/sub, multi-symbol, throughput, snapshot, Kafka |
+| Paper trading tests | `tests/integration/test_paper_trading.py` | 7 tests: session registry, portfolio CRUD, live tick consumer |
+| **Total integration tests** | | **69 tests** |
 
 ---
 
@@ -897,6 +906,7 @@ Extracted Redis and Kafka connection boilerplate from 6 services into a shared `
 
 | Item | Scope | Priority |
 |------|-------|----------|
+| Grafana dashboards | Pre-built dashboards for OMS, strategies, feed pipeline | Medium |
 | UX polish | Frontend performance refinements, accessibility | Low |
 | Frontend test coverage | Currently 0 frontend unit tests (223 are snapshot/integration) | Medium |
 | Production deployment guide | Docker Swarm / K8s manifests, TLS, secrets management | Medium |
@@ -948,12 +958,13 @@ Extracted Redis and Kafka connection boilerplate from 6 services into a shared `
               │  Testing Infrastructure                        │
               │  Backend Unit: 160 tests                       │
               │  Strategy Engine: 214 tests                    │
+              │  Strategies (shared): 65 tests                 │
               │  Simulation: 25 tests                          │
               │  Frontend: 223 tests                           │
               │  Feed Processor: 42 tests                      │
-              │  Integration: 50 tests (Docker Postgres/Redis) │
-              │  Packages: 129 tests (11 shared packages)      │
-              │  Total: 843 tests                              │
+              │  Integration: 69 tests (Docker Postgres/Redis/Kafka) │
+              │  Packages: 93 tests (events, risk, projections, etc) │
+              │  Total: 891+ tests                             │
               └────────────────────────────────────────────────┘
 ```
 

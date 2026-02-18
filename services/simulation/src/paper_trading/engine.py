@@ -65,6 +65,45 @@ class VirtualPortfolio:
         unrealized = sum(p.unrealized_pnl for p in self.positions.values())
         return self.available_capital + unrealized
 
+    def open_position(self, symbol: str, side: str, quantity: int, price: float) -> None:
+        """Open a new position (convenience method for testing)."""
+        cost = price * quantity
+        self.available_capital -= cost
+        self.positions[symbol] = VirtualPosition(
+            symbol=symbol,
+            side=side.upper(),
+            quantity=quantity,
+            avg_price=price,
+            entry_time=time.time(),
+            last_update=time.time(),
+        )
+
+    def update_price(self, symbol: str, price: float) -> None:
+        """Update unrealized P&L for a position at a new market price."""
+        pos = self.positions.get(symbol)
+        if pos is None:
+            return
+        if pos.side == "BUY" or pos.side == "buy":
+            pos.unrealized_pnl = (price - pos.avg_price) * pos.quantity
+        else:
+            pos.unrealized_pnl = (pos.avg_price - price) * pos.quantity
+        pos.last_update = time.time()
+
+    def close_position(self, symbol: str, price: float) -> float:
+        """Close a position at the given price. Returns realized P&L."""
+        pos = self.positions.get(symbol)
+        if pos is None:
+            return 0.0
+        if pos.side == "BUY" or pos.side == "buy":
+            pnl = (price - pos.avg_price) * pos.quantity
+        else:
+            pnl = (pos.avg_price - price) * pos.quantity
+        self.available_capital += price * pos.quantity + pnl
+        self.total_pnl += pnl
+        self.trade_count += 1
+        del self.positions[symbol]
+        return pnl
+
     def record_equity(self) -> None:
         eq = self.equity
         self.equity_history.append((time.time(), eq))
@@ -203,7 +242,7 @@ class PaperTradingEngine:
                     data = json.loads(message["data"])
                     tick = NormalizedTick(
                         symbol=data.get("symbol", symbol),
-                        price=float(data.get("ltp", data.get("price", 0))),
+                        price=float(data.get("price", 0)),
                         volume=int(data.get("volume", 0)),
                         timestamp=int(data.get("timestamp", time.time() * 1000)),
                         bid=float(data.get("bid", 0)),

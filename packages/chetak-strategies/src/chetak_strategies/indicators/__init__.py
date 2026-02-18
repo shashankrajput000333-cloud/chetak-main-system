@@ -32,6 +32,9 @@ from .engine import (
     MAX_CANDLE_HISTORY,
 )
 
+# Standalone indicator helpers
+from .supertrend import Supertrend
+
 __all__ = [
     "BaseIndicator",
     "INDICATOR_REGISTRY",
@@ -44,4 +47,5 @@ __all__ = [
     "TimeframeState",
     "TIMEFRAME_MS",
     "MAX_CANDLE_HISTORY",
+    "Supertrend",
 ]

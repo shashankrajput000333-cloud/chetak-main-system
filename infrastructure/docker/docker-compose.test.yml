@@ -1,8 +1,8 @@
 # ── Chetak Trading Platform -- Isolated Test Infrastructure ────────
 #
-# Ephemeral Postgres + Redis for integration tests.  Uses a separate
-# database name (`chetak_test`) and non-conflicting host ports so it
-# can run alongside the development stack.
+# Ephemeral Postgres + Redis + Kafka for integration tests.  Uses a
+# separate database name (`chetak_test`) and non-conflicting host ports
+# so it can run alongside the development stack.
 #
 # Usage:
 #   docker compose -f infrastructure/docker/docker-compose.test.yml up -d
@@ -42,3 +42,32 @@ services:
       interval: 2s
       timeout: 3s
       retries: 10
+
+  # ── Pod 3: Kafka (test, KRaft mode) ──────────────────────────────
+  kafka-test:
+    image: confluentinc/cp-kafka:7.6.0
+    container_name: chetak-kafka-test
+    ports:
+      - "19092:9092"          # non-conflicting with dev stack's 9092
+    environment:
+      KAFKA_NODE_ID: 0
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 0@kafka-test:9093
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9092,CONTROLLER://0.0.0.0:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://localhost:19092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_NUM_PARTITIONS: 1
+      KAFKA_DEFAULT_REPLICATION_FACTOR: 1
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_LOG_RETENTION_HOURS: 1
+      CLUSTER_ID: chetak-test-cluster-001
+    healthcheck:
+      test: ["CMD-SHELL", "kafka-broker-api-versions --bootstrap-server localhost:9092 || exit 1"]
+      interval: 5s
+      timeout: 10s
+      retries: 10
+      start_period: 15s

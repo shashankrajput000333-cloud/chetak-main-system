@@ -56,17 +56,17 @@ class PnLView(BaseProjection):
                 "timestamp": event.timestamp,
                 "user_id": event.user_id,
                 "symbol": event.symbol,
-                "realized_pnl": event.final_pnl,
-                "entry_price": event.avg_entry_price,
-                "exit_price": event.avg_exit_price,
-                "holding_seconds": event.holding_duration_ms / 1000.0
+                "realized_pnl": event.realized_pnl,
+                "entry_price": event.entry_price,
+                "exit_price": event.exit_price,
+                "holding_seconds": event.holding_period_ms / 1000.0,
             })
-            
+
         logger.info(
             "Recorded historical P&L",
             user_id=event.user_id,
             symbol=event.symbol,
-            pnl=event.final_pnl
+            pnl=event.realized_pnl,
         )
 
     async def get_daily_pnl(self, user_id: str, date: str) -> float:

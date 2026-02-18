@@ -75,8 +75,8 @@ All pub/sub channels operate on **Redis DB 5** (OMS) unless otherwise noted. ML 
 |-------|--------|----------|----------|--------|-----------|---------|
 | `market-data.ticks` | **Active** | scout | rider (historical writer) | JSON (LZ4) | 7 days | Tick archival |
 | `order-events` | **Active** | forge (OrderLifecycle, FillTracker) | rider (tasks) | JSON | 90 days | Order state changes |
-| `trading.events.orders` | NOT LIVE | (planned) | scribe (EventConsumer) | Protobuf | 90 days | CQRS event stream |
-| `trading.events.positions` | NOT LIVE | (planned) | scribe | Protobuf | 90 days | Position events |
+| `trading.events.orders` | **Active (write)** | forge (gateway.py, order_lifecycle.py via EventPublisher) | scribe (EventConsumer, NOT YET READING) | JSON (orjson) | 90 days | Event sourcing order stream |
+| `trading.events.positions` | **Active (write)** | forge (fill_tracker.py via EventPublisher) | scribe (NOT YET READING) | JSON (orjson) | 90 days | Event sourcing fill/position stream |
 | `trading.events.risk` | **Active** | sentinel (ComplianceWorker) | (monitoring) | JSON | 30 days | OTR violations |
 | `trading.events.dlq` | PLANNED | scribe | (manual review) | JSON | 30 days | Dead letter queue (not yet in code) |
 | `audit-events` | **Active** | forge (AuditLogger) | (monitoring) | JSON | 1 year | Audit trail |
@@ -84,7 +84,7 @@ All pub/sub channels operate on **Redis DB 5** (OMS) unless otherwise noted. ML 
 
 **Producer config**: All Kafka producers use `KafkaProducerManager` from `chetak-infra-common` with `compression_type=lz4`, `acks=all`, `linger_ms=5`. Use `fire_and_forget()` for low-latency tick paths and `publish()` for durable order events.
 
-> **Event Sourcing Status**: `chetak-events` and `chetak-projections` packages are BUILT but NOT INTEGRATED into the live order path. The current write path is Redis pub/sub (engine to OMS) + direct DB writes (OMS to TimescaleDB). Topics marked "NOT LIVE" are planned for CQRS integration.
+> **Event Sourcing Status**: `chetak-events` is **INTEGRATED** into the live order path — `gateway.py`, `fill_tracker.py`, and `order_lifecycle.py` in forge all publish events via fire-and-forget `EventPublisher`. `chetak-projections` (read side / `projection_worker.py`) is **NOT INTEGRATED** — it runs with metrics on port 9101 but is not consuming from the live event topics.
 
 ---
 
@@ -230,9 +230,9 @@ All pub/sub channels operate on **Redis DB 5** (OMS) unless otherwise noted. ML 
 4. **OrderLifecycle.submit_order()** — `oms/lifecycle/order_lifecycle.py`
    - Guard chain: kill_switch -> algo_registry -> idempotency -> risk_layer3
    - `OrderRouter.route_order()` -> Broker adapter places order
-5. **OrderAck published** — Redis `PUBLISH orders:ack` (DB 5), Kafka `PRODUCE order-events`, DB `INSERT orders`
+5. **OrderAck published** — Redis `PUBLISH orders:ack` (DB 5), Kafka `PRODUCE order-events`, DB `INSERT orders`, EventPublisher fire-and-forget `OrderPlacedEvent` -> Kafka `trading.events.orders`
 6. **Fill received from broker** — `oms/lifecycle/fill_tracker.py`
-   - Redis `PUBLISH orders:fill` (DB 5), DB `INSERT fills`
+   - Redis `PUBLISH orders:fill` (DB 5), DB `INSERT fills`, EventPublisher fire-and-forget `OrderFilledEvent` -> Kafka `trading.events.orders`
 7. **Engine receives fill** — `communication/order_publisher.py` (fill queue, 10K max with backpressure)
 8. **PositionManager.on_fill()** — `positions/position_manager.py`
    - Decimal-based `avg_entry_price`, `unrealized_pnl`, `realized_pnl`
@@ -401,6 +401,8 @@ All `chetak-app` services can reach `chetak-infra`. Only `chetak-edge` services 
 | scout (feed) | 8001 | `feed_ticks_received`, `feed_dispatch_latency`, `feed_validation_errors` |
 | rider (worker) | 9100 | `worker_tasks_completed`, `worker_task_duration` |
 | guru (worker-ml) | 9100 | `ml_training_duration`, `ml_model_accuracy` |
+| scribe (projection) | 9101 | `chetak_projection_events_processed_total`, `chetak_projection_lag_seconds`, `chetak_projection_errors_total` |
+| sentinel (compliance) | 9102 | `chetak_compliance_otr_checks_total`, `chetak_compliance_violations_total`, `chetak_compliance_otr_ratio` |
 
 **Logging**: All services use `structlog` (configured via `chetak-config-common`). JSON format in production, console format in development. Logs collected by tracker (promtail) -> chronicle (loki) -> mirror (grafana).
 

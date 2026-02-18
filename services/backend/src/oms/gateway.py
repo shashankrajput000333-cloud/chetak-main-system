@@ -15,6 +15,7 @@ from collections import OrderedDict
 from decimal import Decimal
 from typing import Any
 
+from chetak_events import EventPublisher, OrderPlacedEvent
 from chetak_models.order import OrderAck, OrderRequest
 
 from .gateway_abc import OMSGateway
@@ -65,6 +66,7 @@ class LocalOMSGateway(OMSGateway):
         self._lifecycle: OrderLifecycle | None = None
         self._fill_tracker: FillTracker | None = None
         self._algo_validator: AlgoRegistryValidator | None = None
+        self._event_publisher: EventPublisher | None = None
         self._kill_switch: KillSwitch = KillSwitch()
         self._reconciliation: ReconciliationEngine = ReconciliationEngine()
         self._kill_switch_lock = asyncio.Lock()
@@ -85,15 +87,18 @@ class LocalOMSGateway(OMSGateway):
         lifecycle: OrderLifecycle,
         fill_tracker: FillTracker,
         algo_validator: AlgoRegistryValidator | None = None,
+        event_publisher: EventPublisher | None = None,
     ) -> None:
         """Wire internal components. Call once during app startup."""
         self._router = router
         self._lifecycle = lifecycle
         self._fill_tracker = fill_tracker
         self._algo_validator = algo_validator
+        self._event_publisher = event_publisher
         logger.info(
             "LocalOMSGateway configured with router + lifecycle + fill_tracker"
-            + (" + algo_validator" if algo_validator else ""),
+            + (" + algo_validator" if algo_validator else "")
+            + (" + event_publisher" if event_publisher else ""),
         )
 
     def _evict_completed_orders(self) -> None:
@@ -187,20 +192,26 @@ class LocalOMSGateway(OMSGateway):
                 self._broker_map[order_id] = self._select_broker_name(request)
                 if self._lifecycle:
                     await self._lifecycle.transition(
-                        order_id, OrderState.NEW, OrderState.SUBMITTED
+                        order_id, OrderState.NEW, OrderState.SUBMITTED,
+                        symbol=request.symbol,
                     )
+                self._fire_order_placed_event(order_id, request)
                 return OrderAckFactory.accepted(order_id, request)
             else:
                 managed.status = OrderStatus.REJECTED
                 managed.rejection_reason = broker_ack.message
                 if self._lifecycle:
                     await self._lifecycle.transition(
-                        order_id, OrderState.NEW, OrderState.REJECTED
+                        order_id, OrderState.NEW, OrderState.REJECTED,
+                        reason=broker_ack.message,
+                        symbol=request.symbol,
                     )
                 return OrderAckFactory.rejected(request, broker_ack.message, order_id=order_id)
 
         # No broker configured -- accept locally (paper/sim mode)
-        return OrderAckFactory.accepted(order_id, request)
+        ack = OrderAckFactory.accepted(order_id, request)
+        self._fire_order_placed_event(order_id, request)
+        return ack
 
     # ── Cancellation ──────────────────────────────────────────────
 
@@ -230,7 +241,9 @@ class LocalOMSGateway(OMSGateway):
         managed.status = OrderStatus.CANCELLED
         if self._lifecycle:
             await self._lifecycle.transition(
-                order_id, OrderState.SUBMITTED, OrderState.CANCELLED
+                order_id, OrderState.SUBMITTED, OrderState.CANCELLED,
+                reason=reason,
+                symbol=managed.request.symbol,
             )
 
         return OrderAckFactory.cancelled(order_id, managed.request, reason)
@@ -268,13 +281,15 @@ class LocalOMSGateway(OMSGateway):
                 managed.status = OrderStatus.FILLED
                 if self._lifecycle:
                     await self._lifecycle.transition(
-                        order_id, OrderState.PARTIAL, OrderState.FILLED
+                        order_id, OrderState.PARTIAL, OrderState.FILLED,
+                        symbol=managed.request.symbol,
                     )
             elif managed.status != OrderStatus.PARTIAL:
                 managed.status = OrderStatus.PARTIAL
                 if self._lifecycle:
                     await self._lifecycle.transition(
-                        order_id, OrderState.SUBMITTED, OrderState.PARTIAL
+                        order_id, OrderState.SUBMITTED, OrderState.PARTIAL,
+                        symbol=managed.request.symbol,
                     )
 
     # ── Queries ───────────────────────────────────────────────────
@@ -380,6 +395,43 @@ class LocalOMSGateway(OMSGateway):
             broker_orders=broker_orders,
             oms_open_orders=oms_open_orders,
         )
+
+    # ── Event sourcing helpers ───────────────────────────────────────
+
+    def _fire_order_placed_event(self, order_id: str, request: OrderRequest) -> None:
+        """Fire-and-forget OrderPlacedEvent to Kafka. Never blocks the order path."""
+        if self._event_publisher is None:
+            return
+        event = OrderPlacedEvent(
+            event_id="",
+            timestamp=0,
+            order_id=order_id,
+            symbol=request.symbol,
+            user_id=str(getattr(request, "user_id", "")),
+            algo_id=getattr(request, "algo_id", ""),
+            side=request.side.value,
+            quantity=float(request.quantity),
+            price=float(request.price),
+            order_type=request.order_type.value if hasattr(request.order_type, "value") else str(request.order_type),
+            strategy_id=request.strategy_id,
+            broker=getattr(request, "broker_id", None),
+        )
+        asyncio.create_task(
+            self._safe_publish_event(event),
+            name=f"event-publish-{order_id}",
+        )
+
+    async def _safe_publish_event(self, event: Any) -> None:
+        """Publish event to Kafka, swallowing exceptions (graceful degradation)."""
+        try:
+            assert self._event_publisher is not None
+            await self._event_publisher.publish(event)
+        except Exception:
+            logger.warning(
+                "Event publish failed (graceful degradation)",
+                extra={"event_type": type(event).__name__},
+                exc_info=True,
+            )
 
     # ── Retry helper ─────────────────────────────────────────────────
 

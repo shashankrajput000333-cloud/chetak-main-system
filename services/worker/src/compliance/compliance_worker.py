@@ -10,9 +10,29 @@ from typing import Any
 
 import orjson
 from chetak_infra_common import KafkaProducerManager
+from prometheus_client import Counter, Gauge
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from .otr_calculator import OTRCalculator
+from ..metrics_server import start_metrics_server
+
+# ---------------------------------------------------------------------------
+# Prometheus metrics
+# ---------------------------------------------------------------------------
+COMPLIANCE_OTR_CHECKS = Counter(
+    "chetak_compliance_otr_checks_total",
+    "Total OTR check cycles executed",
+)
+COMPLIANCE_VIOLATIONS = Counter(
+    "chetak_compliance_violations_total",
+    "Total compliance violations detected",
+    ["violation_type"],
+)
+COMPLIANCE_OTR_RATIO = Gauge(
+    "chetak_compliance_otr_ratio",
+    "Current OTR ratio (orders / trades)",
+    ["algo_id"],
+)
 
 # Configure logging
 logging.basicConfig(
@@ -62,6 +82,7 @@ async def main() -> None:
         return
 
     logger.info("Starting Compliance Worker...")
+    start_metrics_server(9102)
 
     # Initialize DB
     db_engine = create_async_engine(database_url, echo=False)

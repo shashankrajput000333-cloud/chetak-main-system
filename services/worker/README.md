@@ -47,8 +47,8 @@ Codenames: **rider** (Celery), **guru** (ML), **scribe** (projections), **sentin
 |-----------|----------|------|------|
 | worker | rider | Celery Beat + workers (15 tasks) | 9100 (metrics) |
 | worker-ml | guru | ML model training pipeline | -- |
-| worker-projection | scribe | Kafka event projection consumer | -- |
-| worker-compliance | sentinel | OTR calculator + compliance checks | -- |
+| worker-projection | scribe | Kafka event projection consumer (NOT YET CONNECTED to live order events) | 9101 (metrics) |
+| worker-compliance | sentinel | OTR calculator + compliance checks | 9102 (metrics) |
 
 ## Configuration
 
@@ -77,7 +77,7 @@ Codenames: **rider** (Celery), **guru** (ML), **scribe** (projections), **sentin
 - **model_publisher.py**: Intentionally NOT migrated to shared `RedisManager` -- separate concern.
 - **guru image size**: 2.2GB (CPU-only PyTorch, optimized from 6.15GB).
 - **worker-compliance**: Uses Redis DB 5 (OMS data), not DB 0 -- fixed in docker-compose audit.
-- **Prometheus metrics**: rider exposes on port 9100. scribe/sentinel do not expose metrics yet.
+- **Prometheus metrics**: rider on port 9100, scribe on port 9101, sentinel on port 9102. All scraped by watchtower (Prometheus).
 
 ## Testing
 

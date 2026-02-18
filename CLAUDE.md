@@ -26,8 +26,8 @@ This project auto-detects and adapts to:
 | 6 | Strategy Engine | **brain** | 8002 | `services/strategy-engine/src/` |
 | 7a | Worker/Celery | **rider** | 9100 | `services/worker/src/` |
 | 7b | Worker ML | **guru** | - | `services/worker/src/` |
-| 7c | Projection | **scribe** | - | `services/worker/src/` |
-| 7d | Compliance | **sentinel** | - | `services/worker/src/` |
+| 7c | Projection | **scribe** | 9101 | `services/worker/src/` |
+| 7d | Compliance | **sentinel** | 9102 | `services/worker/src/` |
 | 8 | Simulation | **arena** | 8003 | `services/simulation/src/` |
 | 9 | Frontend | **visor** | 3000 | `services/frontend/src/` |
 | 10 | Monitoring | **watchtower/mirror/bugle** | 9090/3001/9094 | `monitoring/` |
@@ -211,15 +211,16 @@ Skills are auto-discovered by Claude Code. Use `/help` to see available skills i
 
 ## Event Sourcing Status
 
-> **IMPORTANT**: `chetak-events` and `chetak-projections` packages are **BUILT but NOT INTEGRATED** into the live order path. The current write path is Redis pub/sub (engine→OMS) + direct DB writes (OMS→TimescaleDB). Do not claim Event Sourcing or CQRS is "live" in documentation.
+> **IMPORTANT**: `chetak-events` is **INTEGRATED** into the live order path. `LocalOMSGateway` (gateway.py), `FillTracker` (fill_tracker.py), and `OrderLifecycle` (order_lifecycle.py) all publish events via fire-and-forget `EventPublisher` to Kafka. `chetak-projections` (the CQRS read side) remains **BUILT but NOT INTEGRATED** — `projection_worker.py` runs with metrics on :9101 but is not consuming from the live event topics.
 
 ## Kafka Topics Reference
 
 | Topic | Used By | Status |
 |-------|---------|--------|
-| `order-events` | OMS code | Active |
+| `order-events` | OMS (OrderLifecycle, FillTracker via EventBus) | Active |
 | `market-data.ticks` | Feed processor | Active |
-| `trading.events.orders` | Projection consumer | Planned (not connected) |
+| `trading.events.orders` | EventPublisher (gateway, fill_tracker, order_lifecycle) | Active (write); projection consumer not yet reading |
+| `trading.events.positions` | EventPublisher (fill_tracker) | Active (write); projection consumer not yet reading |
 
 ## Documentation Tracking
 

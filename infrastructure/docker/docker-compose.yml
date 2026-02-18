@@ -400,6 +400,8 @@ services:
     container_name: chetak-scribe
     restart: unless-stopped
     command: [ "python", "-m", "src.projections.projection_worker" ]
+    ports:
+      - "9101:9101"
     healthcheck:
       test: [ "CMD-SHELL", "python -c \"import os,signal; os.kill(1, 0)\" || exit 1" ]
       interval: 30s
@@ -434,6 +436,8 @@ services:
     container_name: chetak-sentinel
     restart: unless-stopped
     command: [ "python", "-m", "src.compliance.compliance_worker" ]
+    ports:
+      - "9102:9102"
     healthcheck:
       test: [ "CMD-SHELL", "python -c \"import os,signal; os.kill(1, 0)\" || exit 1" ]
       interval: 30s

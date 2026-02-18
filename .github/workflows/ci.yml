@@ -43,3 +43,30 @@ jobs:
           node-version: "20"
       - run: cd services/frontend && npm ci
       - run: cd services/frontend && npm test -- --run
+
+  test-integration:
+    runs-on: ubuntu-latest
+    needs: [test-backend]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Start test infrastructure
+        run: docker compose -f infrastructure/docker/docker-compose.test.yml up -d --wait
+      - name: Install shared packages
+        run: |
+          for pkg in packages/chetak-*/; do
+            pip install -e "$pkg" 2>/dev/null || true
+          done
+      - name: Install backend deps
+        run: pip install -r services/backend/requirements/base.txt
+      - name: Install test deps
+        run: pip install asyncpg redis orjson aiokafka
+      - name: Wait for services
+        run: sleep 10
+      - name: Run integration tests
+        run: python -m pytest tests/integration/ -v -m integration --timeout=60
+      - name: Tear down test infrastructure
+        if: always()
+        run: docker compose -f infrastructure/docker/docker-compose.test.yml down -v

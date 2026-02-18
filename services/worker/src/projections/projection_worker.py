@@ -1,5 +1,7 @@
 """Projection Worker Service Entry Point."""
 
+from __future__ import annotations
+
 import asyncio
 import logging
 import os
@@ -7,9 +9,29 @@ import signal
 from typing import Any
 
 from chetak_infra_common import RedisManager
+from prometheus_client import Counter, Gauge
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from chetak_projections import EventConsumer
+from ..metrics_server import start_metrics_server
+
+# ---------------------------------------------------------------------------
+# Prometheus metrics
+# ---------------------------------------------------------------------------
+PROJECTION_EVENTS_PROCESSED = Counter(
+    "chetak_projection_events_processed_total",
+    "Total events processed by projection worker",
+    ["event_type"],
+)
+PROJECTION_LAG_SECONDS = Gauge(
+    "chetak_projection_lag_seconds",
+    "Lag between event timestamp and processing time",
+)
+PROJECTION_ERRORS = Counter(
+    "chetak_projection_errors_total",
+    "Total projection processing errors",
+    ["error_type"],
+)
 
 # Configure logging
 logging.basicConfig(
@@ -31,6 +53,7 @@ async def main() -> None:
         return
 
     logger.info("Starting Projection Worker...")
+    start_metrics_server(9101)
 
     # Initialize connections
     redis_mgr = RedisManager(base_url=redis_url.rsplit("/", 1)[0]

@@ -18,8 +18,8 @@
 | 6 | Strategy Engine | **brain** | 8002 (HTTP), 50061 (gRPC) | `services/strategy-engine/src/main.py` | asyncio | `ENGINE_` |
 | 7a | Worker/Celery | **rider** | 9100 | `services/worker/src/celery_app.py` | Celery | `WORKER_` |
 | 7b | Worker ML | **guru** | - | `services/worker/src/celery_app.py` | Celery + XGBoost | `WORKER_` |
-| 7c | Projection | **scribe** | - | `services/worker/src/projections/projection_worker.py` | asyncio | `WORKER_` |
-| 7d | Compliance | **sentinel** | - | `services/worker/src/compliance/compliance_worker.py` | asyncio | `WORKER_` |
+| 7c | Projection | **scribe** | 9101 (metrics) | `services/worker/src/projections/projection_worker.py` | asyncio | `WORKER_` |
+| 7d | Compliance | **sentinel** | 9102 (metrics) | `services/worker/src/compliance/compliance_worker.py` | asyncio | `WORKER_` |
 | 8 | Simulation | **arena** | 8003 | `services/simulation/src/main.py` | FastAPI | `SIM_` |
 | 9 | Frontend | **visor** | 3000 (dev), 80 (prod) | `services/frontend/src/main.tsx` | React 18 + Vite | _(runtime)_ |
 | 10a | Prometheus | **watchtower** | 9090 | `monitoring/prometheus/` | Prometheus | - |
@@ -35,7 +35,7 @@
 
 ---
 
-## 2. Backend (forge) — ~79 Python Files
+## 2. Backend (forge) — ~87 Python Files
 
 ### 2.1 Application Root
 
@@ -363,14 +363,14 @@
 
 | Path | Description | QCLAW | Key Classes |
 |------|-------------|-------|-------------|
-| `projection_worker.py` | Event consumer for read projections | Worker | `ProjectionWorker` (**NOT INTEGRATED** — packages built but not connected to live order path) |
+| `projection_worker.py` | Event consumer for read projections | Worker | `ProjectionWorker` (metrics on :9101; Kafka consumer **NOT YET CONNECTED** to live order events) |
 
 ### 5.6 Notifications — `src/notifications/`
 
 | Path | Description | QCLAW | Key Classes |
 |------|-------------|-------|-------------|
 | `registry.py` | Notification channel ABC + registry | Logic | `NotificationChannel` (ABC), `NOTIFICATION_REGISTRY` |
-| `channels/builtin_channels.py` | 4 built-in channels | Adapter | `TelegramChannel`, `EmailChannel`, `SlackChannel`, `WebhookChannel` |
+| `channels/builtin_channels.py` | 3 built-in channels | Adapter | `TelegramChannel`, `EmailChannel`, `LogChannel` |
 
 ---
 
@@ -413,7 +413,8 @@
 | `engine.py` | Paper trading engine | Logic | `PaperTradingEngine` |
 | `simulated_oms.py` | Virtual order management | Logic | `SimulatedOMS` |
 | `virtual_portfolio.py` | Virtual portfolio tracking | Logic | `VirtualPortfolio` |
-| `live_tick_consumer.py` | Real tick feed for paper trading | Adapter | `LiveTickConsumer` |
+| `live_tick_consumer.py` | Real tick feed via Redis pub/sub | Adapter | `LiveTickConsumer` (subscribes to `ticks:{symbol}` channels on Redis DB 1) |
+| `session_registry.py` | Multi-session lifecycle manager | Logic | `SessionRegistry` — create, start, stop, list paper sessions |
 
 ### 6.5 Scanner — `src/scanner/`
 
@@ -518,15 +519,15 @@ All packages installed once in `chetak/deps-base:dev` image. **Never list in ser
 
 | Package | Path | QCLAW | Key Exports | Consumers | Deps |
 |---------|------|-------|-------------|-----------|------|
-| **chetak-models** | `packages/chetak-models/` | Logic | `NormalizedTick` (use `.price` not `.ltp`), `OrderRequest`, `OrderAck`, `OrderFill`, `Position`, `StrategyConfig`, enums | All services | None |
+| **chetak-models** | `packages/chetak-models/` | Logic | `NormalizedTick` (use `.price` not `.ltp`), `OrderRequest`, `OrderAck`, `OrderFill`, `Position`, `StrategyConfig`, `IndianMarketCalendar`, enums | All services | None |
 | **chetak-config-common** | `packages/chetak-config-common/` | Config | `ChetakBaseSettings`, `create_health_router`, `@async_retry()`, `Registry[T]`, `configure_logging()`, `get_logger()`, `trace_span()` | All services | pydantic-settings, structlog |
 | **chetak-infra-common** | `packages/chetak-infra-common/` | Adapter | `RedisManager` (multi-DB lazy connections), `KafkaProducerManager` (`.publish()` durable, `.fire_and_forget()` low-latency) | All services | redis, aiokafka |
-| **chetak-strategies** | `packages/chetak-strategies/` | Logic | `BaseStrategy`, `Signal` (requires `strategy_id` as first arg), `IndicatorEngine`, position sizing (Kelly, fixed, ATR-based), `STRATEGY_REGISTRY` | brain, arena | chetak-models, numpy |
+| **chetak-strategies** | `packages/chetak-strategies/` | Logic | `BaseStrategy`, `Signal` (requires `strategy_id` as first arg), `IndicatorEngine`, position sizing (Kelly, fixed, ATR-based), `STRATEGY_REGISTRY`, builtin strategies (VwapReversion, MacdMomentum, SupertrendFollow, StochasticScalper), `SupertrendIndicator` | brain, arena | chetak-models, numpy |
 | **chetak-features** | `packages/chetak-features/` | Logic | `CORE_FEATURES` (18 features), `FeatureComputer`, `FeatureRegistry` | brain (ML), guru | numpy |
 | **chetak-risk-common** | `packages/chetak-risk-common/` | Logic | `RiskCheck` (ABC), `RiskContext`, `RiskPipeline`, 4 builtin checks, `RiskPolicy`, `RiskThresholds` | forge, brain | chetak-models |
 | **chetak-broker-common** | `packages/chetak-broker-common/` | Logic | `BrokerName`, `BrokerCredentials`, `BrokerHealth`, `CircuitBreaker` | scout | None |
-| **chetak-events** | `packages/chetak-events/` | Adapter | `BaseEvent`, `OrderPlacedEvent`, `EventPublisher` | **NOT INTEGRATED** | aiokafka, orjson |
-| **chetak-projections** | `packages/chetak-projections/` | Adapter | `BaseProjection`, `EventConsumer`, `PositionView`, `OrderBookView` | **NOT INTEGRATED** | chetak-events, redis, asyncpg |
+| **chetak-events** | `packages/chetak-events/` | Adapter | `BaseEvent`, `OrderPlacedEvent`, `OrderFilledEvent`, `OrderCancelledEvent`, `OrderRejectedEvent`, `EventPublisher` | forge (gateway.py, fill_tracker.py, order_lifecycle.py) | aiokafka, orjson |
+| **chetak-projections** | `packages/chetak-projections/` | Adapter | `BaseProjection`, `EventConsumer`, `PositionView`, `OrderBookView` | **NOT INTEGRATED** (read side) | chetak-events, redis, asyncpg |
 | **chetak-stubs** | `packages/chetak-stubs/` | Adapter | `tick_service_pb2`, `orchestrator_service_pb2`, gRPC stubs | forge, brain, scout | grpcio, protobuf |
 | **chetak-analytics-common** | `packages/chetak-analytics-common/` | Logic | `sharpe_ratio()`, `max_drawdown()`, `profit_factor()`, `win_rate()` | forge, brain, arena | None |
 
@@ -601,7 +602,7 @@ Library: `PyJWT[crypto]` (replaced python-jose). Passwords: bcrypt.
 
 - **Library**: Prometheus client via chetak-config-common factories
 - **Collection**: Each service exposes `/metrics` endpoint
-- **Scraping**: watchtower (Prometheus) scrapes all services (including guru on port 9100)
+- **Scraping**: watchtower (Prometheus) scrapes all services — rider (9100), guru (9100), scribe (9101), sentinel (9102)
 - **Dashboards**: mirror (Grafana) pre-configured dashboards
 - **Alerting**: bugle (Alertmanager) routes to messenger (Telegram)
 - **Gotcha**: `oms/metrics.py` re-exports from `business_metrics.py` — never create duplicate metric names
@@ -668,11 +669,13 @@ All Dockerfiles: multi-stage builds, non-root users, Python 3.12-slim, BuildKit 
 | Strategy Engine (brain) | pytest | 214 | `cd services/strategy-engine && pytest tests/ -v` |
 | Feed Processor (scout) | pytest | 42 | `cd services/feed-processor && pytest tests/ -v` |
 | Simulation (arena) | pytest | 25 | `cd services/simulation && pytest tests/ -v` |
+| Strategies (shared) | pytest | 65 | `cd packages/chetak-strategies && pytest tests/ -v` |
+| Events | pytest | 7 | `cd packages/chetak-events && pytest tests/ -v` |
 | Risk Common | pytest | 6 | `cd packages/chetak-risk-common && pytest tests/ -v` |
 | Infra Common | pytest | - | `cd packages/chetak-infra-common && pytest tests/ -v` |
 | Config Common | pytest | - | `cd packages/chetak-config-common && pytest tests/ -v` |
 | Frontend (visor) | vitest | 223 | `cd services/frontend && npm test` |
-| **Total** | | **670+** | |
+| **Total** | | **742+** | |
 
 **Lint**: `ruff check services/ packages/` | `mypy services/backend/src/`
 
@@ -695,18 +698,19 @@ All Dockerfiles: multi-stage builds, non-root users, Python 3.12-slim, BuildKit 
 
 ## 14. Event Sourcing Status
 
-> **IMPORTANT**: `chetak-events` and `chetak-projections` packages are **BUILT but NOT INTEGRATED**.
+> `chetak-events` is **INTEGRATED** into the live order path. `chetak-projections` (CQRS read side) remains **BUILT but NOT INTEGRATED**.
 
 | Component | Status | Notes |
 |-----------|--------|-------|
-| `chetak-events` package | Built | `BaseEvent`, `OrderPlacedEvent`, `EventPublisher` |
-| `chetak-projections` package | Built | `BaseProjection`, `EventConsumer`, views |
-| `projection_worker.py` | Built, not connected | Kafka consumer for projections |
-| Current write path | **Active** | Redis pub/sub (brain --> forge) + direct DB (forge --> vault) |
+| `chetak-events` package | **INTEGRATED** | Imported by gateway.py, fill_tracker.py, order_lifecycle.py. Events: OrderPlacedEvent, OrderFilledEvent, OrderCancelledEvent, OrderRejectedEvent |
+| `chetak-projections` package | Built, NOT INTEGRATED | `BaseProjection`, `EventConsumer`, views |
+| `projection_worker.py` | Running (metrics :9101), NOT processing orders | Kafka consumer not connected to live order path |
+| Current write path | **Active** | Redis pub/sub (brain --> forge) + direct DB (forge --> vault) + fire-and-forget EventPublisher (forge --> Kafka) |
 | Current read path | **Active** | Redis (cache) + TimescaleDB (persistent) |
-| Kafka `order-events` topic | Active | Used by OMS code |
-| Kafka `tick-data` topic | Active | Used by feed processor |
-| Kafka `trading.events.orders` | Planned | Not connected to projection consumer |
+| Kafka `order-events` topic | Active | Used by OMS code (OrderLifecycle EventBus) |
+| Kafka `market-data.ticks` topic | Active | Used by feed processor |
+| Kafka `trading.events.orders` | **Active (write)** | Written by EventPublisher; projection consumer not yet reading |
+| Kafka `trading.events.positions` | **Active (write)** | Written by EventPublisher (fill events); projection consumer not yet reading |
 
 ---
 

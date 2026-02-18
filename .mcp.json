@@ -2,8 +2,10 @@
   "$schema": "https://json.schemastore.org/mcp.json",
   "mcpServers": {
     "postgres": {
-      "command": "npx",
+      "command": "cmd",
       "args": [
+        "/c",
+        "npx",
         "-y",
         "@henkey/postgres-mcp-server",
         "--connection-string",

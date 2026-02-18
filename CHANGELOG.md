@@ -7,6 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Feature Implementation — 6-Phase Plan (2026-02-18)
+
+#### Added
+- **Event Sourcing Integration**: Wired `chetak-events` EventPublisher into OMS gateway and fill tracker; orders and fills now publish events to Kafka topics (`trading.events.orders`, `trading.events.positions`) with fire-and-forget pattern and graceful degradation
+- **4 New Trading Strategies**: VWAP Mean Reversion, MACD Momentum, Supertrend Trend Follower, Stochastic RSI Scalper — all registered via `@register_strategy`, with shared indicator state and DI pattern
+- **Supertrend Indicator**: New ATR-based trend indicator in `packages/chetak-strategies/` with band ratcheting and trend flip detection
+- **Worker Metrics**: Prometheus `/metrics` endpoints on scribe (port 9101) and sentinel (port 9102) workers; Prometheus scrape targets configured
+- **Paper Trading E2E**: Session registry, real Redis pub/sub tick consumer, wired API routes (POST /start, POST /stop, GET /status, GET /positions, GET /sessions)
+- **Integration Tests**: 3 new test files (test_order_flow, test_tick_pipeline, test_paper_trading) with Redis, Kafka, and DB fixtures; Kafka added to docker-compose.test.yml; CI job for integration tests
+- **61+ new strategy tests**: 16 Supertrend indicator + 45 new strategy tests, all passing
+
+#### Fixed
+- **Event schema bugs**: Added missing `realized_pnl` to `PositionUpdatedEvent`, `entry_price` to `PositionClosedEvent`; fixed 4 wrong field references in `pnl_view.py`
+- **EventPublisher refactored**: Now supports shared `KafkaProducerManager` (preferred) with standalone fallback; fire-and-forget via manager mode
+- **Paper trading tick field**: Fixed `data.get("ltp")` → `data.get("price")` in PaperTradingEngine
+- **LiveTickConsumer**: Rewritten from Redis Streams (XREAD) to pub/sub pattern matching feed processor
+
+#### Changed
+- **docker-compose.yml**: Added port mappings for scribe (9101) and sentinel (9102)
+- **prometheus.yml**: Added scrape targets for scribe and sentinel workers
+- **docker-compose.test.yml**: Added Kafka test container (KRaft mode, port 19092)
+- **ci.yml**: Added `test-integration` job that runs after backend tests pass
+
+### Documentation Verification Pass (2026-02-18)
+
+#### Fixed (Documentation)
+- **TECHNICAL_SPEC.md**: Notification channels corrected from "4 built-in: TelegramChannel, EmailChannel, SlackChannel, WebhookChannel" to "3 built-in: TelegramChannel, EmailChannel, LogChannel" (matching actual `builtin_channels.py`)
+- **TECHNICAL_SPEC.md**: Backend module count corrected from ~79 to ~87 Python files (audit found orchestrator/, options/, risk/, analytics/, reporting/, notifications/ directories)
+- **TECHNICAL_SPEC.md**: Added `IndianMarketCalendar` to chetak-models key exports (was missing `market_calendar.py` module)
+
 ### Platform Audit — Session 4 (2026-02-17)
 
 #### Fixed (Code)
@@ -23,7 +53,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Agent Knowledge Base & Documentation Overhaul (2026-02-17)
 
 #### Added
-- **`docs/TECHNICAL_SPEC.md`**: Comprehensive module-by-module reference covering all 7 services (79+40+15+25+20+30 modules), 11 shared packages, configuration classes, cross-cutting concerns, and 16 key gotchas. Replaces outdated IMPLEMENTATION_BLUEPRINT.md as the authoritative reference
+- **`docs/TECHNICAL_SPEC.md`**: Comprehensive module-by-module reference covering all 7 services (87+40+15+25+20+30 modules), 11 shared packages, configuration classes, cross-cutting concerns, and 16 key gotchas. Replaces outdated IMPLEMENTATION_BLUEPRINT.md as the authoritative reference
 - **`docs/DATA_FLOWS.md`**: Complete inter-service data flow reference — Redis DB allocation + pub/sub channels, 8 Kafka topics, 2 gRPC services, HTTP inter-service calls, TimescaleDB schema, 8-step order flow trace, 6-step tick flow trace, serialization formats, network topology
 - **6 service READMEs**: Agent landing pages for backend, strategy-engine, feed-processor, worker, simulation, frontend — each with architecture overview, module map, configuration, external connections, key patterns, testing guide
 - **Reference Documentation sections**: Added to all 8 `.claude/agents/*.md` files linking to relevant service READMEs and TECHNICAL_SPEC

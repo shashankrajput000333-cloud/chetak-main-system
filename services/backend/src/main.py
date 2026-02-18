@@ -35,6 +35,9 @@ from .core.audit import audit_logger
 from .core.cache import app_cache
 from .core.tracing import configure_tracing, TracingMiddleware
 from .notifications.in_app_notifier import in_app_notifier
+from chetak_events import EventPublisher
+from chetak_infra_common import KafkaProducerManager
+
 from .oms import metrics as _oms_metrics  # noqa: F401 - register Prometheus collectors
 from .oms.gateway import LocalOMSGateway
 from .oms.lifecycle.fill_tracker import FillTracker
@@ -207,12 +210,35 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     order_router = OrderRouter()
     order_lifecycle = OrderLifecycle()
     fill_tracker = FillTracker()
+
+    # 6a-i. Event sourcing: KafkaProducerManager -> EventPublisher
+    event_publisher: EventPublisher | None = None
+    kafka_manager: KafkaProducerManager | None = None
+    if config.event_publishing_enabled:
+        try:
+            kafka_manager = KafkaProducerManager(
+                bootstrap_servers=config.kafka_bootstrap_servers,
+            )
+            await kafka_manager.start()
+            event_publisher = EventPublisher(kafka_manager=kafka_manager)
+            await event_publisher.start()
+            fill_tracker.configure(event_publisher=event_publisher)
+            order_lifecycle.configure(event_publisher=event_publisher)
+            logger.info("Event sourcing enabled (Kafka: %s)", config.kafka_bootstrap_servers)
+        except Exception:
+            logger.warning("Kafka not available -- event sourcing disabled (graceful degradation)")
+            kafka_manager = None
+            event_publisher = None
+
     oms_gateway.configure(
         router=order_router,
         lifecycle=order_lifecycle,
         fill_tracker=fill_tracker,
+        event_publisher=event_publisher,
     )
     application.state.order_router = order_router
+    application.state.kafka_manager = kafka_manager
+    application.state.event_publisher = event_publisher
 
     # 6b. Load broker credentials from config.json and initialize adapters
     # Import execution adapters so @register_execution_adapter decorators fire
@@ -320,11 +346,17 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     # 5. Disconnect all WebSocket clients
     await in_app_notifier.disconnect_all()
 
-    # 6. Close Redis connections
+    # 6. Stop event publisher + Kafka producer
+    if event_publisher is not None:
+        await event_publisher.stop()
+    if kafka_manager is not None:
+        await kafka_manager.stop()
+
+    # 7. Close Redis connections
     if redis is not None:
         await redis.close_all()
 
-    # 7. Close database pool (after Redis so any pending DB-backed ops complete)
+    # 8. Close database pool (after Redis so any pending DB-backed ops complete)
     if db is not None:
         await db.close()
 

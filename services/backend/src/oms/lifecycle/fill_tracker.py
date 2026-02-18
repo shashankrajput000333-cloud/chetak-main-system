@@ -14,6 +14,8 @@ from typing import Any
 
 import orjson
 
+from chetak_events import EventPublisher, OrderFilledEvent
+
 from ..models import FillRecord, ManagedOrder, OrderStatus
 
 logger = logging.getLogger(__name__)
@@ -30,6 +32,7 @@ class FillTracker:
         self._db_pool: Any | None = None  # asyncpg pool
         self._kafka: Any | None = None  # KafkaClient
         self._redis: Any | None = None  # Redis (async, DB 5 = OMS)
+        self._event_publisher: EventPublisher | None = None
 
         # In-memory fill storage (keyed by order_id)
         self._fills: dict[str, list[FillRecord]] = {}
@@ -39,11 +42,13 @@ class FillTracker:
         db_pool: Any | None = None,
         kafka_client: Any | None = None,
         redis_client: Any | None = None,
+        event_publisher: EventPublisher | None = None,
     ) -> None:
         """Inject infrastructure dependencies."""
         self._db_pool = db_pool
         self._kafka = kafka_client
         self._redis = redis_client
+        self._event_publisher = event_publisher
 
     # ── Core fill recording ───────────────────────────────────────────
 
@@ -135,6 +140,9 @@ class FillTracker:
         # ── Kafka ─────────────────────────────────────────────────────
         await self._publish_kafka(event, order_id)
 
+        # ── Event Sourcing (fire-and-forget) ─────────────────────────
+        await self._publish_fill_event(event, order_id)
+
         return record
 
     # ── DB persistence ────────────────────────────────────────────────
@@ -214,6 +222,30 @@ class FillTracker:
             await self._kafka.publish("order-events", event, key=key)
         except Exception:
             logger.exception("Kafka publish error for fill")
+
+    # ── Event Sourcing ─────────────────────────────────────────────────
+
+    async def _publish_fill_event(self, event_data: dict, order_id: str) -> None:
+        """Fire-and-forget OrderFilledEvent to Kafka. Never blocks the fill path."""
+        if self._event_publisher is None:
+            return
+        try:
+            fill_event = OrderFilledEvent(
+                event_id="",
+                timestamp=0,
+                order_id=order_id,
+                symbol=event_data.get("symbol", ""),
+                user_id="",
+                side=event_data.get("side", ""),
+                fill_quantity=float(event_data.get("fill_qty", 0)),
+                fill_price=float(event_data.get("fill_price", 0)),
+                fill_id=event_data.get("broker_fill_id", ""),
+                is_partial=event_data.get("total_filled_qty", 0) < event_data.get("fill_qty", 0),
+                remaining_quantity=0.0,
+            )
+            await self._event_publisher.publish(fill_event)
+        except Exception:
+            logger.warning("Fill event publish failed (graceful degradation)", exc_info=True)
 
     # ── Queries ───────────────────────────────────────────────────────
 

@@ -52,8 +52,17 @@ scrape_configs:
       - targets: ["guru:9100"]
     metrics_path: /metrics
 
-  # Pod 7c/7d: worker-projection and worker-compliance
-  # do not expose metrics endpoints yet (standalone scripts)
+  # Pod 7c: Workers -- CQRS Projection
+  - job_name: "scribe"
+    static_configs:
+      - targets: ["scribe:9101"]
+    metrics_path: /metrics
+
+  # Pod 7d: Workers -- Compliance (OTR Monitoring)
+  - job_name: "sentinel"
+    static_configs:
+      - targets: ["sentinel:9102"]
+    metrics_path: /metrics
 
   # Pod 8: Simulation
   - job_name: "arena"

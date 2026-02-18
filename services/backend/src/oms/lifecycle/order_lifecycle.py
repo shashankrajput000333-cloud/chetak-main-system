@@ -5,10 +5,13 @@ Tracks order state transitions, persists to DB, and publishes events to Kafka.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 from enum import Enum
 from typing import Any, Protocol, runtime_checkable
+
+from chetak_events import EventPublisher
 
 logger = logging.getLogger(__name__)
 
@@ -65,17 +68,20 @@ class OrderLifecycle:
         self._db_pool: DBPool | None = None
         self._kafka: EventBus | None = None
         self._redis: PubSubChannel | None = None
+        self._event_publisher: EventPublisher | None = None
 
     def configure(
         self,
         db_pool: DBPool | None = None,
         kafka_client: EventBus | None = None,
         redis_client: PubSubChannel | None = None,
+        event_publisher: EventPublisher | None = None,
     ) -> None:
         """Inject infrastructure dependencies."""
         self._db_pool = db_pool
         self._kafka = kafka_client
         self._redis = redis_client
+        self._event_publisher = event_publisher
 
     async def transition(
         self,
@@ -84,6 +90,7 @@ class OrderLifecycle:
         to_state: OrderState,
         reason: str = "",
         user_id: int | None = None,
+        symbol: str = "",
     ) -> bool:
         """Transition order to new state.
 
@@ -163,4 +170,68 @@ class OrderLifecycle:
             to_state.value,
             f" ({reason})" if reason else "",
         )
+
+        # ── Event sourcing (fire-and-forget) ─────────────────────────
+        self._fire_state_change_event(order_id, to_state, reason, symbol, user_id)
+
         return True
+
+    # ── Event sourcing helpers ───────────────────────────────────────
+
+    def _fire_state_change_event(
+        self,
+        order_id: str,
+        to_state: OrderState,
+        reason: str,
+        symbol: str,
+        user_id: int | None,
+    ) -> None:
+        """Fire OrderCancelledEvent/OrderRejectedEvent. Never blocks the order path."""
+        if self._event_publisher is None or not symbol:
+            return
+
+        uid = str(user_id) if user_id is not None else ""
+
+        if to_state == OrderState.CANCELLED:
+            from chetak_events import OrderCancelledEvent
+
+            event = OrderCancelledEvent(
+                event_id="",
+                timestamp=0,
+                order_id=order_id,
+                symbol=symbol,
+                user_id=uid,
+                reason=reason,
+                cancelled_by="SYSTEM" if "kill_switch" in reason else "USER",
+            )
+        elif to_state == OrderState.REJECTED:
+            from chetak_events import OrderRejectedEvent
+
+            event = OrderRejectedEvent(
+                event_id="",
+                timestamp=0,
+                order_id=order_id,
+                symbol=symbol,
+                user_id=uid,
+                rejection_reason=reason,
+                rejected_by="SYSTEM",
+            )
+        else:
+            return
+
+        asyncio.create_task(
+            self._safe_publish_event(event),
+            name=f"event-publish-{order_id}-{to_state.value}",
+        )
+
+    async def _safe_publish_event(self, event: Any) -> None:
+        """Publish event to Kafka, swallowing exceptions (graceful degradation)."""
+        try:
+            assert self._event_publisher is not None
+            await self._event_publisher.publish(event)
+        except Exception:
+            logger.warning(
+                "Event publish failed (graceful degradation)",
+                extra={"event_type": type(event).__name__},
+                exc_info=True,
+            )

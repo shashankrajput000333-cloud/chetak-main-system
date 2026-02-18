@@ -39,6 +39,10 @@ class BackendConfig(ChetakBaseSettings):
     # Feed processor gRPC
     feed_grpc_host: str = "scout"
     feed_grpc_port: int = 50051
+    # Event Sourcing (Kafka)
+    kafka_event_topic_orders: str = "trading.events.orders"
+    kafka_event_topic_positions: str = "trading.events.positions"
+    event_publishing_enabled: bool = True
     # Engine
     engine_redis_channel: str = "orders:new"
     # Environment

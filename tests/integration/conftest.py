@@ -1,4 +1,4 @@
-"""Shared fixtures for integration tests against a real Docker PostgreSQL.
+"""Shared fixtures for integration tests against real Docker services.
 
 Lifecycle:
   session-start  -> create asyncpg pool, apply full schema (all 9 migrations)
@@ -10,8 +10,9 @@ Pre-requisites:
   Wait for healthcheck to pass (~5 seconds).
 
 Environment overrides:
-  TEST_DATABASE_URL  (default: postgresql://chetak_test:chetak_test_pw@localhost:15432/chetak_test)
-  TEST_REDIS_URL     (default: redis://localhost:16379/15)
+  TEST_DATABASE_URL    (default: postgresql://chetak_test:chetak_test_pw@localhost:15432/chetak_test)
+  TEST_REDIS_URL       (default: redis://localhost:16379/15)
+  TEST_KAFKA_BOOTSTRAP (default: localhost:19092)
 
 Usage:
   pytest tests/integration/ -v -m integration
@@ -36,7 +37,9 @@ _DEFAULT_DSN = "postgresql://chetak_test:chetak_test_pw@localhost:15432/chetak_t
 # ---------------------------------------------------------------------------
 _MIGRATIONS_DIR = Path(__file__).resolve().parents[2] / "alembic" / "versions"
 
-# Ordered list matching the revision chain
+# Ordered list matching the revision chain.
+# NOTE: 010 is skipped because it ALTERs tables in the `market_data` schema
+# which is not created by any migration (created at runtime by data ingestion).
 _MIGRATION_FILES = [
     "001_add_audit_log_table.py",
     "002_add_trade_log_and_reporting.py",
@@ -47,19 +50,36 @@ _MIGRATION_FILES = [
     "007_add_strategies_table.py",
     "008_add_users_table.py",
     "009_add_indexes_and_constraints.py",
+    # 010_extend_historical_data.py -- skipped (requires market_data schema)
+    "011_add_projection_tables.py",
 ]
 
 
 def _extract_upgrade_sql(migration_path: Path) -> str:
-    """Parse an Alembic migration file and extract SQL from op.execute() calls.
+    """Parse an Alembic migration file and extract the upgrade SQL.
 
-    This is intentionally simple -- our migrations use raw ``op.execute()``
-    with SQL string literals, so we extract text between triple-quoted strings
-    inside the ``upgrade()`` function.
+    Supports two migration formats:
+    1. Old-style: ``def upgrade(): op.execute(\"\"\"SQL\"\"\")``
+       SQL is extracted from triple-quoted strings inside the function body.
+    2. New-style: ``UPGRADE_SQL = \"\"\"SQL\"\"\"; def upgrade(conn): conn.execute(UPGRADE_SQL)``
+       SQL is extracted from the module-level ``UPGRADE_SQL`` constant.
     """
     source = migration_path.read_text(encoding="utf-8")
 
-    # Find the upgrade() function body
+    # Try new-style first: look for module-level UPGRADE_SQL constant
+    upgrade_sql_idx = source.find("UPGRADE_SQL")
+    if upgrade_sql_idx != -1:
+        # Extract the triple-quoted string value
+        for delim in ['"""', "'''"]:
+            start = source.find(delim, upgrade_sql_idx)
+            if start == -1:
+                continue
+            end = source.find(delim, start + 3)
+            if end == -1:
+                continue
+            return source[start + 3 : end].strip()
+
+    # Fall back to old-style: extract SQL from upgrade() function body
     idx = source.find("def upgrade()")
     if idx == -1:
         return ""
@@ -72,7 +92,6 @@ def _extract_upgrade_sql(migration_path: Path) -> str:
 
     # Extract all triple-quoted strings (the SQL blocks)
     sql_blocks: list[str] = []
-    search_start = 0
     for delim in ['"""', "'''"]:
         pos = 0
         while True:
@@ -130,6 +149,11 @@ def redis_url() -> str:
 
 
 @pytest.fixture(scope="session")
+def kafka_bootstrap() -> str:
+    return os.getenv("TEST_KAFKA_BOOTSTRAP", "localhost:19092")
+
+
+@pytest.fixture(scope="session")
 async def db_pool(db_dsn: str) -> AsyncGenerator[asyncpg.Pool, None]:
     """Create a session-scoped asyncpg pool and apply the full schema.
 
@@ -147,6 +171,87 @@ async def db_pool(db_dsn: str) -> AsyncGenerator[asyncpg.Pool, None]:
     finally:
         await _teardown_schema(pool)
         await pool.close()
+
+
+@pytest.fixture(scope="session")
+async def redis_client(redis_url: str):
+    """Session-scoped Redis client for integration tests."""
+    try:
+        import redis.asyncio as aioredis
+    except ImportError:
+        pytest.skip("redis[asyncio] not installed")
+        return
+
+    client = aioredis.from_url(redis_url, decode_responses=True)
+    try:
+        await client.ping()
+    except Exception:
+        pytest.skip("Redis test server not available (run docker-compose.test.yml)")
+        return
+    try:
+        yield client
+    finally:
+        await client.aclose()
+
+
+@pytest.fixture()
+async def clean_redis(redis_client):
+    """Per-test fixture that flushes the test Redis DB before each test."""
+    await redis_client.flushdb()
+    return redis_client
+
+
+@pytest.fixture(scope="session")
+async def kafka_producer(kafka_bootstrap: str):
+    """Session-scoped Kafka producer for integration tests."""
+    try:
+        from aiokafka import AIOKafkaProducer
+    except ImportError:
+        pytest.skip("aiokafka not installed")
+        return
+
+    producer = AIOKafkaProducer(
+        bootstrap_servers=kafka_bootstrap,
+        value_serializer=lambda v: __import__("orjson").dumps(v),
+    )
+    try:
+        await producer.start()
+    except Exception:
+        pytest.skip("Kafka test server not available (run docker-compose.test.yml)")
+        return
+    try:
+        yield producer
+    finally:
+        await producer.stop()
+
+
+@pytest.fixture(scope="session")
+async def kafka_consumer_factory(kafka_bootstrap: str):
+    """Factory fixture to create short-lived Kafka consumers for test assertions."""
+    consumers = []
+
+    async def _create(topic: str, group_id: str = "test-group"):
+        try:
+            from aiokafka import AIOKafkaConsumer
+        except ImportError:
+            pytest.skip("aiokafka not installed")
+
+        consumer = AIOKafkaConsumer(
+            topic,
+            bootstrap_servers=kafka_bootstrap,
+            group_id=group_id,
+            auto_offset_reset="earliest",
+            value_deserializer=lambda v: __import__("orjson").loads(v),
+            consumer_timeout_ms=5000,
+        )
+        await consumer.start()
+        consumers.append(consumer)
+        return consumer
+
+    yield _create
+
+    for c in consumers:
+        await c.stop()
 
 
 # ---------------------------------------------------------------------------
