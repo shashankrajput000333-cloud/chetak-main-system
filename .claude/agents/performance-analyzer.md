@@ -83,7 +83,7 @@ The hot path is `tick arrival → indicator update → strategy evaluate → sig
 - `services/strategy-engine/src/communication/grpc_tick_consumer.py` -- gRPC tick consumer
 - `services/strategy-engine/src/communication/order_publisher.py` -- Signal → OMS via Redis
 - `packages/chetak-strategies/src/chetak_strategies/indicators/engine.py` -- Indicator calculations
-- `packages/chetak-infra-common/src/chetak_infra_common/` -- Redis/Kafka managers
+- `packages/chetak-infra-common/src/chetak_infra_common/*.py` -- Redis/Kafka managers
 
 ## Profiling Commands
 

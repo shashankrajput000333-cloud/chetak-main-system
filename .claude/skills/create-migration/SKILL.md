@@ -19,7 +19,7 @@ Generate a new Alembic migration file for the Chetak backend (vault/TimescaleDB)
 - **Config**: `services/backend/alembic.ini`
 - **Env**: `services/backend/alembic/env.py` (async engine, raw SQL -- no ORM metadata)
 - **Versions dir**: `services/backend/alembic/versions/`
-- **Note**: Canonical migrations (001-011, 3-digit prefix) also exist at `alembic/versions/` in the repo root. Both locations should stay in sync.
+- **Note**: Canonical SQL scripts (001-011, 3-digit prefix) also exist at `alembic/versions/` in the repo root as reference copies. The active Alembic runtime uses `services/backend/alembic/versions/` (4-digit prefix). These two directories use different naming conventions and are not kept in automatic sync.
 - **DB**: TimescaleDB (PostgreSQL 14) at `vault:5432/trading_db`
 - **Migrations are raw SQL** -- use `op.execute()` with SQL strings, not SQLAlchemy ORM ops
 

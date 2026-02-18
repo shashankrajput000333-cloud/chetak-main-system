@@ -44,7 +44,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python -c \"import os,sys; t=os.environ.get('CLAUDE_TOOL_INPUT',''); blocked=any(p in t for p in ['package-lock.json','poetry.lock','yarn.lock','pnpm-lock.yaml']); sys.exit(1) if blocked else sys.exit(0)\" 2>/dev/null || echo BLOCKED: Do not manually edit lock files"
+            "command": "python -c \"import os,sys; t=os.environ.get('CLAUDE_TOOL_INPUT',''); blocked=any(p in t for p in ['package-lock.json','poetry.lock','yarn.lock','pnpm-lock.yaml','uv.lock']); sys.exit(1) if blocked else sys.exit(0)\" 2>/dev/null || echo BLOCKED: Do not manually edit lock files"
           }
         ]
       },

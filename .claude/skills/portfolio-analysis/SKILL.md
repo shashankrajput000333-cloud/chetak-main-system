@@ -51,7 +51,7 @@ python scripts/portfolio_query.py compliance
 
 Or run via Docker:
 ```bash
-docker exec -it vault psql -U chetak -d trading_db -c "SELECT * FROM positions WHERE current_qty != 0"
+docker exec -it chetak-vault psql -U chetak -d trading_db -c "SELECT * FROM positions WHERE current_qty != 0"
 ```
 
 ## Analysis Tasks

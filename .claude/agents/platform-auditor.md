@@ -16,7 +16,7 @@ You are a platform auditor for the Chetak Trading Platform. Your job is to syste
 
 - Chetak is a live algorithmic trading system for NSE India equities
 - Architecture: QCLAW (Quantitative Command-Logic-Adapter-Worker)
-- 10 pods: vault(pg), pulse(redis), herald(kafka), scout(feed), forge(backend), brain(engine), rider(worker), guru(ml), arena(sim), visor(frontend)
+- 12 pods: vault(pg), pulse(redis), herald(kafka), scout(feed), forge(backend), brain(engine), rider(worker), guru(ml), scribe(projection), sentinel(compliance), arena(sim), visor(frontend)
 - 11 shared packages in `packages/`
 - Event Sourcing **write side** (`chetak-events`) is INTEGRATED into the live OMS order path (gateway.py, fill_tracker.py, order_lifecycle.py publish fire-and-forget to Kafka). **Read side** (`chetak-projections`) is BUILT and TESTED but projection consumer is not yet consuming from live topics.
 
