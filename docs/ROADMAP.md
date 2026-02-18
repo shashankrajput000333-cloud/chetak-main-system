@@ -11,6 +11,7 @@ The platform is at **100% core implementation**:
 - **900+ tests** (843 Python + 69 integration + 223 frontend)
 - **8 registered strategies** with shared indicator engine and DI
 - **Event sourcing (write side)** integrated into the live OMS order path
+- **CQRS (read side)** integrated -- projection worker consuming live Kafka events
 - **Live market verified** -- Fyers WebSocket ticks flowing end-to-end through gRPC to strategy engine
 - **Improvement Phases 1-6 complete** -- DI, ABCs, retry utilities, structlog, OTel tracing, benchmarks
 - **Comprehensive audit hardening** -- 12 critical/high fixes applied
@@ -19,15 +20,9 @@ The platform is at **100% core implementation**:
 
 ## Phase 1: Near-Term (Next 2-4 Weeks)
 
-### 1.1 CQRS Read-Side Integration
+### ~~1.1 CQRS Read-Side Integration~~ -- DONE (v2.2.0)
 
-Wire `projection_worker.py` to consume live events from Kafka topics `trading.events.orders` and `trading.events.positions`. The projections package is built and tested (15 tests) but not yet subscribed to the live event stream.
-
-| | |
-|---|---|
-| **Scope** | Medium |
-| **Dependencies** | None -- package and migration (011) already exist |
-| **Files** | `services/worker/src/projections/projection_worker.py`, `packages/chetak-projections/`, `alembic/versions/011_add_projection_tables.py` |
+Scribe (projection worker) now consumes live events from Kafka. Fixed: `herald-init` dependency, Redis DB 0->5, Prometheus metrics callbacks wired into EventConsumer.
 
 ### 1.2 CI/CD Pipeline Hardening
 

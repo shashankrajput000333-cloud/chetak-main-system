@@ -1,5 +1,7 @@
 # Contributing to Chetak Trading Platform
 
+![CI](https://github.com/shashankrajput000333-cloud/chetak-main-system/actions/workflows/ci.yml/badge.svg)
+
 Thank you for your interest in contributing to Chetak. This guide covers
 everything you need to add strategies, brokers, indicators, order types, and
 other extensions without modifying core code.
@@ -26,9 +28,44 @@ other extensions without modifying core code.
 ## Architecture Overview
 
 Chetak follows a **10-pod microservice architecture** with shared packages.
-As of **QCLAW v2.1 "Cavalry Edition"**, all order/position state changes flow through
+As of **QCLAW v2.2 "Cavalry Edition"**, all order/position state changes flow through
 Event Sourcing (Kafka) and CQRS projections (Redis DB 5). Docker services use
 cavalry-themed codenames (see [`docs/README.md`](docs/README.md) for the full mapping).
+
+### First-Time Setup
+
+```bash
+# Clone
+git clone https://github.com/shashankrajput000333-cloud/chetak-main-system.git
+cd chetak-main-system
+
+# Backend (any service)
+cd services/backend
+python -m venv .venv
+source .venv/bin/activate  # or .venv\Scripts\activate on Windows
+pip install -r requirements/base.txt
+pip install -r requirements-dev.txt
+pytest tests/ -v
+
+# Frontend
+cd services/frontend
+npm install && npm run dev
+
+# Full Docker stack
+./scripts/build.sh
+docker compose -f infrastructure/docker/docker-compose.yml up -d
+```
+
+### Key Documentation
+
+| Doc | Purpose |
+|-----|---------|
+| [`CLAUDE.md`](CLAUDE.md) | Master context -- architecture, patterns, gotchas |
+| [`docs/TECHNICAL_SPEC.md`](docs/TECHNICAL_SPEC.md) | Module-by-module reference |
+| [`docs/DATA_FLOWS.md`](docs/DATA_FLOWS.md) | Inter-service communication |
+| [`docs/ROADMAP.md`](docs/ROADMAP.md) | What's planned next |
+| [`docs/adr/`](docs/adr/) | 8 Architecture Decision Records |
+| `services/*/README.md` | Per-service agent landing pages |
 
 ```
 packages/              Shared libraries (pre-installed in chetak/deps-base:dev)

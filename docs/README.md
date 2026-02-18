@@ -1,16 +1,18 @@
 # Chetak Trading Platform -- Documentation
 
-**QCLAW v2.1 "Cavalry Edition"** | Updated: 2026-02-17
+![CI](https://github.com/shashankrajput000333-cloud/chetak-main-system/actions/workflows/ci.yml/badge.svg)
+
+**QCLAW v2.2 "Cavalry Edition"** | Updated: 2026-02-19
 
 ## Documentation Map
 
 | Directory | Purpose | Contents |
 |-----------|---------|----------|
 | [`design/`](design/) | Architecture & design docs | System architecture, OMS, strategy engine, worker, ML, frontend |
-| [`adr/`](adr/) | Architecture Decision Records | ADR-001 CLAW, ADR-002 Registry Pattern |
+| [`adr/`](adr/) | Architecture Decision Records | ADR-001 through ADR-008 (CLAW, Registry, Redis, TimescaleDB, Price, Events, Deps-base, Naming) |
 | [`workflows/`](workflows/) | How-to guides | Add endpoint, add strategy, add broker, run backtest, go-live |
 | [`user-guides/`](user-guides/) | End-user guides | Quick start |
-| [`enhancements/`](enhancements/) | Enhancement proposals | Template + proposals |
+| [`enhancements/`](enhancements/) | Enhancement proposals | Template only (deprecated -- use CHANGELOG instead) |
 | [`progress/`](progress/) | Session progress logs | Daily development logs |
 | [`learnings/`](learnings/) | Research & learnings | HFT repos, orderbook, strategy learnings |
 | [`tdd/`](tdd/) | Technical Design Docs | OMS TDD |
@@ -43,9 +45,11 @@ Container names follow the pattern `chetak-<codename>` (e.g., `chetak-forge`).
 
 ## Start Here
 
-1. **Architecture**: [`design/SYSTEM_ARCHITECTURE.md`](design/SYSTEM_ARCHITECTURE.md) -- 10-pod topology, Event Sourcing, CQRS
-2. **OMS Design**: [`design/OMS_ARCHITECTURE.md`](design/OMS_ARCHITECTURE.md) -- Order lifecycle, risk checks, SEBI compliance
-3. **Quick Start**: [`user-guides/QUICK_START.md`](user-guides/QUICK_START.md) -- Get the stack running
+1. **Technical Spec**: [`TECHNICAL_SPEC.md`](TECHNICAL_SPEC.md) -- Authoritative module-by-module reference (all 7 services + 11 packages)
+2. **Data Flows**: [`DATA_FLOWS.md`](DATA_FLOWS.md) -- Redis keys, Kafka topics, gRPC, DB schema, order/tick flow traces
+3. **Roadmap**: [`ROADMAP.md`](ROADMAP.md) -- 3-phase priorities with scope, dependencies, and file paths
+4. **Architecture**: [`design/SYSTEM_ARCHITECTURE.md`](design/SYSTEM_ARCHITECTURE.md) -- 10-pod topology, Event Sourcing, CQRS
+5. **Quick Start**: [`user-guides/QUICK_START.md`](user-guides/QUICK_START.md) -- Get the stack running
 
 ## Key Architecture Docs
 
