@@ -139,6 +139,7 @@ services:
         kafka-topics --create --if-not-exists --bootstrap-server herald:9092 --topic trading.events.positions --partitions 3 --replication-factor 1 --config compression.type=lz4 --config retention.ms=7776000000 &&
         kafka-topics --create --if-not-exists --bootstrap-server herald:9092 --topic trading.events.signals --partitions 3 --replication-factor 1 --config compression.type=lz4 --config retention.ms=7776000000 &&
         kafka-topics --create --if-not-exists --bootstrap-server herald:9092 --topic trading.events.risk --partitions 1 --replication-factor 1 --config compression.type=lz4 --config retention.ms=7776000000 &&
+        kafka-topics --create --if-not-exists --bootstrap-server herald:9092 --topic trading.events.dlq --partitions 1 --replication-factor 1 --config retention.ms=2592000000 &&
         echo 'All topics created successfully (including QCLAW event sourcing topics).'
       "
     restart: "no"

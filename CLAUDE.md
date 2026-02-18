@@ -227,8 +227,13 @@ Skills are auto-discovered by Claude Code. Use `/help` to see available skills i
 | `order-events` | OMS (OrderLifecycle, FillTracker via EventBus) | Active |
 | `audit-events` | AuditLogger (core/audit.py) | Active |
 | `market-data.ticks` | Feed processor | Active |
-| `trading.events.orders` | EventPublisher (gateway, fill_tracker, order_lifecycle) | Active (write); projection consumer not yet reading |
-| `trading.events.positions` | EventPublisher (fill_tracker) | Active (write); projection consumer not yet reading |
+| `market-data.dlq` | Feed processor (dead letters) | Active |
+| `strategy.signals` | Strategy engine (kafka_producer.py) | Active |
+| `risk.events` | Strategy engine (kafka_producer.py) | Active |
+| `trading.events.orders` | EventPublisher (gateway, fill_tracker, order_lifecycle) | Active (write); projection consumer reading |
+| `trading.events.positions` | EventPublisher (fill_tracker) | Active (write); projection consumer reading |
+| `trading.events.risk` | Compliance worker (sentinel) | Active |
+| `trading.events.dlq` | Projection consumer DLQ | Active |
 
 ## Documentation Tracking
 

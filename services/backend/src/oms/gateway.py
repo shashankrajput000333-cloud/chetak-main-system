@@ -286,6 +286,7 @@ class LocalOMSGateway(OMSGateway):
                 fill_price=fill_price,
                 broker_fill_id=broker_fill_id,
                 fees=fees,
+                managed_order=self._orders.get(order_id),
             )
 
         # Update local order state using Decimal arithmetic

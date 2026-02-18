@@ -316,7 +316,7 @@ class OrderPublisher:
                 strategy_id=data["strategy_id"],
                 symbol=data["symbol"],
                 side=OrderSide(data["side"]),
-                quantity=data["quantity"],
+                quantity=data["fill_qty"],
                 fill_price=data["fill_price"],
                 timestamp=data["timestamp"],
                 fees=data.get("fees", 0.0),

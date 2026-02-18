@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Platform Audit #2 — Fill Round-Trip Fixes (2026-02-19)
+
+#### Fixed (OMS — CRITICAL)
+- **gateway.py**: Pass `managed_order` to `fill_tracker.record_fill()` — fill events on Redis were missing `strategy_id`, `symbol`, `side`, `requested_quantity`, causing strategy engine `KeyError` on every live fill
+- **order_publisher.py**: Fix fill field name `data["quantity"]` → `data["fill_qty"]` — key mismatch caused `KeyError` in `_process_fill()`, preventing fill delivery to strategy engine
+
+#### Fixed (Kafka — HIGH)
+- **docker-compose.yml**: Provision `trading.events.dlq` topic in herald-init — projection consumer DLQ was auto-creating with default Kafka settings
+
+#### Fixed (Documentation — MEDIUM)
+- **strategy-engine/README.md**: Correct Kafka topic from `order-events` to `strategy.signals` + `risk.events`
+- **platform-audit/SKILL.md**: Fix stale `infrastructure/kafka/` path → `infrastructure/docker/docker-compose.yml`
+
 ### Platform Audit Critical Fixes (2026-02-19)
 
 #### Fixed (OMS — CRITICAL)

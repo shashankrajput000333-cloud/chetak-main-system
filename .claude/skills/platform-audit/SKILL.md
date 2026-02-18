@@ -37,7 +37,7 @@ For each row marked "DONE":
 Compare topic names in:
 - Code (grep for Kafka topic strings in services/)
 - Docs (docs/design/ references)
-- Docker config (infrastructure/kafka/)
+- Docker config (infrastructure/docker/docker-compose.yml herald-init section)
 Report any mismatches.
 ```
 

@@ -47,7 +47,7 @@ Codename: **brain** | Ports: **8002** (health), **50061** (gRPC control plane) |
 | Redis (pulse) DB 5 | TCP :6379 | Order pub/sub (`orders:new`, `orders:ack`, `orders:fill`, `orders:cancel`) |
 | Redis (pulse) DB 4 | TCP :6379 | ML model store (hot-reload) |
 | Redis (pulse) DB 5 | TCP :6379 | Position snapshots for recovery |
-| Kafka (herald) | TCP :9092 | Event publishing (`order-events`) |
+| Kafka (herald) | TCP :9092 | Event publishing (`strategy.signals`, `risk.events`) |
 | Backend (forge) | HTTP :8000 | Fundamental data provider |
 | ChartInk | HTTPS | External screener data |
 
