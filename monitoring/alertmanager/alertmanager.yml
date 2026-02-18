@@ -3,11 +3,14 @@
 global:
   resolve_timeout: 5m
   # SMTP for email alerts
+  # NOTE: AlertManager does NOT expand ${VAR} shell variables.
+  # Override via --cluster.advertise-address or use envsubst in entrypoint.
+  # For local dev, email alerts are effectively disabled (sends to literal "${ALERT_EMAIL_TO}").
   smtp_smarthost: "smtp.gmail.com:587"
-  smtp_from: "${ALERT_EMAIL_FROM}"
-  smtp_auth_username: "${ALERT_EMAIL_USERNAME}"
-  smtp_auth_password: "${ALERT_EMAIL_PASSWORD}"
-  smtp_require_tls: true
+  smtp_from: "chetak-alerts@localhost"
+  smtp_auth_username: ""
+  smtp_auth_password: ""
+  smtp_require_tls: false
 
 route:
   receiver: "default"

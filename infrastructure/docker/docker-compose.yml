@@ -1,5 +1,5 @@
 # Chetak Trading Platform -- Development Docker Compose
-# 10-Pod Topology v2.0 (Cavalry Edition)
+# 10-Pod Topology v2.2 (Cavalry Edition)
 #
 # Pod 1:  vault            (TimescaleDB / PostgreSQL 14) -- Data treasury
 # Pod 2:  pulse            (Redis 7.2+)                  -- Real-time heartbeat
@@ -243,9 +243,11 @@ services:
       BACKEND_JWT_SECRET: ${BACKEND_JWT_SECRET:-chetak-dev-jwt-secret-2026-do-not-use-in-prod}
       BACKEND_TRADING_PIN: ${BACKEND_TRADING_PIN:-1234}
       BACKEND_CORS_ORIGINS: http://localhost:3000,http://localhost:5173
+      BACKEND_KAFKA_BOOTSTRAP_SERVERS: herald:9092
       BACKEND_OTLP_ENDPOINT: http://tracer:4317
       BACKEND_TRACING_ENABLED: "true"
       OMS_REDIS_URL: redis://pulse:6379/5
+      TZ: Asia/Kolkata
       CHETAK_CONFIG_PATH: /app/config.json
       FYERS_APP_ID: ${FYERS_APP_ID:-}
       FYERS_SECRET_KEY: ${FYERS_SECRET_KEY:-}
@@ -304,11 +306,16 @@ services:
       ENGINE_MAX_DRAWDOWN_PCT: 10.0
       ENGINE_KILL_SWITCH_HEARTBEAT_TIMEOUT_SEC: 120
       ENGINE_OTLP_ENDPOINT: http://tracer:4317
+      TZ: Asia/Kolkata
     depends_on:
       pulse:
         condition: service_healthy
       vault:
         condition: service_healthy
+      herald:
+        condition: service_healthy
+      herald-init:
+        condition: service_completed_successfully
       scout:
         condition: service_healthy
       forge:
@@ -344,6 +351,7 @@ services:
       CELERY_RESULT_BACKEND: redis://pulse:6379/0
       ML_TRAINING_ENABLED: "false"
       HISTORICAL_WRITER_ENABLED: "true"
+      TZ: Asia/Kolkata
     depends_on:
       vault:
         condition: service_healthy
@@ -377,11 +385,17 @@ services:
       CELERY_BROKER_URL: redis://pulse:6379/0
       CELERY_RESULT_BACKEND: redis://pulse:6379/0
       ML_TRAINING_ENABLED: "true"
+      WORKER_METRICS_PORT: 9100
+      TZ: Asia/Kolkata
     depends_on:
       vault:
         condition: service_healthy
       pulse:
         condition: service_healthy
+      herald:
+        condition: service_healthy
+      herald-init:
+        condition: service_completed_successfully
     networks:
       - chetak-infra
       - chetak-app
@@ -411,6 +425,7 @@ services:
       WORKER_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-chetak}:${POSTGRES_PASSWORD:-change-me-local}@vault:5432/${POSTGRES_DB:-trading_db}
       WORKER_REDIS_URL: redis://pulse:6379/5
       WORKER_KAFKA_BOOTSTRAP: herald:9092
+      TZ: Asia/Kolkata
     depends_on:
       vault:
         condition: service_healthy
@@ -449,6 +464,7 @@ services:
       WORKER_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-chetak}:${POSTGRES_PASSWORD:-change-me-local}@vault:5432/${POSTGRES_DB:-trading_db}
       WORKER_REDIS_URL: redis://pulse:6379/5
       WORKER_KAFKA_BOOTSTRAP: herald:9092
+      TZ: Asia/Kolkata
     depends_on:
       vault:
         condition: service_healthy
@@ -456,6 +472,8 @@ services:
         condition: service_healthy
       herald:
         condition: service_healthy
+      herald-init:
+        condition: service_completed_successfully
     networks:
       - chetak-infra
       - chetak-app
@@ -481,10 +499,13 @@ services:
       SIM_API_PORT: 8003
       SIM_EXECUTION_MODE: paper
       SIM_OTLP_ENDPOINT: http://tracer:4317
+      TZ: Asia/Kolkata
     depends_on:
       vault:
         condition: service_healthy
       pulse:
+        condition: service_healthy
+      herald:
         condition: service_healthy
     healthcheck:
       test: [ "CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8003/health')" ]
@@ -548,6 +569,12 @@ services:
       - "--config.file=/etc/prometheus/prometheus.yml"
       - "--storage.tsdb.retention.time=7d"
       - "--web.enable-lifecycle"
+      - "--web.enable-remote-write-receiver"
+    healthcheck:
+      test: [ "CMD-SHELL", "wget --no-verbose --tries=1 --spider http://localhost:9090/-/healthy || exit 1" ]
+      interval: 15s
+      timeout: 5s
+      retries: 3
     networks:
       - chetak-infra
       - chetak-app
@@ -571,6 +598,11 @@ services:
       - mirror-data:/var/lib/grafana
     depends_on:
       - watchtower
+    healthcheck:
+      test: [ "CMD-SHELL", "wget --no-verbose --tries=1 --spider http://localhost:3000/api/health || exit 1" ]
+      interval: 15s
+      timeout: 5s
+      retries: 3
     networks:
       - chetak-infra
       - chetak-app
@@ -615,6 +647,11 @@ services:
     volumes:
       - ../../monitoring/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
       - ../../monitoring/alertmanager/templates/:/etc/alertmanager/templates/:ro
+    healthcheck:
+      test: [ "CMD-SHELL", "wget --no-verbose --tries=1 --spider http://localhost:9093/-/healthy || exit 1" ]
+      interval: 15s
+      timeout: 5s
+      retries: 3
     networks:
       - chetak-infra
       - chetak-app
@@ -712,9 +749,9 @@ volumes:
 
 
 networks:
-  chetak-infra:
+  chetak-infra:    # DB, Redis, Kafka, Prometheus — internal backbone
     driver: bridge
-  chetak-app:
+  chetak-app:      # Services talk to each other (forge, brain, scout, etc.)
     driver: bridge
-  chetak-edge:
+  chetak-edge:     # Frontend reverse proxy — only visor needs this
     driver: bridge

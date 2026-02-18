@@ -131,7 +131,7 @@ Use Kafka Streams (Java/Kotlin) for building projections with KTable state store
   - `order_lifecycle.py` (OrderLifecycle): publishes `OrderCancelledEvent`, `OrderRejectedEvent`
 - **Publishing mode**: Fire-and-forget via `KafkaProducerManager.fire_and_forget()` for minimal latency on the order path
 - **Serialization**: Events are serialized with `orjson` and compressed with `lz4` by the Kafka producer
-- **CQRS read side status**: `chetak-projections` is **built and tested** (15 tests passing) but **not yet integrated** into the live event stream. `projection_worker.py` runs with metrics on port 9101 but is not consuming from live topics
+- **CQRS read side status**: `chetak-projections` is **built and tested** (15 tests passing). `projection_worker.py` runs with metrics on port 9101 and depends on herald-init in docker-compose, but is **not yet consuming from live topics** (consumer subscription needs activation)
 - **Migration**: Alembic `011_add_projection_tables.py` creates `order_state_log` and `historical_pnl` tables
 - **Future work**: Implement outbox pattern to guarantee event delivery even when Kafka is temporarily unavailable
 

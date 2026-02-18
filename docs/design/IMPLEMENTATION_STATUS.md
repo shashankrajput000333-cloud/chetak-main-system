@@ -19,7 +19,7 @@
 
 ---
 
-## QCLAW v2.0 Architecture
+## QCLAW v2.2 Architecture
 
 | Component | Status | Notes |
 |-----------|--------|-------|

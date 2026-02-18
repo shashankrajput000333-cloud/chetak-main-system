@@ -51,7 +51,7 @@ You are a trading systems specialist reviewing the Chetak Trading Platform. This
 
 ### MEDIUM: Event Sourcing
 
-1. **Kafka writes**: All order state changes must be published to `chetak-events` topic
+1. **Kafka writes**: All order state changes must be published to `trading.events.orders` topic (via EventPublisher)
 2. **Event ordering**: Events for the same order must maintain causal ordering
 3. **Projection consistency**: Redis/DB projections must be eventually consistent with Kafka
 4. **orjson serialization**: Events must use `orjson` for performance, not `json`

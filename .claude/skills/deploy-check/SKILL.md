@@ -1,6 +1,6 @@
 ---
 name: deploy-check
-description: Verify Docker stack health after rebuild — checks all 15 containers, runs API smoke tests, and verifies test counts
+description: Verify Docker stack health after rebuild — checks core containers (15 without profiles, 19 with monitoring-full+telegram), runs API smoke tests, and verifies test counts
 user-invocable: true
 ---
 
@@ -13,7 +13,7 @@ Run after `./scripts/build.sh` + `docker compose up -d` to verify the stack is h
 1. **Check container health**:
 ```bash
 docker ps --format "table {{.Names}}\t{{.Status}}" | grep -c healthy
-# Expect: 15 healthy containers (12 with healthchecks + 3 monitoring without)
+# Core stack: 15 containers. With --profile monitoring-full: +3. With --profile telegram: +1.
 ```
 
 2. **Verify key services respond**:
@@ -54,7 +54,7 @@ docker exec chetak-vault psql -U chetak -d trading_db -c "SELECT count(*) FROM s
 ```
 
 7. **Report summary**:
-- Total containers: X/15
+- Total containers: X/15 (core) or X/19 (all profiles)
 - Healthy: X
 - API endpoints responding: X/3
 - gRPC health: pass/fail

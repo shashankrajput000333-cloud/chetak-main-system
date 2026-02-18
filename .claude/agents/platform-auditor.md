@@ -18,7 +18,7 @@ You are a platform auditor for the Chetak Trading Platform. Your job is to syste
 - Architecture: QCLAW (Quantitative Command-Logic-Adapter-Worker)
 - 10 pods: vault(pg), pulse(redis), herald(kafka), scout(feed), forge(backend), brain(engine), rider(worker), guru(ml), arena(sim), visor(frontend)
 - 11 shared packages in `packages/`
-- Event Sourcing packages (`chetak-events`, `chetak-projections`) are BUILT but NOT INTEGRATED into the live order path. Current write path is Redis pub/sub + direct DB writes.
+- Event Sourcing **write side** (`chetak-events`) is INTEGRATED into the live OMS order path (gateway.py, fill_tracker.py, order_lifecycle.py publish fire-and-forget to Kafka). **Read side** (`chetak-projections`) is BUILT and TESTED but projection consumer is not yet consuming from live topics.
 
 ## Audit Dimensions
 

@@ -7,7 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-_No unreleased changes._
+### Cross-Domain Audit & Hardening (2026-02-19)
+
+#### Fixed (CI/CD)
+- **ci.yml**: Pinned `ruff==0.8.6` (unpinned version caused 839 lint errors), added `pip install pytest pytest-asyncio` to test jobs, added `test-strategy-engine` and `test-packages` jobs (214+129 tests were not running in CI)
+- **security-scan.yml**: Fixed branch target `main` → `master` (security scans were skipping PRs), pinned `trivy-action@0.28.0`
+
+#### Fixed (Docker)
+- **docker-compose.yml**: Added `BACKEND_KAFKA_BOOTSTRAP_SERVERS` to forge, `herald-init` dep to sentinel/guru/brain, `herald` dep to arena/brain, `WORKER_METRICS_PORT` to guru, `TZ: Asia/Kolkata` to all Python services
+- **docker-compose.yml**: Added healthchecks for watchtower (Prometheus), mirror (Grafana), bugle (AlertManager)
+- **docker-compose.yml**: Added `--web.enable-remote-write-receiver` to watchtower (required for Tempo metrics forwarding)
+- **docker-compose.yml**: Version header corrected v2.0 → v2.2, network topology comments added
+
+#### Fixed (Monitoring)
+- **alert_rules.yml**: Expanded `ChetakServiceDown` regex to include guru, scribe, sentinel (were unmonitored), removed duplicate `ServiceDown` alert
+- **alertmanager.yml**: Fixed SMTP config — AlertManager does NOT expand `${VAR}` shell variables; replaced with safe dev defaults and documented the limitation
+
+#### Fixed (Agent/Skill Configs)
+- **platform-auditor.md**: Updated event sourcing status (write side is INTEGRATED, not "BUILT but NOT INTEGRATED")
+- **trading-systems-reviewer.md**: Fixed Kafka topic reference `chetak-events` → `trading.events.orders`
+- **strategy-scaffold/SKILL.md**: Fixed duplicate import, wrong `SignalType` path, wrong test path (`services/strategy-engine/tests/` → `packages/chetak-strategies/tests/`)
+- **deploy-check/SKILL.md**: Annotated container counts for profile-gated services
+- **create-migration/SKILL.md**: Added note about dual alembic roots
+
+#### Fixed (Documentation)
+- **IMPLEMENTATION_STATUS.md**: Version header corrected v2.0 → v2.2
+- **ADR-006**: Updated CQRS read side status note
 
 ## [2.2.0] - 2026-02-19 (Event Sourcing + Strategies + PM Overhaul)
 

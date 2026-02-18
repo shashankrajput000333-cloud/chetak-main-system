@@ -9,7 +9,7 @@ on:
     - cron: "0 2 * * 0"  # Weekly on Sunday 2am UTC
   workflow_dispatch:
   pull_request:
-    branches: [main]
+    branches: [master]
     paths:
       - "**/requirements*.txt"
       - "**/package*.json"
@@ -122,7 +122,7 @@ jobs:
             .
 
       - name: Run Trivy vulnerability scanner
-        uses: aquasecurity/trivy-action@master
+        uses: aquasecurity/trivy-action@0.28.0
         with:
           image-ref: chetak-${{ matrix.service }}:scan
           format: "sarif"

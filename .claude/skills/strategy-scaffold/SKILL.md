@@ -15,16 +15,16 @@ Generate a new strategy registered via `@register_strategy("name")`.
 ## Generated Files
 
 1. **Strategy**: `packages/chetak-strategies/src/chetak_strategies/builtin/{name}.py`
-2. **Test**: `services/strategy-engine/tests/test_{name}.py`
+2. **Test**: `packages/chetak-strategies/tests/test_{name}.py`
 
 ## Strategy Template
 
 ```python
 from __future__ import annotations
 
-from chetak_strategies import BaseStrategy, register_strategy
-from chetak_models import NormalizedTick, SignalType
+from chetak_models import NormalizedTick, StrategyConfig
 from chetak_strategies.base import BaseStrategy, Signal
+from chetak_strategies.registry import register_strategy
 
 
 @register_strategy("{name}")
