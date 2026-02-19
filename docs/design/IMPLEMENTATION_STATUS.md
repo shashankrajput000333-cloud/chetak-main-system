@@ -9,8 +9,9 @@
 | Metric | Value |
 |--------|-------|
 | **Version** | v2.2.0 (QCLAW Cavalry Edition) |
-| **Python Tests** | ~843 (unit + integration) |
+| **Python Tests** | 536 (unit) + 69 (integration) = 605 |
 | **Frontend Tests** | 223 (vitest) |
+| **Package Tests** | 93 (events, projections, risk-common, strategies) |
 | **Docker Containers** | 15 (all healthy) |
 | **Shared Packages** | 11 |
 | **Registered Strategies** | 8 |
@@ -24,15 +25,18 @@
 | Component | Status | Notes |
 |-----------|--------|-------|
 | **Event Sourcing (write)** | INTEGRATED | `chetak-events` wired into gateway.py, fill_tracker.py, order_lifecycle.py via fire-and-forget EventPublisher |
-| **CQRS (read)** | BUILT, NOT LIVE | `chetak-projections` package built + 15 tests passing. Scribe container runs with Prometheus metrics on :9101, but projection consumer is **not yet reading** from live Kafka topics |
+| **CQRS (read)** | INTEGRATED | `chetak-projections` package built + 15 tests passing. Scribe container consumes from `trading.events.orders` + `trading.events.positions`, projects to Redis DB 5 + TimescaleDB, Prometheus metrics on :9101 |
 | **SEBI Compliance** | DONE | Algo Registry, Order Tagging, OTR Monitoring |
 | **Performance** | DONE | `orjson` + LZ4 + 5ms linger; 31K tps benchmark (3 strategies, 10 symbols) |
 
 ### Kafka Topics
 
+See [CLAUDE.md Kafka Topics Reference](../../CLAUDE.md) for the full 10-topic table. Key topics:
+
 - `order-events` -- OMS internal EventBus (active)
-- `trading.events.orders` -- EventPublisher structured events (active write; projection consumer not yet reading)
-- `trading.events.positions` -- EventPublisher position events (active write; projection consumer not yet reading)
+- `trading.events.orders` -- EventPublisher structured events (active; projection consumer reading)
+- `trading.events.positions` -- EventPublisher position events (active; projection consumer reading)
+- `trading.events.dlq` -- Projection consumer dead-letter queue (active)
 - `market-data.ticks` -- Feed processor (active)
 
 ### Improvement Roadmap (All 6 Phases Complete)
@@ -57,18 +61,25 @@
 
 | Service | Tests | Status |
 |---------|-------|--------|
-| Feed Processor (Pod 4) | 42 | PASS |
-| Strategy Engine (Pod 6) | 214 | PASS |
-| Backend + OMS (Pod 5) | 160 | PASS |
-| Simulation (Pod 8) | 25 | PASS |
-| Frontend (Pod 9) | 223 | PASS |
-| **Total** | **664** | **ALL PASS** |
+| Backend + OMS (forge) | 162 | PASS |
+| Strategy Engine (brain) | 214 | PASS |
+| Feed Processor (scout) | 42 | PASS |
+| Simulation (arena) | 25 | PASS |
+| Frontend (visor) | 223 | PASS |
+| **Service Total** | **666** | **ALL PASS** |
 
-| Additional Suite | Tests | Status |
-|------------------|-------|--------|
-| Shared Packages (11 packages) | 129 | PASS |
-| Backend Integration Tests (Docker DB) | 50 | PASS (real Postgres) |
-| **Grand Total** | **843** | **ALL PASS** |
+| Package / Additional Suite | Tests | Status |
+|---------------------------|-------|--------|
+| chetak-strategies | 65 | PASS |
+| chetak-projections | 15 | PASS |
+| chetak-events | 7 | PASS |
+| chetak-risk-common | 6 | PASS |
+| Integration (Docker DB) | 69 | PASS |
+| **Additional Total** | **162** | **ALL PASS** |
+
+| | | |
+|---|---|---|
+| **Grand Total** | **828** | **ALL PASS** |
 
 ---
 
@@ -100,7 +111,7 @@
                      │                   │                   │
               ┌──────▼──────┐    ┌───────▼──────┐    ┌──────▼──────┐
               │  Pod 4: MDF │    │ Pod 6: Engine│    │ Pod 5: OMS  │
-              │  42 tests   │───>│  214 tests   │───>│  160 tests  │
+              │  42 tests   │───>│  214 tests   │───>│  162 tests  │
               │  gRPC/Redis │    │  Strategies  │    │  API/Orch   │
               │  Kafka      │    │  Risk/ML     │    │  DI/Cache   │
               └─────────────┘    └──────────────┘    └──────┬──────┘
@@ -126,11 +137,11 @@
 
               ┌────────────────────────────────────────────────┐
               │  Testing Infrastructure                        │
-              │  Backend Unit: 160  |  Strategy Engine: 214    │
+              │  Backend Unit: 162  |  Strategy Engine: 214    │
               │  Strategies: 65     |  Simulation: 25          │
               │  Frontend: 223      |  Feed Processor: 42      │
               │  Integration: 69    |  Packages: 93            │
-              │  Total: 891+ tests                             │
+              │  Total: 828 tests (verified 2026-02-19)        │
               └────────────────────────────────────────────────┘
 ```
 
@@ -139,40 +150,30 @@
 ## How to Run
 
 ```bash
-# All service tests (126 tests)
-cd main-system && make test
+# Service tests
+cd services/backend && pytest tests/ -v --ignore=tests/integration   # 162 tests
+cd services/strategy-engine && pytest tests/ -v                       # 214 tests
+cd services/feed-processor && pytest tests/ -v                        # 42 tests
+cd services/simulation && pytest tests/ -v                            # 25 tests
+cd services/frontend && npm test                                      # 223 tests
 
-# Shared package tests (32 tests)
-cd main-system && make test-packages
+# Package tests
+cd packages/chetak-strategies && pytest tests/ -v                     # 65 tests
+cd packages/chetak-projections && pytest tests/ -v                    # 15 tests
+cd packages/chetak-events && pytest tests/ -v                         # 7 tests
+cd packages/chetak-risk-common && pytest tests/ -v                    # 6 tests
 
-# Individual service
-cd main-system && make test-feed      # Pod 4
-cd main-system && make test-engine    # Pod 6
-cd main-system && make test-backend   # Pod 5
-cd main-system && make test-simulation # Pod 8
-
-# Regenerate gRPC stubs
-cd main-system && make proto
-
-# Backend Unit Tests (61 tests)
-cd services/backend && python -m pytest tests/ -v
-
-# Integration Tests with Docker DB (50 tests)
-# Windows (PowerShell):
+# Integration tests (requires Docker DB)
+# Windows:
 .\scripts\run-integration-tests.ps1
-
-# Linux/macOS (Bash):
+# Linux/macOS:
 ./scripts/run-integration-tests.sh
 
-# Manual integration test run:
-docker compose -f infrastructure/docker/docker-compose.test.yml up -d --wait
-$env:TEST_DB_DSN = "postgresql://chetak_test:chetak_test_pw@localhost:15432/chetak_test"
-$env:TEST_REDIS_URL = "redis://localhost:16379/0"
-python -m pytest tests/integration/ -v -m integration
-docker compose -f infrastructure/docker/docker-compose.test.yml down -v
+# Regenerate gRPC stubs
+python scripts/generate_protos.py
 
-# Run Only Unit Tests (skip integration)
-cd services/backend && python -m pytest tests/ -v -m "not integration"
+# Lint
+ruff check services/ packages/
 ```
 
 ---

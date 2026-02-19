@@ -1,20 +1,24 @@
 # Chetak Trading Platform
 
-**10-Pod Algorithmic Trading System** for Indian Markets (NSE/BSE) · **QCLAW v2.0** (Event Sourcing + CQRS + SEBI Compliance)
+**12-Pod Algorithmic Trading System** for Indian Markets (NSE/BSE) -- **QCLAW v2.2** "Cavalry Edition" (Event Sourcing + CQRS + SEBI Compliance)
 
 ## Architecture
 
-| Pod | Service | Purpose |
-|-----|---------|---------|
-| 1 | PostgreSQL + TimescaleDB | Persistent storage, time-series data |
-| 2 | Redis 7.2 | Tick cache, session store, pub/sub, **CQRS projections (DB 5)** |
-| 3 | Kafka (KRaft) | Event streaming, historical ingest, **Event Sourcing topics** |
-| 4-5 | Feed Processor | Market data normalization, tiered dispatch |
-| 6 | Backend API (OMS) | REST/WebSocket API, **EventPublisher**, Strategy Orchestrator |
-| 7 | Workers | Celery tasks, backtest engine, **projection-worker, compliance-worker** |
-| 8 | Frontend | React dashboard, real-time charts |
-| 9 | Monitoring | Prometheus + Grafana + Loki + AlertManager |
-| 10 | Nginx | Reverse proxy, TLS termination |
+| Pod | Service | Codename | Port | Purpose |
+|-----|---------|----------|------|---------|
+| 1 | TimescaleDB | **vault** | 5432 | Persistent storage, time-series data |
+| 2 | Redis 7.2 | **pulse** | 6379 | Tick cache, sessions, pub/sub, CQRS projections |
+| 3 | Kafka (KRaft) | **herald** | 9092 | Event sourcing, streaming |
+| 4 | Feed Processor | **scout** | 8001 | Market data normalization, gRPC dispatch |
+| 5 | Backend API (OMS) | **forge** | 8000 | REST/WebSocket API, Order Management |
+| 6 | Strategy Engine | **brain** | 8002 | Signal generation, risk management |
+| 7a | Worker (Celery) | **rider** | 9100 | Async tasks, backtests |
+| 7b | Worker ML | **guru** | - | Model training (CPU-only PyTorch) |
+| 7c | Projection Worker | **scribe** | 9101 | CQRS event consumer |
+| 7d | Compliance Worker | **sentinel** | 9102 | SEBI OTR monitoring |
+| 8 | Simulation | **arena** | 8003 | Backtesting engine |
+| 9 | Frontend | **visor** | 3000 | React dashboard |
+| - | Monitoring | **watchtower/mirror/bugle** | 9090/3001 | Prometheus + Grafana |
 
 ## Data Paths
 
@@ -26,53 +30,66 @@
 ## Quick Start
 
 ```bash
-# 1. Clone and configure
-# Edit docker-compose.yml environment variables for your broker credentials
+# 1. Build all Docker images (deps-base first, then services in parallel)
+./scripts/build.sh
 
-# 2. Start infrastructure
-make infra-up
+# 2. Start the full stack
+docker compose -f infrastructure/docker/docker-compose.yml up -d
 
-# 3. Start all services
-make up
-
-# 4. Run tests
-make test
+# 3. Run tests
+cd services/backend && pytest tests/ -v --ignore=tests/integration
+cd services/strategy-engine && pytest tests/ -v
+cd services/frontend && npm test
 ```
 
 ## Project Structure
 
 ```
-main-system/
-├── docs/              Architecture & reference documentation
-├── proto/             Shared gRPC protobuf definitions
-├── packages/          Shared QCLAW packages
-│   ├── chetak-events/     Event Sourcing (EventPublisher, Protobuf schemas)
-│   └── chetak-projections/ CQRS read-model projections
+chetak-main-system/
+├── docs/                   Architecture & reference documentation
+│   ├── TECHNICAL_SPEC.md     Authoritative module reference
+│   ├── DATA_FLOWS.md         Redis keys, Kafka topics, gRPC, DB schema
+│   ├── ROADMAP.md            3-phase development priorities
+│   ├── adr/                  Architecture Decision Records (8)
+│   ├── design/               Design documents + implementation status
+│   └── enhancements/         Enhancement proposals
+├── proto/                  Shared gRPC protobuf definitions
+│   └── marketdata/v1/        TickService (StreamTicks, Subscribe, GetHealth)
+├── packages/               Shared QCLAW packages (11)
+│   ├── chetak-models/          Pydantic domain models
+│   ├── chetak-config-common/   Logging, retry, registry utilities
+│   ├── chetak-infra-common/    RedisManager, KafkaProducerManager
+│   ├── chetak-strategies/      Strategy library + indicator engine
+│   ├── chetak-events/          Event Sourcing (EventPublisher)
+│   ├── chetak-projections/     CQRS read-model projections
+│   ├── chetak-risk-common/     RiskCheck ABC + builtin checks
+│   ├── chetak-stubs/           Generated gRPC/protobuf stubs
+│   ├── chetak-features/        Feature engineering
+│   ├── chetak-broker-common/   Broker adapter interfaces
+│   └── chetak-analytics-common/ Sharpe, drawdown, profit factor
 ├── services/
-│   ├── feed-processor/   Market data feed (Pods 4-5)
-│   ├── backend/          API + OMS + EventPublisher (Pod 6)
-│   ├── worker/           Celery tasks (Pod 7)
-│   ├── worker-projection/ CQRS projection consumer (Pod 7)
-│   ├── worker-compliance/ SEBI OTR monitor (Pod 7)
-│   └── frontend/         React dashboard (Pod 8)
+│   ├── backend/              API + OMS (forge)
+│   ├── strategy-engine/      Signal generation + risk (brain)
+│   ├── feed-processor/       Market data feed (scout)
+│   ├── worker/               Celery tasks + ML + projections + compliance
+│   ├── simulation/           Backtesting engine (arena)
+│   ├── frontend/             React dashboard (visor)
+│   └── telegram-bot/         Alert notifications (messenger)
 ├── infrastructure/
-│   ├── docker/           Docker Compose configs
-│   ├── kubernetes/       K8s manifests (base + overlays)
-│   ├── timescaledb/      DB init scripts
-│   ├── redis/            Redis config
-│   ├── kafka/            Topic creation scripts
-│   └── nginx/            Reverse proxy config
-├── monitoring/           Prometheus, Grafana, Loki, Promtail
-├── scripts/              Utility scripts
-└── tests/                Integration & E2E tests
+│   ├── docker/               Docker Compose configs + Dockerfile.deps-base
+│   └── timescaledb/          DB init scripts + migrations
+├── monitoring/             Prometheus, Grafana, Loki, Tempo, AlertManager
+├── scripts/                Build, test, codegen, benchmarking utilities
+└── .claude/                Agent skills, hooks, and configurations
 ```
 
 ## Key Documents
 
-- [System Architecture](docs/design/SYSTEM_ARCHITECTURE.md) -- 10-pod topology, data flows, failure modes
-- [Market Data Feed](docs/design/MARKET_DATA_FEED_ARCHITECTURE.md) -- MDF v1.6 with P0 fixes
-- [Strategy Orchestrator](docs/design/STRATEGY_ORCHESTRATOR_ARCHITECTURE.md) -- Orchestrator v2.0
-- [Implementation Blueprint](docs/design/IMPLEMENTATION_BLUEPRINT.md) -- File-by-file build guide
+- [Technical Spec](docs/TECHNICAL_SPEC.md) -- Authoritative module-by-module reference
+- [Data Flows](docs/DATA_FLOWS.md) -- Redis keys, Kafka topics, gRPC, order/tick flow traces
+- [Roadmap](docs/ROADMAP.md) -- Near-term, medium-term, and future priorities
+- [Implementation Status](docs/design/IMPLEMENTATION_STATUS.md) -- Current build status and test counts
+- [ADRs](docs/adr/) -- 8 Architecture Decision Records
 
 ## Tech Stack
 
@@ -80,19 +97,49 @@ main-system/
 |-------|-----------|
 | Backend | Python 3.12+, FastAPI, asyncpg, Pydantic v2 |
 | Frontend | React 18, TypeScript, Zustand, React Query |
-| Database | PostgreSQL 14 + TimescaleDB |
-| Cache | Redis 7.2 (multi-DB) |
-| Streaming | Apache Kafka 3.6 (KRaft) |
+| Database | PostgreSQL 14 + TimescaleDB 2.17 |
+| Cache | Redis 7.2 (6-DB allocation) |
+| Streaming | Apache Kafka 3.6 (KRaft mode) |
 | IPC | gRPC + Protocol Buffers |
-| Monitoring | Prometheus, Grafana, Loki, AlertManager |
-| Container | Docker, Kubernetes |
+| Monitoring | Prometheus, Grafana, Loki, Tempo, AlertManager |
+| Container | Docker (BuildKit), shared deps-base image |
 
 ## Development
 
 ```bash
-make dev          # Start with hot-reload
-make test         # Run all tests
-make lint         # Run linters (ruff, mypy, eslint)
-make proto        # Generate protobuf code
-make migrate      # Run database migrations
+# Backend (hot-reload)
+cd services/backend && uvicorn src.main:app --reload --port 8000
+
+# Frontend (dev server)
+cd services/frontend && npm run dev
+
+# Tests by service
+cd services/backend && pytest tests/ -v --ignore=tests/integration
+cd services/strategy-engine && pytest tests/ -v
+cd services/simulation && pytest tests/ -v
+cd services/frontend && npm test
+
+# Lint
+ruff check services/ packages/
+
+# Build Docker images
+./scripts/build.sh                  # Full build (deps-base + all services)
+./scripts/build.sh --deps-only      # Only shared deps-base image
+./scripts/build.sh --no-deps        # Only service images
+
+# Generate gRPC stubs
+python scripts/generate_protos.py
 ```
+
+## QCLAW Architecture
+
+Every service follows **QCLAW** (Quantitative Command-Logic-Adapter-Worker):
+
+```
+Q-Command  -> Market Interface (API endpoints, gRPC handlers)
+Q-Logic    -> Alpha Generation & Risk (Pure functions, zero infra imports)
+Q-Adapter  -> Connectivity (EventPublisher, Redis, TimescaleDB)
+Q-Worker   -> Projections & Compliance (EventConsumer, OTR calculator)
+```
+
+See [CLAUDE.md](CLAUDE.md) for full agent context, code patterns, and development guidelines.

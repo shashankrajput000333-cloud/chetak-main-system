@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Documentation Sync (2026-02-19)
+
+#### Fixed
+- **README.md**: Complete rewrite — 10-pod → 12-pod with cavalry codenames, removed non-existent `infrastructure/` subdirs (kafka/, kubernetes/, redis/, nginx/), added strategy-engine to service list, replaced deprecated doc links with TECHNICAL_SPEC.md, replaced stale `make` commands with actual commands
+- **IMPLEMENTATION_STATUS.md**: Fixed test counts (843/891 → 828 verified), updated Backend 160 → 162, broke out package test counts, fixed Kafka topic status, replaced stale `make` commands
+
 ### Platform Audit #2 — Fill Round-Trip Fixes (2026-02-19)
 
 #### Fixed (OMS — CRITICAL)
