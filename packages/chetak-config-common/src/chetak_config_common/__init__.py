@@ -6,12 +6,6 @@ from chetak_config_common.metrics import (
     API_LATENCY_BUCKETS,
     ORDER_LATENCY_BUCKETS,
     TICK_LATENCY_BUCKETS,
-    create_api_latency,
-    create_error_counter,
-    create_order_counter,
-    create_order_latency,
-    create_tick_counter,
-    create_tick_latency,
 )
 from chetak_config_common.logging import configure_logging, get_logger
 from chetak_config_common.registry import Registry
@@ -26,16 +20,10 @@ from chetak_config_common.tracing import (
 __all__ = [
     "ChetakBaseSettings",
     "create_health_router",
-    # Metrics
+    # Metrics (bucket constants only — per-service metrics define their own names)
     "TICK_LATENCY_BUCKETS",
     "ORDER_LATENCY_BUCKETS",
     "API_LATENCY_BUCKETS",
-    "create_tick_counter",
-    "create_tick_latency",
-    "create_order_counter",
-    "create_order_latency",
-    "create_api_latency",
-    "create_error_counter",
     # Tracing
     "configure_tracing",
     "trace_span",

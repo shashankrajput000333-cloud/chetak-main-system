@@ -104,6 +104,11 @@ class KillSwitch:
     def is_engine_halted(self) -> bool:
         return self._engine_halted
 
+    @property
+    def is_active(self) -> bool:
+        """Alias for ``is_engine_halted()`` — satisfies ``GlobalHaltProtocol``."""
+        return self._engine_halted
+
     def resume_engine(self) -> None:
         """Resume engine (manual action after investigation)."""
         self._engine_halted = False

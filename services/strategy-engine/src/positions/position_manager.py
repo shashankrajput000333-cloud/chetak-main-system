@@ -15,6 +15,11 @@ from __future__ import annotations
 import logging
 from decimal import Decimal
 
+from chetak_analytics_common.fill_math import (
+    realized_pnl as _realized_pnl,
+    unrealized_pnl as _unrealized_pnl,
+    update_avg_price,
+)
 from chetak_strategies.position_sizing import (
     fixed_fractional,
     half_kelly,
@@ -98,17 +103,18 @@ class PositionManager:
         if fill.side == pos.side or pos.current_qty == 0:
             # Adding to position
             pos.entries.append(entry)
-            total_cost = pos.avg_entry_price * pos.current_qty + fill_price * fill.quantity
+            pos.avg_entry_price = update_avg_price(
+                pos.avg_entry_price, pos.current_qty, fill_price, fill.quantity,
+            )
             pos.current_qty += fill.quantity
-            pos.avg_entry_price = total_cost / pos.current_qty if pos.current_qty > 0 else _ZERO
             pos.side = fill.side
         else:
             # Reducing / closing position
             close_qty = min(fill.quantity, pos.current_qty)
-            if pos.side == OrderSide.BUY:
-                realized = (fill_price - pos.avg_entry_price) * close_qty
-            else:
-                realized = (pos.avg_entry_price - fill_price) * close_qty
+            realized = _realized_pnl(
+                pos.avg_entry_price, fill_price, close_qty,
+                is_long=(pos.side == OrderSide.BUY),
+            )
 
             pos.realized_pnl += realized
             self._daily_realized_pnl += realized
@@ -150,10 +156,10 @@ class PositionManager:
 
         pos.last_price = tick.price
         tick_price = _to_decimal(tick.price)
-        if pos.side == OrderSide.BUY:
-            pos.unrealized_pnl = (tick_price - pos.avg_entry_price) * pos.current_qty
-        else:
-            pos.unrealized_pnl = (pos.avg_entry_price - tick_price) * pos.current_qty
+        pos.unrealized_pnl = _unrealized_pnl(
+            pos.avg_entry_price, tick_price, pos.current_qty,
+            is_long=(pos.side == OrderSide.BUY),
+        )
 
         # Track max favorable excursion
         if pos.unrealized_pnl > pos.max_favorable_excursion:

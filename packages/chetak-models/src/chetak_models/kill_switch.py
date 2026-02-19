@@ -1,13 +1,38 @@
-"""Cross-service kill switch sync message.
+"""Cross-service kill switch contracts.
 
-Serialized over Redis pub/sub channel ``killswitch:state`` for
-bidirectional OMS <-> Engine kill switch coordination.
+Provides:
+- ``GlobalHaltProtocol`` — minimal shared interface for kill switches
+- ``KillSwitchSource`` / ``KillSwitchSyncMessage`` — Redis pub/sub wire format
+
+Redis channel: ``killswitch:state``
 """
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass, field
 from enum import Enum
-import time
+from typing import Protocol, runtime_checkable
+
+
+@runtime_checkable
+class GlobalHaltProtocol(Protocol):
+    """Minimal contract shared by OMS and Engine kill switches.
+
+    Both kill switches expose a boolean global-halt gate.  The sync
+    adapters (``KillSwitchBroadcaster``, ``KillSwitchSubscriber``,
+    ``KillSwitchSync``) can depend on this Protocol instead of
+    concrete classes, enabling easier mocking in tests.
+
+    OMS satisfies this via ``is_active`` property + ``trigger()`` method.
+    Engine satisfies this via ``is_active`` property alias + ``halt_engine()``
+    (which does not match ``trigger()`` — callers must use the concrete type
+    for engine-specific features like per-strategy halt and dead-man switch).
+    """
+
+    @property
+    def is_active(self) -> bool:
+        """True when trading is globally halted."""
+        ...
 
 
 class KillSwitchSource(str, Enum):

@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Domain Analysis P2/P3 — Bounded Context Hardening (2026-02-19)
+
+#### Added (Shared Packages)
+- **`GlobalHaltProtocol`** (`chetak-models/kill_switch.py`): Runtime-checkable Protocol for kill switch shared contract. Engine KillSwitch gets `is_active` property alias.
+- **`fill_math.py`** (`chetak-analytics-common`): 5 pure Decimal functions extracted from FillTracker + PositionManager — `weighted_avg_price`, `update_avg_price`, `slippage_bps`, `realized_pnl`, `unrealized_pnl`.
+
+#### Changed (Backend)
+- **FillTracker**: Uses shared `weighted_avg_price()` and `slippage_bps()` from chetak-analytics-common (replaces inline Decimal arithmetic).
+
+#### Changed (Strategy Engine)
+- **PositionManager**: Uses shared `update_avg_price()`, `realized_pnl()`, `unrealized_pnl()` from chetak-analytics-common (replaces inline Decimal arithmetic).
+- **KillSwitch**: Added `is_active` property (alias for `is_engine_halted()`) — satisfies `GlobalHaltProtocol`.
+
+#### Removed (chetak-config-common)
+- **Metrics factory functions**: Removed 6 dead `create_*` functions (`create_tick_counter`, `create_tick_latency`, etc.) — never adopted, naming scheme conflicted with established per-service conventions. Kept `TICK_LATENCY_BUCKETS`, `ORDER_LATENCY_BUCKETS`, `API_LATENCY_BUCKETS` constants.
+
+#### Tests
+- chetak-analytics-common: 28 → 51 (+23 fill_math tests)
+- Backend: 170 (no change, zero regressions)
+- Strategy Engine: 221 (no change, zero regressions)
+- All 872+ tests passing, zero regressions
+
 ### Deferred Architecture Items — Full Implementation (2026-02-19)
 
 #### Changed (Models — HIGH, foundational)

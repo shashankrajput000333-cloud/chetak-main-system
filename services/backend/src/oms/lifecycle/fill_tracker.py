@@ -13,7 +13,7 @@ from decimal import Decimal
 from typing import Any
 
 import orjson
-
+from chetak_analytics_common.fill_math import slippage_bps, weighted_avg_price
 from chetak_events import EventPublisher, OrderFilledEvent
 
 from ..models import FillRecord, ManagedOrder, OrderStatus
@@ -87,18 +87,17 @@ class FillTracker:
         # Store in memory
         self._fills.setdefault(order_id, []).append(record)
 
-        # Compute aggregates using Decimal arithmetic
+        # Compute aggregates using shared fill math (Decimal arithmetic)
         fills = self._fills[order_id]
+        avg_price = weighted_avg_price(
+            [(f.fill_price, f.fill_qty) for f in fills]
+        )
         total_qty = sum(f.fill_qty for f in fills)
-        total_cost = sum(f.fill_price * Decimal(str(f.fill_qty)) for f in fills)
-        avg_price = total_cost / Decimal(str(total_qty)) if total_qty > 0 else Decimal("0")
         total_fees = sum(f.fees for f in fills)
 
         # Compute slippage if we have the managed order (request.price is already Decimal)
         expected_price = managed_order.request.price if managed_order else Decimal("0")
-        slippage_bps = Decimal("0")
-        if expected_price > 0:
-            slippage_bps = ((avg_price - expected_price) / expected_price) * Decimal("10000")
+        slip_bps = slippage_bps(avg_price, expected_price)
 
         logger.info(
             "Fill recorded: order=%s qty=%d price=%s avg=%s total_qty=%d slippage=%sbps fees=%s",
@@ -107,12 +106,12 @@ class FillTracker:
             d_fill_price,
             avg_price,
             total_qty,
-            slippage_bps,
+            slip_bps,
             total_fees,
         )
 
         # ── DB persistence ────────────────────────────────────────────
-        await self._persist_fill(record, avg_price, total_qty, slippage_bps)
+        await self._persist_fill(record, avg_price, total_qty, slip_bps)
 
         # ── Event payload (convert Decimal to float at output boundary) ──
         event = {
@@ -122,7 +121,7 @@ class FillTracker:
             "fill_price": float(d_fill_price),
             "avg_fill_price": float(round(avg_price, 4)),
             "total_filled_qty": total_qty,
-            "slippage_bps": float(round(slippage_bps, 2)),
+            "slippage_bps": float(round(slip_bps, 2)),
             "fees": float(d_fees),
             "broker_fill_id": broker_fill_id,
             "timestamp": ts,
