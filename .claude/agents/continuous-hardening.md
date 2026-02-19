@@ -72,7 +72,7 @@ PASS: QCLAW layering clean
 PASS: Order field parity OK (13/13 fields)
 PASS: Decimal arithmetic in money paths
 WARN: Duplicate metric name "engine_ticks_processed_total" in [file1, file2]
-PASS: Agent paths valid (6/6 agents)
+PASS: Agent paths valid (8/8 agents)
 PASS: Kill switch wired with squareoff
 
 Result: X/6 PASS, Y WARN, Z FAIL

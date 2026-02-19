@@ -25,7 +25,7 @@
 | Component | Status | Notes |
 |-----------|--------|-------|
 | **Event Sourcing (write)** | INTEGRATED | `chetak-events` wired into gateway.py, fill_tracker.py, order_lifecycle.py via fire-and-forget EventPublisher |
-| **CQRS (read)** | INTEGRATED | `chetak-projections` package built + 15 tests passing. Scribe container consumes from `trading.events.orders` + `trading.events.positions`, projects to Redis DB 5 + TimescaleDB, Prometheus metrics on :9101 |
+| **CQRS (read)** | BUILT, NOT LIVE | `chetak-projections` package built + 15 tests passing. Scribe container wired to consume from `trading.events.orders` + `trading.events.positions` with Prometheus metrics on :9101, but **projection consumer not yet active in production** |
 | **SEBI Compliance** | DONE | Algo Registry, Order Tagging, OTR Monitoring |
 | **Performance** | DONE | `orjson` + LZ4 + 5ms linger; 31K tps benchmark (3 strategies, 10 symbols) |
 
@@ -34,8 +34,8 @@
 See [CLAUDE.md Kafka Topics Reference](../../CLAUDE.md) for the full 10-topic table. Key topics:
 
 - `order-events` -- OMS internal EventBus (active)
-- `trading.events.orders` -- EventPublisher structured events (active; projection consumer reading)
-- `trading.events.positions` -- EventPublisher position events (active; projection consumer reading)
+- `trading.events.orders` -- EventPublisher structured events (active write; projection consumer wired, not yet active)
+- `trading.events.positions` -- EventPublisher position events (active write; projection consumer wired, not yet active)
 - `trading.events.dlq` -- Projection consumer dead-letter queue (active)
 - `market-data.ticks` -- Feed processor (active)
 

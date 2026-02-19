@@ -45,7 +45,7 @@ docker exec chetak-pulse redis-cli ping
 
 5. **Check Kafka topics exist**:
 ```bash
-docker exec chetak-herald kafka-topics.sh --bootstrap-server localhost:9092 --list
+docker exec chetak-herald kafka-topics --bootstrap-server localhost:9092 --list
 ```
 
 6. **Check DB connectivity**:

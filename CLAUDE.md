@@ -169,6 +169,11 @@ Available DI deps: `model_server` (ML inference), `fundamental_provider` (compan
 - **Kafka topic names**: `order-events` (hyphen) is the EventBus topic, `trading.events.orders` (dots) is the EventPublisher topic. Both must exist in herald-init. Topic `audit-events` is used by `core/audit.py`.
 - **Docker container names**: All containers are project-prefixed: `chetak-vault`, `chetak-pulse`, `chetak-herald`, etc. Never use bare names (`vault`) in skills or docs.
 - **RiskLayer3 duplicate detection**: 1-second TTL window. Tests submitting identical orders (same strategy/symbol/side/qty) within 1s will be rejected. Use distinct orders in tests.
+- **Float/Decimal at engine boundary**: `OrderFill.fill_price` is `float`, `Position.avg_entry_price` is `Decimal`. Use `float(pos.avg_entry_price)` before arithmetic with fill prices. Direct `float - Decimal` raises `TypeError`.
+- **engine.py `_process_fills` resilience**: Fill processing block MUST be wrapped in try/except. An unhandled exception kills the asyncio task permanently — engine becomes deaf to all fills with no auto-restart.
+- **Paper/live mode parity**: Paper mode fill paths in `order_publisher.py` must match live path behavior: `await put()` with timeout (not `put_nowait`), ERROR-level logging, and FILLS_BACKPRESSURE metric on queue full.
+- **Confluent Kafka binary**: `confluentinc/cp-kafka` uses `kafka-topics` (no `.sh`). Apache/Bitnami images use `kafka-topics.sh`. Always use `kafka-topics` in scripts targeting `chetak-herald`.
+- **CQRS status authority**: `docs/TECHNICAL_SPEC.md` and `docs/DATA_FLOWS.md` are authoritative for integration status. CQRS read side is **BUILT, NOT LIVE** — projection consumer is wired but not actively reading from live topics. Do not upgrade status without verifying actual Kafka consumer group activity.
 
 ## Redis DB Allocation
 
@@ -218,7 +223,7 @@ Skills are auto-discovered by Claude Code. Use `/help` to see available skills i
 
 ## Event Sourcing Status
 
-> **IMPORTANT**: `chetak-events` is **INTEGRATED** into the live order path. `LocalOMSGateway` (gateway.py), `FillTracker` (fill_tracker.py), and `OrderLifecycle` (order_lifecycle.py) all publish events via fire-and-forget `EventPublisher` to Kafka. `chetak-projections` (the CQRS read side) is **INTEGRATED** — `projection_worker.py` (scribe) consumes from `trading.events.orders` + `trading.events.positions`, routes to OrderBookView/PositionView (Redis DB 5) and PnLView (TimescaleDB), with Prometheus metrics on :9101.
+> **IMPORTANT**: `chetak-events` is **INTEGRATED** into the live order path. `LocalOMSGateway` (gateway.py), `FillTracker` (fill_tracker.py), and `OrderLifecycle` (order_lifecycle.py) all publish events via fire-and-forget `EventPublisher` to Kafka. `chetak-projections` (the CQRS read side) is **BUILT, NOT LIVE** — `projection_worker.py` (scribe) is wired to consume from `trading.events.orders` + `trading.events.positions`, routes to OrderBookView/PositionView (Redis DB 5) and PnLView (TimescaleDB), with Prometheus metrics on :9101, but the consumer is not yet actively reading from live topics.
 
 ## Kafka Topics Reference
 
@@ -230,8 +235,9 @@ Skills are auto-discovered by Claude Code. Use `/help` to see available skills i
 | `market-data.dlq` | Feed processor (dead letters) | Active |
 | `strategy.signals` | Strategy engine (kafka_producer.py) | Active |
 | `risk.events` | Strategy engine (kafka_producer.py) | Active |
-| `trading.events.orders` | EventPublisher (gateway, fill_tracker, order_lifecycle) | Active (write); projection consumer reading |
-| `trading.events.positions` | EventPublisher (fill_tracker) | Active (write); projection consumer reading |
+| `trading.events.orders` | EventPublisher (gateway, fill_tracker, order_lifecycle) | Active (write); projection consumer wired, not yet active |
+| `trading.events.positions` | EventPublisher (fill_tracker) | Active (write); projection consumer wired, not yet active |
+| `trading.events.signals` | EventPublisher (chetak-events) | Active (provisioned; not yet consumed) |
 | `trading.events.risk` | Compliance worker (sentinel) | Active |
 | `trading.events.dlq` | Projection consumer DLQ | Active |
 

@@ -78,9 +78,10 @@ All pub/sub channels operate on **Redis DB 5** (OMS) unless otherwise noted. ML 
 | `trading.events.orders` | **Active (write)** | forge (gateway.py, order_lifecycle.py via EventPublisher) | scribe (EventConsumer, NOT YET READING) | JSON (orjson) | 90 days | Event sourcing order stream |
 | `trading.events.positions` | **Active (write)** | forge (fill_tracker.py via EventPublisher) | scribe (NOT YET READING) | JSON (orjson) | 90 days | Event sourcing fill/position stream |
 | `trading.events.risk` | **Active** | sentinel (ComplianceWorker) | (monitoring) | JSON | 30 days | OTR violations |
-| `trading.events.dlq` | PLANNED | scribe | (manual review) | JSON | 30 days | Dead letter queue (not yet in code) |
+| `trading.events.dlq` | **Active** | scribe | (manual review) | JSON | 30 days | Dead letter queue (provisioned in herald-init) |
 | `audit-events` | **Active** | forge (AuditLogger) | (monitoring) | JSON | 1 year | Audit trail |
-| `strategy.signals` | NOT LIVE | (planned) | (analytics) | JSON | 30 days | Strategy signals |
+| `strategy.signals` | **Active** | brain (kafka_producer.py) | (analytics) | JSON | 30 days | Strategy signals |
+| `risk.events` | **Active** | brain (kafka_producer.py) | (monitoring) | JSON | 30 days | Risk events from strategy engine |
 
 **Producer config**: All Kafka producers use `KafkaProducerManager` from `chetak-infra-common` with `compression_type=lz4`, `acks=all`, `linger_ms=5`. Use `fire_and_forget()` for low-latency tick paths and `publish()` for durable order events.
 

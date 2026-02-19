@@ -631,12 +631,13 @@ class StrategyExecutionEngine:
                 "symbol": fill.symbol,
                 "fill_price": fill.fill_price,
             }):
+              try:
                 pm = self._position_managers.get(fill.strategy_id)
                 if pm:
                     # Check if this fill closes a position (for trade recording)
                     pos_before = pm.get_position(fill.symbol)
                     had_position = pos_before is not None and pos_before.current_qty > 0
-                    entry_price = pos_before.avg_entry_price if pos_before else 0.0
+                    entry_price = float(pos_before.avg_entry_price) if pos_before else 0.0
 
                     pm.on_fill(fill)
 
@@ -668,6 +669,11 @@ class StrategyExecutionEngine:
                 strategy = self._strategies.get(fill.strategy_id)
                 if strategy:
                     strategy.on_fill(fill)
+              except Exception:
+                logger.exception(
+                    "FILL PROCESSING ERROR: order=%s strategy=%s — fill discarded",
+                    fill.order_id, fill.strategy_id,
+                )
 
     # ── Shutdown ───────────────────────────────────────────────────────
 

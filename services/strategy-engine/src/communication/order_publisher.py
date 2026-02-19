@@ -269,11 +269,17 @@ class OrderPublisher:
         )
 
         try:
-            self.fill_queue.put_nowait(fill)
+            await asyncio.wait_for(
+                self.fill_queue.put(fill), timeout=_FILL_PUT_TIMEOUT,
+            )
             FILLS_RECEIVED.labels(strategy_id=fill.strategy_id).inc()
-        except asyncio.QueueFull:
+        except (asyncio.TimeoutError, asyncio.QueueFull):
             FILLS_DROPPED.inc()
-            logger.warning("Paper fill queue full -- fill dropped")
+            FILLS_BACKPRESSURE.inc()
+            logger.error(
+                "Paper fill queue full (size=%d) -- fill LOST: %s %s",
+                self.fill_queue.maxsize, fill.order_id, fill.symbol,
+            )
 
         ORDERS_PUBLISHED.labels(
             strategy_id=order.strategy_id, side=order.side.value

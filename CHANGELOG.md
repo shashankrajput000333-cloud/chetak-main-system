@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Platform Audit #3 — Code & Doc Hardening (2026-02-19)
+
+#### Fixed (Strategy Engine — CRITICAL)
+- **engine.py**: Fixed float/Decimal TypeError in PnL calculation — `Position.avg_entry_price` (Decimal) mixed with `OrderFill.fill_price` (float) raised TypeError on every position close; now converts entry_price via `float()`
+- **engine.py**: Wrapped fill processing in try/except — single exception previously killed `_process_fills` task permanently, making engine deaf to all fills
+- **order_publisher.py**: Paper mode fill queue now uses `await asyncio.wait_for(put(), timeout=...)` with FILLS_BACKPRESSURE metric and ERROR logging (was `put_nowait` with silent WARNING)
+
+#### Fixed (Backend — MEDIUM)
+- **redis_order_subscriber.py**: Changed `algo_id` default from `""` to `"LEGACY_MANUAL"` — matches OrderRequest model default and prevents SEBI compliance gaps on legacy orders
+
+#### Fixed (Documentation — CRITICAL)
+- **CLAUDE.md**: CQRS read side status corrected from "INTEGRATED" to "BUILT, NOT LIVE" — projection consumer is wired but not yet actively reading from live Kafka topics
+- **CLAUDE.md**: Kafka Topics table corrected: `trading.events.orders/positions` status changed from "projection consumer reading" to "wired, not yet active"
+- **DATA_FLOWS.md**: `trading.events.dlq` status updated PLANNED → Active (provisioned in herald-init); `strategy.signals` status updated NOT LIVE → Active; added `risk.events` row
+
+#### Fixed (Agent/Skill Config — MEDIUM)
+- **deploy-check/SKILL.md**: Changed `kafka-topics.sh` to `kafka-topics` (Confluent image uses different binary name)
+- **continuous-hardening.md**: Changed "6/6 agents" to "8/8 agents" in output format
+
 ### Documentation Sync (2026-02-19)
 
 #### Fixed
