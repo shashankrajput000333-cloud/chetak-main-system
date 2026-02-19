@@ -1,7 +1,7 @@
 ---
 name: docker-reviewer
 description: Reviews Dockerfile changes for deps-base compatibility, requirements.txt correctness, and container security
-model: sonnet
+model: opus
 tools:
   - Read
   - Grep

@@ -1,7 +1,7 @@
 ---
 name: performance-analyzer
 description: Profiles tick pipeline latency, reviews hot path code for blocking I/O, and checks Redis/Kafka configs
-model: sonnet
+model: opus
 tools:
   - Read
   - Grep

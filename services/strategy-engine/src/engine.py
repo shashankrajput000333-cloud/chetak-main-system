@@ -20,8 +20,12 @@ Lifecycle:
 from __future__ import annotations
 
 import asyncio
-import logging
 import time
+from typing import Any
+
+import structlog
+from chetak_config_common.logging import configure_logging, get_logger
+from chetak_config_common.tracing import configure_tracing, trace_span
 
 from chetak_infra_common import RedisManager
 
@@ -56,16 +60,7 @@ from .signal_pipeline.indicator_engine import IndicatorEngine
 from .strategies import STRATEGY_REGISTRY
 from .strategies.base import BaseStrategy
 
-try:
-    from chetak_config_common.tracing import trace_span
-except ImportError:  # pragma: no cover
-    from contextlib import contextmanager as _cm
-
-    @_cm
-    def trace_span(name, attributes=None):  # type: ignore[misc]
-        yield None
-
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 class StrategyExecutionEngine:
@@ -244,6 +239,10 @@ class StrategyExecutionEngine:
 
     async def start(self) -> None:
         """Initialise all components."""
+        # -- 1. Configure Observability first ----------------------------------
+        configure_logging(service_name="chetak-strategy-engine", json_output=True)
+        configure_tracing(service_name="chetak-strategy-engine")
+        
         ENGINE_INFO.info(
             {
                 "version": "2.0.0",
@@ -430,6 +429,19 @@ class StrategyExecutionEngine:
 
         while not self._shutdown_event.is_set():
             try:
+                # Load Shedding: If queue is backing up, drop stale ticks
+                # 100 is an aggressive threshold for HFT; implies >100ms lag if processing take 1ms
+                if self._tick_queue.qsize() > 100:
+                    try:
+                        _ = self._tick_queue.get_nowait()
+                        from .metrics import TICKS_DROPPED
+                        TICKS_DROPPED.inc()
+                        # Log at INFO/WARNING only occasionally to avoid log spam? 
+                        # For now, just increment metric.
+                    except asyncio.QueueEmpty:
+                        pass
+                    continue
+
                 tick = await asyncio.wait_for(
                     self._tick_queue.get(), timeout=1.0
                 )
@@ -447,7 +459,13 @@ class StrategyExecutionEngine:
             if not self._realtime_monitor.check_portfolio():
                 continue  # engine halted
 
-            await self._evaluate_tick(tick)
+            try:
+                await self._evaluate_tick(tick)
+            except Exception:
+                logger.critical("CRITICAL: Unhandled exception in tick evaluation", exc_info=True)
+                # We do NOT raise here to keep the engine alive (resilience)
+                # But we definitely log it as CRITICAL
+
 
     async def _evaluate_tick(self, tick: NormalizedTick) -> None:
         """Evaluate strategies subscribed to this tick's symbol (O(1) lookup)."""

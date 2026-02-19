@@ -1,7 +1,7 @@
 ---
 name: platform-auditor
 description: Runs the comprehensive 7-phase platform audit — docs vs code, architecture review, agent config, QCLAW layering, tests, and memory sync
-model: sonnet
+model: opus
 tools:
   - Read
   - Grep

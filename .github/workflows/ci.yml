@@ -17,6 +17,10 @@ jobs:
       - run: pip install ruff==0.8.6
       - run: ruff check services/ packages/
 
+      - name: Run Platform Audit (QCLAW Layering)
+        run: |
+          python scripts/ci_audit.py
+
   test-backend:
     runs-on: ubuntu-latest
     steps:

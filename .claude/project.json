@@ -336,8 +336,8 @@
     "aiAssistance": {
         "modelPreferences": {
             "planning": "opus",
-            "implementation": "sonnet",
-            "quickFixes": "haiku"
+            "implementation": "opus",
+            "quickFixes": "opus"
         },
         "skills": [
             "gap-audit",

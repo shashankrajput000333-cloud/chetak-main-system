@@ -1,7 +1,7 @@
 ---
 name: database-reviewer
 description: Reviews SQL queries for injection, missing indexes, N+1 patterns, and TimescaleDB best practices
-model: sonnet
+model: opus
 tools:
   - Read
   - Grep

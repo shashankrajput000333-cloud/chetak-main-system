@@ -162,6 +162,7 @@ Available DI deps: `model_server` (ML inference), `fundamental_provider` (compan
 - **`KafkaProducerManager`** (`chetak-infra-common`): `publish()` (durable) or `fire_and_forget()` (low-latency ticks)
 - **`@async_retry()`** (`chetak-config-common`): Decorator for retryable async ops. Never hand-roll retry loops.
 - **`Registry[T]`** (`chetak-config-common`): Generic registry. Use for all dict-based registries.
+- **`fill_math`** (`chetak-analytics-common`): `realized_pnl()`, `unrealized_pnl()`, `update_avg_price()`, `slippage_bps()`, `weighted_avg_price()`. Used by `position_manager.py` (brain) and `fill_tracker.py` (forge). Never hand-roll PnL/avg price math.
 
 ## Gotchas
 
@@ -178,7 +179,7 @@ Available DI deps: `model_server` (ML inference), `fundamental_provider` (compan
 - **Kafka topic names**: `order-events` (hyphen) is the EventBus topic, `trading.events.orders` (dots) is the EventPublisher topic. Both must exist in herald-init. Topic `audit-events` is used by `core/audit.py`.
 - **Docker container names**: All containers are project-prefixed: `chetak-vault`, `chetak-pulse`, `chetak-herald`, etc. Never use bare names (`vault`) in skills or docs.
 - **RiskLayer3 duplicate detection**: 1-second TTL window. Tests submitting identical orders (same strategy/symbol/side/qty) within 1s will be rejected. Use distinct orders in tests.
-- **Decimal throughout**: `OrderFill.fill_price`, `OrderRequest.price/stop_loss/target`, `SlippageRecord` prices, and `Position.avg_entry_price` are all `Decimal`. Use `Decimal(str(value))` when converting from float inputs. `PositionSnapshot` fields remain `float` (serialization DTO, not used for calculations).
+- **Decimal throughout**: `OrderFill.fill_price`, `OrderFill.fees`, `OrderRequest.price/stop_loss/target`, `SlippageRecord` prices, and `Position.avg_entry_price` are all `Decimal`. Use `Decimal(str(value))` when converting from float inputs. `PositionSnapshot` fields remain `float` (serialization DTO, not used for calculations). Redis serialization boundary: `str(decimal_value)` out, `Decimal(str(data["field"]))` in.
 - **engine.py `_process_fills` resilience**: Fill processing block MUST be wrapped in try/except. An unhandled exception kills the asyncio task permanently — engine becomes deaf to all fills with no auto-restart.
 - **Paper/live mode parity**: Paper mode fill paths in `order_publisher.py` must match live path behavior: `await put()` with timeout (not `put_nowait`), ERROR-level logging, and FILLS_BACKPRESSURE metric on queue full.
 - **Confluent Kafka binary**: `confluentinc/cp-kafka` uses `kafka-topics` (no `.sh`). Apache/Bitnami images use `kafka-topics.sh`. Always use `kafka-topics` in scripts targeting `chetak-herald`.
@@ -236,7 +237,7 @@ Skills are auto-discovered by Claude Code. Use `/help` to see available skills i
 |-------|------|---------|
 | `/platform-audit` skill | `.claude/skills/platform-audit/SKILL.md` | 7-phase comprehensive audit (run weekly or after major changes) |
 | `platform-auditor` agent | `.claude/agents/platform-auditor.md` | Subagent for running the audit autonomously |
-| `continuous-hardening` agent | `.claude/agents/continuous-hardening.md` | Lightweight checks during everyday dev (haiku model) |
+| `continuous-hardening` agent | `.claude/agents/continuous-hardening.md` | Lightweight checks during everyday dev |
 
 **Audit phases**: Docs vs Code sync, Architecture review (quant/HFT), Agent/config validation, QCLAW layering, Test coverage, Context/memory sync, Report & remediate.
 

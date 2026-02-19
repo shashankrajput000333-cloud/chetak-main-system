@@ -1,7 +1,7 @@
 ---
 name: trading-systems-reviewer
 description: Reviews order flow, risk checks, OTR calculations, position sizing, and strategy correctness
-model: sonnet
+model: opus
 tools:
   - Read
   - Grep

@@ -1,7 +1,7 @@
 ---
 name: security-reviewer
 description: Reviews code for OWASP Top 10, SEBI compliance gaps, API key exposure, and QCLAW layering violations
-model: sonnet
+model: opus
 tools:
   - Read
   - Grep

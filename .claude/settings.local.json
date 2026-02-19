@@ -77,7 +77,10 @@
       "WebFetch(domain:claude.ai)",
       "WebFetch(domain:github.com)",
       "WebFetch(domain:raw.githubusercontent.com)",
-      "WebSearch"
+      "WebSearch",
+      "WebFetch(domain:developers.figma.com)",
+      "mcp__claude_ai_Figma__whoami",
+      "mcp__claude_ai_Figma__generate_diagram"
     ]
   },
   "enableAllProjectMcpServers": true,

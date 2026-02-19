@@ -1,7 +1,7 @@
 ---
 name: continuous-hardening
 description: Runs targeted hardening checks during everyday development — catches regressions before they accumulate
-model: haiku
+model: opus
 tools:
   - Read
   - Grep

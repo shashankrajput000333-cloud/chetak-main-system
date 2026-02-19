@@ -1,7 +1,7 @@
 ---
 name: compliance-reviewer
 description: Reviews code for SEBI compliance gaps, algo_id enforcement, OTR monitoring, audit trail, and kill switch operation
-model: sonnet
+model: opus
 tools:
   - Read
   - Grep

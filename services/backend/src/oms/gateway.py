@@ -465,7 +465,11 @@ class LocalOMSGateway(OMSGateway):
         try:
             assert self._event_publisher is not None
             await self._event_publisher.publish(event)
-        except Exception:
+        except Exception as e:
+            # Re-raise critical system errors that should crash the pod
+            if isinstance(e, (MemoryError, SystemError)):
+                raise
+            
             logger.warning(
                 "Event publish failed (graceful degradation)",
                 extra={"event_type": type(event).__name__},
