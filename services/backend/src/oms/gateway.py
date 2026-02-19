@@ -23,6 +23,7 @@ from .gateway_abc import OMSGateway
 from .guards.algo_registry_validator import AlgoRegistryValidator
 from .guards.kill_switch import KillSwitch
 from .guards.risk_layer3 import RiskLayer3
+from .guards.risk_pipeline_guard import RiskPipelineGuard
 from .lifecycle.fill_tracker import FillTracker
 from .lifecycle.order_lifecycle import OrderLifecycle, OrderState
 from .lifecycle.order_router import OrderRouter
@@ -70,6 +71,7 @@ class LocalOMSGateway(OMSGateway):
         self._algo_validator: AlgoRegistryValidator | None = None
         self._event_publisher: EventPublisher | None = None
         self._risk_layer3: RiskLayer3 = RiskLayer3()
+        self._risk_pipeline: RiskPipelineGuard = RiskPipelineGuard()
         self._kill_switch: KillSwitch = KillSwitch()
         self._reconciliation: ReconciliationEngine = ReconciliationEngine()
         self._kill_switch_lock = asyncio.Lock()
@@ -92,6 +94,7 @@ class LocalOMSGateway(OMSGateway):
         algo_validator: AlgoRegistryValidator | None = None,
         event_publisher: EventPublisher | None = None,
         risk_layer3: RiskLayer3 | None = None,
+        risk_pipeline: RiskPipelineGuard | None = None,
     ) -> None:
         """Wire internal components. Call once during app startup."""
         self._router = router
@@ -101,11 +104,14 @@ class LocalOMSGateway(OMSGateway):
         self._event_publisher = event_publisher
         if risk_layer3 is not None:
             self._risk_layer3 = risk_layer3
+        if risk_pipeline is not None:
+            self._risk_pipeline = risk_pipeline
         logger.info(
             "LocalOMSGateway configured with router + lifecycle + fill_tracker"
             + (" + algo_validator" if algo_validator else "")
             + (" + event_publisher" if event_publisher else "")
-            + (" + risk_layer3" if risk_layer3 else ""),
+            + (" + risk_layer3" if risk_layer3 else "")
+            + (" + risk_pipeline" if risk_pipeline else ""),
         )
 
     def _evict_completed_orders(self) -> None:
@@ -166,6 +172,10 @@ class LocalOMSGateway(OMSGateway):
             return OrderAckFactory.rejected(request, f"risk_layer3: {result.reason}")
         return None
 
+    def _check_risk_pipeline(self, request: OrderRequest) -> OrderAck | None:
+        """Return rejection OrderAck if RiskPipeline checks fail, else None."""
+        return self._risk_pipeline.check(request)
+
     # ── Order submission ──────────────────────────────────────────
 
     async def submit_order(self, request: OrderRequest) -> OrderAck:
@@ -177,6 +187,8 @@ class LocalOMSGateway(OMSGateway):
         if ack := self._check_idempotency(request):
             return ack
         if ack := self._check_risk_layer3(request):
+            return ack
+        if ack := self._check_risk_pipeline(request):
             return ack
 
         order_id = str(uuid.uuid4())
@@ -241,7 +253,7 @@ class LocalOMSGateway(OMSGateway):
             # Construct a minimal request for the factory (order not in cache)
             not_found_request = OrderRequest(
                 strategy_id="", symbol="", side=OrderSide.BUY,
-                quantity=0, price=0, order_type=OrderType.MARKET,
+                quantity=0, price=Decimal("0"), order_type=OrderType.MARKET,
             )
             return OrderAckFactory.rejected(
                 not_found_request, "order not found", order_id=order_id,
@@ -271,13 +283,13 @@ class LocalOMSGateway(OMSGateway):
     # ── Fills ─────────────────────────────────────────────────────
 
     async def record_fill(
-        self, order_id: str, fill_qty: int, fill_price: float,
-        broker_fill_id: str = "", fees: float = 0.0,
+        self, order_id: str, fill_qty: int, fill_price: float | Decimal,
+        broker_fill_id: str = "", fees: float | Decimal = 0.0,
     ) -> None:
         """Record a fill event and delegate to FillTracker."""
-        # Convert float inputs to Decimal at system boundary
-        d_fill_price = Decimal(str(fill_price))
-        d_fees = Decimal(str(fees))
+        # Ensure Decimal at system boundary (accepts both float and Decimal)
+        d_fill_price = fill_price if isinstance(fill_price, Decimal) else Decimal(str(fill_price))
+        d_fees = fees if isinstance(fees, Decimal) else Decimal(str(fees))
 
         if self._fill_tracker:
             await self._fill_tracker.record_fill(

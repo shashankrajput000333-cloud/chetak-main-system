@@ -1,8 +1,8 @@
 # Chetak Trading Platform — Technical Specification
 
-> **Authoritative module-by-module reference. Updated 2026-02-17.**
+> **Authoritative module-by-module reference. Updated 2026-02-19.**
 > Replaces the outdated `IMPLEMENTATION_BLUEPRINT.md` for accurate file paths and structures.
-> Architecture: QCLAW v2.1 "Cavalry Edition" — Quantitative Command-Logic-Adapter-Worker.
+> Architecture: QCLAW v2.2 "Cavalry Edition" — Quantitative Command-Logic-Adapter-Worker.
 
 ---
 
@@ -90,10 +90,11 @@
 
 | Path | Description | QCLAW | Key Classes |
 |------|-------------|-------|-------------|
-| `kill_switch.py` | Emergency halt (global + per-strategy) | Logic | `KillSwitch` |
+| `kill_switch.py` | Emergency halt (global + per-strategy) | Logic | `KillSwitch` (`on_state_change` callback for cross-service sync) |
 | `algo_registry_validator.py` | SEBI algo_id FK validation | Logic | `AlgoRegistryValidator` |
 | `risk_layer3.py` | Pre-trade risk checks (duplicate, position limit) | Logic | `RiskLayer3` (TTL-based duplicate check) |
-| `slippage_monitor.py` | Execution slippage tracking | Logic | `SlippageMonitor` |
+| `risk_pipeline_guard.py` | Adapter for chetak-risk-common RiskPipeline | Logic | `RiskPipelineGuard` (excludes checks in RiskLayer3; `position_concentration` active) |
+| `slippage_monitor.py` | Execution slippage tracking (Decimal BPS) | Logic | `SlippageMonitor` |
 
 ### 2.6 OMS Monitoring — `src/oms/monitoring/`
 
@@ -108,6 +109,7 @@
 |------|-------------|-------|-------------|
 | `redis_order_subscriber.py` | Redis pub/sub for order ACKs | Adapter | `RedisOrderSubscriber` (deserializes ALL fields including algo_id, stop_loss, trailing_stop_pct) |
 | `redis_book_publisher.py` | Publishes order book updates | Adapter | `RedisBookPublisher` |
+| `kill_switch_sync.py` | Kill switch cross-service sync | Adapter | `KillSwitchBroadcaster` (sync callback → async publish), `KillSwitchSubscriber` (listens for ENGINE events via `killswitch:state` channel) |
 
 ### 2.8 OMS Execution — `src/oms/execution/`
 
@@ -220,7 +222,7 @@
 | Path | Description | QCLAW | Key Classes |
 |------|-------------|-------|-------------|
 | `src/main.py` | Application entry, daily orchestrator integration | Command | `main()` |
-| `src/engine.py` | Core execution engine | Logic | `StrategyExecutionEngine` — `_recover_positions()` from Redis on startup, OTel trace spans on `evaluate_tick`, `handle_signal`, `process_fill` |
+| `src/engine.py` | Core execution engine | Logic | `StrategyExecutionEngine` — `_recover_positions()` from Redis v2 snapshot (full state rebuild), OTel trace spans on `evaluate_tick`, `handle_signal`, `process_fill` |
 | `src/config.py` | Engine configuration | Config | `EngineConfig` (paper_mode, indicator_timeframes=["1m","5m","15m"]) |
 | `src/models.py` | Re-exports from chetak-models | Logic | `NormalizedTick`, `Signal`, `OrderRequest` |
 | `src/metrics.py` | Prometheus metrics | Worker | Strategy latency, signal counts |
@@ -234,7 +236,8 @@
 | `order_publisher.py` | Redis pub/sub to forge OMS | Adapter | `OrderPublisher` — fill queue 10K, put with timeout, FILLS_BACKPRESSURE counter, rate limiter (10/s per strategy, 50/s aggregate), heartbeat monitor, paper mode `_simulate_fill()`, subscribes to `orders:ack` |
 | `kafka_producer.py` | Kafka event producer | Adapter | `KafkaEventProducer` (lz4, acks=all) |
 | `control_plane.py` | gRPC control service (port 50061) | Command | `ControlPlaneService` |
-| `position_reporter.py` | Position snapshot publisher | Adapter | `PositionReporter` |
+| `position_reporter.py` | Position snapshot publisher (v2 format with entries) | Adapter | `PositionReporter` |
+| `kill_switch_sync.py` | Kill switch cross-service sync | Adapter | `KillSwitchSync` (broadcast ENGINE events + listen for OMS events via `killswitch:state` channel) |
 | `db_reader.py` | Database reader for strategy state | Adapter | `DBReader` |
 
 ### 4.3 Signal Pipeline — `src/signal_pipeline/`
@@ -249,7 +252,7 @@
 
 | Path | Description | QCLAW | Key Classes |
 |------|-------------|-------|-------------|
-| `position_manager.py` | Position tracking (Decimal-based) | Logic | `PositionManager` — avg_entry_price, unrealized_pnl, realized_pnl all `Decimal` |
+| `position_manager.py` | Position tracking (Decimal-based) | Logic | `PositionManager` — avg_entry_price, unrealized_pnl, realized_pnl all `Decimal`; `restore_positions()` for v2 snapshot recovery |
 | `portfolio_state.py` | Aggregate portfolio state | Logic | `PortfolioState` |
 | `eod_handler.py` | End-of-day squareoff (15:15 IST) | Logic | `EODHandler` — cancel pending via Redis `orders:cancel` channel |
 | `exit_manager.py` | Exit signal management | Logic | `ExitManager` |
@@ -519,7 +522,7 @@ All packages installed once in `chetak/deps-base:dev` image. **Never list in ser
 
 | Package | Path | QCLAW | Key Exports | Consumers | Deps |
 |---------|------|-------|-------------|-----------|------|
-| **chetak-models** | `packages/chetak-models/` | Logic | `NormalizedTick` (use `.price` not `.ltp`), `OrderRequest`, `OrderAck`, `OrderFill`, `Position`, `StrategyConfig`, `IndianMarketCalendar`, enums | All services | None |
+| **chetak-models** | `packages/chetak-models/` | Logic | `NormalizedTick` (use `.price` not `.ltp`), `OrderRequest` (Decimal prices), `OrderAck`, `OrderFill` (Decimal fill_price), `Position`, `StrategyConfig`, `IndianMarketCalendar`, `KillSwitchSyncMessage`, `KillSwitchSource`, enums | All services | None |
 | **chetak-config-common** | `packages/chetak-config-common/` | Config | `ChetakBaseSettings`, `create_health_router`, `@async_retry()`, `Registry[T]`, `configure_logging()`, `get_logger()`, `trace_span()` | All services | pydantic-settings, structlog |
 | **chetak-infra-common** | `packages/chetak-infra-common/` | Adapter | `RedisManager` (multi-DB lazy connections), `KafkaProducerManager` (`.publish()` durable, `.fire_and_forget()` low-latency) | All services | redis, aiokafka |
 | **chetak-strategies** | `packages/chetak-strategies/` | Logic | `BaseStrategy`, `Signal` (requires `strategy_id` as first arg), `IndicatorEngine`, position sizing (Kelly, fixed, ATR-based), `STRATEGY_REGISTRY`, builtin strategies (VwapReversion, MacdMomentum, SupertrendFollow, StochasticScalper), `SupertrendIndicator` | brain, arena | chetak-models, numpy |
@@ -665,17 +668,20 @@ All Dockerfiles: multi-stage builds, non-root users, Python 3.12-slim, BuildKit 
 
 | Service | Framework | Count | Command |
 |---------|-----------|-------|---------|
-| Backend (forge) | pytest | 160 | `cd services/backend && pytest tests/ -v --ignore=tests/integration` |
-| Strategy Engine (brain) | pytest | 214 | `cd services/strategy-engine && pytest tests/ -v` |
+| Backend (forge) | pytest | 170 | `cd services/backend && pytest tests/ -v --ignore=tests/integration` |
+| Strategy Engine (brain) | pytest | 221 | `cd services/strategy-engine && pytest tests/ -v` |
 | Feed Processor (scout) | pytest | 42 | `cd services/feed-processor && pytest tests/ -v` |
 | Simulation (arena) | pytest | 25 | `cd services/simulation && pytest tests/ -v` |
 | Strategies (shared) | pytest | 65 | `cd packages/chetak-strategies && pytest tests/ -v` |
 | Events | pytest | 7 | `cd packages/chetak-events && pytest tests/ -v` |
 | Risk Common | pytest | 6 | `cd packages/chetak-risk-common && pytest tests/ -v` |
-| Infra Common | pytest | - | `cd packages/chetak-infra-common && pytest tests/ -v` |
-| Config Common | pytest | - | `cd packages/chetak-config-common && pytest tests/ -v` |
+| Models | pytest | 5 | `cd packages/chetak-models && pytest tests/ -v` |
+| Infra Common | pytest | 17 | `cd packages/chetak-infra-common && pytest tests/ -v` |
+| Config Common | pytest | 51 | `cd packages/chetak-config-common && pytest tests/ -v` |
+| Analytics Common | pytest | 28 | `cd packages/chetak-analytics-common && pytest tests/ -v` |
+| Projections | pytest | 15 | `cd packages/chetak-projections && pytest tests/ -v` |
 | Frontend (visor) | vitest | 223 | `cd services/frontend && npm test` |
-| **Total** | | **742+** | |
+| **Total** | | **875** | |
 
 **Lint**: `ruff check services/ packages/` | `mypy services/backend/src/`
 

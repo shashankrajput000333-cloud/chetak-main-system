@@ -1,6 +1,8 @@
 """Tests for OMS (Order Management System)."""
 from __future__ import annotations
 
+from decimal import Decimal
+
 import pytest
 
 from chetak_models.enums import OrderSide, OrderType
@@ -8,7 +10,10 @@ from chetak_models.order import OrderRequest
 
 from src.oms.gateway import LocalOMSGateway
 from src.oms.guards.risk_layer3 import RiskLayer3
+from src.oms.guards.risk_pipeline_guard import RiskContextBuilder, RiskPipelineGuard
 from src.oms.guards.slippage_monitor import SlippageMonitor
+
+D = Decimal
 
 
 @pytest.fixture
@@ -23,7 +28,7 @@ def sample_order():
         symbol="NSE:RELIANCE-EQ",
         side=OrderSide.BUY,
         quantity=10,
-        price=2456.75,
+        price=D("2456.75"),
         order_type=OrderType.MARKET,
     )
 
@@ -67,7 +72,7 @@ class TestRiskLayer3:
             symbol="NSE:TEST",
             side=OrderSide.BUY,
             quantity=100,
-            price=100.0,
+            price=D("100"),
         )
         result = risk.check(order)
         assert not result.approved
@@ -81,7 +86,7 @@ class TestRiskLayer3:
             symbol="NSE:TEST2",
             side=OrderSide.BUY,
             quantity=5,
-            price=100.0,
+            price=D("100"),
         )
         risk.check(order2)
         order3 = OrderRequest(
@@ -89,7 +94,7 @@ class TestRiskLayer3:
             symbol="NSE:TEST3",
             side=OrderSide.BUY,
             quantity=5,
-            price=100.0,
+            price=D("100"),
         )
         result = risk.check(order3)
         assert not result.approved
@@ -100,6 +105,47 @@ class TestRiskLayer3:
         risk.reset_daily()
         result = risk.check(sample_order)
         assert result.approved
+
+
+class TestRiskPipelineGuard:
+    def test_all_checks_pass(self, sample_order):
+        guard = RiskPipelineGuard()
+        from chetak_risk_common import RiskContext
+        ctx = RiskContext(capital=2_000_000.0, max_capital_per_order_pct=5.0)
+        result = guard.check(sample_order, context=ctx)
+        assert result is None  # pass
+
+    def test_position_concentration_rejects(self):
+        guard = RiskPipelineGuard()
+        # Order uses >5% of capital (100 * 10000 = 1M on capital of 2M = 50%)
+        big_order = OrderRequest(
+            strategy_id="s1",
+            symbol="NSE:TEST",
+            side=OrderSide.BUY,
+            quantity=100,
+            price=D("10000"),
+        )
+        from chetak_risk_common import RiskContext
+        ctx = RiskContext(capital=2_000_000.0, max_capital_per_order_pct=5.0)
+        result = guard.check(big_order, context=ctx)
+        assert result is not None
+        assert result.status == "rejected"
+        assert "position_concentration" in result.reason
+
+    def test_excludes_duplicate_and_max_value(self):
+        guard = RiskPipelineGuard()
+        # Only position_concentration should remain
+        assert "duplicate_order" not in guard.check_names
+        assert "max_order_value" not in guard.check_names
+        assert "daily_order_limit" not in guard.check_names
+        assert "position_concentration" in guard.check_names
+
+    def test_context_builder(self):
+        builder = RiskContextBuilder(capital=1_000_000.0, max_capital_per_order_pct=10.0)
+        ctx = builder.build(daily_order_count=5, daily_pnl=-500.0)
+        assert ctx.capital == 1_000_000.0
+        assert ctx.daily_order_count == 5
+        assert ctx.max_capital_per_order_pct == 10.0
 
 
 class TestSlippageMonitor:

@@ -77,7 +77,7 @@ class PositionManager:
     def on_fill(self, fill: OrderFill) -> None:
         """Update position state based on an order fill."""
         pos = self._positions.get(fill.symbol)
-        fill_price = _to_decimal(fill.fill_price)
+        fill_price = fill.fill_price  # already Decimal
 
         if pos is None:
             # New position
@@ -274,6 +274,40 @@ class PositionManager:
         elif d_pnl < 0:
             self._loss_count += 1
             self._total_losses += abs(d_pnl)
+
+    def restore_positions(self, snapshot_positions: list[dict]) -> int:
+        """Restore positions from a v2 snapshot. Returns count restored.
+
+        Pure Logic — receives deserialized data, no infrastructure imports.
+        """
+        restored = 0
+        for pos_data in snapshot_positions:
+            entries = [
+                Entry(
+                    fill_price=Decimal(e["fill_price"]),
+                    quantity=e["quantity"],
+                    timestamp=e["timestamp"],
+                    order_id=e.get("order_id", ""),
+                )
+                for e in pos_data.get("entries", [])
+            ]
+            side = OrderSide(pos_data["side"]) if isinstance(pos_data["side"], str) else pos_data["side"]
+            position = Position(
+                strategy_id=self.strategy_id,
+                symbol=pos_data["symbol"],
+                side=side,
+                entries=entries,
+                current_qty=pos_data["quantity"],
+                avg_entry_price=Decimal(pos_data["avg_entry_price"]),
+                realized_pnl=Decimal(pos_data.get("realized_pnl", "0")),
+                unrealized_pnl=Decimal(pos_data.get("unrealized_pnl", "0")),
+            )
+            self._positions[pos_data["symbol"]] = position
+            restored += 1
+        OPEN_POSITIONS.labels(strategy_id=self.strategy_id).set(
+            len(self.open_positions)
+        )
+        return restored
 
     def reset_daily(self) -> None:
         """Called at start of trading day to reset daily P&L."""

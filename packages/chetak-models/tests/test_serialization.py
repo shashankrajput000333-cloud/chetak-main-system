@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from decimal import Decimal
 
 import pytest
 
@@ -14,6 +15,8 @@ from chetak_models import (
     OrderType,
 )
 
+D = Decimal
+
 
 def test_order_request_roundtrip() -> None:
     """OrderRequest serializes to dict (JSON-compat) and back."""
@@ -22,18 +25,18 @@ def test_order_request_roundtrip() -> None:
         symbol="NSE:RELIANCE-EQ",
         side=OrderSide.BUY,
         quantity=10,
-        price=2456.75,
+        price=D("2456.75"),
         order_type=OrderType.MARKET,
         broker_id="fyers",
         idempotency_key="uuid-123",
     )
-    # Simulate orjson.dumps/loads: enums become strings
+    # Simulate orjson.dumps/loads: enums and Decimals become strings
     data = {
         "strategy_id": req.strategy_id,
         "symbol": req.symbol,
         "side": req.side.value,
         "quantity": req.quantity,
-        "price": req.price,
+        "price": str(req.price),
         "order_type": req.order_type.value,
         "broker_id": req.broker_id,
         "idempotency_key": req.idempotency_key,
@@ -45,13 +48,14 @@ def test_order_request_roundtrip() -> None:
         symbol=loaded["symbol"],
         side=OrderSide(loaded["side"]),
         quantity=loaded["quantity"],
-        price=loaded["price"],
+        price=D(loaded["price"]),
         order_type=OrderType(loaded["order_type"]),
         broker_id=loaded.get("broker_id", ""),
         idempotency_key=loaded.get("idempotency_key", ""),
     )
     assert restored.strategy_id == req.strategy_id
     assert restored.side == req.side
+    assert restored.price == req.price
 
 
 def test_order_fill_roundtrip() -> None:
@@ -62,9 +66,9 @@ def test_order_fill_roundtrip() -> None:
         symbol="NSE:RELIANCE-EQ",
         side=OrderSide.BUY,
         quantity=10,
-        fill_price=2456.50,
+        fill_price=D("2456.50"),
         timestamp=1707523200000,
-        fees=5.0,
+        fees=D("5"),
     )
     data = {
         "order_id": fill.order_id,
@@ -72,9 +76,9 @@ def test_order_fill_roundtrip() -> None:
         "symbol": fill.symbol,
         "side": fill.side.value,
         "quantity": fill.quantity,
-        "fill_price": fill.fill_price,
+        "fill_price": str(fill.fill_price),
         "timestamp": fill.timestamp,
-        "fees": fill.fees,
+        "fees": str(fill.fees),
     }
     loaded = json.loads(json.dumps(data))
     restored = OrderFill(
@@ -83,11 +87,42 @@ def test_order_fill_roundtrip() -> None:
         symbol=loaded["symbol"],
         side=OrderSide(loaded["side"]),
         quantity=loaded["quantity"],
-        fill_price=loaded["fill_price"],
+        fill_price=D(loaded["fill_price"]),
         timestamp=loaded["timestamp"],
-        fees=loaded.get("fees", 0.0),
+        fees=D(loaded.get("fees", "0")),
     )
     assert restored == fill
+
+
+def test_order_fill_is_decimal() -> None:
+    """OrderFill.fill_price and fees must be Decimal."""
+    fill = OrderFill(
+        order_id="ord-1",
+        strategy_id="ema_1",
+        symbol="NSE:A",
+        side=OrderSide.BUY,
+        quantity=10,
+        fill_price=D("100.50"),
+        timestamp=1000,
+    )
+    assert isinstance(fill.fill_price, Decimal)
+    assert isinstance(fill.fees, Decimal)
+
+
+def test_order_request_price_is_decimal() -> None:
+    """OrderRequest.price, stop_loss, target must be Decimal."""
+    req = OrderRequest(
+        strategy_id="ema_1",
+        symbol="NSE:A",
+        side=OrderSide.BUY,
+        quantity=10,
+        price=D("100.50"),
+        stop_loss=D("95"),
+        target=D("110"),
+    )
+    assert isinstance(req.price, Decimal)
+    assert isinstance(req.stop_loss, Decimal)
+    assert isinstance(req.target, Decimal)
 
 
 def test_normalized_tick_roundtrip() -> None:

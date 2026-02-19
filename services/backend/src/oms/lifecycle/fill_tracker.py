@@ -56,9 +56,9 @@ class FillTracker:
         self,
         order_id: str,
         fill_qty: int,
-        fill_price: float,
+        fill_price: float | Decimal,
         broker_fill_id: str = "",
-        fees: float = 0.0,
+        fees: float | Decimal = 0.0,
         managed_order: ManagedOrder | None = None,
     ) -> FillRecord:
         """Record a fill event for an order.
@@ -70,9 +70,9 @@ class FillTracker:
         5. Publish to Redis ``orders:fill``
         6. Publish to Kafka ``order-events``
         """
-        # Convert float inputs to Decimal at system boundary
-        d_fill_price = Decimal(str(fill_price))
-        d_fees = Decimal(str(fees))
+        # Ensure Decimal at system boundary (accepts both float and Decimal)
+        d_fill_price = fill_price if isinstance(fill_price, Decimal) else Decimal(str(fill_price))
+        d_fees = fees if isinstance(fees, Decimal) else Decimal(str(fees))
 
         ts = int(time.time() * 1000)
         record = FillRecord(
@@ -94,8 +94,8 @@ class FillTracker:
         avg_price = total_cost / Decimal(str(total_qty)) if total_qty > 0 else Decimal("0")
         total_fees = sum(f.fees for f in fills)
 
-        # Compute slippage if we have the managed order
-        expected_price = Decimal(str(managed_order.request.price)) if managed_order else Decimal("0")
+        # Compute slippage if we have the managed order (request.price is already Decimal)
+        expected_price = managed_order.request.price if managed_order else Decimal("0")
         slippage_bps = Decimal("0")
         if expected_price > 0:
             slippage_bps = ((avg_price - expected_price) / expected_price) * Decimal("10000")

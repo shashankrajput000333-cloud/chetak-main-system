@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import time
+from decimal import Decimal
 
 import pytest
 
@@ -9,6 +10,8 @@ from chetak_models.enums import OrderSide, OrderType
 from chetak_models.order import OrderRequest
 
 from src.risk.pre_trade_validator import PreTradeValidator
+
+D = Decimal
 
 
 @pytest.fixture
@@ -29,7 +32,7 @@ def sample_order():
         symbol="NSE:RELIANCE-EQ",
         side=OrderSide.BUY,
         quantity=10,
-        price=2500.0,
+        price=D("2500"),
         order_type=OrderType.LIMIT,
     )
 
@@ -71,7 +74,7 @@ class TestOrderValueCheck:
             symbol="NSE:RELIANCE-EQ",
             side=OrderSide.BUY,
             quantity=100,
-            price=10_000.0,
+            price=D("10000"),
             order_type=OrderType.LIMIT,
         )
         result = validator.validate(
@@ -100,7 +103,7 @@ class TestPriceDeviationCheck:
             symbol="NSE:RELIANCE-EQ",
             side=OrderSide.BUY,
             quantity=10,
-            price=3000.0,
+            price=D("3000"),
             order_type=OrderType.LIMIT,
         )
         result = validator.validate(

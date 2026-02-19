@@ -8,6 +8,7 @@ from __future__ import annotations
 import logging
 import math
 from dataclasses import dataclass
+from decimal import Decimal, ROUND_HALF_UP
 
 logger = logging.getLogger(__name__)
 
@@ -16,13 +17,15 @@ __all__ = [
     "VolumeSlippageModel", "MarketImpactModel",
 ]
 
+_BPS_MULTIPLIER = Decimal("10000")
+
 
 @dataclass(slots=True)
 class SlippageRecord:
     order_id: str
-    expected_price: float
-    actual_price: float
-    slippage_bps: float  # basis points
+    expected_price: Decimal
+    actual_price: Decimal
+    slippage_bps: Decimal  # basis points
 
 
 class VolumeSlippageModel:
@@ -112,35 +115,48 @@ class MarketImpactModel:
 
 class SlippageMonitor:
     def __init__(self, alert_threshold_bps: float = 50.0) -> None:
-        self._threshold = alert_threshold_bps
+        self._threshold = Decimal(str(alert_threshold_bps))
         self._records: list[SlippageRecord] = []
         self.volume_model = VolumeSlippageModel()
         self.impact_model = MarketImpactModel()
 
-    def record_fill(self, order_id: str, expected: float, actual: float) -> SlippageRecord:
-        if expected <= 0:
-            slippage_bps = 0.0
+    def record_fill(
+        self,
+        order_id: str,
+        expected: float | Decimal,
+        actual: float | Decimal,
+    ) -> SlippageRecord:
+        d_expected = expected if isinstance(expected, Decimal) else Decimal(str(expected))
+        d_actual = actual if isinstance(actual, Decimal) else Decimal(str(actual))
+
+        if d_expected <= 0:
+            slippage_bps = Decimal("0")
         else:
-            slippage_bps = abs(actual - expected) / expected * 10_000
+            slippage_bps = (
+                abs(d_actual - d_expected) / d_expected * _BPS_MULTIPLIER
+            ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
         record = SlippageRecord(
             order_id=order_id,
-            expected_price=expected,
-            actual_price=actual,
+            expected_price=d_expected,
+            actual_price=d_actual,
             slippage_bps=slippage_bps,
         )
         self._records.append(record)
         if slippage_bps > self._threshold:
             logger.warning(
-                "High slippage: %s expected=%.2f actual=%.2f (%.1f bps)",
+                "High slippage: %s expected=%s actual=%s (%s bps)",
                 order_id,
-                expected,
-                actual,
+                d_expected,
+                d_actual,
                 slippage_bps,
             )
         return record
 
     @property
     def avg_slippage_bps(self) -> float:
+        """Return average slippage in BPS (float for Prometheus metrics)."""
         if not self._records:
             return 0.0
-        return sum(r.slippage_bps for r in self._records) / len(self._records)
+        total = sum(r.slippage_bps for r in self._records)
+        return float(total / len(self._records))

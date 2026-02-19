@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Deferred Architecture Items — Full Implementation (2026-02-19)
+
+#### Changed (Models — HIGH, foundational)
+- **OrderFill.fill_price**: Migrated `float` → `Decimal` across entire codebase (chetak-models, backend, strategy-engine, simulation)
+- **OrderRequest.price/stop_loss/target**: Migrated `float` → `Decimal` with backward-compatible `float | Decimal` input
+- **SlippageMonitor**: All BPS arithmetic now uses `Decimal`; `float()` only at Prometheus metric boundary
+
+#### Added (Strategy Engine — HIGH)
+- **Position Recovery v2**: Enriched Redis snapshot format with per-position detail (entries, Decimal prices as strings, schema version). `PositionManager.restore_positions()` rebuilds full state from v2 snapshots. Engine `_recover_positions()` handles v1 (metadata-only, logs warning) and v2 (full restore).
+
+#### Added (Backend — MEDIUM)
+- **RiskPipelineGuard**: Adapter wrapping `chetak-risk-common` RiskPipeline into OMS guard chain (runs after RiskLayer3). Excludes duplicate/max-value/daily-limit checks already covered by RiskLayer3. Only `position_concentration` active by default.
+
+#### Added (Cross-Service — MEDIUM)
+- **Kill Switch Sync**: Bidirectional OMS ↔ Engine kill switch synchronization via Redis pub/sub channel `killswitch:state`
+  - `KillSwitchSyncMessage` + `KillSwitchSource` shared model in chetak-models
+  - OMS: `KillSwitchBroadcaster` (sync callback → async publish) + `KillSwitchSubscriber` (listens for ENGINE events)
+  - Engine: `KillSwitchSync` (broadcast ENGINE events + listen for OMS events)
+  - Each side ignores own events to prevent feedback loops
+  - OMS `KillSwitch` now accepts `on_state_change` callback (pure Logic layer, no infra imports)
+
+#### Tests
+- Backend: 162 → 170 (+4 RiskPipelineGuard, +4 KillSwitch callback)
+- Strategy Engine: 214 → 221 (+4 position restore, +3 KillSwitchSyncMessage)
+- chetak-models: 5 (includes KillSwitchSyncMessage tests)
+- All 849+ tests passing, zero regressions
+
 ### Platform Audit #3 — Code & Doc Hardening (2026-02-19)
 
 #### Fixed (Strategy Engine — CRITICAL)

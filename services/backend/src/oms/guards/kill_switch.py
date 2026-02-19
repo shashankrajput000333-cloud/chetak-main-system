@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import logging
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import Enum
 
@@ -41,14 +42,23 @@ class KillSwitch:
     """Global trading kill switch.
 
     Thread-safe via single-writer pattern (only the main event loop mutates state).
+
+    Args:
+        on_state_change: Optional callback ``(state, triggered_by, reason)``
+            invoked on every trigger/reset.  The adapter layer uses this to
+            broadcast state changes to other services via Redis pub/sub.
     """
 
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        on_state_change: Callable[[KillSwitchState, str, str], None] | None = None,
+    ) -> None:
         self._state: KillSwitchState = KillSwitchState.ARMED
         self._history: list[KillSwitchEvent] = []
         self._triggered_by: str = ""
         self._triggered_at_ms: int = 0
         self._reason: str = ""
+        self._on_state_change = on_state_change
 
     @property
     def is_active(self) -> bool:
@@ -101,6 +111,8 @@ class KillSwitch:
             "KILL SWITCH TRIGGERED by=%s reason=%s cancelled=%d",
             triggered_by, reason, cancelled_orders,
         )
+        if self._on_state_change:
+            self._on_state_change(self._state, triggered_by, reason)
         return event
 
     def reset(self, reset_by: str, reason: str = "manual reset") -> KillSwitchEvent:
@@ -124,6 +136,8 @@ class KillSwitch:
         self._reason = ""
         self._history.append(event)
         logger.warning("KILL SWITCH RESET by=%s reason=%s", reset_by, reason)
+        if self._on_state_change:
+            self._on_state_change(self._state, reset_by, reason)
         return event
 
     def check_order_allowed(self) -> tuple[bool, str]:

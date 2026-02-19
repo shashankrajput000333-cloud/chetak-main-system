@@ -208,10 +208,10 @@ class OrderPublisher:
                 "symbol": order.symbol,
                 "side": order.side.value,
                 "quantity": order.quantity,
-                "price": order.price,
+                "price": str(order.price),
                 "order_type": order.order_type.value,
-                "stop_loss": order.stop_loss,
-                "target": order.target,
+                "stop_loss": str(order.stop_loss) if order.stop_loss is not None else None,
+                "target": str(order.target) if order.target is not None else None,
                 "tag": order.tag,
                 "algo_id": order.algo_id,
                 "broker_id": order.broker_id,
@@ -235,7 +235,7 @@ class OrderPublisher:
             strategy_id=order.strategy_id, side=order.side.value
         ).inc()
         logger.info(
-            "Order published: %s %s %s qty=%d @ %.2f",
+            "Order published: %s %s %s qty=%d @ %s",
             order.strategy_id,
             order.side.value,
             order.symbol,
@@ -247,15 +247,17 @@ class OrderPublisher:
     async def _simulate_fill(self, order: OrderRequest) -> None:
         """Simulate an immediate fill for paper trading."""
         import time as _time
+        from decimal import Decimal, ROUND_HALF_UP
 
         self._paper_order_counter += 1
 
         # Apply slippage: BUY fills higher, SELL fills lower
-        slippage_mult = self._paper_slippage_bps / 10_000
+        slippage_mult = Decimal(str(self._paper_slippage_bps)) / Decimal("10000")
         if order.side == OrderSide.BUY:
             fill_price = order.price * (1 + slippage_mult)
         else:
             fill_price = order.price * (1 - slippage_mult)
+        fill_price = fill_price.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
         fill = OrderFill(
             order_id=f"paper-{self._paper_order_counter}",
@@ -263,9 +265,9 @@ class OrderPublisher:
             symbol=order.symbol,
             side=order.side,
             quantity=order.quantity,
-            fill_price=round(fill_price, 2),
+            fill_price=fill_price,
             timestamp=int(_time.time() * 1000),
-            fees=0.0,
+            fees=Decimal("0"),
         )
 
         try:
@@ -285,7 +287,7 @@ class OrderPublisher:
             strategy_id=order.strategy_id, side=order.side.value
         ).inc()
         logger.info(
-            "[PAPER] Fill simulated: %s %s %s qty=%d @ %.2f (slippage=%.1fbps)",
+            "[PAPER] Fill simulated: %s %s %s qty=%d @ %s (slippage=%.1fbps)",
             order.strategy_id,
             order.side.value,
             order.symbol,
@@ -315,6 +317,8 @@ class OrderPublisher:
 
     async def _process_fill(self, raw_data: bytes) -> None:
         """Parse and enqueue a fill message."""
+        from decimal import Decimal
+
         try:
             data = orjson.loads(raw_data)
             fill = OrderFill(
@@ -323,9 +327,9 @@ class OrderPublisher:
                 symbol=data["symbol"],
                 side=OrderSide(data["side"]),
                 quantity=data["fill_qty"],
-                fill_price=data["fill_price"],
+                fill_price=Decimal(str(data["fill_price"])),
                 timestamp=data["timestamp"],
-                fees=data.get("fees", 0.0),
+                fees=Decimal(str(data.get("fees", 0))),
             )
             try:
                 await asyncio.wait_for(

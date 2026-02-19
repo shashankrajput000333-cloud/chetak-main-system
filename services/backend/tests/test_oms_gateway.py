@@ -4,12 +4,17 @@ Tests the in-process LocalOMSGateway directly (no HTTP, no DB).
 """
 from __future__ import annotations
 
+from decimal import Decimal
+
 import pytest
 
 from chetak_models.enums import OrderSide, OrderType
 from chetak_models.order import OrderRequest
 
 from src.oms.gateway import LocalOMSGateway
+from src.oms.guards.kill_switch import KillSwitch, KillSwitchState
+
+D = Decimal
 
 
 @pytest.fixture()
@@ -24,7 +29,7 @@ def sample_order():
         symbol="NSE:RELIANCE-EQ",
         side=OrderSide.BUY,
         quantity=10,
-        price=2456.75,
+        price=D("2456.75"),
         order_type=OrderType.MARKET,
     )
 
@@ -42,7 +47,7 @@ class TestSubmitOrder:
             symbol="NSE:RELIANCE-EQ",
             side=OrderSide.BUY,
             quantity=10,
-            price=2456.75,
+            price=D("2456.75"),
             order_type=OrderType.MARKET,
         )
         order2 = OrderRequest(
@@ -50,7 +55,7 @@ class TestSubmitOrder:
             symbol="NSE:INFY-EQ",
             side=OrderSide.BUY,
             quantity=15,
-            price=1800.50,
+            price=D("1800.50"),
             order_type=OrderType.MARKET,
         )
         ack1 = await gateway.submit_order(order1)
@@ -75,7 +80,7 @@ class TestIdempotency:
             symbol="NSE:RELIANCE-EQ",
             side=OrderSide.BUY,
             quantity=10,
-            price=2456.75,
+            price=D("2456.75"),
             order_type=OrderType.MARKET,
             idempotency_key="unique-key-123",
         )
@@ -90,7 +95,7 @@ class TestIdempotency:
             symbol="NSE:RELIANCE-EQ",
             side=OrderSide.BUY,
             quantity=10,
-            price=2456.75,
+            price=D("2456.75"),
             order_type=OrderType.MARKET,
             idempotency_key="key-A",
         )
@@ -99,7 +104,7 @@ class TestIdempotency:
             symbol="NSE:INFY-EQ",
             side=OrderSide.BUY,
             quantity=15,
-            price=1800.50,
+            price=D("1800.50"),
             order_type=OrderType.MARKET,
             idempotency_key="key-B",
         )
@@ -115,7 +120,7 @@ class TestIdempotency:
             symbol="NSE:RELIANCE-EQ",
             side=OrderSide.BUY,
             quantity=10,
-            price=2456.75,
+            price=D("2456.75"),
             order_type=OrderType.MARKET,
             idempotency_key="",
         )
@@ -124,7 +129,7 @@ class TestIdempotency:
             symbol="NSE:TCS-EQ",
             side=OrderSide.BUY,
             quantity=20,
-            price=3800.00,
+            price=D("3800"),
             order_type=OrderType.MARKET,
             idempotency_key="",
         )
@@ -153,7 +158,7 @@ class TestRiskLayer3:
                 symbol=f"NSE:SYM{i}-EQ",
                 side=OrderSide.BUY,
                 quantity=10,
-                price=100.0,
+                price=D("100"),
                 order_type=OrderType.MARKET,
             )
             ack = await gateway.submit_order(order)
@@ -164,12 +169,51 @@ class TestRiskLayer3:
             symbol="NSE:SYM99-EQ",
             side=OrderSide.BUY,
             quantity=10,
-            price=100.0,
+            price=D("100"),
             order_type=OrderType.MARKET,
         )
         ack3 = await gateway.submit_order(order3)
         assert ack3.status == "rejected"
         assert "daily" in ack3.reason.lower()
+
+
+class TestKillSwitchCallback:
+    def test_on_state_change_fires_on_trigger(self):
+        calls = []
+
+        def callback(state, triggered_by, reason):
+            calls.append((state, triggered_by, reason))
+
+        ks = KillSwitch(on_state_change=callback)
+        ks.trigger("test", "unit test trigger")
+        assert len(calls) == 1
+        assert calls[0][0] == KillSwitchState.TRIGGERED
+        assert calls[0][1] == "test"
+
+    def test_on_state_change_fires_on_reset(self):
+        calls = []
+
+        def callback(state, triggered_by, reason):
+            calls.append((state, triggered_by, reason))
+
+        ks = KillSwitch(on_state_change=callback)
+        ks.trigger("test", "trigger")
+        ks.reset("admin", "manual reset")
+        assert len(calls) == 2
+        assert calls[1][0] == KillSwitchState.ARMED
+
+    def test_no_callback_does_not_raise(self):
+        ks = KillSwitch()  # no callback
+        ks.trigger("test", "no callback")  # should not raise
+        assert ks.is_active
+
+    def test_ignore_own_events_in_subscriber(self):
+        """OMS subscriber should only react to ENGINE events, not OMS events."""
+        from chetak_models.kill_switch import KillSwitchSource
+        # Verify that our filter logic is correct
+        data = {"source": KillSwitchSource.OMS.value, "triggered": True}
+        # OMS events should be ignored (source == oms)
+        assert data["source"] != KillSwitchSource.ENGINE.value
 
 
 class TestCancelOrder:

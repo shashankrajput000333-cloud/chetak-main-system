@@ -6,6 +6,7 @@ Schema changes require version bump to trigger CI parity tests.
 
 from chetak_models.enums import OrderSide, OrderType, ProductType, SignalType
 from chetak_models.fundamental import FundamentalData
+from chetak_models.kill_switch import KillSwitchSource, KillSwitchSyncMessage
 from chetak_models.market_calendar import IndianMarketCalendar
 from chetak_models.order import OrderAck, OrderFill, OrderRequest
 from chetak_models.position import Entry, Position, PositionSnapshot
@@ -31,6 +32,9 @@ __all__ = [
     "IndianMarketCalendar",
     # Fundamental
     "FundamentalData",
+    # Kill Switch
+    "KillSwitchSource",
+    "KillSwitchSyncMessage",
     # Enums
     "OrderSide",
     "OrderType",

@@ -1,6 +1,8 @@
 """Tests for OrderAckFactory."""
 from __future__ import annotations
 
+from decimal import Decimal
+
 from chetak_models.enums import OrderSide, OrderType
 from chetak_models.order import OrderRequest
 
@@ -13,7 +15,7 @@ def _sample_request() -> OrderRequest:
         symbol="NSE:RELIANCE-EQ",
         side=OrderSide.BUY,
         quantity=10,
-        price=2456.75,
+        price=Decimal("2456.75"),
         order_type=OrderType.MARKET,
     )
 

@@ -184,6 +184,9 @@ class StrategyExecutionEngine:
         queries the PositionReporter's Redis snapshots and rebuilds
         PositionManager state so the engine does not start with zero
         positions while the broker has open ones.
+
+        Snapshot v1 (metadata only) logs a warning.
+        Snapshot v2 (full position detail) restores positions into PositionManagers.
         """
         try:
             redis = await self._redis_manager.get(5, decode_responses=False)
@@ -194,28 +197,48 @@ class StrategyExecutionEngine:
 
             import orjson
             snapshot = orjson.loads(raw)
-            strategies = snapshot.get("strategies", [])
-            recovered = 0
-            for s in strategies:
-                sid = s.get("strategy_id", "")
-                if sid not in self._position_managers:
-                    continue
-                if s.get("positions", 0) > 0:
-                    recovered += 1
-                    logger.info(
-                        "Position state detected for strategy %s (%d positions, exposure=%.2f)",
-                        sid, s["positions"], s.get("exposure", 0),
+            version = snapshot.get("version", 1)
+
+            if version < 2:
+                # v1 format: metadata only (position counts, exposure totals)
+                strategies = snapshot.get("strategies", [])
+                has_positions = any(
+                    s.get("positions", 0) > 0 for s in strategies
+                    if s.get("strategy_id", "") in self._position_managers
+                )
+                if has_positions:
+                    logger.warning(
+                        "v1 snapshot detected — cannot restore positions (metadata only). "
+                        "Manual reconciliation with broker recommended."
                     )
-            if recovered > 0:
+                else:
+                    logger.info("Position recovery: no open positions from previous session")
+                return
+
+            # v2 format: full position detail with entries
+            total_restored = 0
+            for strategy_data in snapshot.get("strategies", []):
+                sid = strategy_data.get("strategy_id", "")
+                pm = self._position_managers.get(sid)
+                if pm is None:
+                    continue
+                positions = strategy_data.get("positions", [])
+                if not positions:
+                    continue
+                count = pm.restore_positions(positions)
+                total_restored += count
+                logger.info("Positions restored: strategy=%s count=%d", sid, count)
+
+            if total_restored > 0:
                 logger.warning(
-                    "POSITION RECOVERY: %d strategies have open positions from previous session. "
-                    "Manual reconciliation with broker recommended.",
-                    recovered,
+                    "POSITION RECOVERY: %d positions restored from snapshot. "
+                    "Reconciliation with broker recommended.",
+                    total_restored,
                 )
             else:
                 logger.info("Position recovery: no open positions from previous session")
         except Exception:
-            logger.exception("Position recovery check failed -- starting with empty positions")
+            logger.exception("Position recovery failed -- starting with empty positions")
 
     # ── Lifecycle ──────────────────────────────────────────────────────
 
@@ -629,7 +652,7 @@ class StrategyExecutionEngine:
             with trace_span("process_fill", {
                 "strategy_id": fill.strategy_id,
                 "symbol": fill.symbol,
-                "fill_price": fill.fill_price,
+                "fill_price": float(fill.fill_price),
             }):
               try:
                 pm = self._position_managers.get(fill.strategy_id)
@@ -647,22 +670,23 @@ class StrategyExecutionEngine:
                         pos_after is None or pos_after.current_qty == 0
                     )
                     if position_closed and entry_price > 0:
+                        exit_price = float(fill.fill_price)
                         if fill.side == OrderSide.SELL:
-                            pnl = (fill.fill_price - entry_price) * fill.quantity
+                            pnl = (exit_price - entry_price) * fill.quantity
                         else:
-                            pnl = (entry_price - fill.fill_price) * fill.quantity
+                            pnl = (entry_price - exit_price) * fill.quantity
                         self._performance_tracker.record_trade(
                             TradeRecord(
                                 strategy_id=fill.strategy_id,
                                 symbol=fill.symbol,
                                 side=fill.side.value,
                                 entry_price=entry_price,
-                                exit_price=fill.fill_price,
+                                exit_price=exit_price,
                                 quantity=fill.quantity,
                                 entry_time=0,
                                 exit_time=fill.timestamp,
                                 pnl=pnl,
-                                fees=fill.fees,
+                                fees=float(fill.fees),
                             )
                         )
 

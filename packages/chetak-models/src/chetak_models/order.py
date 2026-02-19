@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from decimal import Decimal
 
 from chetak_models.enums import OrderSide, OrderType
 
@@ -15,10 +16,10 @@ class OrderRequest:
     symbol: str
     side: OrderSide
     quantity: int
-    price: float
+    price: Decimal
     order_type: OrderType = OrderType.MARKET
-    stop_loss: float | None = None
-    target: float | None = None
+    stop_loss: Decimal | None = None
+    target: Decimal | None = None
     trailing_stop_pct: float | None = None
     broker_id: str = ""  # broker routing hint (from Orchestrator via deploy config)
     idempotency_key: str = ""  # unique key for OMS deduplication (uuid4)
@@ -51,6 +52,6 @@ class OrderFill:
     symbol: str
     side: OrderSide
     quantity: int
-    fill_price: float
+    fill_price: Decimal
     timestamp: int
-    fees: float = 0.0
+    fees: Decimal = Decimal("0")

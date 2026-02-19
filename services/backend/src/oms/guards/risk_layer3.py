@@ -101,8 +101,8 @@ class RiskLayer3:
                 check_name="daily_limit",
                 reason=f"Daily limit {self._max_daily} reached",
             )
-        # Check order value (Decimal arithmetic for money-critical calculation)
-        value = Decimal(str(order.quantity)) * Decimal(str(order.price))
+        # Check order value (Decimal arithmetic — order.price is already Decimal)
+        value = Decimal(str(order.quantity)) * order.price
         if value > self._max_value:
             return RiskCheckResult(
                 approved=False,

@@ -1,16 +1,10 @@
 # Chetak Trading Platform - Claude Code Agent Context
 
 > **Purpose**: Master context file for Claude Code agents. Auto-loaded on session start.
-> **Self-Adapting**: Configuration automatically adjusts based on detected environment, language, and framework.
 
-## Auto-Detection (runs on session start)
+## Tech Stack
 
-This project auto-detects and adapts to:
-- **OS**: Windows/Linux/macOS (commands adjust automatically)
-- **Environment**: Development/Staging/Production/CI
-- **Languages**: Python 3.12+, TypeScript 5.x
-- **Frameworks**: FastAPI, React, Celery
-- **Tools**: ruff, mypy, pytest, eslint, vitest
+Python 3.12+ (FastAPI, Celery, pytest, ruff) | TypeScript 5.x (React, Vite, vitest) | TimescaleDB + Redis + Kafka
 
 **Agent Setup**: [View Setup Guide](docs/AGENT_SETUP.md) | [View Workflows](docs/AGENT_WORKFLOWS.md)
 
@@ -82,12 +76,25 @@ cd services/strategy-engine && pytest tests/ -v
 # Tests (simulation)
 cd services/simulation && pytest tests/ -v
 
+# Tests (feed processor)
+cd services/feed-processor && pytest tests/ -v
+
 # Tests (shared packages)
 cd packages/chetak-infra-common && pytest tests/ -v
 cd packages/chetak-config-common && pytest tests/ -v
+cd packages/chetak-strategies && pytest tests/ -v
+cd packages/chetak-events && pytest tests/ -v
+cd packages/chetak-risk-common && pytest tests/ -v
+cd packages/chetak-projections && pytest tests/ -v
+cd packages/chetak-models && pytest tests/ -v
+cd packages/chetak-analytics-common && pytest tests/ -v
 
 # Tests (frontend)
 cd services/frontend && npm test
+
+# Integration tests (requires Docker DB)
+./scripts/run-integration-tests.ps1   # Windows
+./scripts/run-integration-tests.sh    # Linux/macOS
 
 # Docker full stack (project name: chetak)
 ./scripts/build.sh                  # Build deps-base + all services
@@ -111,14 +118,14 @@ mypy services/backend/src/
 | `src/communication/*.py` | Strategy engine Redis/gRPC (Q-Adapter) |
 | `src/signal_pipeline/*.py` | Indicator engine, signal aggregation (Q-Logic) |
 | `packages/chetak-strategies/` | Shared strategy library (Q-Logic) |
-| `tests/unit/` | Unit tests (Q-Logic layer) |
-| `tests/integration/` | Integration tests (Q-Adapter layer) |
+| `tests/test_*.py` | Unit tests (Q-Logic layer) |
+| `tests/integration/` | Integration tests (Q-Adapter + DB layer) |
 
 ## Code Standards
 
 - Python 3.12+, `from __future__ import annotations` in every file
 - Type hints on ALL function signatures
-- Pydantic v2 for data models (never raw `dict`)
+- Pydantic v2 for API request/response schemas; `@dataclass(frozen=True, slots=True)` for shared models (`chetak-models`)
 - Async-first: all I/O must be `async def`
 - Max 15 lines of business logic per API handler
 - Max 300 lines per file
@@ -130,10 +137,12 @@ mypy services/backend/src/
 - **json_col** (`repositories/mapper.py`): Use `json_col(row, "field")` -- never inline `json.loads(row["x"]) if isinstance(...)`
 - **Protocols** (`order_lifecycle.py`): Use `DBPool`, `EventBus`, `PubSubChannel` -- never `Any` for infra deps
 - **Guard methods**: Kill-switch/algo/idempotency checks are private methods, not inline in `submit_order`
-- **Guard chain** (`submit_order`): kill_switch → algo_id → idempotency → risk_layer3 → broker routing. All guards return `OrderAck | None`.
+- **Guard chain** (`submit_order`): kill_switch → algo_id → idempotency → risk_layer3 → risk_pipeline → broker routing. All guards return `OrderAck | None`.
 - **RiskLayer3** (`oms/guards/risk_layer3.py`): Daily limit, max value (Decimal), duplicate TTL, lot size, circuit limit. Wired into `submit_order` — do NOT remove.
 - **Lifecycle from_state**: Always capture `prev_status = managed.status` BEFORE updating status, then pass correct `OrderState` to `lifecycle.transition()`.
 - **BaseEvent auto-populate**: Passing `event_id=""` and `timestamp=0` is intentional — `BaseEvent.__post_init__` fills them with UUID + epoch ms.
+- **RiskPipelineGuard** (`oms/guards/risk_pipeline_guard.py`): Adapter wrapping `chetak-risk-common` RiskPipeline. Excludes checks already in RiskLayer3 via `_DEFAULT_EXCLUDED` frozenset. Only `position_concentration` active by default.
+- **KillSwitch callback** (`oms/guards/kill_switch.py`): `on_state_change: Callable[[KillSwitchState, str, str], None]` — injected by adapter layer for Redis pub/sub broadcast. Pure Logic, no infra imports.
 
 ## Strategy Engine DI Pattern
 
@@ -169,11 +178,42 @@ Available DI deps: `model_server` (ML inference), `fundamental_provider` (compan
 - **Kafka topic names**: `order-events` (hyphen) is the EventBus topic, `trading.events.orders` (dots) is the EventPublisher topic. Both must exist in herald-init. Topic `audit-events` is used by `core/audit.py`.
 - **Docker container names**: All containers are project-prefixed: `chetak-vault`, `chetak-pulse`, `chetak-herald`, etc. Never use bare names (`vault`) in skills or docs.
 - **RiskLayer3 duplicate detection**: 1-second TTL window. Tests submitting identical orders (same strategy/symbol/side/qty) within 1s will be rejected. Use distinct orders in tests.
-- **Float/Decimal at engine boundary**: `OrderFill.fill_price` is `float`, `Position.avg_entry_price` is `Decimal`. Use `float(pos.avg_entry_price)` before arithmetic with fill prices. Direct `float - Decimal` raises `TypeError`.
+- **Decimal throughout**: `OrderFill.fill_price`, `OrderRequest.price/stop_loss/target`, `SlippageRecord` prices, and `Position.avg_entry_price` are all `Decimal`. Use `Decimal(str(value))` when converting from float inputs. `PositionSnapshot` fields remain `float` (serialization DTO, not used for calculations).
 - **engine.py `_process_fills` resilience**: Fill processing block MUST be wrapped in try/except. An unhandled exception kills the asyncio task permanently — engine becomes deaf to all fills with no auto-restart.
 - **Paper/live mode parity**: Paper mode fill paths in `order_publisher.py` must match live path behavior: `await put()` with timeout (not `put_nowait`), ERROR-level logging, and FILLS_BACKPRESSURE metric on queue full.
 - **Confluent Kafka binary**: `confluentinc/cp-kafka` uses `kafka-topics` (no `.sh`). Apache/Bitnami images use `kafka-topics.sh`. Always use `kafka-topics` in scripts targeting `chetak-herald`.
 - **CQRS status authority**: `docs/TECHNICAL_SPEC.md` and `docs/DATA_FLOWS.md` are authoritative for integration status. CQRS read side is **BUILT, NOT LIVE** — projection consumer is wired but not actively reading from live topics. Do not upgrade status without verifying actual Kafka consumer group activity.
+- **Kill switch sync feedback loop**: Both OMS `KillSwitchSubscriber` and engine `KillSwitchSync._listen()` filter by `source` field — OMS ignores `source=oms`, engine ignores `source=engine`. Never remove these guards.
+- **Position snapshot v2**: `engine:positions:snapshot` Redis key now has `"version": 2` with per-position entries. `_recover_positions()` handles v1 (metadata-only, logs warning) and v2 (full restore). Keep backward compat.
+
+## Test Count Baseline (2026-02-19)
+
+| Suite | Expected | Command |
+|-------|----------|---------|
+| Backend (forge) | 170 | `cd services/backend && pytest tests/ -v --ignore=tests/integration` |
+| Strategy Engine (brain) | 221 | `cd services/strategy-engine && pytest tests/ -v` |
+| Feed Processor (scout) | 42 | `cd services/feed-processor && pytest tests/ -v` |
+| Simulation (arena) | 25 | `cd services/simulation && pytest tests/ -v` |
+| Strategies | 65 | `cd packages/chetak-strategies && pytest tests/ -v` |
+| Events | 7 | `cd packages/chetak-events && pytest tests/ -v` |
+| Projections | 15 | `cd packages/chetak-projections && pytest tests/ -v` |
+| Risk Common | 6 | `cd packages/chetak-risk-common && pytest tests/ -v` |
+| Models | 5 | `cd packages/chetak-models && pytest tests/ -v` |
+| Config Common | 51 | `cd packages/chetak-config-common && pytest tests/ -v` |
+| Infra Common | 17 | `cd packages/chetak-infra-common && pytest tests/ -v` |
+| Analytics Common | 28 | `cd packages/chetak-analytics-common && pytest tests/ -v` |
+| Frontend (visor) | 223 | `cd services/frontend && npm test` |
+| **Total** | **875** | |
+
+## Redis Pub/Sub Channels
+
+| Channel | Used By | Purpose |
+|---------|---------|---------|
+| `orders:new` | Strategy Engine → OMS | New order submissions |
+| `orders:ack` | OMS → Strategy Engine | Order acknowledgements/rejections |
+| `orders:fill` | OMS → Strategy Engine | Fill notifications |
+| `orders:cancel` | Strategy Engine → OMS | Cancel requests (EOD) |
+| `killswitch:state` | OMS ↔ Engine (bidirectional) | Kill switch sync — each side ignores own events |
 
 ## Redis DB Allocation
 
@@ -279,6 +319,7 @@ Quick commands:
 | Add risk check | `packages/chetak-risk-common/checks.py` + `@register_risk_check` |
 | Add Celery task | `services/worker/src/tasks/` + beat schedule in `celery_app.py` |
 | Modify tick pipeline | `processor.py` → `dispatcher.py` → `grpc_service.py` (scout) |
+| Modify kill switch | `oms/guards/kill_switch.py` (Logic) + `oms/adapters/kill_switch_sync.py` (OMS broadcast/subscribe) + `communication/kill_switch_sync.py` (engine sync) + `chetak_models/kill_switch.py` (shared model) |
 
 ## Context Loading Priority
 
@@ -299,27 +340,4 @@ When multiple agents work concurrently:
 2. **Service Isolation**: Different agents can work on different pods
 3. **Shared Packages**: Coordinate changes to `packages/` directory
 4. **Test Before Commit**: Run tests in your pod before marking complete
-
-## Common Patterns
-
-- **Adding an API endpoint**: Command layer (`api/v1/endpoints/`) → Logic layer (`services/`) → Adapter layer (`repositories/`). Follow existing endpoints as templates.
-- **Adding a strategy**: Use `@register_strategy("name")` in `packages/chetak-strategies/builtin/`. Declare `required_deps` for DI.
-- **Adding a shared package dep**: Add to `Dockerfile.deps-base`, never to service `requirements.txt`.
-
-## Do's and Don'ts
-
-**DO:**
-- Read existing code before modifying
-- Follow CLAW layering strictly
-- Use registry decorators for extensions
-- Run tests before committing
-- Keep handlers thin (< 15 lines logic)
-- Use appropriate model for task complexity
-
-**DON'T:**
-- Import infrastructure in Logic layer
-- Edit registry `__init__.py` manually
-- Skip type hints
-- Use synchronous I/O in async code
-- Create files > 300 lines
 

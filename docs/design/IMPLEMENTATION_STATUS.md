@@ -9,9 +9,9 @@
 | Metric | Value |
 |--------|-------|
 | **Version** | v2.2.0 (QCLAW Cavalry Edition) |
-| **Python Tests** | 536 (unit) + 69 (integration) = 605 |
+| **Python Tests** | 554 (unit) + 69 (integration) = 623 |
 | **Frontend Tests** | 223 (vitest) |
-| **Package Tests** | 93 (events, projections, risk-common, strategies) |
+| **Package Tests** | 98 (events, projections, risk-common, strategies, models) |
 | **Docker Containers** | 15 (all healthy) |
 | **Shared Packages** | 11 |
 | **Registered Strategies** | 8 |
@@ -61,12 +61,12 @@ See [CLAUDE.md Kafka Topics Reference](../../CLAUDE.md) for the full 10-topic ta
 
 | Service | Tests | Status |
 |---------|-------|--------|
-| Backend + OMS (forge) | 162 | PASS |
-| Strategy Engine (brain) | 214 | PASS |
+| Backend + OMS (forge) | 170 | PASS |
+| Strategy Engine (brain) | 221 | PASS |
 | Feed Processor (scout) | 42 | PASS |
 | Simulation (arena) | 25 | PASS |
 | Frontend (visor) | 223 | PASS |
-| **Service Total** | **666** | **ALL PASS** |
+| **Service Total** | **681** | **ALL PASS** |
 
 | Package / Additional Suite | Tests | Status |
 |---------------------------|-------|--------|
@@ -74,12 +74,13 @@ See [CLAUDE.md Kafka Topics Reference](../../CLAUDE.md) for the full 10-topic ta
 | chetak-projections | 15 | PASS |
 | chetak-events | 7 | PASS |
 | chetak-risk-common | 6 | PASS |
+| chetak-models | 5 | PASS |
 | Integration (Docker DB) | 69 | PASS |
-| **Additional Total** | **162** | **ALL PASS** |
+| **Additional Total** | **167** | **ALL PASS** |
 
 | | | |
 |---|---|---|
-| **Grand Total** | **828** | **ALL PASS** |
+| **Grand Total** | **848** | **ALL PASS** |
 
 ---
 
@@ -111,7 +112,7 @@ See [CLAUDE.md Kafka Topics Reference](../../CLAUDE.md) for the full 10-topic ta
                      │                   │                   │
               ┌──────▼──────┐    ┌───────▼──────┐    ┌──────▼──────┐
               │  Pod 4: MDF │    │ Pod 6: Engine│    │ Pod 5: OMS  │
-              │  42 tests   │───>│  214 tests   │───>│  162 tests  │
+              │  42 tests   │───>│  221 tests   │───>│  170 tests  │
               │  gRPC/Redis │    │  Strategies  │    │  API/Orch   │
               │  Kafka      │    │  Risk/ML     │    │  DI/Cache   │
               └─────────────┘    └──────────────┘    └──────┬──────┘
@@ -137,11 +138,11 @@ See [CLAUDE.md Kafka Topics Reference](../../CLAUDE.md) for the full 10-topic ta
 
               ┌────────────────────────────────────────────────┐
               │  Testing Infrastructure                        │
-              │  Backend Unit: 162  |  Strategy Engine: 214    │
+              │  Backend Unit: 170  |  Strategy Engine: 221    │
               │  Strategies: 65     |  Simulation: 25          │
               │  Frontend: 223      |  Feed Processor: 42      │
-              │  Integration: 69    |  Packages: 93            │
-              │  Total: 828 tests (verified 2026-02-19)        │
+              │  Integration: 69    |  Packages: 98            │
+              │  Total: 848 tests (verified 2026-02-19)        │
               └────────────────────────────────────────────────┘
 ```
 
@@ -151,8 +152,8 @@ See [CLAUDE.md Kafka Topics Reference](../../CLAUDE.md) for the full 10-topic ta
 
 ```bash
 # Service tests
-cd services/backend && pytest tests/ -v --ignore=tests/integration   # 162 tests
-cd services/strategy-engine && pytest tests/ -v                       # 214 tests
+cd services/backend && pytest tests/ -v --ignore=tests/integration   # 170 tests
+cd services/strategy-engine && pytest tests/ -v                       # 221 tests
 cd services/feed-processor && pytest tests/ -v                        # 42 tests
 cd services/simulation && pytest tests/ -v                            # 25 tests
 cd services/frontend && npm test                                      # 223 tests

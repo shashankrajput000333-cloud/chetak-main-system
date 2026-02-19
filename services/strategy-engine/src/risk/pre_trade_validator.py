@@ -99,7 +99,7 @@ class PreTradeValidator:
         return RiskCheckResult(approved=True, check_name="position_size")
 
     def _check_order_value(self, order: OrderRequest) -> RiskCheckResult:
-        value = order.quantity * order.price
+        value = float(order.quantity * order.price)
         if value > self.max_order_value:
             return RiskCheckResult(
                 approved=False,
@@ -113,7 +113,7 @@ class PreTradeValidator:
     ) -> RiskCheckResult:
         if ltp <= 0:
             return RiskCheckResult(approved=True, check_name="price_deviation")
-        dev = abs(order.price - ltp) / ltp * 100
+        dev = abs(float(order.price) - ltp) / ltp * 100
         if dev > self.max_price_deviation_pct:
             return RiskCheckResult(
                 approved=False,
@@ -125,7 +125,7 @@ class PreTradeValidator:
     def _check_exposure(
         self, order: OrderRequest, current_exposure: float
     ) -> RiskCheckResult:
-        new_exposure = current_exposure + (order.quantity * order.price)
+        new_exposure = current_exposure + float(order.quantity * order.price)
         if new_exposure > self.max_exposure:
             return RiskCheckResult(
                 approved=False,

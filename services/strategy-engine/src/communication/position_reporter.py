@@ -70,18 +70,11 @@ class PositionReporter:
                 snapshot = self._portfolio.snapshot()
                 payload = orjson.dumps(
                     {
+                        "version": 2,
                         "total_exposure": snapshot.total_exposure,
                         "total_pnl": snapshot.total_pnl,
                         "drawdown": snapshot.drawdown,
-                        "strategies": [
-                            {
-                                "strategy_id": s.strategy_id,
-                                "positions": s.open_position_count,
-                                "exposure": s.total_exposure,
-                                "pnl": s.total_pnl,
-                            }
-                            for s in snapshot.strategies
-                        ],
+                        "strategies": self._build_strategy_snapshots(),
                     }
                 )
                 if self._redis:
@@ -92,3 +85,37 @@ class PositionReporter:
                 logger.exception("Error reporting positions")
 
             await asyncio.sleep(self._interval)
+
+    def _build_strategy_snapshots(self) -> list[dict]:
+        """Build per-strategy snapshots with full position detail for recovery."""
+        result: list[dict] = []
+        if self._portfolio is None:
+            return result
+        for sid, mgr in self._portfolio._managers.items():
+            positions: list[dict] = []
+            for pos in mgr.open_positions:
+                positions.append({
+                    "symbol": pos.symbol,
+                    "side": pos.side.value,
+                    "quantity": pos.current_qty,
+                    "avg_entry_price": str(pos.avg_entry_price),
+                    "realized_pnl": str(pos.realized_pnl),
+                    "unrealized_pnl": str(pos.unrealized_pnl),
+                    "opened_at": pos.entries[0].timestamp if pos.entries else 0,
+                    "entries": [
+                        {
+                            "fill_price": str(e.fill_price),
+                            "quantity": e.quantity,
+                            "timestamp": e.timestamp,
+                            "order_id": e.order_id,
+                        }
+                        for e in pos.entries
+                    ],
+                })
+            result.append({
+                "strategy_id": sid,
+                "positions": positions,
+                "exposure": mgr.total_exposure,
+                "pnl": mgr.daily_realized_pnl + mgr.total_unrealized_pnl,
+            })
+        return result

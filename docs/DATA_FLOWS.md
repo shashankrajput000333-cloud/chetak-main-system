@@ -1,6 +1,6 @@
 # Chetak Trading Platform — Data Flows Reference
 
-> Authoritative reference for all inter-service communication. Updated 2026-02-17.
+> Authoritative reference for all inter-service communication. Updated 2026-02-19.
 
 ---
 
@@ -46,7 +46,7 @@
 | 2 | Sessions/Engine | `sub:sym:{symbol}`, `sub:strat:{strategy_id}`, `config:strategy_updated` (pub/sub) | None | forge | forge, brain |
 | 3 | Cache/Sim | `cache:{key}`, `backtest:result:{id}`, `backtest:index` | Configurable | forge, arena | forge, arena |
 | 4 | ML | `ml:model:{type}:champion`, `ml:model:{type}:meta`, `ml:model:updated` (pub/sub) | None (overwrite) | guru | brain (ModelServer) |
-| 5 | OMS | `oms:book:{symbol}`, `oms:heartbeat`, `engine:heartbeat`, `auth:refresh:revoked:{jti}`, `ws:session:{id}`, `ws:user_sessions:{user}`, `positions:{user_id}`, `position_details:{user_id}:{symbol}`, `open_orders:{user_id}` | Various (10s heartbeat, 3600s sessions) | forge, brain, scribe | forge, brain, visor |
+| 5 | OMS | `oms:book:{symbol}`, `oms:heartbeat`, `engine:heartbeat`, `engine:positions:snapshot` (v2 with entries), `auth:refresh:revoked:{jti}`, `ws:session:{id}`, `ws:user_sessions:{user}`, `positions:{user_id}`, `position_details:{user_id}:{symbol}`, `open_orders:{user_id}` | Various (10s heartbeat, 30s snapshot, 3600s sessions) | forge, brain, scribe | forge, brain, visor |
 
 **Access Pattern**: All services use `RedisManager` from `chetak-infra-common` for multi-DB lazy connections. Never use raw `aioredis.from_url()`.
 
@@ -64,6 +64,7 @@
 | `config:strategy_updated` | String (strategy_id) | forge | brain | Hot-reload strategy config |
 | `ml:model:updated` | String (model_type:role) | guru (ModelPublisher) | brain (ModelServer) | Model update notifications |
 | `auth:session_revoked` | String (jti) | forge (SessionRevocation) | forge | Logout broadcast |
+| `killswitch:state` | JSON (KillSwitchSyncMessage) | forge (KillSwitchBroadcaster) / brain (KillSwitchSync) | forge (KillSwitchSubscriber) / brain (KillSwitchSync) | Bidirectional kill switch sync — each side filters by `source` field to ignore own events |
 
 All pub/sub channels operate on **Redis DB 5** (OMS) unless otherwise noted. ML model notifications use **DB 4**.
 
@@ -205,6 +206,7 @@ All pub/sub channels operate on **Redis DB 5** (OMS) unless otherwise noted. ML 
                             +-----------------+                    |  algo_registry   |
                                                                    |  idempotency     |
                                                                    |  risk_layer3     |
+                                                                   |  risk_pipeline   |
                                                                    +--------+---------+
                                                                             |
                                                                    +--------v---------+
@@ -229,7 +231,7 @@ All pub/sub channels operate on **Redis DB 5** (OMS) unless otherwise noted. ML 
 3. **RedisOrderSubscriber receives order** — `oms/adapters/redis_order_subscriber.py`
    - Deserializes ALL fields: `algo_id`, `idempotency_key`, `broker_id`, `stop_loss`, `target`, `trailing_stop_pct`
 4. **OrderLifecycle.submit_order()** — `oms/lifecycle/order_lifecycle.py`
-   - Guard chain: kill_switch -> algo_registry -> idempotency -> risk_layer3
+   - Guard chain: kill_switch -> algo_registry -> idempotency -> risk_layer3 -> risk_pipeline
    - `OrderRouter.route_order()` -> Broker adapter places order
 5. **OrderAck published** — Redis `PUBLISH orders:ack` (DB 5), Kafka `PRODUCE order-events`, DB `INSERT orders`, EventPublisher fire-and-forget `OrderPlacedEvent` -> Kafka `trading.events.orders`
 6. **Fill received from broker** — `oms/lifecycle/fill_tracker.py`
