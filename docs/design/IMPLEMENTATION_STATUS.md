@@ -42,7 +42,7 @@ See [CLAUDE.md Kafka Topics Reference](../../CLAUDE.md) for the full 10-topic ta
 ### Improvement Roadmap (All 6 Phases Complete)
 
 - **P0-P1**: DI factories return ABCs, OrderRouter public API, OrderAckFactory, Protocols, guard methods, json_col
-- **CI**: GitHub Actions (lint + test-backend + test-frontend + integration)
+- **CI**: GitHub Actions (lint + test-backend + test-frontend + integration + docker-build on master)
 - **P4**: `@async_retry` utility, `Registry[T]`, 5 registry migrations
 - **P5**: structlog configuration, OTel trace spans on engine hot path
 - **P6**: Tick throughput benchmark (31K tps), k6 engine scenario
@@ -84,11 +84,20 @@ See [CLAUDE.md Kafka Topics Reference](../../CLAUDE.md) for the full 10-topic ta
 
 ---
 
+## Grafana Dashboards (5 total)
+
+| Dashboard | UID | Panels | Metrics Covered |
+|-----------|-----|--------|-----------------|
+| Chetak Overview | `chetak-overview` | 10 | Feed rate, connections, errors, strategies, signals, fill latency, slippage, worker failures, CPU, memory |
+| Chetak Order Flow | `chetak-order-flow` | 12 | Submit/fill/reject rates, latency waterfall (p50/p95/p99), phase latency, slippage, risk failures, daily stats |
+| Chetak Strategy & Risk | `chetak-strategy-risk` | 13 | Per-strategy signals, eval latency, P&L, drawdown, exposure, ML inference, rate limits, kill switch |
+| Chetak Feed Pipeline | `chetak-feed-pipeline` | 11 | Tick throughput, processing latency, gRPC/Kafka/Redis paths, backpressure, sequence integrity, broker health |
+| Chetak Workers & Simulation | `chetak-workers` | 12 | Celery tasks, TimescaleDB writes, ML training, batch sizes, simulation, worker resources |
+
 ## Remaining Work
 
 | Item | Scope | Priority |
 |------|-------|----------|
-| Grafana dashboards | Pre-built dashboards for OMS, strategies, feed pipeline | Medium |
 | UX polish | Frontend performance refinements, accessibility | Low |
 | Frontend test coverage | Currently 0 frontend unit tests (223 are snapshot/integration) | Medium |
 | Production deployment guide | Docker Swarm / K8s manifests, TLS, secrets management | Medium |

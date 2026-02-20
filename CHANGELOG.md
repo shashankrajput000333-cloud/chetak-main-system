@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Operations — CQRS Activation, Grafana Dashboards, CI Docker Build (2026-02-20)
+
+#### Fixed (Monitoring)
+- **chetak-overview.json**: Fixed metric name `oms_fill_latency_seconds` → `oms_order_fill_latency_seconds` (panel 6 was broken)
+
+#### Added (Monitoring)
+- **chetak-order-flow.json**: 12-panel dashboard — order submit/fill/reject rates, latency waterfall (p50/p95/p99), phase latency, slippage distribution, risk check failures, daily stats
+- **chetak-strategy-risk.json**: 13-panel dashboard — per-strategy signals, eval latency, P&L, drawdown, exposure, ML inference, rate limits, kill switch events
+- **chetak-feed-pipeline.json**: 11-panel dashboard — tick throughput, processing latency, dispatch paths (gRPC/Kafka/Redis), backpressure, sequence integrity, broker health
+- **chetak-workers.json**: 12-panel dashboard — Celery task rates, TimescaleDB writes, ML training duration, batch sizes, simulation activity, worker resource usage
+
+#### Fixed (Infrastructure)
+- **docker-compose.yml**: Added `forge-init` dependency to scribe service — ensures DB migrations run before projection consumer starts
+- **chetak-projections**: Added missing `projections/__init__.py` — fixes import errors when projection worker loads views
+
+#### Added (CI/CD)
+- **docker-build job**: New CI step that builds deps-base + all 6 service images on master push (runs after all tests pass). Uses Docker Buildx with inline cache.
+
 ### Domain Analysis P2/P3 — Bounded Context Hardening (2026-02-19)
 
 #### Added (Shared Packages)

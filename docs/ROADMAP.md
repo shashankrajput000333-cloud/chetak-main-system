@@ -24,25 +24,13 @@ The platform is at **100% core implementation**:
 
 Scribe (projection worker) now consumes live events from Kafka. Fixed: `herald-init` dependency, Redis DB 0->5, Prometheus metrics callbacks wired into EventConsumer.
 
-### 1.2 CI/CD Pipeline Hardening
+### ~~1.2 CI/CD Pipeline Hardening~~ -- DONE (v2.2.1)
 
-Add Docker image build and push to CI. Current pipeline is lint + test only -- no deploy stage, no image registry push, no environment promotion.
+Docker image build step added to CI. Builds deps-base + all 6 service images on master push (after tests pass). Registry push deferred until GHCR credentials configured.
 
-| | |
-|---|---|
-| **Scope** | Medium |
-| **Dependencies** | Container registry access (GHCR or private) |
-| **Files** | `.github/workflows/ci.yml`, `scripts/build.sh` |
+### ~~1.3 Grafana Dashboards~~ -- DONE (v2.2.1)
 
-### 1.3 Grafana Dashboards
-
-Create pre-built Grafana dashboards for OMS latency waterfall, strategy P&L, feed pipeline throughput, and worker task health. Prometheus metrics endpoints already exist on all 5 runtime services.
-
-| | |
-|---|---|
-| **Scope** | Medium |
-| **Dependencies** | None -- Prometheus scraping is live |
-| **Files** | `monitoring/grafana/provisioning/dashboards/json/` |
+5 pre-built dashboards: Overview (10 panels), Order Flow (12), Strategy & Risk (13), Feed Pipeline (11), Workers & Simulation (12). All 58 panels use real Prometheus metric names from the codebase. Fixed existing overview dashboard metric name bug.
 
 ---
 

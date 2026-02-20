@@ -270,7 +270,7 @@
       },
       "targets": [
         {
-          "expr": "histogram_quantile(0.95, sum(rate(oms_fill_latency_seconds_bucket[5m])) by (le))",
+          "expr": "histogram_quantile(0.95, sum(rate(oms_order_fill_latency_seconds_bucket[5m])) by (le))",
           "legendFormat": "p95 fill latency",
           "refId": "A"
         }

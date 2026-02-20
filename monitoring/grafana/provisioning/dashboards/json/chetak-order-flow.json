@@ -1,0 +1,173 @@
+{
+  "annotations": { "list": [] },
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 1,
+  "id": null,
+  "links": [],
+  "liveNow": false,
+  "panels": [
+    {
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "fieldConfig": { "defaults": { "unit": "ops" }, "overrides": [] },
+      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 0 },
+      "id": 1,
+      "options": { "legend": { "displayMode": "table", "placement": "bottom", "showLegend": true }, "tooltip": { "mode": "multi" } },
+      "targets": [
+        { "expr": "sum(rate(oms_orders_submitted_total[1m])) by (side)", "legendFormat": "{{side}}", "refId": "A" }
+      ],
+      "title": "Orders Submitted/sec",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "fieldConfig": { "defaults": { "unit": "ops" }, "overrides": [] },
+      "gridPos": { "h": 8, "w": 8, "x": 8, "y": 0 },
+      "id": 2,
+      "options": { "legend": { "displayMode": "table", "placement": "bottom", "showLegend": true }, "tooltip": { "mode": "multi" } },
+      "targets": [
+        { "expr": "sum(rate(oms_orders_filled_total[1m])) by (side)", "legendFormat": "filled {{side}}", "refId": "A" },
+        { "expr": "sum(rate(oms_orders_partial_fill_total[1m]))", "legendFormat": "partial fills", "refId": "B" }
+      ],
+      "title": "Fills/sec",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "fieldConfig": { "defaults": { "unit": "ops" }, "overrides": [] },
+      "gridPos": { "h": 8, "w": 8, "x": 16, "y": 0 },
+      "id": 3,
+      "options": { "legend": { "displayMode": "table", "placement": "bottom", "showLegend": true }, "tooltip": { "mode": "multi" } },
+      "targets": [
+        { "expr": "sum(rate(oms_orders_rejected_total[1m])) by (reason)", "legendFormat": "rejected: {{reason}}", "refId": "A" },
+        { "expr": "sum(rate(oms_orders_cancelled_total[1m])) by (reason)", "legendFormat": "cancelled: {{reason}}", "refId": "B" }
+      ],
+      "title": "Rejections & Cancellations/sec",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 8 },
+      "id": 4,
+      "options": { "legend": { "displayMode": "table", "placement": "bottom", "showLegend": true }, "tooltip": { "mode": "multi" } },
+      "targets": [
+        { "expr": "histogram_quantile(0.50, sum(rate(oms_order_fill_latency_seconds_bucket[5m])) by (le))", "legendFormat": "p50 fill", "refId": "A" },
+        { "expr": "histogram_quantile(0.95, sum(rate(oms_order_fill_latency_seconds_bucket[5m])) by (le))", "legendFormat": "p95 fill", "refId": "B" },
+        { "expr": "histogram_quantile(0.99, sum(rate(oms_order_fill_latency_seconds_bucket[5m])) by (le))", "legendFormat": "p99 fill", "refId": "C" },
+        { "expr": "histogram_quantile(0.95, sum(rate(oms_order_ack_latency_seconds_bucket[5m])) by (le))", "legendFormat": "p95 ack", "refId": "D" }
+      ],
+      "title": "Order Latency Waterfall",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "fieldConfig": { "defaults": { "unit": "ms" }, "overrides": [] },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 8 },
+      "id": 5,
+      "options": { "legend": { "displayMode": "table", "placement": "bottom", "showLegend": true }, "tooltip": { "mode": "multi" } },
+      "targets": [
+        { "expr": "histogram_quantile(0.95, sum(rate(oms_order_phase_latency_ms_bucket[5m])) by (le, phase))", "legendFormat": "p95 {{phase}}", "refId": "A" }
+      ],
+      "title": "Phase Latency (risk→broker→ack→fill)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] },
+      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 16 },
+      "id": 6,
+      "options": { "legend": { "displayMode": "table", "placement": "bottom", "showLegend": true }, "tooltip": { "mode": "multi" } },
+      "targets": [
+        { "expr": "histogram_quantile(0.50, sum(rate(oms_slippage_bps_bucket[5m])) by (le))", "legendFormat": "p50 slippage", "refId": "A" },
+        { "expr": "histogram_quantile(0.95, sum(rate(oms_slippage_bps_bucket[5m])) by (le))", "legendFormat": "p95 slippage", "refId": "B" },
+        { "expr": "histogram_quantile(0.99, sum(rate(oms_slippage_bps_bucket[5m])) by (le))", "legendFormat": "p99 slippage", "refId": "C" }
+      ],
+      "title": "Slippage Distribution (bps)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] },
+      "gridPos": { "h": 8, "w": 8, "x": 8, "y": 16 },
+      "id": 7,
+      "options": { "legend": { "displayMode": "table", "placement": "bottom", "showLegend": true }, "tooltip": { "mode": "multi" } },
+      "targets": [
+        { "expr": "sum(rate(oms_risk_check_failures_total[5m])) by (check_type)", "legendFormat": "{{check_type}}", "refId": "A" }
+      ],
+      "title": "Risk Check Failures/sec",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] },
+      "gridPos": { "h": 8, "w": 8, "x": 16, "y": 16 },
+      "id": 8,
+      "options": { "legend": { "displayMode": "table", "placement": "bottom", "showLegend": true }, "tooltip": { "mode": "multi" } },
+      "targets": [
+        { "expr": "oms_open_orders", "legendFormat": "{{symbol}}", "refId": "A" }
+      ],
+      "title": "Open Orders by Symbol",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "fieldConfig": { "defaults": {}, "overrides": [] },
+      "gridPos": { "h": 6, "w": 6, "x": 0, "y": 24 },
+      "id": 9,
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "orientation": "auto", "textMode": "auto" },
+      "targets": [
+        { "expr": "oms_daily_trades_count", "legendFormat": "trades", "refId": "A" }
+      ],
+      "title": "Daily Trades",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "fieldConfig": { "defaults": {}, "overrides": [] },
+      "gridPos": { "h": 6, "w": 6, "x": 6, "y": 24 },
+      "id": 10,
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "orientation": "auto", "textMode": "auto" },
+      "targets": [
+        { "expr": "oms_daily_orders_count", "legendFormat": "orders", "refId": "A" }
+      ],
+      "title": "Daily Orders",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "fieldConfig": { "defaults": { "unit": "currencyINR" }, "overrides": [] },
+      "gridPos": { "h": 6, "w": 6, "x": 12, "y": 24 },
+      "id": 11,
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "orientation": "auto", "textMode": "auto" },
+      "targets": [
+        { "expr": "oms_daily_pnl_paisa / 100", "legendFormat": "daily P&L", "refId": "A" }
+      ],
+      "title": "Daily P&L",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "fieldConfig": { "defaults": {}, "overrides": [] },
+      "gridPos": { "h": 6, "w": 6, "x": 18, "y": 24 },
+      "id": 12,
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "orientation": "auto", "textMode": "auto" },
+      "targets": [
+        { "expr": "oms_kill_switch_active", "legendFormat": "kill switch", "refId": "A" }
+      ],
+      "title": "Kill Switch",
+      "type": "stat"
+    }
+  ],
+  "refresh": "10s",
+  "schemaVersion": 39,
+  "style": "dark",
+  "tags": ["chetak", "trading", "order-flow"],
+  "templating": { "list": [] },
+  "time": { "from": "now-6h", "to": "now" },
+  "timepicker": {},
+  "timezone": "Asia/Kolkata",
+  "title": "Chetak Order Flow",
+  "uid": "chetak-order-flow",
+  "version": 1
+}
