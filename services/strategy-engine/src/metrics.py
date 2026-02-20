@@ -132,6 +132,17 @@ ML_MODEL_LOADED = Gauge(
     ["model_name"],
 )
 
+ML_FEATURE_DRIFT = Gauge(
+    "engine_ml_feature_drift_psi",
+    "PSI drift score per feature (0=stable, >0.25=critical)",
+    ["feature"],
+)
+
+ANOMALIES_DETECTED = Counter(
+    "engine_anomalies_detected_total",
+    "Feature vectors flagged as anomalous (Mahalanobis > threshold)",
+)
+
 # ── Positions ──────────────────────────────────────────────────────────────
 
 OPEN_POSITIONS = Gauge(

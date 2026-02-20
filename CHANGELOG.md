@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### ML Pipeline Phase 1 — Drift Detection, Adaptive Sizing, Anomaly Guard (2026-02-21)
+
+#### Added (Strategy Engine — ML)
+- **`drift_monitor.py`**: Live PSI-based feature drift detection against training reference distribution. Returns penalty multiplier (1.0=stable, 0.5=warning, 0.1=severe). Emits `engine_ml_feature_drift_psi` Prometheus gauge per feature.
+- **`anomaly_detector.py`**: Mahalanobis-distance outlier detection on feature vectors. Rolling covariance from last 1000 observations, dimensionality-aware threshold (chi-squared 99th percentile). Emits `engine_anomalies_detected_total` counter.
+- **`adaptive_sizer.py`**: Three-component position sizing — half-Kelly fraction, inverse-ATR volatility scaling, drawdown brake (linear 1.0→0.1). Takes most conservative of all three signals.
+
+#### Added (Strategy Engine — Metrics)
+- `ML_FEATURE_DRIFT` gauge (`engine_ml_feature_drift_psi`) — PSI per feature (0=stable, >0.25=critical)
+- `ANOMALIES_DETECTED` counter (`engine_anomalies_detected_total`) — anomalous feature vectors flagged
+
+#### Added (Tests)
+- 36 new tests: `test_drift_monitor.py` (9), `test_adaptive_sizer.py` (18), `test_anomaly_detector.py` (9)
+- Strategy engine total: 221 → 257 tests
+
 ### Operations — CQRS Activation, Grafana Dashboards, CI Docker Build (2026-02-20)
 
 #### Fixed (Monitoring)

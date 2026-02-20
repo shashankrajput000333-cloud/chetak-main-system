@@ -173,7 +173,7 @@ Available DI deps: `model_server` (ML inference), `fundamental_provider` (compan
 | Suite | Expected | Command |
 |-------|----------|---------|
 | Backend (forge) | 170 | `cd services/backend && pytest tests/ -v --ignore=tests/integration` |
-| Strategy Engine (brain) | 221 | `cd services/strategy-engine && pytest tests/ -v` |
+| Strategy Engine (brain) | 257 | `cd services/strategy-engine && pytest tests/ -v` |
 | Feed Processor (scout) | 42 | `cd services/feed-processor && pytest tests/ -v` |
 | Simulation (arena) | 25 | `cd services/simulation && pytest tests/ -v` |
 | Strategies | 65 | `cd packages/chetak-strategies && pytest tests/ -v` |
@@ -185,7 +185,7 @@ Available DI deps: `model_server` (ML inference), `fundamental_provider` (compan
 | Infra Common | 17 | `cd packages/chetak-infra-common && pytest tests/ -v` |
 | Analytics Common | 51 | `cd packages/chetak-analytics-common && pytest tests/ -v` |
 | Frontend (visor) | 223 | `cd services/frontend && npm test` |
-| **Total** | **898** | |
+| **Total** | **934** | |
 
 ## Redis Pub/Sub Channels
 

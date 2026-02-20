@@ -257,6 +257,7 @@
 | `eod_handler.py` | End-of-day squareoff (15:15 IST) | Logic | `EODHandler` — cancel pending via Redis `orders:cancel` channel |
 | `exit_manager.py` | Exit signal management | Logic | `ExitManager` |
 | `trailing_stop.py` | Trailing stop-loss logic | Logic | `TrailingStopManager` |
+| `adaptive_sizer.py` | Three-component position sizing (half-Kelly + volatility + drawdown brake) | Logic | `AdaptiveSizer` |
 
 ### 4.5 Risk — `src/risk/`
 
@@ -266,6 +267,7 @@
 | `pre_trade_validator.py` | Ultra-fast pre-trade checks (<0.1ms) | Logic | `PreTradeValidator` |
 | `realtime_monitor.py` | Real-time risk monitoring | Logic | `RealtimeRiskMonitor` |
 | `stop_manager.py` | Stop-loss management | Logic | `StopManager` |
+| `anomaly_detector.py` | Mahalanobis-distance feature outlier detection | Logic | `AnomalyDetector` — chi-squared threshold, rolling covariance |
 
 ### 4.6 Strategies — `src/strategies/`
 
@@ -307,6 +309,7 @@
 | `model_server.py` | ML model inference (Redis DB 4, hot-reload) | Adapter | `ModelServer` |
 | `feature_computer.py` | Real-time feature computation | Logic | `FeatureComputer` |
 | `signal_scorer.py` | ML signal scoring | Logic | `SignalScorer` |
+| `drift_monitor.py` | Live PSI-based feature drift detection | Logic | `DriftMonitor` |
 
 ### 4.10 Other Modules
 

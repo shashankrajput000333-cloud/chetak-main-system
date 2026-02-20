@@ -55,6 +55,13 @@ See [CLAUDE.md Kafka Topics Reference](../../CLAUDE.md) for the full 10-topic ta
 - Paper Trading E2E: session_registry, live_tick_consumer, wired routes
 - Integration Tests: conftest.py, test_order_flow, test_tick_pipeline, test_paper_trading
 
+### ML Pipeline Phase 1 (2026-02-21)
+
+- Live Feature Drift Detection: PSI-based `DriftMonitor` with penalty multipliers
+- Mahalanobis Anomaly Detection: `AnomalyDetector` with chi-squared dimensionality-aware thresholds
+- Adaptive Position Sizing: Half-Kelly + volatility scaling + drawdown brake `AdaptiveSizer`
+- 2 new Prometheus metrics: `engine_ml_feature_drift_psi`, `engine_anomalies_detected_total`
+
 ---
 
 ## Test Summary
@@ -62,11 +69,11 @@ See [CLAUDE.md Kafka Topics Reference](../../CLAUDE.md) for the full 10-topic ta
 | Service | Tests | Status |
 |---------|-------|--------|
 | Backend + OMS (forge) | 170 | PASS |
-| Strategy Engine (brain) | 221 | PASS |
+| Strategy Engine (brain) | 257 | PASS |
 | Feed Processor (scout) | 42 | PASS |
 | Simulation (arena) | 25 | PASS |
 | Frontend (visor) | 223 | PASS |
-| **Service Total** | **681** | **ALL PASS** |
+| **Service Total** | **717** | **ALL PASS** |
 
 | Package / Additional Suite | Tests | Status |
 |---------------------------|-------|--------|
@@ -80,7 +87,7 @@ See [CLAUDE.md Kafka Topics Reference](../../CLAUDE.md) for the full 10-topic ta
 
 | | | |
 |---|---|---|
-| **Grand Total** | **848** | **ALL PASS** |
+| **Grand Total** | **884** | **ALL PASS** |
 
 ---
 
@@ -121,7 +128,7 @@ See [CLAUDE.md Kafka Topics Reference](../../CLAUDE.md) for the full 10-topic ta
                      │                   │                   │
               ┌──────▼──────┐    ┌───────▼──────┐    ┌──────▼──────┐
               │  Pod 4: MDF │    │ Pod 6: Engine│    │ Pod 5: OMS  │
-              │  42 tests   │───>│  221 tests   │───>│  170 tests  │
+              │  42 tests   │───>│  257 tests   │───>│  170 tests  │
               │  gRPC/Redis │    │  Strategies  │    │  API/Orch   │
               │  Kafka      │    │  Risk/ML     │    │  DI/Cache   │
               └─────────────┘    └──────────────┘    └──────┬──────┘
@@ -147,11 +154,11 @@ See [CLAUDE.md Kafka Topics Reference](../../CLAUDE.md) for the full 10-topic ta
 
               ┌────────────────────────────────────────────────┐
               │  Testing Infrastructure                        │
-              │  Backend Unit: 170  |  Strategy Engine: 221    │
+              │  Backend Unit: 170  |  Strategy Engine: 257    │
               │  Strategies: 65     |  Simulation: 25          │
               │  Frontend: 223      |  Feed Processor: 42      │
               │  Integration: 69    |  Packages: 98            │
-              │  Total: 848 tests (verified 2026-02-19)        │
+              │  Total: 884 tests (verified 2026-02-21)        │
               └────────────────────────────────────────────────┘
 ```
 
@@ -162,7 +169,7 @@ See [CLAUDE.md Kafka Topics Reference](../../CLAUDE.md) for the full 10-topic ta
 ```bash
 # Service tests
 cd services/backend && pytest tests/ -v --ignore=tests/integration   # 170 tests
-cd services/strategy-engine && pytest tests/ -v                       # 221 tests
+cd services/strategy-engine && pytest tests/ -v                       # 257 tests
 cd services/feed-processor && pytest tests/ -v                        # 42 tests
 cd services/simulation && pytest tests/ -v                            # 25 tests
 cd services/frontend && npm test                                      # 223 tests
