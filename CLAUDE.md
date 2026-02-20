@@ -183,9 +183,9 @@ Available DI deps: `model_server` (ML inference), `fundamental_provider` (compan
 | Models | 5 | `cd packages/chetak-models && pytest tests/ -v` |
 | Config Common | 51 | `cd packages/chetak-config-common && pytest tests/ -v` |
 | Infra Common | 17 | `cd packages/chetak-infra-common && pytest tests/ -v` |
-| Analytics Common | 28 | `cd packages/chetak-analytics-common && pytest tests/ -v` |
+| Analytics Common | 51 | `cd packages/chetak-analytics-common && pytest tests/ -v` |
 | Frontend (visor) | 223 | `cd services/frontend && npm test` |
-| **Total** | **875** | |
+| **Total** | **898** | |
 
 ## Redis Pub/Sub Channels
 
