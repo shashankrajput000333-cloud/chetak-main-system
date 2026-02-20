@@ -186,6 +186,9 @@ Available DI deps: `model_server` (ML inference), `fundamental_provider` (compan
 - **CQRS status authority**: `docs/TECHNICAL_SPEC.md` and `docs/DATA_FLOWS.md` are authoritative for integration status. CQRS read side is **BUILT, NOT LIVE** — projection consumer is wired but not actively reading from live topics. Do not upgrade status without verifying actual Kafka consumer group activity.
 - **Kill switch sync feedback loop**: Both OMS `KillSwitchSubscriber` and engine `KillSwitchSync._listen()` filter by `source` field — OMS ignores `source=oms`, engine ignores `source=engine`. Never remove these guards.
 - **Position snapshot v2**: `engine:positions:snapshot` Redis key now has `"version": 2` with per-position entries. `_recover_positions()` handles v1 (metadata-only, logs warning) and v2 (full restore). Keep backward compat.
+- **Scribe depends on forge-init**: `worker-projection` (scribe) has `forge-init: condition: service_completed_successfully` in docker-compose. DB migrations must complete before projection consumer starts. Do not remove this dependency.
+- **Metric name verification**: Always grep actual metric strings from `services/*/src/metrics.py` and `oms/monitoring/business_metrics.py` before writing docs or Grafana dashboards. Metric names use specific prefixes: `oms_`, `engine_`, `feed_`, `worker_` — never guess from memory.
+- **Service file counts drift**: Service READMEs have file/module counts that silently become stale. When auditing docs, always verify counts with `find` / `Glob` rather than trusting documented numbers.
 
 ## Test Count Baseline (2026-02-19)
 
