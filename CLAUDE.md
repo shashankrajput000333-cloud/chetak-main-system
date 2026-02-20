@@ -67,30 +67,8 @@ cd services/backend && uvicorn src.main:app --reload --port 8000
 # Frontend
 cd services/frontend && npm run dev
 
-# Tests (backend)
-cd services/backend && pytest tests/ -v --ignore=tests/integration
-
-# Tests (strategy engine)
-cd services/strategy-engine && pytest tests/ -v
-
-# Tests (simulation)
-cd services/simulation && pytest tests/ -v
-
-# Tests (feed processor)
-cd services/feed-processor && pytest tests/ -v
-
-# Tests (shared packages)
-cd packages/chetak-infra-common && pytest tests/ -v
-cd packages/chetak-config-common && pytest tests/ -v
-cd packages/chetak-strategies && pytest tests/ -v
-cd packages/chetak-events && pytest tests/ -v
-cd packages/chetak-risk-common && pytest tests/ -v
-cd packages/chetak-projections && pytest tests/ -v
-cd packages/chetak-models && pytest tests/ -v
-cd packages/chetak-analytics-common && pytest tests/ -v
-
-# Tests (frontend)
-cd services/frontend && npm test
+# Tests — see "Test Count Baseline" table below for all 13 suites (875 total)
+# Example: cd services/backend && pytest tests/ -v --ignore=tests/integration
 
 # Integration tests (requires Docker DB)
 ./scripts/run-integration-tests.ps1   # Windows
@@ -264,10 +242,6 @@ Skills are auto-discovered by Claude Code. Use `/help` to see available skills i
 | QCLAW layering guard | PreToolUse Edit/Write | Blocks infra imports in Logic layer (oms/, strategies/) |
 | Deleted file guard | PreToolUse Write | Blocks recreation of `eod_manager.py`, per-service `generated/` dirs |
 | Ruff auto-fix | PostToolUse Edit/Write | Auto-runs `ruff check --fix` on edited `.py` files |
-
-## Event Sourcing Status
-
-> **IMPORTANT**: `chetak-events` is **INTEGRATED** into the live order path. `LocalOMSGateway` (gateway.py), `FillTracker` (fill_tracker.py), and `OrderLifecycle` (order_lifecycle.py) all publish events via fire-and-forget `EventPublisher` to Kafka. `chetak-projections` (the CQRS read side) is **BUILT, NOT LIVE** — `projection_worker.py` (scribe) is wired to consume from `trading.events.orders` + `trading.events.positions`, routes to OrderBookView/PositionView (Redis DB 5) and PnLView (TimescaleDB), with Prometheus metrics on :9101, but the consumer is not yet actively reading from live topics.
 
 ## Kafka Topics Reference
 
