@@ -2,7 +2,7 @@
 
 ![CI](https://github.com/shashankrajput000333-cloud/chetak-main-system/actions/workflows/ci.yml/badge.svg)
 
-**QCLAW v2.2 "Cavalry Edition"** | Updated: 2026-02-19
+**QCLAW v2.2 "Cavalry Edition"** | Updated: 2026-02-20
 
 ## Documentation Map
 
@@ -33,8 +33,8 @@ All Docker services use cavalry-themed codenames since v2.1:
 | **brain** | Strategy Engine | 8002 | strategy-engine |
 | **rider** | Celery Worker | 9100 | worker |
 | **guru** | ML Worker | 9100 | worker-ml |
-| **scribe** | Projection Worker | -- | worker-projection |
-| **sentinel** | Compliance Worker | -- | worker-compliance |
+| **scribe** | Projection Worker | 9101 | worker-projection |
+| **sentinel** | Compliance Worker | 9102 | worker-compliance |
 | **arena** | Simulation | 8003 | simulation |
 | **visor** | React Frontend | 3000 | frontend |
 | **watchtower** | Prometheus | 9090 | prometheus |

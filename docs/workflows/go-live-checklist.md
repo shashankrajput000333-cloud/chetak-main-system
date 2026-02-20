@@ -95,11 +95,12 @@ Complete checklist before deploying Chetak to live trading with real money. Ever
 
 ## Phase 4: Monitoring & Alerting
 
-### Dashboards
-- [ ] Grafana System Health dashboard showing all services green
-- [ ] Trading P&L dashboard with real-time updates
-- [ ] Order Flow dashboard with submission/fill/rejection rates
-- [ ] Broker Health dashboard with API latency metrics
+### Dashboards (5 pre-built in `monitoring/grafana/dashboards/`)
+- [ ] **Chetak Overview** (10 panels) -- service health, system metrics
+- [ ] **Order Flow** (12 panels) -- submission/fill/rejection rates, latency
+- [ ] **Strategy & Risk** (13 panels) -- signal rates, risk checks, PnL
+- [ ] **Feed Pipeline** (11 panels) -- tick throughput, gRPC latency, drops
+- [ ] **Workers & Simulation** (12 panels) -- Celery tasks, ML training, compliance
 
 ### Alerts
 - [ ] Kill switch activation -> Telegram notification
@@ -120,13 +121,13 @@ Complete checklist before deploying Chetak to live trading with real money. Ever
 ## Phase 5: Operational Readiness
 
 ### Documentation
-- [x] `ARCHITECTURE_HLD_LLD.md` up to date (v3.0, 2026-02-14)
-- [x] `API_REFERENCE.md` covers all endpoints
+- [x] `docs/design/ARCHITECTURE_HLD_LLD.md` up to date
+- [x] `docs/TECHNICAL_SPEC.md` covers all modules and endpoints (authoritative reference)
 - [x] Troubleshooting runbook accessible (`docs/workflows/troubleshoot-order.md`)
 - [ ] Emergency contacts documented
-- [x] `IMPLEMENTATION_STATUS.md` updated with Wave 1-5 + integration test progress
+- [x] `docs/design/IMPLEMENTATION_STATUS.md` updated
 - [x] `CHANGELOG.md` documents all hardening changes
-- [x] `TESTING_GUIDE.md` covers backend unit + integration tests
+- [x] Test commands documented in `CLAUDE.md` (Test Count Baseline table)
 
 ### Communication
 - [ ] Telegram bot configured and tested

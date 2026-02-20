@@ -124,6 +124,8 @@ packages/chetak-strategies/src/chetak_strategies/builtin/my_strategy.py
 ### Step 2: Implement the ABC
 
 ```python
+from __future__ import annotations
+
 from chetak_strategies.base import BaseStrategy, Signal
 from chetak_strategies.registry import register_strategy
 from chetak_models import NormalizedTick, StrategyConfig
@@ -333,11 +335,10 @@ class TelegramChannel(NotificationChannel):
 
 ### Python (Backend / Services)
 
-- **Formatter:** `black` (line length 100)
-- **Linter:** `ruff` with default rules
+- **Formatter/Linter:** `ruff` (format + check, default rules)
 - **Type hints:** Required on all function signatures
 - **Docstrings:** Google style, required on all public classes and functions
-- **Imports:** `isort` with black-compatible profile
+- **Imports:** Sorted by `ruff` (isort-compatible)
 
 ### TypeScript (Frontend)
 
@@ -384,10 +385,10 @@ npm run build  # must pass with zero errors
 
 ## Pull Request Process
 
-1. **Branch** from `main`: `feat/<short-description>` or `fix/<short-description>`
+1. **Branch** from `master`: `feat/<short-description>` or `fix/<short-description>`
 2. **Write code** following CLAW layering and Open/Closed principles
 3. **Add tests** meeting the coverage thresholds above
-4. **Run linters:** `black .`, `ruff check .`, `npm run lint`
+4. **Run linters:** `ruff check services/ packages/`, `npm run lint`
 5. **Write a clear PR description** referencing any related issues
 6. **Self-review** the diff before requesting review
 7. **Respond to feedback** promptly
