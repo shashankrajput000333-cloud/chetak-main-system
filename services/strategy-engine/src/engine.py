@@ -23,6 +23,7 @@ import asyncio
 import time
 from typing import Any
 
+import numpy as np
 import structlog
 from chetak_config_common.logging import configure_logging, get_logger
 from chetak_config_common.tracing import configure_tracing, trace_span
@@ -44,8 +45,11 @@ from .metrics import (
     TICK_EVAL_LATENCY,
     TICKS_RECEIVED,
 )
+from .ml.drift_monitor import DriftMonitor
 from .ml.model_server import ModelServer
 from .models import NormalizedTick, OrderRequest, OrderSide, StrategyConfig, StrategyState
+from .positions.adaptive_sizer import AdaptiveSizer
+from .risk.anomaly_detector import AnomalyDetector
 from .positions.portfolio_state import PortfolioState
 from .positions.position_manager import PositionManager
 from .positions.eod_handler import EODHandler
@@ -138,6 +142,11 @@ class StrategyExecutionEngine:
             redis_manager=self._redis_manager,
             redis_db=config.redis_ml_db,
         )
+        self._drift_monitor = DriftMonitor()
+        self._anomaly_detector = AnomalyDetector()
+        self._adaptive_sizer = AdaptiveSizer(
+            max_drawdown_limit=config.max_drawdown_pct,
+        )
 
         # Fundamental data (fetched from backend API, cached daily)
         self._fundamental_provider = FundamentalDataProvider(
@@ -168,9 +177,32 @@ class StrategyExecutionEngine:
         """Emergency squareoff triggered by kill switch."""
         logger.critical("EMERGENCY SQUAREOFF initiated by kill switch")
         try:
-            await self._eod_handler.execute_squareoff(self)
+            await asyncio.wait_for(
+                self._eod_handler.execute_squareoff(self),
+                timeout=30.0,
+            )
+        except asyncio.TimeoutError:
+            logger.critical("Emergency squareoff TIMED OUT after 30s")
         except Exception:
             logger.exception("Emergency squareoff failed")
+
+    def _extract_features(
+        self, tick: NormalizedTick, indicators: dict[str, float],
+    ) -> np.ndarray:
+        """Extract feature vector from tick + indicators for ML safety checks."""
+        return np.array([
+            tick.price,
+            tick.volume,
+            indicators.get("rsi_14", 50.0),
+            indicators.get("macd_histogram", 0.0),
+            indicators.get("bb_bandwidth", 0.0),
+            indicators.get("atr_14", 0.0),
+            indicators.get("ema_fast", tick.price),
+            indicators.get("ema_slow", tick.price),
+            indicators.get("volume_ratio", 1.0),
+            indicators.get("price_change_pct", 0.0),
+            indicators.get("volatility", 0.0),
+        ], dtype=np.float64)
 
     async def _recover_positions(self) -> None:
         """Recover position state from Redis snapshots on restart.
@@ -476,6 +508,12 @@ class StrategyExecutionEngine:
             shared_indicators = self._shared_indicators.on_tick(tick) or {}
             self._indicator_cache[tick.symbol] = shared_indicators
 
+            # ML safety: drift + anomaly detection on feature vectors
+            features = self._extract_features(tick, shared_indicators)
+            drift_penalty = self._drift_monitor.observe(features.astype(np.float32))
+            anomaly_penalty = self._anomaly_detector.check(features)
+            ml_penalty = min(drift_penalty, anomaly_penalty)
+
             # Use symbol index for O(1) dispatch instead of iterating all strategies
             candidate_sids = self._symbol_index.get(tick.symbol, [])
 
@@ -525,7 +563,7 @@ class StrategyExecutionEngine:
                 continue
 
             if signal is not None:
-                await self._handle_signal(signal, sid)
+                await self._handle_signal(signal, sid, ml_penalty=ml_penalty)
 
             STRATEGY_EVAL_LATENCY.labels(strategy_id=sid).observe(
                 time.monotonic() - strat_start
@@ -554,13 +592,23 @@ class StrategyExecutionEngine:
             algo_id=config.algo_id,
         )
 
-    async def _handle_signal(self, signal, strategy_id: str) -> None:
+    async def _handle_signal(
+        self, signal, strategy_id: str, *, ml_penalty: float = 1.0,
+    ) -> None:
         """Process a signal: generate order -> risk check -> publish."""
         with trace_span("handle_signal", {
             "strategy_id": strategy_id,
             "signal_type": signal.signal_type.value,
             "symbol": signal.symbol,
         }):
+            # Reject signals when ML safety detects drift or anomaly
+            if ml_penalty < 0.5:
+                SIGNALS_REJECTED.labels(
+                    strategy_id=strategy_id,
+                    reason="ml_safety",
+                ).inc()
+                return
+
             SIGNALS_GENERATED.labels(
                 strategy_id=strategy_id,
                 signal_type=signal.signal_type.value,
@@ -579,12 +627,31 @@ class StrategyExecutionEngine:
             config = self._strategy_configs.get(strategy_id)
             order = self._stamp_algo_id(order, config)
 
-            # Size the order (pass ATR from shared indicators for vol-adjusted sizing)
+            # Size the order using adaptive sizer (Kelly + vol + drawdown brake)
             pm = self._position_managers.get(strategy_id)
             if pm and order.quantity == 0:
                 cached = self._indicator_cache.get(signal.symbol, {})
                 atr = cached.get("atr_14", 0.0)
-                qty = pm.calculate_quantity(signal.symbol, signal.price, atr=atr)
+
+                # Get performance stats for adaptive sizing
+                perf = self._performance_tracker._get_or_create(strategy_id)
+                snap = self._portfolio.snapshot()
+                dd_pct = (snap.drawdown / snap.peak_pnl * 100) if snap.peak_pnl > 0 else 0.0
+
+                qty = self._adaptive_sizer.compute(
+                    price=float(signal.price),
+                    atr=atr,
+                    win_rate=perf.win_rate,
+                    avg_win=perf.avg_win,
+                    avg_loss=perf.avg_loss,
+                    current_drawdown_pct=dd_pct,
+                    max_position_size=config.max_position_size if config else 0,
+                )
+
+                # Apply ML penalty: reduce quantity proportionally
+                if ml_penalty < 1.0:
+                    qty = int(qty * ml_penalty)
+
                 if qty <= 0:
                     return
                 order = OrderRequest(
@@ -666,55 +733,58 @@ class StrategyExecutionEngine:
                 continue
             except asyncio.CancelledError:
                 break
+            except Exception:
+                logger.exception("Fill queue read error — retrying")
+                continue
 
-            with trace_span("process_fill", {
-                "strategy_id": fill.strategy_id,
-                "symbol": fill.symbol,
-                "fill_price": float(fill.fill_price),
-            }):
-              try:
-                pm = self._position_managers.get(fill.strategy_id)
-                if pm:
-                    # Check if this fill closes a position (for trade recording)
-                    pos_before = pm.get_position(fill.symbol)
-                    had_position = pos_before is not None and pos_before.current_qty > 0
-                    entry_price = float(pos_before.avg_entry_price) if pos_before else 0.0
+            try:
+                with trace_span("process_fill", {
+                    "strategy_id": fill.strategy_id,
+                    "symbol": fill.symbol,
+                    "fill_price": float(fill.fill_price),
+                }):
+                    pm = self._position_managers.get(fill.strategy_id)
+                    if pm:
+                        # Check if this fill closes a position (for trade recording)
+                        pos_before = pm.get_position(fill.symbol)
+                        had_position = pos_before is not None and pos_before.current_qty > 0
+                        entry_price = float(pos_before.avg_entry_price) if pos_before else 0.0
 
-                    pm.on_fill(fill)
+                        pm.on_fill(fill)
 
-                    # Record completed trade in performance tracker
-                    pos_after = pm.get_position(fill.symbol)
-                    position_closed = had_position and (
-                        pos_after is None or pos_after.current_qty == 0
-                    )
-                    if position_closed and entry_price > 0:
-                        exit_price = float(fill.fill_price)
-                        if fill.side == OrderSide.SELL:
-                            pnl = (exit_price - entry_price) * fill.quantity
-                        else:
-                            pnl = (entry_price - exit_price) * fill.quantity
-                        self._performance_tracker.record_trade(
-                            TradeRecord(
-                                strategy_id=fill.strategy_id,
-                                symbol=fill.symbol,
-                                side=fill.side.value,
-                                entry_price=entry_price,
-                                exit_price=exit_price,
-                                quantity=fill.quantity,
-                                entry_time=0,
-                                exit_time=fill.timestamp,
-                                pnl=pnl,
-                                fees=float(fill.fees),
-                            )
+                        # Record completed trade in performance tracker
+                        pos_after = pm.get_position(fill.symbol)
+                        position_closed = had_position and (
+                            pos_after is None or pos_after.current_qty == 0
                         )
+                        if position_closed and entry_price > 0:
+                            exit_price = float(fill.fill_price)
+                            if fill.side == OrderSide.SELL:
+                                pnl = (exit_price - entry_price) * fill.quantity
+                            else:
+                                pnl = (entry_price - exit_price) * fill.quantity
+                            self._performance_tracker.record_trade(
+                                TradeRecord(
+                                    strategy_id=fill.strategy_id,
+                                    symbol=fill.symbol,
+                                    side=fill.side.value,
+                                    entry_price=entry_price,
+                                    exit_price=exit_price,
+                                    quantity=fill.quantity,
+                                    entry_time=0,
+                                    exit_time=fill.timestamp,
+                                    pnl=pnl,
+                                    fees=float(fill.fees),
+                                )
+                            )
 
-                strategy = self._strategies.get(fill.strategy_id)
-                if strategy:
-                    strategy.on_fill(fill)
-              except Exception:
+                    strategy = self._strategies.get(fill.strategy_id)
+                    if strategy:
+                        strategy.on_fill(fill)
+            except Exception:
                 logger.exception(
                     "FILL PROCESSING ERROR: order=%s strategy=%s — fill discarded",
-                    fill.order_id, fill.strategy_id,
+                    getattr(fill, "order_id", "?"), getattr(fill, "strategy_id", "?"),
                 )
 
     # ── Shutdown ───────────────────────────────────────────────────────

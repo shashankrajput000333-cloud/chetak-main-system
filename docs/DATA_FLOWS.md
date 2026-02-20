@@ -305,6 +305,34 @@ All pub/sub channels operate on **Redis DB 5** (OMS) unless otherwise noted. ML 
 | Model load | brain (ModelServer) | Redis DB 4 | Subscribes to updates, loads champion |
 | Inference | brain | In-memory | Strategy calls `model_server.predict()` |
 
+### 9.1 Feature Drift, Anomaly Detection & Adaptive Sizing
+
+```
+tick + indicators
+      |
+      +---> _extract_features() --> 11-D feature vector
+      |
+      +---> DriftMonitor.observe(features)   --> drift_penalty  (1.0=ok, 0.5=warn, 0.1=severe)
+      |     (PSI vs training reference)         emits engine_ml_feature_drift_psi gauge
+      |
+      +---> AnomalyDetector.check(features)  --> anomaly_penalty (1.0=normal, 0.5=anomalous)
+      |     (Mahalanobis distance)               emits engine_anomalies_detected_total counter
+      |
+      +---> ml_penalty = min(drift, anomaly)
+      |
+      +---> if ml_penalty < 0.5: REJECT signal (engine_signals_rejected_total{reason="ml_safety"})
+      |     if ml_penalty < 1.0: reduce position qty proportionally
+      |
+      +---> AdaptiveSizer.compute()          --> risk-adjusted quantity
+            (half-Kelly + inverse-ATR + drawdown brake)
+```
+
+| Component | Location | Integration Point |
+|-----------|----------|-------------------|
+| `DriftMonitor` | `src/ml/drift_monitor.py` | Called in `_evaluate_tick()` per tick |
+| `AnomalyDetector` | `src/risk/anomaly_detector.py` | Called in `_evaluate_tick()` per tick |
+| `AdaptiveSizer` | `src/positions/adaptive_sizer.py` | Called in `_handle_signal()` for position sizing |
+
 ---
 
 ## 10. EOD (End of Day) Flow

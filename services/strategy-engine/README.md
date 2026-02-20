@@ -8,7 +8,7 @@ Codename: **brain** | Ports: **8002** (health), **50061** (gRPC control plane) |
 | Layer | Directory | Description |
 |-------|-----------|-------------|
 | Q-Command | `src/main.py`, `src/health.py`, `src/communication/control_plane.py` | Entry points, health checks, gRPC control plane |
-| Q-Logic | `src/signal_pipeline/`, `src/positions/` (except eod_handler), `src/risk/`, `src/strategies/`, `src/analytics/`, `src/ml/feature_computer.py`, `src/ml/signal_scorer.py` | Signal processing, position tracking, risk, strategy execution |
+| Q-Logic | `src/signal_pipeline/`, `src/positions/` (except eod_handler), `src/risk/`, `src/strategies/`, `src/analytics/`, `src/ml/feature_computer.py`, `src/ml/signal_scorer.py`, `src/ml/drift_monitor.py` | Signal processing, position tracking, risk, strategy execution, ML safety |
 | Q-Adapter | `src/communication/`, `src/ml/model_server.py`, `src/data/`, `src/external/` | gRPC consumer, Redis publisher, Kafka producer, ML model server |
 | Q-Worker | `src/lifecycle/`, `src/positions/eod_handler.py`, `src/optimization/` | Daily orchestrator, EOD handling, param optimization |
 
@@ -28,6 +28,9 @@ Codename: **brain** | Ports: **8002** (health), **50061** (gRPC control plane) |
 | `src/lifecycle/daily_orchestrator.py` | 6 phases keyed to IST market hours | Worker |
 | `src/lifecycle/health_monitor.py` | 5 levels: HEALTHY -> WARNING -> THROTTLED -> PAUSED -> HALTED | Worker |
 | `src/ml/model_server.py` | Hot-reload models from Redis DB 4 | Adapter |
+| `src/ml/drift_monitor.py` | PSI-based feature drift detection | Logic |
+| `src/risk/anomaly_detector.py` | Mahalanobis outlier detection on feature vectors | Logic |
+| `src/positions/adaptive_sizer.py` | Half-Kelly + volatility + drawdown brake sizing | Logic |
 | `src/strategies/registry.py` | Strategy registry with `@register_strategy` | Logic |
 
 ## Configuration

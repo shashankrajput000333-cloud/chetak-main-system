@@ -672,7 +672,7 @@ All Dockerfiles: multi-stage builds, non-root users, Python 3.12-slim, BuildKit 
 | Service | Framework | Count | Command |
 |---------|-----------|-------|---------|
 | Backend (forge) | pytest | 170 | `cd services/backend && pytest tests/ -v --ignore=tests/integration` |
-| Strategy Engine (brain) | pytest | 221 | `cd services/strategy-engine && pytest tests/ -v` |
+| Strategy Engine (brain) | pytest | 257 | `cd services/strategy-engine && pytest tests/ -v` |
 | Feed Processor (scout) | pytest | 42 | `cd services/feed-processor && pytest tests/ -v` |
 | Simulation (arena) | pytest | 25 | `cd services/simulation && pytest tests/ -v` |
 | Strategies (shared) | pytest | 65 | `cd packages/chetak-strategies && pytest tests/ -v` |
