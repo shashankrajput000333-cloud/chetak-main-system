@@ -80,7 +80,8 @@
       "WebSearch",
       "WebFetch(domain:developers.figma.com)",
       "mcp__claude_ai_Figma__whoami",
-      "mcp__claude_ai_Figma__generate_diagram"
+      "mcp__claude_ai_Figma__generate_diagram",
+      "WebFetch(domain:s3-alpha.figma.com)"
     ]
   },
   "enableAllProjectMcpServers": true,
