@@ -366,7 +366,7 @@
 
 | Path | Description | QCLAW | Key Classes |
 |------|-------------|-------|-------------|
-| `projection_worker.py` | Event consumer for read projections | Worker | `ProjectionWorker` (metrics on :9101; Kafka consumer **NOT YET CONNECTED** to live order events) |
+| `projection_worker.py` | Event consumer for read projections | Worker | `ProjectionWorker` (metrics on :9101; Kafka consumer **BUILT, NOT LIVE** — wired to `trading.events.orders` + `trading.events.positions` but not yet actively consuming) |
 
 ### 5.6 Notifications — `src/notifications/`
 
@@ -530,9 +530,9 @@ All packages installed once in `chetak/deps-base:dev` image. **Never list in ser
 | **chetak-risk-common** | `packages/chetak-risk-common/` | Logic | `RiskCheck` (ABC), `RiskContext`, `RiskPipeline`, 4 builtin checks, `RiskPolicy`, `RiskThresholds` | forge, brain | chetak-models |
 | **chetak-broker-common** | `packages/chetak-broker-common/` | Logic | `BrokerName`, `BrokerCredentials`, `BrokerHealth`, `CircuitBreaker` | scout | None |
 | **chetak-events** | `packages/chetak-events/` | Adapter | `BaseEvent`, `OrderPlacedEvent`, `OrderFilledEvent`, `OrderCancelledEvent`, `OrderRejectedEvent`, `EventPublisher` | forge (gateway.py, fill_tracker.py, order_lifecycle.py) | aiokafka, orjson |
-| **chetak-projections** | `packages/chetak-projections/` | Adapter | `BaseProjection`, `EventConsumer`, `PositionView`, `OrderBookView` | **NOT INTEGRATED** (read side) | chetak-events, redis, asyncpg |
+| **chetak-projections** | `packages/chetak-projections/` | Adapter | `BaseProjection`, `EventConsumer`, `PositionView`, `OrderBookView`, `PnLView` | **BUILT, NOT LIVE** (read side wired, not yet consuming) | chetak-events, redis, asyncpg |
 | **chetak-stubs** | `packages/chetak-stubs/` | Adapter | `tick_service_pb2`, `orchestrator_service_pb2`, gRPC stubs | forge, brain, scout | grpcio, protobuf |
-| **chetak-analytics-common** | `packages/chetak-analytics-common/` | Logic | `sharpe_ratio()`, `max_drawdown()`, `profit_factor()`, `win_rate()` | forge, brain, arena | None |
+| **chetak-analytics-common** | `packages/chetak-analytics-common/` | Logic | `sharpe_ratio()`, `max_drawdown()`, `profit_factor()`, `win_rate()`, **fill_math**: `realized_pnl()`, `unrealized_pnl()`, `update_avg_price()`, `slippage_bps()`, `weighted_avg_price()` | forge (fill_tracker), brain (position_manager), arena | None |
 
 **Extension Registries** (all using `Registry[T]` from chetak-config-common):
 
@@ -606,7 +606,7 @@ Library: `PyJWT[crypto]` (replaced python-jose). Passwords: bcrypt.
 - **Library**: Prometheus client via chetak-config-common factories
 - **Collection**: Each service exposes `/metrics` endpoint
 - **Scraping**: watchtower (Prometheus) scrapes all services — rider (9100), guru (9100), scribe (9101), sentinel (9102)
-- **Dashboards**: mirror (Grafana) pre-configured dashboards
+- **Dashboards**: mirror (Grafana) with 5 pre-built dashboards: Overview (10 panels), Order Flow (12), Strategy & Risk (13), Feed Pipeline (11), Workers & Simulation (12)
 - **Alerting**: bugle (Alertmanager) routes to messenger (Telegram)
 - **Gotcha**: `oms/metrics.py` re-exports from `business_metrics.py` — never create duplicate metric names
 
@@ -704,13 +704,13 @@ All Dockerfiles: multi-stage builds, non-root users, Python 3.12-slim, BuildKit 
 
 ## 14. Event Sourcing Status
 
-> `chetak-events` is **INTEGRATED** into the live order path. `chetak-projections` (CQRS read side) remains **BUILT but NOT INTEGRATED**.
+> `chetak-events` is **INTEGRATED** into the live order path. `chetak-projections` (CQRS read side) is **BUILT, NOT LIVE** — wired but not yet actively consuming.
 
 | Component | Status | Notes |
 |-----------|--------|-------|
 | `chetak-events` package | **INTEGRATED** | Imported by gateway.py, fill_tracker.py, order_lifecycle.py. Events: OrderPlacedEvent, OrderFilledEvent, OrderCancelledEvent, OrderRejectedEvent |
-| `chetak-projections` package | Built, NOT INTEGRATED | `BaseProjection`, `EventConsumer`, views |
-| `projection_worker.py` | Running (metrics :9101), NOT processing orders | Kafka consumer not connected to live order path |
+| `chetak-projections` package | **BUILT, NOT LIVE** | `BaseProjection`, `EventConsumer`, `OrderBookView`, `PositionView`, `PnLView` |
+| `projection_worker.py` | Running (metrics :9101), wired but NOT actively consuming | Kafka consumer configured for `trading.events.orders` + `trading.events.positions`; depends on forge-init for DB migrations |
 | Current write path | **Active** | Redis pub/sub (brain --> forge) + direct DB (forge --> vault) + fire-and-forget EventPublisher (forge --> Kafka) |
 | Current read path | **Active** | Redis (cache) + TimescaleDB (persistent) |
 | Kafka `order-events` topic | Active | Used by OMS code (OrderLifecycle EventBus) |

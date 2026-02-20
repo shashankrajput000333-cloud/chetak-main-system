@@ -1,7 +1,7 @@
 # Backend Service (forge)
 
 Backend service providing REST API, OMS, and orchestration for the Chetak trading platform.
-Codename: **forge** | Port: **8000** | 79 Python files
+Codename: **forge** | Port: **8000** | ~109 Python files
 
 ## Architecture (QCLAW Layers)
 
@@ -19,7 +19,7 @@ Codename: **forge** | Port: **8000** | 79 Python files
 | `src/oms/gateway.py` | `LocalOMSGateway` (ABC-based, DI-injected) | Logic |
 | `src/oms/lifecycle/order_lifecycle.py` | Order state machine (pending/filled/cancelled) | Logic |
 | `src/oms/lifecycle/order_router.py` | Smart routing across execution adapters | Logic |
-| `src/oms/guards/` | Kill switch, algo validator, risk layer 3, slippage monitor | Logic |
+| `src/oms/guards/` | Kill switch, algo validator, risk layer 3, risk pipeline, slippage monitor | Logic |
 | `src/oms/monitoring/business_metrics.py` | Prometheus business metrics (re-exported by `oms/metrics.py`) | Logic |
 | `src/repositories/base.py` | 14 repository ABCs | Adapter |
 | `src/repositories/postgres.py` | asyncpg implementations | Adapter |
@@ -41,9 +41,13 @@ Codename: **forge** | Port: **8000** | 79 Python files
 |---------|----------|---------|
 | TimescaleDB (vault) | TCP :5432 | asyncpg connection pool |
 | Redis (pulse) | TCP :6379 | DB 0 (Celery), DB 1 (feed), DB 2 (sessions), DB 3 (cache), DB 4 (ML), DB 5 (OMS) |
-| Kafka (herald) | TCP :9092 | Producer: `order-events` topic |
+| Kafka (herald) | TCP :9092 | Producer: `order-events`, `trading.events.orders`, `trading.events.positions`, `audit-events` |
 | Feed Processor (scout) | gRPC :50051 | Tick subscription (client) |
 | Frontend (visor) | HTTP :8000 | REST API + WebSocket |
+
+**Redis Pub/Sub Channels**: `orders:new` (receive from brain), `orders:ack` (publish to brain), `orders:fill` (publish to brain), `orders:cancel` (receive from brain), `killswitch:state` (bidirectional with brain).
+
+**Shared Math**: Uses `fill_math` from `chetak-analytics-common` for `realized_pnl()`, `update_avg_price()`, `slippage_bps()` in `fill_tracker.py`.
 
 ## Key Patterns and Gotchas
 
@@ -60,7 +64,7 @@ Codename: **forge** | Port: **8000** | 79 Python files
 
 ```bash
 cd services/backend && pytest tests/ -v --ignore=tests/integration
-# 160 tests passing
+# 170 tests passing
 ```
 
 ## Common Changes

@@ -86,7 +86,7 @@ All pub/sub channels operate on **Redis DB 5** (OMS) unless otherwise noted. ML 
 
 **Producer config**: All Kafka producers use `KafkaProducerManager` from `chetak-infra-common` with `compression_type=lz4`, `acks=all`, `linger_ms=5`. Use `fire_and_forget()` for low-latency tick paths and `publish()` for durable order events.
 
-> **Event Sourcing Status**: `chetak-events` is **INTEGRATED** into the live order path — `gateway.py`, `fill_tracker.py`, and `order_lifecycle.py` in forge all publish events via fire-and-forget `EventPublisher`. `chetak-projections` (read side / `projection_worker.py`) is **NOT INTEGRATED** — it runs with metrics on port 9101 but is not consuming from the live event topics.
+> **Event Sourcing Status**: `chetak-events` is **INTEGRATED** into the live order path — `gateway.py`, `fill_tracker.py`, and `order_lifecycle.py` in forge all publish events via fire-and-forget `EventPublisher`. `chetak-projections` (read side / `projection_worker.py`) is **BUILT, NOT LIVE** — scribe container is wired to consume from `trading.events.orders` + `trading.events.positions` with Prometheus metrics on :9101 and `forge-init` dependency, but the consumer is not yet actively reading from live topics.
 
 ---
 
@@ -399,11 +399,11 @@ All `chetak-app` services can reach `chetak-infra`. Only `chetak-edge` services 
 
 | Service | Metrics Port | Key Metrics |
 |---------|-------------|-------------|
-| forge (backend) | 8000 | `oms_orders_total`, `oms_latency_seconds`, `oms_active_positions` |
-| brain (engine) | 8002 | `engine_ticks_processed`, `engine_signals_generated`, `engine_strategy_errors` |
-| scout (feed) | 8001 | `feed_ticks_received`, `feed_dispatch_latency`, `feed_validation_errors` |
-| rider (worker) | 9100 | `worker_tasks_completed`, `worker_task_duration` |
-| guru (worker-ml) | 9100 | `ml_training_duration`, `ml_model_accuracy` |
+| forge (backend) | 8000 | `oms_orders_submitted_total`, `oms_order_fill_latency_seconds`, `oms_open_positions` |
+| brain (engine) | 8002 | `engine_ticks_received_total`, `engine_signals_generated_total`, `engine_risk_checks_total` |
+| scout (feed) | 8001 | `feed_ticks_received_total`, `feed_tick_processing_seconds`, `feed_ticks_dropped_total` |
+| rider (worker) | 9100 | `worker_tasks_completed_total`, `worker_ml_training_seconds` |
+| guru (worker-ml) | 9100 | `worker_ml_training_seconds`, `worker_ml_models_published_total` |
 | scribe (projection) | 9101 | `chetak_projection_events_processed_total`, `chetak_projection_lag_seconds`, `chetak_projection_errors_total` |
 | sentinel (compliance) | 9102 | `chetak_compliance_otr_checks_total`, `chetak_compliance_violations_total`, `chetak_compliance_otr_ratio` |
 

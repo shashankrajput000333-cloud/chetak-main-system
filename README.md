@@ -1,6 +1,6 @@
 # Chetak Trading Platform
 
-**12-Pod Algorithmic Trading System** for Indian Markets (NSE/BSE) -- **QCLAW v2.2** "Cavalry Edition" (Event Sourcing + CQRS + SEBI Compliance)
+**10-Pod Algorithmic Trading System** for Indian Markets (NSE/BSE) -- **QCLAW v2.2** "Cavalry Edition" (Event Sourcing + CQRS + SEBI Compliance)
 
 ## Architecture
 
@@ -18,7 +18,7 @@
 | 7d | Compliance Worker | **sentinel** | 9102 | SEBI OTR monitoring |
 | 8 | Simulation | **arena** | 8003 | Backtesting engine |
 | 9 | Frontend | **visor** | 3000 | React dashboard |
-| - | Monitoring | **watchtower/mirror/bugle** | 9090/3001 | Prometheus + Grafana |
+| 10 | Monitoring | **watchtower/mirror/bugle** | 9090/3001/9094 | Prometheus + Grafana + AlertManager |
 
 ## Data Paths
 
@@ -36,10 +36,12 @@
 # 2. Start the full stack
 docker compose -f infrastructure/docker/docker-compose.yml up -d
 
-# 3. Run tests
-cd services/backend && pytest tests/ -v --ignore=tests/integration
-cd services/strategy-engine && pytest tests/ -v
-cd services/frontend && npm test
+# 3. Run tests (875+ total)
+cd services/backend && pytest tests/ -v --ignore=tests/integration  # 170
+cd services/strategy-engine && pytest tests/ -v                      # 221
+cd services/feed-processor && pytest tests/ -v                       # 42
+cd services/simulation && pytest tests/ -v                           # 25
+cd services/frontend && npm test                                     # 223
 ```
 
 ## Project Structure

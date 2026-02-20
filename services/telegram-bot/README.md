@@ -46,8 +46,10 @@ python -m src.bot
 
 ## Docker
 
+The telegram-bot is gated behind the `telegram` Docker profile and will not start without a valid `TELEGRAM_BOT_TOKEN`.
+
 ```bash
-docker compose -f infrastructure/docker/docker-compose.yml up -d telegram-bot
+docker compose -f infrastructure/docker/docker-compose.yml --profile telegram up -d telegram-bot
 ```
 
 ## Documentation

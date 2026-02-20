@@ -47,7 +47,7 @@ Codename: **scout** | Ports: **8001** (health), **50051** (gRPC) | ~15 Python fi
 |---------|----------|---------|
 | gRPC server | :50051 | Serves tick streams to brain (strategy engine) |
 | Redis (pulse) DB 1 | TCP :6379 | Tick streams (`ticks:{symbol}` pub/sub), batch writes (5ms window, max 50) |
-| Kafka (herald) | TCP :9092 | Producer: `market-data.ticks` topic |
+| Kafka (herald) | TCP :9092 | Producer: `market-data.ticks`, `market-data.dlq` (dead letters) |
 | Broker APIs | WebSocket | Fyers, Zerodha, Upstox, Shoonya (SDK callbacks) |
 
 ## Tiered Dispatch Architecture

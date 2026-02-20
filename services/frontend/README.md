@@ -8,8 +8,8 @@ Codename: **visor** | Port: **3000** (dev) / **80** (prod via nginx) | React 18 
 | Layer | Directory | Description |
 |-------|-----------|-------------|
 | Pages | `src/pages/` | 16 pages (Dashboard, Strategies, Trading, Brokers, Simulation, Orchestrator, Options, Risk, Analytics, MonteCarlo, Reports, WalkForward, Audit, Login, Register, StrategyDetail) |
-| State | `src/stores/` | 8 Zustand stores (auth, market, strategy, orders, positions, notifications, settings, websocket) |
-| API | `src/api/` | Axios client with JWT interceptor, 11 endpoint modules, Zod schemas |
+| State | `src/stores/` | 9 Zustand stores (auth, market, strategy, trading, connection, options, risk, analytics, reporting) |
+| API | `src/api/` | Axios client with JWT interceptor, 12 endpoint modules, Zod schemas |
 | Components | `src/components/` | UI (10), Charts (3), Feedback (4), Forms (2), Guards (1) |
 | Hooks | `src/hooks/` | useWebSocket, useMarketData, useDebounce, useKeyboardShortcut |
 
@@ -20,7 +20,7 @@ Codename: **visor** | Port: **3000** (dev) / **80** (prod via nginx) | React 18 
 | `src/App.tsx` | Routing + auth guards + role-based access (admin/trader/viewer) |
 | `src/api/client.ts` | Axios instance with JWT auto-refresh interceptor |
 | `src/api/websocket.ts` | Singleton WebSocket with reconnect and heartbeat |
-| `src/api/endpoints/` | 11 API modules (auth, orders, positions, strategies, backtest, etc.) |
+| `src/api/endpoints/` | 12 API modules (auth, strategies, trading, brokers, orchestrator, risk, analytics, reporting, monteCarlo, advancedOrders, options, walkForward) |
 | `src/api/schemas.ts` | Zod runtime validation schemas for API responses |
 | `src/stores/authStore.ts` | JWT token persistence, login/logout, role management |
 | `src/stores/marketStore.ts` | Live tick updates from WebSocket |
