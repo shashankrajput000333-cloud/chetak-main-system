@@ -3,7 +3,25 @@
 > **Generated**: 2026-02-20 | **Tool**: Figma MCP (FigJam) via Claude Code
 > **Access**: Requires internet + Figma account (shashankrajput000333@gmail.com)
 
-## v3 Diagrams (Latest - Enhanced)
+## Quant Finance Diagrams (Latest - Trading-Specific)
+
+Diagrams designed for quantitative finance practitioners. Uses trading terminology, shows latency budgets, risk layers, and Indian market-specific compliance.
+
+| # | Diagram | Description | FigJam Link |
+|---|---------|-------------|-------------|
+| 1 | **Trading System Overview** | Full pipeline: Market Data → Alpha → Sizing → Risk → Execution → P&L → Compliance → Analytics | [Open in FigJam](https://www.figma.com/online-whiteboard/create-diagram/adcd371e-0667-40a3-a1f1-d21177b77d31?utm_source=claude&utm_content=edit_in_figjam) |
+| 2 | **Market Microstructure Pipeline** | 5 tick validation checks, gap detector, tiered distribution (gRPC <200us, Redis <500us, Kafka <10ms) | [Open in FigJam](https://www.figma.com/online-whiteboard/create-diagram/6c271080-4462-40fc-b34d-a07dde0cc81f?utm_source=claude&utm_content=edit_in_figjam) |
+| 3 | **Alpha Generation Pipeline** | 14 indicators, regime detection (ADX/ATR), 8 strategies by style, Kelly/vol-adjusted sizing | [Open in FigJam](https://www.figma.com/online-whiteboard/create-diagram/7d658710-fdc8-490b-8ffe-1d057b4d1212?utm_source=claude&utm_content=edit_in_figjam) |
+| 4 | **3-Layer Risk Defense** | Pre-trade (<0.1ms) → Real-time (per-tick) → OMS Gate (<1ms), 3-level kill switch | [Open in FigJam](https://www.figma.com/online-whiteboard/create-diagram/05317d72-5b35-4d9e-8701-ee31ee51ddca?utm_source=claude&utm_content=edit_in_figjam) |
+| 5 | **Position Lifecycle & P&L** | Fill → avg price (Decimal) → M2M → MFE → trailing stop → EOD squareoff (15:15 IST) | [Open in FigJam](https://www.figma.com/online-whiteboard/create-diagram/a6b8136e-6a71-4719-88ef-f97be517e9d9?utm_source=claude&utm_content=edit_in_figjam) |
+| 6 | **SEBI Compliance & Indian Market** | Algo ID registry, OTR <50, full transaction cost model (STT/GST/stamp), NSE circuit limits | [Open in FigJam](https://www.figma.com/online-whiteboard/create-diagram/338908ab-5c63-4db9-b824-59e9115d5f0b?utm_source=claude&utm_content=edit_in_figjam) |
+| 7 | **Latency Architecture** | Tick-to-order ~10-60ms, order-to-fill ~100-600ms, per-stage latency budget | [Open in FigJam](https://www.figma.com/online-whiteboard/create-diagram/f25da1d9-299d-466d-895d-cf6041828897?utm_source=claude&utm_content=edit_in_figjam) |
+| 8 | **Backtest & Walk-Forward** | Event-driven replay, Indian cost model, grid search, stability scoring (overfitting detection) | [Open in FigJam](https://www.figma.com/online-whiteboard/create-diagram/a26508cf-b7f7-4e93-87e9-07bc86b15ab8?utm_source=claude&utm_content=edit_in_figjam) |
+| 9 | **Execution Quality & Slippage** | VWAP benchmark, slippage BPS, partial fills, paper mode model, 3-destination persistence | [Open in FigJam](https://www.figma.com/online-whiteboard/create-diagram/fe83dc14-a836-4ea1-b539-fac2a0e5fb82?utm_source=claude&utm_content=edit_in_figjam) |
+
+---
+
+## v3 Diagrams (Infrastructure-Focused)
 
 These are the definitive set with node-level color coding, clear hierarchy, and improved readability.
 
