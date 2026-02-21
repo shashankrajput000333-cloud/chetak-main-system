@@ -64,15 +64,13 @@ class FyersAdapter(BrokerAdapterBase):
         )
         self._ws_thread.start()
 
-    def subscribe(self, symbols: list[str], mode: str = "MODE_L2_FULL") -> None:
+    def subscribe(self, symbols: list[str]) -> None:
         if self._ws is None:
             logger.error("Cannot subscribe: Fyers WS not connected")
             return
-            
-        data_type = "DepthUpdate" if mode == "MODE_L2_FULL" else "SymbolUpdate"
-        self._ws.subscribe(symbols=symbols, data_type=data_type)
+        self._ws.subscribe(symbols=symbols, data_type="SymbolUpdate")
         self._subscribed_symbols.update(symbols)
-        logger.info("[fyers] Subscribed to %d symbols in %s mode", len(symbols), mode)
+        logger.info("[fyers] Subscribed to %d symbols", len(symbols))
 
     def disconnect(self) -> None:
         if self._ws is not None:

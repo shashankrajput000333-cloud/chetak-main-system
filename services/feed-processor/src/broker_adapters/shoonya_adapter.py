@@ -71,7 +71,7 @@ class ShoonyaAdapter(BrokerAdapterBase):
             socket_error_callback=self._on_ws_error,
         )
 
-    def subscribe(self, symbols: list[str], mode: str = "MODE_L2_FULL") -> None:
+    def subscribe(self, symbols: list[str]) -> None:
         """Subscribe to instruments.
 
         Shoonya expects tokens in ``EXCHANGE|TOKEN_NUMBER`` format
@@ -80,13 +80,10 @@ class ShoonyaAdapter(BrokerAdapterBase):
         if self._api is None:
             logger.error("Cannot subscribe: Shoonya API not initialised")
             return
-        
-        # Shoonya API does not have a native L1/L2 parameter in the subscribe string,
-        # but we must accept `mode` to comply with BrokerAdapterBase.
         for sym in symbols:
             self._api.subscribe(sym)
         self._subscribed_symbols.update(symbols)
-        logger.info("[shoonya] Subscribed to %d instruments in %s mode", len(symbols), mode)
+        logger.info("[shoonya] Subscribed to %d instruments", len(symbols))
 
     def disconnect(self) -> None:
         if self._api is not None:

@@ -72,7 +72,7 @@ class BrokerAdapterBase(ABC):
         ...
 
     @abstractmethod
-    def subscribe(self, symbols: list[str], mode: str = "MODE_L2_FULL") -> None:
+    def subscribe(self, symbols: list[str]) -> None:
         """Subscribe to symbols on an already-connected WebSocket."""
         ...
 
