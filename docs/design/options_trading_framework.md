@@ -39,14 +39,14 @@ Institutional risk checks do not use static percentages. They use a curve:
 
 ```mermaid
 graph TD
-    A[PreTradeValidator: Price Check] --> B{Asset Class?}
+    A[PreTradeValidator: Price Check] --> B{"Asset Class?"}
     B -->|EQUITY| EqC[Strict 5% Deviation cap]
     
     B -->|OPTION| OptC[Fetch NBBO Midpoint]
-    OptC --> D{Midpoint > ₹20?}
+    OptC --> D{"Midpoint > INR 20?"}
     
-    D -->|Yes (ITM/ATM)| HighP[Apply 30% Deviation limit]
-    D -->|No (OTM)| LowP[Apply Absolute ₹5 limit cap]
+    D -->|Yes| HighP[Apply 30% Deviation limit]
+    D -->|No| LowP[Apply Absolute INR 5 limit cap]
     
     LowP --> Final[Evaluate Order Request]
     HighP --> Final
