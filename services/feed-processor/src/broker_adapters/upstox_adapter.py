@@ -70,7 +70,7 @@ class UpstoxAdapter(BrokerAdapterBase):
         )
         self._ws.run_forever(ping_interval=30, ping_timeout=10)
 
-    def subscribe(self, symbols: list[str]) -> None:
+    def subscribe(self, symbols: list[str], mode: str = "MODE_L2_FULL") -> None:
         """Subscribe to instruments.
 
         Upstox requires instrument keys in ``EXCHANGE|SYMBOL`` format
@@ -82,17 +82,19 @@ class UpstoxAdapter(BrokerAdapterBase):
             return
         import json
 
+        upstox_mode = "full" if mode == "MODE_L2_FULL" else "ltpc"
+
         payload = {
             "guid": "feed-processor",
             "method": "sub",
             "data": {
-                "mode": "full",
+                "mode": upstox_mode,
                 "instrumentKeys": symbols,
             },
         }
         self._ws.send(json.dumps(payload))
         self._subscribed_symbols.update(symbols)
-        logger.info("[upstox] Subscribed to %d instruments", len(symbols))
+        logger.info("[upstox] Subscribed to %d instruments in %s mode", len(symbols), mode)
 
     def disconnect(self) -> None:
         if self._ws is not None:
