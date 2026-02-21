@@ -64,9 +64,15 @@ If a strategy defines a hardcoded risk constraint like `max_position_size = 1000
 **The Fix:**
 Risk rules for derivatives must mandate **Notional Value Exposure** (`Qty * Lot Size * Price`) instead of unit limits. The `PreTradeValidator` enforces `max_exposure_inr`, converting all positions back to their gross cash equivalent.
 
-### Greeks Engine (Layer 2 Roadmap)
-Advanced institutional systems calculate real-time Option Greeks (Delta, Gamma, Theta, Vega, Rho) in a low-level C++ or Rust binary, streaming them directly alongside tick data via gRPC. 
-In Chetak, a future `GreeksService` would allow the `PositionManager` to track portfolio risk not just in raw INR, but in **Beta-Weighted Delta**. This ensures that if the strategy holds 10 ITM options and 50 OTM options, Risk realizes the actual directional exposure to the index.
+### TrueData Option Chain & Native Greeks Integration
+Traditionally, calculating real-time Option Greeks (Delta, Gamma, Theta, Vega) requires a complex internal C++ pricing engine. However, our architecture leverages **TrueData's Native Option Chain** endpoints.
+
+Instead of subscribing to thousands of individual options, the Feed Processor can subscribe to the TrueData `OptionChain` object for a given underlying (e.g., `NIFTY`). This single subscription provides:
+1. Aggregated Bid/Ask liquidity across the entire chain.
+2. Real-time implied volatility (IV) and computed Greeks provided natively by the TrueData feed.
+3. Open Interest (OI) changes.
+
+By streaming this rich Option Chain directly to the Strategy Engine via gRPC, the `PositionManager` can track portfolio risk not just in raw INR, but in **Beta-Weighted Delta**. This ensures that if the strategy holds 10 ITM options and 50 OTM options, Risk realizes the actual net directional exposure to the index using TrueData's instantaneous Greeks, completely avoiding the overhead of an internal theoretical pricing engine.
 
 ---
 
