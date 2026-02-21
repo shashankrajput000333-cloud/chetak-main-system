@@ -87,14 +87,24 @@ class TestSlippageBps:
         result = slippage_bps(Decimal("100"), Decimal("100"))
         assert result == Decimal("0")
 
-    def test_positive_slippage(self) -> None:
+    def test_positive_slippage_buy(self) -> None:
         # Fill at 101, expected 100 -> 100 bps
-        result = slippage_bps(Decimal("101"), Decimal("100"))
+        result = slippage_bps(Decimal("101"), Decimal("100"), is_buy=True)
         assert result == Decimal("100")
 
-    def test_negative_slippage(self) -> None:
+    def test_negative_slippage_buy(self) -> None:
         # Fill at 99, expected 100 -> -100 bps (better than expected)
-        result = slippage_bps(Decimal("99"), Decimal("100"))
+        result = slippage_bps(Decimal("99"), Decimal("100"), is_buy=True)
+        assert result == Decimal("-100")
+
+    def test_positive_slippage_sell(self) -> None:
+        # Fill at 99, expected 100 -> 100 bps (worse than expected for sell)
+        result = slippage_bps(Decimal("99"), Decimal("100"), is_buy=False)
+        assert result == Decimal("100")
+
+    def test_negative_slippage_sell(self) -> None:
+        # Fill at 101, expected 100 -> -100 bps (better than expected for sell)
+        result = slippage_bps(Decimal("101"), Decimal("100"), is_buy=False)
         assert result == Decimal("-100")
 
     def test_zero_expected(self) -> None:

@@ -7,6 +7,112 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Functional Correctness Audit — PnL and Slippage Fixes (2026-02-21)
+
+#### Fixed (Strategy Engine)
+- **PositionManager Kelly Sizing**: Fixed stagnation issue where `_win_count` and `_loss_count` were not being updated upon closing positions.
+
+#### Fixed (Backend)
+- **OMS FillTracker**: Added order side validation to pass `is_buy` parameter when recording fills, ensuring accurate slippage computation.
+
+#### Fixed (Shared/Analytics)
+- **fill_math.py**: `slippage_bps` function now correctly negates execution differences for SELL/SHORT orders (where lower prices signify worse execution) via new `is_buy` parameter. Added comprehensive Pytest suite covering all buy/sell permutations.
+
+### Platform Audit #4 — Doc Hardening (2026-02-21)
+
+#### Fixed
+- **IMPLEMENTATION_STATUS.md**: Added 3 missing package test suites (config-common 51, infra-common 17, analytics-common 51), fixed stale header counts (554→530, 98→218, 921→1040), corrected "10-topic" → "11-topic" reference, fixed strategies How to Run comment (65→66)
+- **README.md**: Updated pod count (10→11), added Pod 11 telegram-bot to pod table, corrected test counts (backend 179, strategy-engine 284, total 1040), removed stale `--ignore=tests/integration`
+- **CLAUDE.md**: Clarified test total (971 unit/package + 69 integration = 1040)
+- **MEMORY.md**: Updated total test count (971→1040), added `start_config_listener()` dead code and `strategy.events` orphaned topic to Known Remaining Gaps, marked README.md deferred fix as complete
+
+#### Findings (deferred)
+- `start_config_listener()` in engine.py:897 — fully implemented but never called (strategy config hot-reload is wired but not activated)
+- `strategy.events` Kafka topic provisioned in docker-compose but no code produces/consumes it
+- QCLAW hook regex matches adapter files (false-positive on legitimate infra imports in `oms/adapters/`)
+
+### DailyOrchestrator Phase Handlers (2026-02-21)
+
+#### Added
+- **`_pre_market()` (06:00 IST)**: Resets all daily state (EOD handler, portfolio, health monitor, performance tracker, kill switch, ML monitors, indicator cache, duplicate tracker), reloads strategies & risk policies from DB with hot-swap (deploy new, undeploy removed), refreshes fundamental data cache
+- **`_pre_open()` (09:10 IST)**: Warms up all deployed strategies with historical candles via `WarmupManager`, updates tick subscriptions for symbol changes, runs position recovery
+- **`_market_open()` (09:15 IST)**: Activates all strategies (sets state to ACTIVE), sends kill switch heartbeat
+- **`_eod()` (15:15 IST)**: Records daily PnL per strategy for Sharpe ratio calculation BEFORE squareoff, then executes position squareoff
+- **`_post_market()` (15:30 IST)**: Deactivates all strategies (PAUSED), stops tick consumer, publishes daily performance report to Redis (7-day TTL)
+- **`_overnight()` (22:00 IST)**: Logs daily summary (total trades, PnL), clears shared indicator buffers for fresh day
+- **`_publish_lifecycle_event()`**: Now publishes phase-change events to Kafka via `KafkaEventProducer` (was logging-only)
+- **`_sync_strategies()` helper**: Hot-swaps strategies by diffing DB configs vs deployed set
+- **`IndicatorEngine.reset()`**: Clears all per-symbol indicator state for fresh trading day
+- **`HealthMonitor.reset_daily()`**: Resets restart counts, error counts, and cooldown timers for all strategies
+- **`engine._kafka_producer`**: Kafka producer stored on engine for orchestrator access; set by `main.py` after creation
+- **24 new tests** in `test_daily_orchestrator.py` covering all phase handlers, DB reload, risk policy refresh, kill switch resume, tick subscription, Kafka publish, error resilience
+
+#### Changed
+- Strategy engine test count: 260 → 284
+
+### First-Run Bootstrap Script (2026-02-21)
+
+#### Added
+- **`scripts/bootstrap.sh`**: Idempotent first-run setup script — sets admin password (bcrypt via forge container), seeds 8 strategies (7 active + 1 ML inactive), 8 instruments (2 index + 6 equity), synthetic OHLCV market data (30 days), and Redis symbol-broker mappings. Supports `--password`, `--skip-market-data`, `--days N` flags. Falls back to `docker exec` when host tools unavailable.
+
+#### Changed
+- **CLAUDE.md**: Added bootstrap command to Key Commands section
+
+### Remaining Audit Fixes — 11 Findings Resolved (2026-02-21)
+
+#### Fixed (Backend — High)
+- **PARTIAL → REJECTED transition**: `_VALID_TRANSITIONS` now allows `PARTIAL → REJECTED` (broker can reject partially-filled orders, e.g. margin call)
+
+#### Fixed (Strategy Engine — High)
+- **Rate limiter silently drops orders**: `_handle_signal()` and `publish_order()` now check `publish_order()` return value; rejected orders increment `SIGNALS_REJECTED` with `reason=publish_failed`
+
+#### Fixed (Strategy Engine — Medium)
+- **PreTradeValidator quantity check**: Added `_check_quantity()` — rejects `quantity <= 0` before round-trip to OMS
+- **Protobuf timestamp edge case**: `grpc_tick_consumer.py` now checks `exchange_ts.nanos > 0` in addition to `seconds > 0`
+- **`_stamp_algo_id` SEBI gap**: When strategy config is None, orders with empty `algo_id` are stamped `LEGACY_MANUAL` (matches OMS convention)
+- **Paper mode zero fill price**: `_simulate_fill()` rejects orders with `price <= 0` (prevents division-by-zero in slippage)
+- **EOD cancel verification**: Cancel request logging now notes verification happens via ack channel
+
+#### Fixed (Strategy Engine — Low)
+- **Fill timestamp validation**: `_process_fills()` warns on fills with timestamps >5s in future or >60s stale
+- **AdaptiveSizer drawdown clamp**: `current_drawdown_pct` clamped to [0, 100] at top of `compute()`
+- **Signal.price comment**: Added clarifying comment that signal.price divergence from tick.price is intentional
+
+#### Improved (Strategy Engine — Startup)
+- **After-hours startup logging**: `main.py` logs detected market phase at startup with clear message for post-market/overnight starts
+- **Phase transition prominence**: `daily_orchestrator.py` logs phase transitions at WARNING level with `===` markers; initializes phase on startup
+
+#### Added (Tests)
+- 5 new backend tests: OrderState PARTIAL→REJECTED/FILLED/CANCELLED transitions, invalid transition, explicit set membership
+- 3 new strategy-engine tests: zero quantity, negative quantity, valid quantity
+- Backend total: 174 → 179, Strategy Engine total: 257 → 260
+
+### Functional Correctness Audit — 9 Critical/High Bug Fixes (2026-02-21)
+
+#### Fixed (Strategy Engine — Critical)
+- **Load shedding**: Was dropping oldest ticks (stale data processed, newest dropped); now drains queue to 10 keeping newest ticks
+- **PnL recording**: Used `fill.quantity` instead of `close_qty` on position flips (overstated PnL); now uses pre-fill `before_qty` and `before_side` for correct close PnL. Also records flipped positions in performance tracker (were silently missed).
+- **ML penalty validation**: `drift_penalty`/`anomaly_penalty` could be NaN or out-of-range; now clamped to [0, 1] with NaN→0.0
+
+#### Fixed (Strategy Engine — High)
+- **EOD squareoff risk bypass**: EOD close orders were rejected by pre-trade risk checks leaving positions open overnight; orders tagged `eod_squareoff` now skip pre-trade validation
+
+#### Fixed (Backend — Critical)
+- **gateway.py fill_price Decimal**: `record_fill()` passed unconverted `fill_price` (float) to FillTracker instead of `d_fill_price` (Decimal); now passes `d_fill_price` and `d_fees`
+- **gateway.py quantity validation**: Guard chain missing `quantity > 0` check; zero/negative quantity orders now rejected before broker routing
+
+#### Fixed (Backend — High)
+- **redis_order_subscriber.py**: Missing required field validation; `KeyError` on malformed messages silently dropped orders. Now validates `strategy_id`, `symbol`, `side`, `quantity`, `price` presence before construction.
+- **risk_layer3.py**: No check for `quantity <= 0`; zero-quantity orders passed all risk checks. Now rejects with `invalid_quantity`.
+
+#### Fixed (Shared — Medium)
+- **Signal.confidence**: Was unbounded (could be >1.0 or negative); now clamped to [0, 1] in constructor
+
+#### Added (Tests)
+- 4 new backend tests: quantity validation (2), RiskLayer3 zero-qty, fill Decimal pass-through
+- 1 new strategies test: Signal confidence clamp
+- Backend total: 170 → 174, Strategies total: 65 → 66
+
 ### ML Pipeline Phase 1 — Drift Detection, Adaptive Sizing, Anomaly Guard (2026-02-21)
 
 #### Added (Strategy Engine — ML)

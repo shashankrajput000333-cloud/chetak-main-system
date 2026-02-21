@@ -66,15 +66,16 @@ def update_avg_price(
     return (current_avg * current_qty + new_price * new_qty) / total_qty
 
 
-def slippage_bps(avg_fill_price: Decimal, expected_price: Decimal) -> Decimal:
+def slippage_bps(avg_fill_price: Decimal, expected_price: Decimal, is_buy: bool = True) -> Decimal:
     """Signed slippage in basis points.
 
     Positive means the execution was *worse* than expected (for buys, higher
-    than expected; the caller should negate for sells if desired).
+    than expected; for sells, lower than expected).
 
     Args:
         avg_fill_price: Actual average execution price.
         expected_price: Intended limit / signal price.
+        is_buy: True if this is a BUY order, False if SELL.
 
     Returns:
         Slippage in basis points, or ``Decimal('0')`` if *expected_price*
@@ -82,7 +83,8 @@ def slippage_bps(avg_fill_price: Decimal, expected_price: Decimal) -> Decimal:
     """
     if expected_price <= 0:
         return _ZERO
-    return ((avg_fill_price - expected_price) / expected_price) * _BPS
+    base_slip = ((avg_fill_price - expected_price) / expected_price) * _BPS
+    return base_slip if is_buy else -base_slip
 
 
 def realized_pnl(

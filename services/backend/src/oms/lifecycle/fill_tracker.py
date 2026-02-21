@@ -97,7 +97,12 @@ class FillTracker:
 
         # Compute slippage if we have the managed order (request.price is already Decimal)
         expected_price = managed_order.request.price if managed_order else Decimal("0")
-        slip_bps = slippage_bps(avg_price, expected_price)
+        is_buy = True
+        if managed_order and hasattr(managed_order.request, "side"):
+            side_val = getattr(managed_order.request.side, "value", str(managed_order.request.side))
+            is_buy = str(side_val).lower() == "buy"
+        
+        slip_bps = slippage_bps(avg_price, expected_price, is_buy=is_buy)
 
         logger.info(
             "Fill recorded: order=%s qty=%d price=%s avg=%s total_qty=%d slippage=%sbps fees=%s",

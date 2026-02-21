@@ -124,6 +124,8 @@ class PositionManager:
                 pos.avg_entry_price = _ZERO
                 pos.entries.clear()
 
+            self.record_trade_result(float(realized))
+
             # If fill quantity exceeds position, flip direction
             remaining = fill.quantity - close_qty
             if remaining > 0:
