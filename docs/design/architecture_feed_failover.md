@@ -27,7 +27,7 @@ graph TD
         FA["FyersAdapter"]
         UA["UpstoxAdapter"]
         
-        Q[("Unified tick_queue (Max: 10,000)")]
+        Q[(Unified tick_queue)]
         
         Z -->|Proprietary Binary| ZA
         F -->|JSON Stream| FA
@@ -64,9 +64,9 @@ flowchart TD
     E --> F[Trigger Gap Recovery]
     F --> D
     
-    D --> G{"Price Deviation > 20%?"}
-    G -->|Yes| Drop3[Drop (Bad Print/Glitch)]
-    G -->|No| H[Dispatch to Strategy Engine]
+    D --> G{"Deviation > 20%"}
+    G -->|Yes| Drop3[Drop]
+    G -->|No| H[Dispatch]
 ```
 
 ### Handled Edge Cases:
