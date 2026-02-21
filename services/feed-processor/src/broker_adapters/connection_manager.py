@@ -114,6 +114,7 @@ class BrokerConnectionManager:
         self,
         symbols: list[str],
         broker_map: dict[str, str] | None = None,
+        mode: str = "MODE_L2_FULL",
     ) -> None:
         """Subscribe to symbols, routing each to its assigned broker.
 
@@ -122,6 +123,7 @@ class BrokerConnectionManager:
             broker_map: Optional ``{symbol: broker_name}`` override.
                 If *None*, symbols are distributed round-robin across
                 connected adapters.
+            mode: Subscription mode (e.g., "MODE_L1_QUOTE" or "MODE_L2_FULL").
         """
         if broker_map:
             self._symbol_broker_map.update(broker_map)
@@ -145,8 +147,8 @@ class BrokerConnectionManager:
 
         for broker_name, syms in per_broker.items():
             adapter = self._adapters[broker_name]
-            await self._loop.run_in_executor(None, adapter.subscribe, syms)
-            logger.info("[%s] Subscribed to %d symbols", broker_name, len(syms))
+            await self._loop.run_in_executor(None, adapter.subscribe, syms, mode)
+            logger.info("[%s] Subscribed to %d symbols in %s mode", broker_name, len(syms), mode)
 
     # ── Tick consumption ───────────────────────────────────────────────
 

@@ -18,9 +18,15 @@ message Tick {
   uint64 sequence = 8;
 }
 
+enum SubscriptionMode {
+  MODE_L1_QUOTE = 0;
+  MODE_L2_FULL = 1;
+}
+
 message SubscribeRequest {
   repeated string symbols = 1;
   string session_id = 2;
+  SubscriptionMode mode = 3;
 }
 
 message SubscribeResponse {

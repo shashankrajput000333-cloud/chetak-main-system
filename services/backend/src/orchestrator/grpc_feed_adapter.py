@@ -58,7 +58,7 @@ class GrpcFeedAdapter(FeedAdapter):
             logger.warning("Failed to create gRPC channel to %s", self._address)
             return False
 
-    async def subscribe(self, symbols: list[str]) -> None:
+    async def subscribe(self, symbols: list[str], mode: str = "MODE_L2_FULL") -> None:
         """Subscribe to market data for the given symbols via gRPC."""
         if not symbols:
             return
@@ -71,9 +71,13 @@ class GrpcFeedAdapter(FeedAdapter):
         try:
             from chetak_stubs.marketdata.v1 import tick_service_pb2
 
-            request = tick_service_pb2.SubscribeRequest(symbols=symbols)
+            proto_mode = tick_service_pb2.MODE_L2_FULL
+            if mode == "MODE_L1_QUOTE":
+                proto_mode = tick_service_pb2.MODE_L1_QUOTE
+
+            request = tick_service_pb2.SubscribeRequest(symbols=symbols, mode=proto_mode)
             await self._stub.Subscribe(request, timeout=10.0)
-            logger.info("gRPC subscribe succeeded for %d symbols", len(symbols))
+            logger.info("gRPC subscribe succeeded for %d symbols in %s mode", len(symbols), mode)
         except grpc.aio.AioRpcError as e:
             logger.warning("gRPC subscribe failed (%s): %s", e.code(), e.details())
         except Exception:

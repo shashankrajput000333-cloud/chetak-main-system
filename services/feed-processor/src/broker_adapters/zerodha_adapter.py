@@ -45,16 +45,19 @@ class ZerodhaAdapter(BrokerAdapterBase):
         self._kws.on_reconnect = self._on_reconnect
         self._kws.connect(threaded=True)  # SDK runs in its own thread
 
-    def subscribe(self, symbols: list[str]) -> None:
+    def subscribe(self, symbols: list[str], mode: str = "MODE_L2_FULL") -> None:
         if self._kws is None:
             logger.error("Cannot subscribe: Zerodha WS not connected")
             return
         tokens = self._resolve_tokens(symbols)
         if tokens:
             self._kws.subscribe(tokens)
-            self._kws.set_mode(self._kws.MODE_FULL, tokens)
+            if mode == "MODE_L1_QUOTE":
+                self._kws.set_mode(self._kws.MODE_QUOTE, tokens)
+            else:
+                self._kws.set_mode(self._kws.MODE_FULL, tokens)
             self._subscribed_symbols.update(symbols)
-            logger.info("[zerodha] Subscribed to %d instruments", len(tokens))
+            logger.info("[zerodha] Subscribed to %d instruments in %s mode", len(tokens), mode)
 
     def disconnect(self) -> None:
         if self._kws is not None:

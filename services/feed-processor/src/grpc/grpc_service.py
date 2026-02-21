@@ -83,11 +83,12 @@ class TickServicer:
     Each ``StreamTicks`` call creates a dedicated asyncio.Queue for the client.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, broker_mgr=None) -> None:
         # symbol -> [asyncio.Queue, ...]
         self._subscribers: dict[str, list[asyncio.Queue]] = defaultdict(list)
         self._lock = asyncio.Lock()
         self._total_subscribers = 0
+        self._broker_mgr = broker_mgr
 
     # -- RPC implementations ---------------------------------------------------
 
@@ -134,9 +135,21 @@ class TickServicer:
         """Subscribe symbols to the live feed (management RPC)."""
         if not _PROTO_AVAILABLE:
             return None
+            
+        mode_str = "MODE_L2_FULL"
+        if getattr(request, "mode", None) == tick_service_pb2.MODE_L1_QUOTE:
+            mode_str = "MODE_L1_QUOTE"
+            
+        if self._broker_mgr and request.symbols:
+            logger.info("gRPC Subscribe received: %d symbols (mode=%s)", len(request.symbols), mode_str)
+            # Fire-and-forget the actual broker subscription
+            asyncio.create_task(
+                self._broker_mgr.subscribe(list(request.symbols), mode=mode_str)
+            )
+            
         return tick_service_pb2.SubscribeResponse(
             success=True,
-            message=f"Subscribed to {len(request.symbols)} symbols",
+            message=f"Subscribed to {len(request.symbols)} symbols in {mode_str}",
         )
 
     async def GetHealth(self, request, context):  # noqa: ARG002

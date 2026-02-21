@@ -192,6 +192,42 @@ class LocalOMSGateway(OMSGateway):
         """Return rejection OrderAck if RiskPipeline checks fail, else None."""
         return self._risk_pipeline.check(request)
 
+    def _check_wash_trade(self, request: OrderRequest) -> OrderAck | None:
+        """Return rejection OrderAck if this order creates a wash trade with another strategy."""
+        from chetak_models.orders import OrderType, OrderSide
+        if request.order_type != OrderType.LIMIT:
+            return None
+            
+        # Get all recent orders for this symbol
+        order_ids = self._symbol_orders.get(request.symbol, [])
+        for oid in order_ids:
+            managed = self._orders.get(oid)
+            if not managed:
+                continue
+                
+            # Only consider active orders from a DIFFERENT strategy executing on the SAME broker terminal
+            if managed.status.value in ("FILLED", "CANCELED", "REJECTED", "EXPIRED"):
+                continue
+            if managed.request.strategy_id == request.strategy_id:
+                continue
+            if managed.request.order_type != OrderType.LIMIT:
+                continue
+                
+            # Check price crossings
+            opp_price = managed.request.price
+            if request.side == OrderSide.BUY and managed.request.side == OrderSide.SELL:
+                if request.price >= opp_price:
+                    logger.warning("Wash trade prevented! %s BUY @ %s crosses %s SELL @ %s", 
+                                   request.strategy_id, request.price, managed.request.strategy_id, opp_price)
+                    return OrderAckFactory.rejected(request, f"Wash trade threshold crossed with {managed.request.strategy_id}")
+            elif request.side == OrderSide.SELL and managed.request.side == OrderSide.BUY:
+                if request.price <= opp_price:
+                    logger.warning("Wash trade prevented! %s SELL @ %s crosses %s BUY @ %s", 
+                                   request.strategy_id, request.price, managed.request.strategy_id, opp_price)
+                    return OrderAckFactory.rejected(request, f"Wash trade threshold crossed with {managed.request.strategy_id}")
+                    
+        return None
+
     # ── Order submission ──────────────────────────────────────────
 
     async def submit_order(self, request: OrderRequest) -> OrderAck:
@@ -205,6 +241,8 @@ class LocalOMSGateway(OMSGateway):
         if ack := self._check_risk_layer3(request):
             return ack
         if ack := self._check_risk_pipeline(request):
+            return ack
+        if ack := self._check_wash_trade(request):
             return ack
         if request.quantity <= 0:
             return OrderAckFactory.rejected(request, "quantity must be positive")
