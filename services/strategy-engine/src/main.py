@@ -115,6 +115,7 @@ async def _run(config: EngineConfig) -> None:
         try:
             kafka_producer = KafkaEventProducer(bootstrap_servers=kafka_bootstrap)
             await kafka_producer.start()
+            engine._kafka_producer = kafka_producer
             logger.info("Kafka event producer started: %s", kafka_bootstrap)
         except Exception:
             logger.warning("Kafka producer failed to start -- signals will not be published to Kafka")
@@ -199,6 +200,12 @@ async def _run(config: EngineConfig) -> None:
         # ── Daily Lifecycle Orchestrator ──────────────────────────────
         orchestrator = DailyOrchestrator(engine)
         orch_task = asyncio.create_task(orchestrator.run(), name="daily-orchestrator")
+
+        from .lifecycle.daily_orchestrator import MarketPhase, _current_phase
+        phase = _current_phase()
+        logger.info("Market phase at startup: %s", phase.value)
+        if phase in (MarketPhase.POST_MARKET, MarketPhase.OVERNIGHT):
+            logger.info("After-hours startup — engine will wait for next market open")
 
         logger.info(
             "Strategy Engine (Pod 6) ready -- "

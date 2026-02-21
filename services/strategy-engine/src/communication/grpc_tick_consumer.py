@@ -43,14 +43,19 @@ class GrpcTickConsumer:
         feed_address: str,
         symbols: list[str],
         max_reconnect_delay: float = 60.0,
+        heartbeat_timeout_ms: int = 500,
     ) -> None:
         self._address = feed_address
         self._symbols = set(symbols)
         self._max_reconnect_delay = max_reconnect_delay
+        self._heartbeat_timeout_s = heartbeat_timeout_ms / 1000.0
         self._channel: grpc.aio.Channel | None = None
         self._task: asyncio.Task | None = None
+        self._watchdog_task: asyncio.Task | None = None
         self._shutdown = asyncio.Event()
         self._reconnect_event = asyncio.Event()
+        self._last_tick_time: float = 0.0  # monotonic timestamp of last tick
+        self._stream_active: bool = False  # True when actively streaming
 
     @property
     def symbols(self) -> list[str]:
@@ -62,11 +67,20 @@ class GrpcTickConsumer:
         self._task = asyncio.create_task(
             self._consume_loop(tick_queue), name="grpc-consumer"
         )
+        self._watchdog_task = asyncio.create_task(
+            self._heartbeat_watchdog(), name="grpc-heartbeat-watchdog"
+        )
 
     async def stop(self) -> None:
         """Stop the consumer and close the gRPC channel."""
         self._shutdown.set()
         self._reconnect_event.set()  # unblock any wait
+        if self._watchdog_task:
+            self._watchdog_task.cancel()
+            try:
+                await self._watchdog_task
+            except asyncio.CancelledError:
+                pass
         if self._task:
             self._task.cancel()
             try:
@@ -164,7 +178,7 @@ class GrpcTickConsumer:
                     tick = NormalizedTick(
                         symbol=tick_proto.symbol,
                         timestamp=tick_proto.exchange_ts.ToMilliseconds()
-                        if tick_proto.exchange_ts.seconds > 0
+                        if tick_proto.exchange_ts.seconds > 0 or tick_proto.exchange_ts.nanos > 0
                         else int(time.time() * 1_000),
                         price=tick_proto.ltp,
                         volume=int(tick_proto.volume),
@@ -176,6 +190,7 @@ class GrpcTickConsumer:
                     try:
                         tick_queue.put_nowait(tick)
                         TICKS_RECEIVED.inc()
+                        self._last_tick_time = time.monotonic()
                     except asyncio.QueueFull:
                         TICKS_DROPPED.inc()
                         logger.warning(
@@ -212,3 +227,35 @@ class GrpcTickConsumer:
                 await asyncio.sleep(backoff)
                 if not self._reconnect_event.is_set():
                     backoff = min(backoff * 2, self._max_reconnect_delay)
+
+    async def _heartbeat_watchdog(self) -> None:
+        """Detect silent feed failures and trigger reconnect.
+
+        If no ticks are received within ``heartbeat_timeout_ms`` while the
+        stream is active, this indicates a silent feed failure (network issue,
+        frozen broker websocket, etc). Triggers a reconnect to recover.
+        """
+        while not self._shutdown.is_set():
+            try:
+                await asyncio.sleep(self._heartbeat_timeout_s)
+                if not self._stream_active or self._shutdown.is_set():
+                    continue
+                if self._last_tick_time > 0:
+                    silence = time.monotonic() - self._last_tick_time
+                    if silence > self._heartbeat_timeout_s * 10:  # 5s at default
+                        logger.warning(
+                            "SILENT FEED FAILURE: no ticks for %.1fs, triggering reconnect",
+                            silence,
+                        )
+                        self._trigger_reconnect()
+            except asyncio.CancelledError:
+                break
+            except Exception:
+                logger.exception("Heartbeat watchdog error")
+
+    @property
+    def last_tick_age_ms(self) -> float:
+        """Milliseconds since last tick was received (for monitoring)."""
+        if self._last_tick_time <= 0:
+            return -1.0
+        return (time.monotonic() - self._last_tick_time) * 1000

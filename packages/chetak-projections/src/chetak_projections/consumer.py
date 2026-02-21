@@ -55,7 +55,7 @@ class EventConsumer:
         # Initialize projections
         self.position_view = PositionView(redis_client)
         self.order_book_view = OrderBookView(redis_client)
-        self.pnl_view = PnLView(db_engine)
+        self.pnl_view = PnLView(db_engine, redis_client)
 
         self.consumer: AIOKafkaConsumer | None = None
         self._dlq_producer: AIOKafkaProducer | None = None

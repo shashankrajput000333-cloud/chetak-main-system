@@ -81,7 +81,11 @@
       "WebFetch(domain:developers.figma.com)",
       "mcp__claude_ai_Figma__whoami",
       "mcp__claude_ai_Figma__generate_diagram",
-      "WebFetch(domain:s3-alpha.figma.com)"
+      "WebFetch(domain:s3-alpha.figma.com)",
+      "Bash(bash -n:*)",
+      "Bash(bash scripts/bootstrap.sh:*)",
+      "Bash(python3:*)",
+      "Bash(MSYS_NO_PATHCONV=1 docker run:*)"
     ]
   },
   "enableAllProjectMcpServers": true,

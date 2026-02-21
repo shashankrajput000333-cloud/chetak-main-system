@@ -25,6 +25,7 @@ Python 3.12+ (FastAPI, Celery, pytest, ruff) | TypeScript 5.x (React, Vite, vite
 | 8 | Simulation | **arena** | 8003 | `services/simulation/src/` |
 | 9 | Frontend | **visor** | 3000 | `services/frontend/src/` |
 | 10 | Monitoring | **watchtower/mirror/bugle** | 9090/3001/9094 | `monitoring/` |
+| 11 | Telegram Bot | **messenger** | - | `services/telegram-bot/src/` |
 
 ## Architecture: QCLAW (Quantitative CLAW)
 
@@ -67,18 +68,23 @@ cd services/backend && uvicorn src.main:app --reload --port 8000
 # Frontend
 cd services/frontend && npm run dev
 
-# Tests — see "Test Count Baseline" table below for all 13 suites (875 total)
-# Example: cd services/backend && pytest tests/ -v --ignore=tests/integration
+# Tests — see "Test Count Baseline" table below for all 13 suites (971 unit/package + 69 integration = 1040 total)
+# Example: cd services/backend && pytest tests/ -v
 
 # Integration tests (requires Docker DB)
 ./scripts/run-integration-tests.ps1   # Windows
 ./scripts/run-integration-tests.sh    # Linux/macOS
 
 # Docker full stack (project name: chetak)
+cp .env.example .env                # First time only — then edit with your credentials
 ./scripts/build.sh                  # Build deps-base + all services
 ./scripts/build.sh --deps-only      # Only rebuild shared deps-base image
 ./scripts/build.sh --no-deps        # Only rebuild service images (deps-base unchanged)
 docker compose -f infrastructure/docker/docker-compose.yml up -d
+
+# First-run bootstrap (after docker compose up)
+bash scripts/bootstrap.sh --password <admin_pw>   # Full setup
+bash scripts/bootstrap.sh --skip-market-data       # Skip synthetic OHLCV
 
 # Lint
 ruff check services/ packages/
@@ -119,6 +125,7 @@ mypy services/backend/src/
 - **RiskLayer3** (`oms/guards/risk_layer3.py`): Daily limit, max value (Decimal), duplicate TTL, lot size, circuit limit. Wired into `submit_order` — do NOT remove.
 - **Lifecycle from_state**: Always capture `prev_status = managed.status` BEFORE updating status, then pass correct `OrderState` to `lifecycle.transition()`.
 - **BaseEvent auto-populate**: Passing `event_id=""` and `timestamp=0` is intentional — `BaseEvent.__post_init__` fills them with UUID + epoch ms.
+- **Order state machine** (`order_lifecycle.py`): `PARTIAL → {FILLED, CANCELLED, REJECTED}`. The REJECTED transition covers broker-initiated rejections (margin call, credit limit) of partially-filled orders. Do NOT remove it.
 - **RiskPipelineGuard** (`oms/guards/risk_pipeline_guard.py`): Adapter wrapping `chetak-risk-common` RiskPipeline. Excludes checks already in RiskLayer3 via `_DEFAULT_EXCLUDED` frozenset. Only `position_concentration` active by default.
 - **KillSwitch callback** (`oms/guards/kill_switch.py`): `on_state_change: Callable[[KillSwitchState, str, str], None]` — injected by adapter layer for Redis pub/sub broadcast. Pure Logic, no infra imports.
 
@@ -144,39 +151,61 @@ Available DI deps: `model_server` (ML inference), `fundamental_provider` (compan
 
 ## Gotchas
 
-- **Prometheus metrics**: `oms/metrics.py` re-exports from `business_metrics.py`. Never create duplicate metric names.
-- **conftest.py loads everything**: `tests/conftest.py` imports `src.main` which triggers all OMS module imports. New test files in `tests/` inherit this.
-- **Python 3.12 UnionType**: `get_type_hints()` with `X | None` returns `types.UnionType`, not `typing.Union`. Handle both in type-checking tests.
+### Docker & Infrastructure
 - **CI requirements path**: `services/backend/requirements/base.txt` (not root-level `requirements.txt`)
 - **nginx.conf hostnames**: `services/frontend/nginx.conf` has baked-in `proxy_pass` hostnames (e.g., `forge:8000`). Must rebuild visor image after any hostname change.
 - **Monitoring configs**: 6 files in `monitoring/` contain Docker hostnames -- check all when renaming services.
 - **Shared packages in requirements.txt**: Local shared packages (chetak-infra-common, chetak-config-common, etc.) must NOT be listed in service `requirements.txt` — they are pre-installed in `deps-base` `/install` prefix. Listing them causes Docker build failure (pip tries PyPI). Use `requirements-dev.txt` with `-e ../../packages/<name>` for local dev only.
-- **Historical docs**: `docs/archive/` and `docs/progress/` are point-in-time records -- never update during renames.
-- **gRPC codegen**: `generate_protos.py` post-processes `_pb2_grpc.py` for relative imports. Use `grpcio-tools>=1.68.0,<1.69`. Codegen deps are in `scripts/requirements-codegen.txt`, NOT runtime requirements.
-- **NormalizedTick field**: Use `tick.price` not `tick.ltp` -- the field was renamed during the model consolidation.
-- **Kafka topic names**: `order-events` (hyphen) is the EventBus topic, `trading.events.orders` (dots) is the EventPublisher topic. Both must exist in herald-init. Topic `audit-events` is used by `core/audit.py`.
 - **Docker container names**: All containers are project-prefixed: `chetak-vault`, `chetak-pulse`, `chetak-herald`, etc. Never use bare names (`vault`) in skills or docs.
-- **RiskLayer3 duplicate detection**: 1-second TTL window. Tests submitting identical orders (same strategy/symbol/side/qty) within 1s will be rejected. Use distinct orders in tests.
-- **Decimal throughout**: `OrderFill.fill_price`, `OrderFill.fees`, `OrderRequest.price/stop_loss/target`, `SlippageRecord` prices, and `Position.avg_entry_price` are all `Decimal`. Use `Decimal(str(value))` when converting from float inputs. `PositionSnapshot` fields remain `float` (serialization DTO, not used for calculations). Redis serialization boundary: `str(decimal_value)` out, `Decimal(str(data["field"]))` in.
+- **Confluent Kafka binary**: `confluentinc/cp-kafka` uses `kafka-topics` (no `.sh`). Apache/Bitnami images use `kafka-topics.sh`. Always use `kafka-topics` in scripts targeting `chetak-herald`.
+- **Scribe depends on forge-init**: `worker-projection` (scribe) has `forge-init: condition: service_completed_successfully` in docker-compose. DB migrations must complete before projection consumer starts. Do not remove this dependency.
+
+### Engine & Fill Processing
+- **DailyOrchestrator phase order matters**: Phase handlers access engine internals directly. `_pre_market()` reloads strategies from DB (connects/disconnects its own `DatabaseReader`). `_post_market()` sets `_grpc_consumer = None` — subsequent phases must handle None consumer. `_eod()` records PnL BEFORE squareoff (position state changes after).
 - **engine.py `_process_fills` resilience**: Fill processing block MUST be wrapped in try/except. An unhandled exception kills the asyncio task permanently — engine becomes deaf to all fills with no auto-restart.
 - **Paper/live mode parity**: Paper mode fill paths in `order_publisher.py` must match live path behavior: `await put()` with timeout (not `put_nowait`), ERROR-level logging, and FILLS_BACKPRESSURE metric on queue full.
-- **Confluent Kafka binary**: `confluentinc/cp-kafka` uses `kafka-topics` (no `.sh`). Apache/Bitnami images use `kafka-topics.sh`. Always use `kafka-topics` in scripts targeting `chetak-herald`.
-- **CQRS status authority**: `docs/TECHNICAL_SPEC.md` and `docs/DATA_FLOWS.md` are authoritative for integration status. CQRS read side is **BUILT, NOT LIVE** — projection consumer is wired but not actively reading from live topics. Do not upgrade status without verifying actual Kafka consumer group activity.
+- **Load shedding drains to 10**: When tick queue exceeds 100, engine drains oldest ticks until 10 remain (keeps newest). Never revert to single-tick-drop — it processes stale data while discarding fresh.
+- **PnL recording captures pre-fill state**: `_process_fills()` must read `before_qty`, `before_side`, `entry_price` BEFORE calling `pm.on_fill()`. After on_fill, position state has changed. Flipped positions (side change) must also be recorded.
+- **EOD squareoff bypasses risk**: Orders tagged `eod_squareoff` skip `_pre_trade.validate()` in `publish_order()`. Adding new tags to the bypass list requires careful review.
 - **Kill switch sync feedback loop**: Both OMS `KillSwitchSubscriber` and engine `KillSwitchSync._listen()` filter by `source` field — OMS ignores `source=oms`, engine ignores `source=engine`. Never remove these guards.
 - **Position snapshot v2**: `engine:positions:snapshot` Redis key now has `"version": 2` with per-position entries. `_recover_positions()` handles v1 (metadata-only, logs warning) and v2 (full restore). Keep backward compat.
-- **Scribe depends on forge-init**: `worker-projection` (scribe) has `forge-init: condition: service_completed_successfully` in docker-compose. DB migrations must complete before projection consumer starts. Do not remove this dependency.
-- **Metric name verification**: Always grep actual metric strings from `services/*/src/metrics.py` and `oms/monitoring/business_metrics.py` before writing docs or Grafana dashboards. Metric names use specific prefixes: `oms_`, `engine_`, `feed_`, `worker_` — never guess from memory.
+- **`publish_order()` return value**: `OrderPublisher.publish_order()` returns `bool`. ALL callers in engine.py (`_handle_signal`, `publish_order`) must check the return value — unchecked returns silently drop rate-limited/failed orders.
+
+### OMS & Orders
+- **RiskLayer3 duplicate detection**: 1-second TTL window. Tests submitting identical orders (same strategy/symbol/side/qty) within 1s will be rejected. Use distinct orders in tests.
+- **Decimal throughout**: `OrderFill.fill_price`, `OrderFill.fees`, `OrderRequest.price/stop_loss/target`, `SlippageRecord` prices, and `Position.avg_entry_price` are all `Decimal`. Use `Decimal(str(value))` when converting from float inputs. `PositionSnapshot` fields remain `float` (serialization DTO, not used for calculations). Redis serialization boundary: `str(decimal_value)` out, `Decimal(str(data["field"]))` in.
+- **LEGACY_MANUAL algo_id sync**: Both `redis_order_subscriber.py` (OMS) and `engine.py:_stamp_algo_id()` use `"LEGACY_MANUAL"` as fallback algo_id. Keep these in sync — mismatch breaks SEBI audit trail.
+- **PreTradeValidator check ordering**: Checks run cheapest → most expensive. `_check_quantity()` (O(1), no state) must be first. Never add expensive checks (e.g., DB lookups) before cheap validation.
+- **CQRS status authority**: `docs/TECHNICAL_SPEC.md` and `docs/DATA_FLOWS.md` are authoritative for integration status. CQRS read side is **BUILT, NOT LIVE** — projection consumer is wired but not actively reading from live topics. Do not upgrade status without verifying actual Kafka consumer group activity.
+
+### Code & Types
+- **Python 3.12 UnionType**: `get_type_hints()` with `X | None` returns `types.UnionType`, not `typing.Union`. Handle both in type-checking tests.
+- **IndicatorEngine location**: `services/strategy-engine/src/signal_pipeline/indicator_engine.py` is a re-export. Actual implementation is `packages/chetak-strategies/src/chetak_strategies/indicators/engine.py` — edit the package, not the re-export.
+- **NormalizedTick field**: Use `tick.price` not `tick.ltp` -- the field was renamed during the model consolidation.
+- **Signal.confidence clamped**: `Signal.__init__` clamps to [0, 1]. Strategies cannot set confidence > 1.0 or < 0.0.
+- **conftest.py loads everything**: `tests/conftest.py` imports `src.main` which triggers all OMS module imports. New test files in `tests/` inherit this.
+- **Prometheus metrics**: `oms/metrics.py` re-exports from `business_metrics.py`. Never create duplicate metric names. Always grep actual metric strings from `services/*/src/metrics.py` and `oms/monitoring/business_metrics.py` before writing docs or Grafana dashboards. Prefixes: `oms_`, `engine_`, `feed_`, `worker_`.
 - **Service file counts drift**: Service READMEs have file/module counts that silently become stale. When auditing docs, always verify counts with `find` / `Glob` rather than trusting documented numbers.
 
-## Test Count Baseline (2026-02-19)
+### Kafka & Redis
+- **Kafka topic names**: Hyphens (`order-events`) for EventBus, dots (`trading.events.orders`) for EventPublisher. See Kafka Topics Reference table below for full list.
+
+### Database
+- **Instruments table NULL unique constraint**: `UNIQUE (symbol, exchange, segment, expiry_date, strike_price, option_type)` includes nullable columns. PostgreSQL treats NULLs as distinct in UNIQUE, so `ON CONFLICT` won't match equity rows (where expiry/strike/option are NULL). Use `WHERE NOT EXISTS` pattern instead.
+
+### Docs & History
+- **Historical docs**: `docs/archive/` and `docs/progress/` are point-in-time records -- never update during renames.
+- **gRPC codegen**: `generate_protos.py` post-processes `_pb2_grpc.py` for relative imports. Use `grpcio-tools>=1.68.0,<1.69`. Codegen deps are in `scripts/requirements-codegen.txt`, NOT runtime requirements.
+
+## Test Count Baseline (2026-02-21)
 
 | Suite | Expected | Command |
 |-------|----------|---------|
-| Backend (forge) | 170 | `cd services/backend && pytest tests/ -v --ignore=tests/integration` |
-| Strategy Engine (brain) | 257 | `cd services/strategy-engine && pytest tests/ -v` |
+| Backend (forge) | 179 | `cd services/backend && pytest tests/ -v` |
+| Strategy Engine (brain) | 284 | `cd services/strategy-engine && pytest tests/ -v` |
 | Feed Processor (scout) | 42 | `cd services/feed-processor && pytest tests/ -v` |
 | Simulation (arena) | 25 | `cd services/simulation && pytest tests/ -v` |
-| Strategies | 65 | `cd packages/chetak-strategies && pytest tests/ -v` |
+| Strategies | 66 | `cd packages/chetak-strategies && pytest tests/ -v` |
 | Events | 7 | `cd packages/chetak-events && pytest tests/ -v` |
 | Projections | 15 | `cd packages/chetak-projections && pytest tests/ -v` |
 | Risk Common | 6 | `cd packages/chetak-risk-common && pytest tests/ -v` |
@@ -185,7 +214,7 @@ Available DI deps: `model_server` (ML inference), `fundamental_provider` (compan
 | Infra Common | 17 | `cd packages/chetak-infra-common && pytest tests/ -v` |
 | Analytics Common | 51 | `cd packages/chetak-analytics-common && pytest tests/ -v` |
 | Frontend (visor) | 223 | `cd services/frontend && npm test` |
-| **Total** | **934** | |
+| **Total** | **971** | |
 
 ## Redis Pub/Sub Channels
 
@@ -216,11 +245,11 @@ Skills are auto-discovered by Claude Code. Use `/help` to see available skills i
 
 | Asset | Path | Purpose |
 |-------|------|---------|
-| `/platform-audit` skill | `.claude/skills/platform-audit/SKILL.md` | 7-phase comprehensive audit (run weekly or after major changes) |
+| `/platform-audit` skill | `.claude/skills/platform-audit/SKILL.md` | 8-phase comprehensive audit (run weekly or after major changes) |
 | `platform-auditor` agent | `.claude/agents/platform-auditor.md` | Subagent for running the audit autonomously |
 | `continuous-hardening` agent | `.claude/agents/continuous-hardening.md` | Lightweight checks during everyday dev |
 
-**Audit phases**: Docs vs Code sync, Architecture review (quant/HFT), Agent/config validation, QCLAW layering, Test coverage, Context/memory sync, Report & remediate.
+**Audit phases**: Docs vs Code sync, Architecture review (quant/HFT), Agent/config validation, QCLAW layering, Implementation depth, Test coverage, Context/memory sync, Report & remediate.
 
 ### Review Agents
 
@@ -297,6 +326,8 @@ Quick commands:
 | Add risk check | `packages/chetak-risk-common/checks.py` + `@register_risk_check` |
 | Add Celery task | `services/worker/src/tasks/` + beat schedule in `celery_app.py` |
 | Modify tick pipeline | `processor.py` → `dispatcher.py` → `grpc_service.py` (scout) |
+| First-run setup | `scripts/bootstrap.sh` — seeds admin password, 8 strategies, 8 instruments, market data, Redis mappings |
+| Modify daily lifecycle | `lifecycle/daily_orchestrator.py` (brain) — phases call engine internals; `_kafka_producer` set by `main.py` |
 | Modify kill switch | `oms/guards/kill_switch.py` (Logic) + `oms/adapters/kill_switch_sync.py` (OMS broadcast/subscribe) + `communication/kill_switch_sync.py` (engine sync) + `chetak_models/kill_switch.py` (shared model) |
 
 ## Context Loading Priority
@@ -309,13 +340,4 @@ When starting work, read in this order:
 4. `docs/design/IMPLEMENTATION_STATUS.md` - current status
 5. Specific service's `README.md` - service-level context
 6. `docs/AGENT_WORKFLOWS.md` - agent roles & workflows
-
-## Parallel Work Guidelines
-
-When multiple agents work concurrently:
-
-1. **File Locking**: One agent per file at a time
-2. **Service Isolation**: Different agents can work on different pods
-3. **Shared Packages**: Coordinate changes to `packages/` directory
-4. **Test Before Commit**: Run tests in your pod before marking complete
 

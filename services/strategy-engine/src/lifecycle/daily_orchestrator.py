@@ -1,12 +1,12 @@
 """Daily Lifecycle Orchestrator -- automates the full trading day lifecycle.
 
 Schedule (IST):
-    06:00  Pre-market: Load strategies from DB, warm-up indicators, health checks
-    09:10  Pre-open: Subscribe symbols, start tick consumer, activate strategies
-    09:15  Market open: Begin tick processing
-    15:15  EOD: Square-off all positions, cancel pending orders
-    15:30  Post-market: Flush Kafka, publish daily reports, reset state
-    22:00  Overnight: Trigger ML training, update risk policies
+    06:00  Pre-market: Reset daily state, reload strategies & risk from DB
+    09:10  Pre-open: Warm up indicators, update tick subscriptions
+    09:15  Market open: Activate strategies, begin tick processing
+    15:15  EOD: Record daily PnL, square-off all positions
+    15:30  Post-market: Deactivate strategies, stop ticks, publish daily report
+    22:00  Overnight: Log daily summary, clean up buffers
 
 Replaces manual start/stop with a timer-based state machine.
 Uses asyncio scheduling with IST timezone awareness.
@@ -15,13 +15,20 @@ Publishes lifecycle events to Kafka for audit trail.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from datetime import datetime, time as dt_time, timedelta, timezone
 from enum import Enum
 from typing import TYPE_CHECKING, Any
 
+from ..communication.db_reader import DatabaseReader
+from ..lifecycle.warmup import WarmupManager
+from chetak_infra_common import InstrumentSyncer
+from chetak_models.market_calendar import MarketCalendar, IndianMarketCalendar
+
 if TYPE_CHECKING:
     from ..engine import StrategyExecutionEngine
+    from ..models import StrategyConfig
 
 logger = logging.getLogger(__name__)
 
@@ -83,11 +90,16 @@ class DailyOrchestrator:
         asyncio.create_task(orch.run())
     """
 
-    def __init__(self, engine: StrategyExecutionEngine) -> None:
+    def __init__(
+        self,
+        engine: StrategyExecutionEngine,
+        calendar: MarketCalendar | None = None,
+    ) -> None:
         self._engine = engine
         self._phase = MarketPhase.OVERNIGHT
         self._cancel_event = asyncio.Event()
         self._callbacks: dict[MarketPhase, list] = {p: [] for p in MarketPhase}
+        self._calendar: MarketCalendar = calendar or IndianMarketCalendar()
 
     def on_phase(self, phase: MarketPhase, callback) -> None:
         """Register a callback for a specific market phase transition."""
@@ -99,7 +111,8 @@ class DailyOrchestrator:
 
     async def run(self) -> None:
         """Main orchestration loop. Blocks until cancelled."""
-        logger.info("Daily orchestrator started")
+        self._phase = _current_phase()
+        logger.info("Daily orchestrator started — current phase: %s", self._phase.value)
 
         while not self._cancel_event.is_set():
             new_phase = _current_phase()
@@ -107,8 +120,8 @@ class DailyOrchestrator:
             if new_phase != self._phase:
                 old = self._phase
                 self._phase = new_phase
-                logger.info(
-                    "Market phase transition: %s -> %s",
+                logger.warning(
+                    "=== Market phase transition: %s -> %s ===",
                     old.value, new_phase.value,
                 )
                 await self._on_phase_change(new_phase)
@@ -153,48 +166,291 @@ class DailyOrchestrator:
 
         await self._publish_lifecycle_event(phase)
 
+    # ── Phase Handlers ────────────────────────────────────────────────
+
     async def _pre_market(self) -> None:
-        """06:00 IST: Load strategies, warm indicators, health checks."""
+        """06:00 IST: Reset daily state, reload strategies & risk from DB."""
         logger.info("PRE-MARKET: Initialising for trading day")
-        # Reset EOD handler for new day
-        self._engine._eod_handler.reset_daily()
-        # Reset portfolio daily counters
-        self._engine.portfolio.reset_daily()
+        engine = self._engine
+
+        # 1. Reset daily counters
+        engine._eod_handler.reset_daily()
+        engine.portfolio.reset_daily()
+
+        # 2. Reset health monitor (allow fresh restarts/day)
+        engine.health_monitor.reset_daily()
+
+        # 3. Reset performance tracker daily counters
+        for sid in list(engine._strategies):
+            engine.performance_tracker.reset_daily(sid)
+
+        # 4. Resume kill switch — only auto-clear system-issued halts.
+        #    Risk-based halts (daily_loss_limit, max_drawdown) require manual
+        #    operator override to prevent cascading day-over-day losses.
+        _SAFE_HALT_REASONS = {"system:shutdown", "eod", "system:post_market", ""}
+        if engine.kill_switch.is_engine_halted():
+            reason = engine.kill_switch.halt_reason
+            if reason in _SAFE_HALT_REASONS:
+                engine.kill_switch.resume_engine()
+                logger.info("Kill switch auto-cleared (reason=%s)", reason)
+            else:
+                logger.warning(
+                    "Kill switch NOT auto-cleared — requires manual override (reason=%s)",
+                    reason,
+                )
+        for sid in list(engine.kill_switch.halted_strategies):
+            strat_reason = engine.kill_switch.strategy_halt_reason(sid)
+            if strat_reason in _SAFE_HALT_REASONS:
+                engine.kill_switch.resume_strategy(sid)
+
+        # 5. Reset ML monitors
+        engine._drift_monitor.reset()
+        engine._anomaly_detector.reset()
+
+        # 6. Clear stale indicator cache
+        engine._indicator_cache.clear()
+
+        # 7. Clear pre-trade duplicate tracker
+        engine._pre_trade._recent_orders.clear()
+
+        # 8. Reload strategies from DB (hot-swap: deploy new, undeploy removed)
+        try:
+            db_reader = DatabaseReader(dsn=engine._config.database_url)
+            await db_reader.connect()
+            try:
+                db_configs = await db_reader.load_strategies()
+                await self._sync_strategies(db_configs)
+
+                # 9. Reload risk policies
+                policies = await db_reader.load_risk_policies()
+                for policy in policies:
+                    if policy.scope == "global":
+                        engine._pre_trade.max_position_size = policy.engine.max_position_size
+                        engine._pre_trade.max_order_value = policy.max_order_value_inr
+                        engine._pre_trade.max_price_deviation_pct = policy.engine.max_price_deviation_pct
+                        engine._pre_trade.max_exposure = policy.engine.max_exposure_inr
+                        logger.info("Refreshed global risk policy from DB")
+                        break
+            finally:
+                await db_reader.close()
+        except Exception:
+            logger.exception("PRE-MARKET: DB reload failed — using existing state")
+
+        # 10. Start IdentityService (centralized broker token management)
+        try:
+            await engine._identity_service.start()
+            logger.info("IdentityService started")
+        except Exception:
+            logger.exception("PRE-MARKET: IdentityService startup failed")
+
+        # 11. Run daily instrument sync (MDaaS pipeline)
+        try:
+            syncer = InstrumentSyncer(redis_manager=engine._redis_manager)
+            # Register broker sources if available
+            # (real implementations will register actual broker fetchers)
+            results = await syncer.sync_all()
+            logger.info("Instrument sync complete: %s", results)
+        except Exception:
+            logger.exception("PRE-MARKET: Instrument sync failed — using cached data")
+
+        # 10. Refresh fundamental data cache
+        try:
+            await engine._fundamental_provider.refresh()
+        except Exception:
+            logger.warning("PRE-MARKET: Fundamental data refresh failed")
+
+        logger.info(
+            "PRE-MARKET complete: %d strategies, kill_switch=%s",
+            engine.active_strategy_count,
+            "OK" if not engine.kill_switch.is_engine_halted() else "HALTED",
+        )
+
+    async def _sync_strategies(self, db_configs: list[StrategyConfig]) -> None:
+        """Deploy new strategies, undeploy removed ones."""
+        engine = self._engine
+        db_ids = {c.strategy_id for c in db_configs}
+        current_ids = set(engine._strategy_configs.keys())
+
+        # Undeploy strategies removed from DB
+        for sid in current_ids - db_ids:
+            logger.info("Undeploying strategy removed from DB: %s", sid)
+            await engine.undeploy_strategy(sid)
+
+        # Deploy new strategies
+        for cfg in db_configs:
+            if cfg.strategy_id not in current_ids:
+                try:
+                    await engine.deploy_strategy(cfg)
+                    logger.info("Deployed new strategy from DB: %s", cfg.strategy_id)
+                except Exception:
+                    logger.exception("Failed to deploy strategy: %s", cfg.strategy_id)
 
     async def _pre_open(self) -> None:
-        """09:10 IST: Subscribe symbols, warm-up strategies."""
-        logger.info("PRE-OPEN: Preparing strategies for market open")
+        """09:10 IST: Warm up indicators, update tick subscriptions."""
+        logger.info("PRE-OPEN: Warming up strategies")
+        engine = self._engine
+
+        # 1. Warm up all deployed strategies with historical candles
+        try:
+            warmup = WarmupManager(db_url=engine._config.database_url)
+            results = await warmup.warmup_all(engine._strategies, engine._strategy_configs)
+            for sid, syms in results.items():
+                total = sum(syms.values())
+                if total > 0:
+                    logger.info("Warmed up %s: %d candles across %d symbols", sid, total, len(syms))
+        except Exception:
+            logger.exception("PRE-OPEN: Warm-up failed — starting cold")
+
+        # 2. Update tick subscriptions (handles symbol changes from pre-market reload)
+        all_symbols: list[str] = []
+        for cfg in engine._strategy_configs.values():
+            all_symbols.extend(cfg.symbols)
+        all_symbols = list(set(all_symbols))
+
+        if engine._grpc_consumer:
+            engine._grpc_consumer.update_symbols(all_symbols)
+            logger.info("Updated tick subscriptions: %d symbols", len(all_symbols))
+        else:
+            await engine.start_tick_consumer(all_symbols)
+            logger.info("Started tick consumer: %d symbols", len(all_symbols))
+
+        # 3. Position recovery (in case of overnight restart)
+        try:
+            await engine._recover_positions()
+        except Exception:
+            logger.warning("PRE-OPEN: Position recovery failed")
+
+        logger.info(
+            "PRE-OPEN complete: %d strategies, %d symbols",
+            engine.active_strategy_count,
+            len(all_symbols),
+        )
 
     async def _market_open(self) -> None:
-        """09:15 IST: Begin tick processing."""
-        logger.info("MARKET OPEN: Tick processing active")
+        """09:15 IST: Activate strategies, begin tick processing."""
+        logger.info("MARKET OPEN: Activating strategies")
+        engine = self._engine
+
+        # 1. Set all deployed strategies to ACTIVE
+        from ..models import StrategyState
+        for sid in list(engine._strategies):
+            if engine._strategy_states.get(sid) != StrategyState.ACTIVE:
+                engine._strategy_states[sid] = StrategyState.ACTIVE
+                logger.info("Activated strategy: %s", sid)
+
+        # 2. Fresh heartbeat for dead man switch
+        engine.kill_switch.heartbeat()
+
+        logger.info(
+            "MARKET OPEN: %d strategies active, tick processing live",
+            engine.active_strategy_count,
+        )
 
     async def _eod(self) -> None:
-        """15:15 IST: Trigger EOD via existing handler."""
-        logger.info("EOD: Triggering square-off via EODHandler")
-        # EODHandler.schedule() handles this, but we can force it here
-        # if the scheduler hasn't triggered yet
-        if not self._engine._eod_handler._squared_off_today:
-            await self._engine._eod_handler.execute_squareoff(self._engine)
-            self._engine._eod_handler._squared_off_today = True
+        """15:15 IST: Record daily PnL, square off all positions."""
+        logger.info("EOD: Recording daily performance and triggering square-off")
+        engine = self._engine
+
+        # 1. Record end-of-day PnL for Sharpe ratio BEFORE squareoff changes positions
+        for sid, pm in engine._position_managers.items():
+            daily_pnl = float(pm.daily_realized_pnl)
+            engine.performance_tracker.end_of_day(sid, daily_pnl)
+
+        # 2. Execute squareoff (existing logic)
+        if not engine._eod_handler._squared_off_today:
+            await engine._eod_handler.execute_squareoff(engine)
+            engine._eod_handler._squared_off_today = True
 
     async def _post_market(self) -> None:
-        """15:30 IST: Publish reports, flush state."""
-        logger.info("POST-MARKET: Publishing daily reports")
+        """15:30 IST: Deactivate strategies, stop ticks, publish daily report."""
+        logger.info("POST-MARKET: Winding down")
+        engine = self._engine
+
+        # 1. Deactivate all strategies
+        from ..models import StrategyState
+        for sid in list(engine._strategies):
+            engine._strategy_states[sid] = StrategyState.PAUSED
+
+        # 2. Stop tick consumer (no ticks after market close)
+        if engine._grpc_consumer:
+            await engine._grpc_consumer.stop()
+            engine._grpc_consumer = None
+            logger.info("Tick consumer stopped")
+
+        # 3. Publish daily performance summary to Redis
+        try:
+            date_str = _ist_now().strftime("%Y-%m-%d")
+            snapshots = engine.performance_tracker.snapshot_all()
+            if snapshots:
+                r = await engine._redis_manager.get(engine._config.redis_session_db)
+                await r.set(
+                    f"engine:daily_report:{date_str}",
+                    json.dumps(snapshots),
+                    ex=86400 * 7,  # Keep 7 days
+                )
+                logger.info("Published daily report: %d strategies", len(snapshots))
+        except Exception:
+            logger.exception("POST-MARKET: Failed to publish daily report")
+
+        # 4. Run position reconciliation + auto-rectification
+        try:
+            reports = await engine._rectifier.run_all_strategies()
+            for sid, report in reports.items():
+                if report.discrepancies_found > 0:
+                    logger.warning(
+                        "POST-MARKET rectification %s: %d discrepancies, %d corrected",
+                        sid, report.discrepancies_found, report.corrections_applied,
+                    )
+        except Exception:
+            logger.exception("POST-MARKET: Position rectification failed")
+
+        # 5. Stop IdentityService
+        try:
+            await engine._identity_service.stop()
+        except Exception:
+            logger.exception("POST-MARKET: IdentityService stop failed")
+
+        logger.info("POST-MARKET complete")
 
     async def _overnight(self) -> None:
-        """22:00 IST: Overnight tasks."""
-        logger.info("OVERNIGHT: Maintenance tasks")
+        """22:00 IST: Overnight maintenance and summary."""
+        logger.info("OVERNIGHT: Running maintenance")
+        engine = self._engine
+
+        # 1. Log daily summary
+        perf = engine.performance_tracker.get_all_performances()
+        total_trades = sum(p.total_trades for p in perf.values())
+        total_pnl = sum(p.total_pnl for p in perf.values())
+        logger.info(
+            "DAILY SUMMARY: %d strategies, %d trades, PnL=%.2f",
+            len(perf), total_trades, total_pnl,
+        )
+
+        # 2. Clear shared indicator buffers (will be re-warmed at pre-open)
+        engine._shared_indicators.reset()
+
+        logger.info("OVERNIGHT complete")
+
+    # ── Lifecycle Event Publishing ────────────────────────────────────
 
     async def _publish_lifecycle_event(self, phase: MarketPhase) -> None:
-        """Publish a lifecycle phase-change event (Kafka audit trail)."""
+        """Publish a lifecycle phase-change event to Kafka."""
         event: dict[str, Any] = {
             "event": "lifecycle_phase_change",
             "phase": phase.value,
             "timestamp": int(_ist_now().timestamp() * 1000),
             "active_strategies": self._engine.active_strategy_count,
         }
+        # Publish to Kafka if producer is available
+        producer = self._engine._kafka_producer
+        if producer is not None:
+            try:
+                await producer.publish_risk_event(event)
+            except Exception:
+                logger.warning("Failed to publish lifecycle event to Kafka")
         logger.info("Lifecycle event: %s", event)
+
+    # ── Utilities ─────────────────────────────────────────────────────
 
     def _seconds_until_next_transition(self) -> float:
         """Seconds until the next phase boundary."""

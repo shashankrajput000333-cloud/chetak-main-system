@@ -56,6 +56,7 @@ class PreTradeValidator:
         Checks are ordered cheapest → most expensive.
         """
         checks = [
+            self._check_quantity(order),
             self._check_position_size(order, current_position),
             self._check_order_value(order),
             self._check_price_deviation(order, last_traded_price),
@@ -85,6 +86,15 @@ class PreTradeValidator:
         return RiskCheckResult(approved=True, check_name="all_passed")
 
     # ── Individual checks ──────────────────────────────────────────────
+
+    def _check_quantity(self, order: OrderRequest) -> RiskCheckResult:
+        if order.quantity <= 0:
+            return RiskCheckResult(
+                approved=False,
+                check_name="quantity",
+                reason=f"Invalid quantity: {order.quantity}",
+            )
+        return RiskCheckResult(approved=True, check_name="quantity")
 
     def _check_position_size(
         self, order: OrderRequest, current_position: int

@@ -132,8 +132,10 @@ class IndicatorEngine:
     def __init__(
         self,
         timeframes: list[str] | None = None,
+        warmup_bars: int = 20,
     ) -> None:
         self._timeframes = timeframes or ["1m"]
+        self._warmup_bars = warmup_bars
         self._states: dict[str, SymbolState] = {}
         # Validate timeframes
         for tf in self._timeframes:
@@ -171,7 +173,7 @@ class IndicatorEngine:
         indicators: dict[str, float] = {}
         for tf_name, tf_state in state.timeframes.items():
             candle_closed = self._update_candle(tf_state, tick)
-            if candle_closed and len(tf_state.candles) >= 5:
+            if candle_closed and len(tf_state.candles) >= self._warmup_bars:
                 tf_indicators = self._compute_indicators(
                     tf_state, state, tf_name
                 )
@@ -665,6 +667,10 @@ class IndicatorEngine:
             d_val = k_val
 
         return k_val, d_val
+
+    def reset(self) -> None:
+        """Clear all indicator buffers for a fresh trading day."""
+        self._states.clear()
 
     @staticmethod
     def _cci(

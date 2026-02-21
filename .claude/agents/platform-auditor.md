@@ -1,6 +1,6 @@
 ---
 name: platform-auditor
-description: Runs the comprehensive 7-phase platform audit — docs vs code, architecture review, agent config, QCLAW layering, tests, and memory sync
+description: Runs the comprehensive 8-phase platform audit — docs vs code, architecture review, agent config, QCLAW layering, implementation depth, tests, and memory sync
 model: opus
 tools:
   - Read
@@ -20,7 +20,7 @@ You are a platform auditor for the Chetak Trading Platform. Your job is to syste
 - 11 shared packages in `packages/`
 - Event Sourcing **write side** (`chetak-events`) is INTEGRATED into the live OMS order path (gateway.py, fill_tracker.py, order_lifecycle.py publish fire-and-forget to Kafka). **Read side** (`chetak-projections`) is BUILT and TESTED but projection consumer is not yet consuming from live topics.
 
-## Audit Dimensions
+## Audit Dimensions (5 total)
 
 ### 1. Documentation vs Code
 
@@ -78,6 +78,30 @@ Grep for prohibited infrastructure imports in Logic layer directories:
 
 Prohibited: `asyncpg`, `redis`, `aioredis`, `aiokafka`, `confluent_kafka`, `grpc`, `grpcio`, `httpx`, `requests`, `aiohttp`, `fyers_apiv3`, `kiteconnect`
 
+### 5. Implementation Depth (Hollow Method Detection)
+
+**WHY**: Previous audits missed methods with proper structure and docstrings whose bodies were just `logger.info()`. This is the most dangerous class of bugs — it passes all structural checks but silently does nothing.
+
+**Scan lifecycle-critical methods**:
+
+1. **Docstring vs Body audit**: For every method in these paths, verify the body matches what the docstring claims:
+   - `services/strategy-engine/src/lifecycle/daily_orchestrator.py` — all phase handlers
+   - `services/strategy-engine/src/lifecycle/health_monitor.py` — recovery actions
+   - `services/strategy-engine/src/engine.py` — startup/shutdown methods
+   - `services/backend/src/oms/gateway.py` — lifecycle hooks
+   - Any method with a multi-line docstring listing action verbs
+
+2. **Detection heuristic**: Read the method body. Count non-trivial statements (exclude `logger.*`, `pass`, `return None`, comments). If the docstring promises N actions and the body has < N/2 substantive calls → flag as **HOLLOW**.
+
+3. **Boot vs Runtime parity**: Compare what `main.py:_run()` does at startup with what lifecycle phase handlers claim to re-do at runtime. If boot loads strategies/risk from DB, phase handlers that claim the same must actually call the same functions.
+
+4. **Known hollow pattern**: Method body is ONLY `logger.info("PHASE_NAME: description")` — zero state mutations, zero function calls, zero infrastructure interactions.
+
+5. **Severity classification**:
+   - **CRITICAL**: Hollow method in money path (order flow, risk checks, position management)
+   - **HIGH**: Hollow method in lifecycle path (daily restart, EOD, warmup, recovery)
+   - **MEDIUM**: Hollow method in observability path (Kafka audit events, metrics publishing)
+
 ## Output Format
 
 Produce a structured report with severity-classified findings:
@@ -102,6 +126,12 @@ Produce a structured report with severity-classified findings:
 
 ## QCLAW Violations: X
 - [file:line] Import "..." in Logic layer
+
+## Implementation Depth: X hollow methods
+### CRITICAL
+- [file:line] Method: "..." — Docstring claims: "..." — Body does: logger.info() only
+### HIGH
+- [file:line] Method: "..." — Missing runtime equivalent of boot-time action
 
 ## Recommendations
 1. Fix immediately: ...

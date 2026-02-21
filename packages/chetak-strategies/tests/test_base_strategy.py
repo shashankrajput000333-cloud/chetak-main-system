@@ -70,6 +70,18 @@ def test_get_param() -> None:
     assert strategy.get_param("missing", 99) == 99
 
 
+def test_signal_confidence_clamped() -> None:
+    """Signal.confidence is clamped to [0, 1]."""
+    s1 = Signal("s", "SYM", SignalType.BUY, 100.0, confidence=1.5)
+    assert s1.confidence == 1.0
+
+    s2 = Signal("s", "SYM", SignalType.BUY, 100.0, confidence=-0.3)
+    assert s2.confidence == 0.0
+
+    s3 = Signal("s", "SYM", SignalType.BUY, 100.0, confidence=0.7)
+    assert s3.confidence == 0.7
+
+
 def test_cannot_instantiate_abc() -> None:
     """BaseStrategy itself cannot be instantiated."""
     with pytest.raises(TypeError):

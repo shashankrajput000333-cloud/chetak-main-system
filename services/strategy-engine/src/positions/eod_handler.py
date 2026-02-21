@@ -178,7 +178,10 @@ class EODHandler:
                 })
                 await publisher._redis.publish(cancel_channel, payload)
                 cancelled += 1
-                logger.info("EOD: cancel_all sent for strategy %s", sid)
+                logger.info(
+                    "EOD cancel request sent for %s — verification via ack channel",
+                    sid,
+                )
             except Exception:
                 logger.exception("EOD: failed to cancel orders for %s", sid)
 

@@ -1,12 +1,12 @@
 ---
 name: platform-audit
-description: Run a comprehensive 7-phase audit across code, docs, architecture, and agent config — then harden all findings
+description: Run a comprehensive 8-phase audit across code, docs, architecture, agent config, and implementation depth — then harden all findings
 user-invocable: true
 ---
 
 # Platform Audit & Hardening
 
-Systematic audit of the Chetak Trading Platform across 7 phases. Run periodically (weekly recommended) or after major changes.
+Systematic audit of the Chetak Trading Platform across 8 phases. Run periodically (weekly recommended) or after major changes.
 
 ## Phase 1: Documentation vs Code Sync
 
@@ -130,7 +130,60 @@ asyncpg, redis, aioredis, aiokafka, confluent_kafka, grpc, grpcio,
 httpx, requests, aiohttp, fyers_apiv3, kiteconnect
 ```
 
-## Phase 5: Test Coverage Verification
+## Phase 5: Implementation Depth Verification
+
+**WHY THIS PHASE EXISTS**: Three previous audits missed hollow implementations — methods with proper structure, docstrings, and call sites whose bodies were just `logger.info()`. This phase catches "looks complete but does nothing" code.
+
+### Steps
+
+1. **Lifecycle method substance audit**:
+```
+Read each method body in these lifecycle-critical files:
+- services/strategy-engine/src/lifecycle/daily_orchestrator.py
+- services/strategy-engine/src/lifecycle/health_monitor.py
+- services/strategy-engine/src/engine.py (startup/shutdown/recovery)
+- services/backend/src/oms/gateway.py (lifecycle hooks)
+
+For each method with a multi-line docstring:
+- Extract action verbs from docstring (load, warm, subscribe, flush, publish, trigger, update, refresh, connect)
+- Count substantive statements in body (exclude: logger.*, pass, return None, comments, trivial assignments)
+- If claimed actions > 2x actual substantive statements → flag as HOLLOW
+```
+
+2. **Boot vs Runtime parity**:
+```
+Compare main.py:_run() boot sequence with daily_orchestrator phase handlers:
+- Boot does DB strategy load → Does any phase handler reload strategies? (should: pre_market)
+- Boot does risk policy load → Does any phase handler refresh policies? (should: pre_market)
+- Boot does indicator warmup → Does any phase handler re-warm? (should: pre_market)
+- Boot subscribes tick consumer → Does pre_open re-subscribe for symbol changes?
+If boot does X but no runtime path re-does X → flag as MISSING_RUNTIME_EQUIVALENT
+```
+
+3. **Kafka publish verification**:
+```
+For any method claiming "publish to Kafka" in its docstring:
+- Verify it actually calls KafkaProducerManager.publish() or fire_and_forget()
+- logger.info({"event": ...}) is NOT a Kafka publish — it's a log
+```
+
+4. **NotImplementedError stub scan**:
+```
+Grep for 'raise NotImplementedError' across all services.
+For each hit, verify it's either:
+(a) An ABC method intended to be overridden, OR
+(b) A documented known gap in MEMORY.md/IMPLEMENTATION_STATUS.md
+Flag any undocumented NotImplementedError in non-ABC classes.
+```
+
+### Severity Classification
+
+- **CRITICAL**: Hollow method in money/order path
+- **HIGH**: Hollow method in daily lifecycle (strategy reload, risk refresh, EOD, recovery)
+- **MEDIUM**: Hollow method in observability (Kafka audit events, report generation)
+- **LOW**: Hollow method in non-critical paths (overnight maintenance)
+
+## Phase 6: Test Coverage Verification
 
 ```bash
 # Run all test suites and capture counts
@@ -144,13 +197,13 @@ cd services/frontend && npm test -- --run 2>&1 | tail -5
 
 Compare counts against MEMORY.md baselines. Flag any regressions.
 
-## Phase 6: Context & Memory Sync
+## Phase 7: Context & Memory Sync
 
 1. **CLAUDE.md**: Verify all file patterns, pod references, and gotchas are current
 2. **MEMORY.md**: Verify architecture notes match actual code
 3. **Progress docs**: Create `docs/progress/YYYY-MM-DD-NN.md` for this audit session
 
-## Phase 7: Report & Remediate
+## Phase 8: Report & Remediate
 
 ### Output Format
 
@@ -162,6 +215,7 @@ Compare counts against MEMORY.md baselines. Flag any regressions.
 - Architecture: X findings (Y CRITICAL, Z HIGH)
 - Agent/Config: X stale, Y missing
 - QCLAW violations: X
+- Implementation depth: X hollow methods (Y CRITICAL, Z HIGH)
 - Test regressions: X
 
 ## CRITICAL Findings (fix immediately)

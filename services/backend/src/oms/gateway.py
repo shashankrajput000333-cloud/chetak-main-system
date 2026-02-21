@@ -60,9 +60,10 @@ class LocalOMSGateway(OMSGateway):
         self._symbol_orders: dict[str, list[str]] = {}  # symbol -> [order_ids]
         self._broker_map: dict[str, str] = {}  # order_id -> broker_name
 
-        # Idempotency: map idempotency_key -> order_id for duplicate prevention.
-        # Entries auto-expire after the trading session.
-        self._idempotency_map: dict[str, str] = {}
+        # Idempotency: map idempotency_key -> (order_id, timestamp) with TTL eviction.
+        # Keys older than 24h are auto-evicted to prevent memory leaks and
+        # cross-session collisions (audit fix #9).
+        self._idempotency_map: OrderedDict[str, tuple[str, float]] = OrderedDict()
 
         # Components (wired in configure)
         self._router: OrderRouter | None = None
@@ -127,6 +128,17 @@ class LocalOMSGateway(OMSGateway):
             if not evicted:
                 break  # all remaining orders are open, stop evicting
 
+    def _evict_stale_idempotency_keys(self, max_age_s: float = 86400.0) -> None:
+        """Evict idempotency keys older than max_age_s (default 24h)."""
+        import time as _time
+        now = _time.time()
+        while self._idempotency_map:
+            key, (oid, ts) = next(iter(self._idempotency_map.items()))
+            if now - ts > max_age_s:
+                del self._idempotency_map[key]
+            else:
+                break  # Ordered by insertion time, rest are newer
+
     # ── Guard methods ─────────────────────────────────────────────
 
     def _check_kill_switch(self, request: OrderRequest) -> OrderAck | None:
@@ -151,10 +163,14 @@ class LocalOMSGateway(OMSGateway):
 
     def _check_idempotency(self, request: OrderRequest) -> OrderAck | None:
         """Return duplicate OrderAck if idempotency key already processed, else None."""
+        import time as _time
+        # Auto-evict stale keys (24h TTL)
+        self._evict_stale_idempotency_keys()
+
         idem_key = getattr(request, "idempotency_key", None) or ""
         if not idem_key or idem_key not in self._idempotency_map:
             return None
-        existing_id = self._idempotency_map[idem_key]
+        existing_id, _ts = self._idempotency_map[idem_key]
         existing = self._orders.get(existing_id)
         logger.info("Idempotent duplicate detected: key=%s -> order=%s", idem_key, existing_id)
         return OrderAckFactory.duplicate(
@@ -190,6 +206,8 @@ class LocalOMSGateway(OMSGateway):
             return ack
         if ack := self._check_risk_pipeline(request):
             return ack
+        if request.quantity <= 0:
+            return OrderAckFactory.rejected(request, "quantity must be positive")
 
         order_id = str(uuid.uuid4())
         managed = ManagedOrder(order_id=order_id, request=request)
@@ -198,10 +216,10 @@ class LocalOMSGateway(OMSGateway):
         self._symbol_orders.setdefault(request.symbol, []).append(order_id)
         self._evict_completed_orders()
 
-        # Register idempotency key for this order
+        # Register idempotency key for this order (with timestamp for TTL eviction)
         idem_key = getattr(request, "idempotency_key", None) or ""
         if idem_key:
-            self._idempotency_map[idem_key] = order_id
+            self._idempotency_map[idem_key] = (order_id, _time.time())
 
         managed.latency_waterfall["risk_checks_done"] = int(_time.time() * 1000)
 
@@ -295,9 +313,9 @@ class LocalOMSGateway(OMSGateway):
             await self._fill_tracker.record_fill(
                 order_id=order_id,
                 fill_qty=fill_qty,
-                fill_price=fill_price,
+                fill_price=d_fill_price,
                 broker_fill_id=broker_fill_id,
-                fees=fees,
+                fees=d_fees,
                 managed_order=self._orders.get(order_id),
             )
 
@@ -415,8 +433,19 @@ class LocalOMSGateway(OMSGateway):
                 except Exception:
                     logger.exception("Failed to fetch orders from %s", broker_name)
 
-        # Build OMS positions (aggregated from fills)
+        # Build OMS positions (aggregated from fills — audit fix #14)
         oms_positions: dict[str, dict[str, Any]] = {}
+        for managed in self._orders.values():
+            if managed.status == OrderStatus.FILLED:
+                sym = managed.request.symbol
+                entry = oms_positions.setdefault(
+                    sym, {"symbol": sym, "quantity": 0, "avg_price": 0.0, "fill_count": 0}
+                )
+                qty = managed.request.quantity
+                if managed.request.side.value == "SELL":
+                    qty = -qty
+                entry["quantity"] += qty
+                entry["fill_count"] += 1
         # Build OMS open orders
         oms_open_orders = [
             {

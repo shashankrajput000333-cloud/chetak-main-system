@@ -249,6 +249,13 @@ class OrderPublisher:
         import time as _time
         from decimal import Decimal, ROUND_HALF_UP
 
+        if order.price <= 0:
+            logger.error(
+                "Paper fill skipped: zero/negative price. symbol=%s strategy=%s",
+                order.symbol, order.strategy_id,
+            )
+            return
+
         self._paper_order_counter += 1
 
         # Apply slippage: BUY fills higher, SELL fills lower

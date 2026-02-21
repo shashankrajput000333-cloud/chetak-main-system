@@ -1,0 +1,309 @@
+#!/usr/bin/env bash
+# =============================================================================
+# scripts/bootstrap.sh -- First-run setup for Chetak Trading Platform
+# =============================================================================
+# Idempotent: safe to re-run. Skips data that already exists.
+#
+# Prerequisites: Docker stack running (docker compose up -d)
+# Usage: bash scripts/bootstrap.sh [--password <admin_pw>] [--skip-market-data] [--days N]
+#
+# Steps performed:
+#   1. Check Docker prerequisites (vault, pulse, forge containers)
+#   2. Set admin password (bcrypt hash via forge container)
+#   3. Seed 8 strategies into DB
+#   4. Seed 8 instruments into DB
+#   5. Seed synthetic market data (30 days OHLCV)
+#   6. Seed Redis symbol-broker mappings
+#   7. Verify everything
+# =============================================================================
+
+set -euo pipefail
+
+# ── Colors & helpers ─────────────────────────────────────────────
+RED='\033[0;31m'
+GREEN='\033[0;32m'
+YELLOW='\033[1;33m'
+CYAN='\033[0;36m'
+BOLD='\033[1m'
+NC='\033[0m'
+
+info()  { echo -e "${CYAN}[INFO]${NC}  $*"; }
+ok()    { echo -e "${GREEN}[ OK ]${NC}  $*"; }
+warn()  { echo -e "${YELLOW}[WARN]${NC}  $*"; }
+fail()  { echo -e "${RED}[FAIL]${NC}  $*"; exit 1; }
+step()  { echo -e "\n${BOLD}── Step $1: $2${NC}"; }
+
+# ── Argument parsing ─────────────────────────────────────────────
+PASSWORD=""
+SKIP_MARKET_DATA=false
+DAYS=30
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --password)
+      PASSWORD="$2"; shift 2 ;;
+    --skip-market-data)
+      SKIP_MARKET_DATA=true; shift ;;
+    --days)
+      DAYS="$2"; shift 2 ;;
+    -h|--help)
+      echo "Usage: bash scripts/bootstrap.sh [OPTIONS]"
+      echo ""
+      echo "First-run setup: admin password, strategies, instruments, market data, Redis."
+      echo "Idempotent -- safe to re-run."
+      echo ""
+      echo "Options:"
+      echo "  --password <pw>      Admin password (or set CHETAK_ADMIN_PASSWORD env var)"
+      echo "  --skip-market-data   Skip synthetic OHLCV data generation"
+      echo "  --days N             Trading days of market data to generate (default: 30)"
+      echo "  -h, --help           Show this help"
+      exit 0
+      ;;
+    *) fail "Unknown option: $1. Use --help for usage." ;;
+  esac
+done
+
+# Resolve password: CLI flag > env var > interactive prompt
+if [[ -z "$PASSWORD" ]]; then
+  PASSWORD="${CHETAK_ADMIN_PASSWORD:-}"
+fi
+if [[ -z "$PASSWORD" ]]; then
+  read -rsp "Enter admin password: " PASSWORD
+  echo
+  [[ -z "$PASSWORD" ]] && fail "Password cannot be empty"
+fi
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# ── DB helper ────────────────────────────────────────────────────
+DB_CONTAINER="chetak-vault"
+DB_USER="chetak"
+DB_NAME="trading_db"
+
+psql_exec() {
+  docker exec "$DB_CONTAINER" psql -U "$DB_USER" -d "$DB_NAME" -tAc "$1"
+}
+
+psql_batch() {
+  docker exec "$DB_CONTAINER" psql -U "$DB_USER" -d "$DB_NAME" -c "$1"
+}
+
+# =================================================================
+# Step 1: Prerequisites
+# =================================================================
+step 1 "Checking prerequisites"
+
+docker info > /dev/null 2>&1 || fail "Docker is not running"
+ok "Docker is running"
+
+for container in chetak-vault chetak-pulse chetak-forge; do
+  info "Waiting for $container..."
+  for i in $(seq 1 30); do
+    health=$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$container" 2>/dev/null || echo "missing")
+    running=$(docker inspect -f '{{.State.Running}}' "$container" 2>/dev/null || echo "false")
+
+    if [[ "$health" == "healthy" ]]; then
+      ok "$container is healthy"
+      break
+    elif [[ "$health" == "none" && "$running" == "true" ]]; then
+      ok "$container is running (no healthcheck)"
+      break
+    fi
+
+    if [[ "$i" -eq 30 ]]; then
+      fail "$container not ready after 30s (health=$health, running=$running)"
+    fi
+    sleep 1
+  done
+done
+
+# =================================================================
+# Step 2: Set admin password
+# =================================================================
+step 2 "Setting admin password"
+
+# Generate bcrypt hash inside forge container (same bcrypt version as backend)
+# Password is piped via stdin to avoid shell escaping issues
+HASH=$(echo -n "$PASSWORD" | docker exec -i chetak-forge python3 -c "
+import bcrypt, sys
+pw = sys.stdin.buffer.read()
+print(bcrypt.hashpw(pw, bcrypt.gensalt()).decode())
+")
+
+if [[ -z "$HASH" || ${#HASH} -lt 50 ]]; then
+  fail "Failed to generate bcrypt hash (got: '$HASH')"
+fi
+
+psql_exec "UPDATE users SET hashed_password = '${HASH}', is_admin = TRUE WHERE username = 'admin';"
+ok "Admin password set (user: admin)"
+
+# =================================================================
+# Step 3: Seed strategies
+# =================================================================
+step 3 "Seeding strategies (8 types)"
+
+psql_batch "
+INSERT INTO strategies (strategy_id, strategy_type, name, parameters, is_active) VALUES
+  ('ema-crossover-1',       'ema_crossover',      'EMA Crossover',
+    '{\"symbols\":[\"NSE:RELIANCE\",\"NSE:HDFCBANK\"],\"fast\":9,\"slow\":21,\"risk_budget\":50000}',
+    TRUE),
+  ('momentum-intraday-1',   'momentum_intraday',  'Momentum Intraday',
+    '{\"symbols\":[\"NSE:NIFTY50\",\"NSE:BANKNIFTY\"],\"lookback\":20,\"risk_budget\":50000}',
+    TRUE),
+  ('mean-reversion-1',      'mean_reversion',     'Mean Reversion',
+    '{\"symbols\":[\"NSE:TCS\",\"NSE:INFY\"],\"window\":20,\"z_threshold\":2.0,\"risk_budget\":50000}',
+    TRUE),
+  ('ml-signal-1',           'ml_signal',          'ML Signal',
+    '{\"symbols\":[\"NSE:RELIANCE\"],\"model_name\":\"default\",\"risk_budget\":50000}',
+    FALSE),
+  ('vwap-reversion-1',      'vwap_reversion',     'VWAP Reversion',
+    '{\"symbols\":[\"NSE:SBIN\",\"NSE:ICICIBANK\"],\"deviation_pct\":1.5,\"risk_budget\":50000}',
+    TRUE),
+  ('macd-momentum-1',       'macd_momentum',      'MACD Momentum',
+    '{\"symbols\":[\"NSE:HDFCBANK\",\"NSE:TCS\"],\"fast\":12,\"slow\":26,\"signal\":9,\"risk_budget\":50000}',
+    TRUE),
+  ('supertrend-follow-1',   'supertrend_follow',  'Supertrend Follow',
+    '{\"symbols\":[\"NSE:NIFTY50\"],\"period\":10,\"multiplier\":3.0,\"risk_budget\":50000}',
+    TRUE),
+  ('stochastic-scalper-1',  'stochastic_scalper', 'Stochastic Scalper',
+    '{\"symbols\":[\"NSE:BANKNIFTY\"],\"k_period\":14,\"d_period\":3,\"risk_budget\":50000}',
+    TRUE)
+ON CONFLICT (strategy_id) DO NOTHING;
+"
+
+ACTIVE=$(psql_exec "SELECT count(*) FROM strategies WHERE is_active = TRUE;")
+TOTAL=$(psql_exec "SELECT count(*) FROM strategies;")
+ok "Strategies: $ACTIVE active / $TOTAL total"
+
+# =================================================================
+# Step 4: Seed instruments
+# =================================================================
+step 4 "Seeding instruments (8 equities)"
+
+# instruments unique constraint includes nullable columns (expiry_date, strike_price,
+# option_type) which are NULL for equities. PostgreSQL treats NULLs as distinct in
+# UNIQUE constraints, so ON CONFLICT won't match. Use WHERE NOT EXISTS instead.
+psql_batch "
+INSERT INTO instruments (symbol, exchange, segment, lot_size, tick_size, sector)
+SELECT v.symbol, v.exchange, v.segment, v.lot_size, v.tick_size::numeric, v.sector
+FROM (VALUES
+  ('NSE:NIFTY50',   'NSE', 'IDX', 50, '0.05', 'Index'),
+  ('NSE:BANKNIFTY', 'NSE', 'IDX', 25, '0.05', 'Index'),
+  ('NSE:RELIANCE',  'NSE', 'EQ',   1, '0.05', 'Energy'),
+  ('NSE:HDFCBANK',  'NSE', 'EQ',   1, '0.05', 'Banking'),
+  ('NSE:TCS',       'NSE', 'EQ',   1, '0.05', 'IT'),
+  ('NSE:INFY',      'NSE', 'EQ',   1, '0.05', 'IT'),
+  ('NSE:SBIN',      'NSE', 'EQ',   1, '0.05', 'Banking'),
+  ('NSE:ICICIBANK', 'NSE', 'EQ',   1, '0.05', 'Banking')
+) AS v(symbol, exchange, segment, lot_size, tick_size, sector)
+WHERE NOT EXISTS (
+  SELECT 1 FROM instruments i
+  WHERE i.symbol = v.symbol AND i.exchange = v.exchange AND i.segment = v.segment
+);
+"
+
+INST_COUNT=$(psql_exec "SELECT count(*) FROM instruments;")
+ok "Instruments in DB: $INST_COUNT"
+
+# =================================================================
+# Step 5: Seed market data
+# =================================================================
+if [[ "$SKIP_MARKET_DATA" == "true" ]]; then
+  step 5 "Skipping market data (--skip-market-data)"
+else
+  step 5 "Seeding market data ($DAYS trading days)"
+
+  EXISTING=$(psql_exec "SELECT count(*) FROM market_data.ohlcv_1m;" 2>/dev/null || echo "0")
+  if [[ "$EXISTING" -gt 0 ]]; then
+    info "Found $EXISTING existing rows in ohlcv_1m (will upsert)"
+  fi
+
+  if python3 -c "import psycopg2" 2>/dev/null; then
+    python3 "$SCRIPT_DIR/seed_market_data.py" --days "$DAYS" --host localhost --port 5432
+    ok "Market data seeded"
+  else
+    warn "psycopg2-binary not installed on host"
+    warn "Install it and re-run, or run manually:"
+    warn "  pip install psycopg2-binary"
+    warn "  python3 scripts/seed_market_data.py --days $DAYS"
+  fi
+fi
+
+# =================================================================
+# Step 6: Seed Redis
+# =================================================================
+step 6 "Seeding Redis (symbol-broker mappings)"
+
+REDIS_CONTAINER="chetak-pulse"
+
+if command -v redis-cli &> /dev/null; then
+  bash "$SCRIPT_DIR/seed-data.sh"
+  ok "Redis data seeded (via host redis-cli)"
+else
+  info "redis-cli not on host, using docker exec"
+
+  # Symbol-broker mappings (Redis DB 2)
+  docker exec "$REDIS_CONTAINER" redis-cli -n 2 HSET symbol:NSE:NIFTY50    primary fyers   secondary zerodha > /dev/null
+  docker exec "$REDIS_CONTAINER" redis-cli -n 2 HSET symbol:NSE:BANKNIFTY  primary fyers   secondary zerodha > /dev/null
+  docker exec "$REDIS_CONTAINER" redis-cli -n 2 HSET symbol:NSE:RELIANCE   primary zerodha secondary fyers   > /dev/null
+  docker exec "$REDIS_CONTAINER" redis-cli -n 2 HSET symbol:NSE:HDFCBANK   primary zerodha secondary fyers   > /dev/null
+  docker exec "$REDIS_CONTAINER" redis-cli -n 2 HSET symbol:NSE:TCS        primary zerodha secondary fyers   > /dev/null
+  docker exec "$REDIS_CONTAINER" redis-cli -n 2 HSET symbol:NSE:INFY       primary zerodha secondary fyers   > /dev/null
+  docker exec "$REDIS_CONTAINER" redis-cli -n 2 HSET symbol:NSE:SBIN       primary zerodha secondary fyers   > /dev/null
+  docker exec "$REDIS_CONTAINER" redis-cli -n 2 HSET symbol:NSE:ICICIBANK  primary zerodha secondary fyers   > /dev/null
+
+  # Strategy configs
+  docker exec "$REDIS_CONTAINER" redis-cli -n 2 HSET strategy:ema-crossover \
+    name "EMA Crossover" type ema_crossover symbols "NSE:RELIANCE,NSE:HDFCBANK" \
+    params '{"fast":9,"slow":21}' status stopped > /dev/null
+  docker exec "$REDIS_CONTAINER" redis-cli -n 2 HSET strategy:momentum \
+    name "Momentum Intraday" type momentum_intraday symbols "NSE:NIFTY50,NSE:BANKNIFTY" \
+    params '{"lookback":20}' status stopped > /dev/null
+
+  ok "Redis data seeded (via docker exec)"
+fi
+
+# =================================================================
+# Step 7: Verification
+# =================================================================
+step 7 "Verifying setup"
+
+ADMIN_OK=$(psql_exec "SELECT count(*) FROM users WHERE username = 'admin' AND hashed_password IS NOT NULL AND is_admin = TRUE;")
+ACTIVE_STRATEGIES=$(psql_exec "SELECT count(*) FROM strategies WHERE is_active = TRUE;")
+TOTAL_STRATEGIES=$(psql_exec "SELECT count(*) FROM strategies;")
+TOTAL_INSTRUMENTS=$(psql_exec "SELECT count(*) FROM instruments;")
+
+if [[ "$SKIP_MARKET_DATA" != "true" ]]; then
+  OHLCV_ROWS=$(psql_exec "SELECT count(*) FROM market_data.ohlcv_1m;" 2>/dev/null || echo "0")
+else
+  OHLCV_ROWS="(skipped)"
+fi
+
+REDIS_SYMBOLS=$(docker exec "$REDIS_CONTAINER" redis-cli -n 2 KEYS 'symbol:*' 2>/dev/null | wc -l | tr -d ' ')
+
+echo ""
+echo -e "${BOLD}  Resource                        Value${NC}"
+echo "  ──────────────────────────────────────"
+
+if [[ "$ADMIN_OK" == "1" ]]; then
+  printf "  %-32s ${GREEN}%s${NC}\n" "Admin user (password set)" "YES"
+else
+  printf "  %-32s ${RED}%s${NC}\n" "Admin user (password set)" "NO"
+fi
+printf "  %-32s %s\n" "Strategies (active / total)" "$ACTIVE_STRATEGIES / $TOTAL_STRATEGIES"
+printf "  %-32s %s\n" "Instruments"                 "$TOTAL_INSTRUMENTS"
+printf "  %-32s %s\n" "Market data rows (ohlcv_1m)" "$OHLCV_ROWS"
+printf "  %-32s %s\n" "Redis symbol mappings"        "$REDIS_SYMBOLS"
+
+# =================================================================
+# Next steps
+# =================================================================
+echo ""
+echo -e "${BOLD}── Next Steps${NC}"
+echo ""
+echo "  1. Open http://localhost:3000 and log in as  admin / <your-password>"
+echo "  2. Configure broker credentials in .env (FYERS_APP_ID, FYERS_SECRET_KEY, etc.)"
+echo "  3. Start paper trading:  POST /api/v1/paper-trading/start"
+echo "  4. Open Grafana:         http://localhost:3001  (admin / admin)"
+echo ""
+ok "Bootstrap complete!"

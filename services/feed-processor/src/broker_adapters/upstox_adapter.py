@@ -110,9 +110,14 @@ class UpstoxAdapter(BrokerAdapterBase):
         The raw dict is produced by ``_decode_protobuf`` after decoding the
         binary protobuf message from the WebSocket.
         """
+        ts = raw.get("exchange_timestamp", 0)
+        # Ensure millisecond precision (Upstox sometimes sends seconds for LTPC)
+        if ts > 0 and ts < 1e12:
+            ts *= 1_000
+
         return NormalizedTick(
             symbol=raw.get("instrument_token", ""),
-            timestamp=raw.get("exchange_timestamp", 0),
+            timestamp=ts,
             price=raw.get("last_traded_price", 0.0),
             volume=int(raw.get("volume", 0)),
             bid=raw.get("best_bid_price", 0.0),

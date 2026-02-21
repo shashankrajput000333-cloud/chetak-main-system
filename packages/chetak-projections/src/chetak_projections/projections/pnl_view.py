@@ -25,14 +25,23 @@ class PnLView(BaseProjection):
     Columns: time, user_id, symbol, realized_pnl, holding_seconds
     """
     
-    def __init__(self, db_engine: AsyncEngine):
-        super().__init__("PnLView")
+    def __init__(self, db_engine: AsyncEngine, redis_client: redis.Redis):
+        super().__init__("PnLView", redis_client)
         self.db = db_engine
     
     async def handle_event(self, event: BaseEvent) -> None:
-        """Dispatch event to specific handlers."""
+        """Dispatch event to specific handlers with idempotency guard."""
+        if not event.event_id:
+            logger.warning("Event missing event_id, processing without idempotency guard")
+        elif await self.is_processed(event.event_id):
+            logger.debug("Event %s already processed by PnLView, skipping", event.event_id)
+            return
+
         if isinstance(event, PositionClosedEvent):
             await self._handle_position_closed(event)
+
+        if event.event_id:
+            await self.mark_processed(event.event_id)
     
     async def _handle_position_closed(self, event: PositionClosedEvent) -> None:
         """Record realized P&L from closed position."""

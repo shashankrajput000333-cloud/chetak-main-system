@@ -29,17 +29,25 @@ class PositionView(BaseProjection):
     """
     
     def __init__(self, redis_client: redis.Redis):
-        super().__init__("PositionView")
-        self.redis = redis_client
+        super().__init__("PositionView", redis_client)
     
     async def handle_event(self, event: BaseEvent) -> None:
-        """Dispatch event to specific handlers."""
+        """Dispatch event to specific handlers with idempotency guard."""
+        if not event.event_id:
+            logger.warning("Event missing event_id, processing without idempotency guard")
+        elif await self.is_processed(event.event_id):
+            logger.debug("Event %s already processed by PositionView, skipping", event.event_id)
+            return
+
         if isinstance(event, OrderFilledEvent):
             await self._handle_order_filled(event)
         elif isinstance(event, PositionUpdatedEvent):
             await self._handle_position_updated(event)
         elif isinstance(event, PositionClosedEvent):
             await self._handle_position_closed(event)
+        
+        if event.event_id:
+            await self.mark_processed(event.event_id)
     
     async def _handle_order_filled(self, event: OrderFilledEvent) -> None:
         """Update position based on order fill."""

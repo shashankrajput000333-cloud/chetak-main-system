@@ -14,6 +14,7 @@ from __future__ import annotations
 import logging
 
 from chetak_infra_common import KafkaProducerManager
+from chetak_infra_common.kafka_config import make_producer_config, TopicClass
 
 from ..models import Signal
 
@@ -22,6 +23,10 @@ logger = logging.getLogger(__name__)
 
 class KafkaEventProducer:
     """Publish strategy signals and risk events to Kafka.
+
+    Uses ``kafka_config`` for topic-class-aware producer settings:
+    - Signals: EVENTS class (acks=all, LZ4, batched)
+    - Risk events: EVENTS class (acks=all, LZ4, batched)
 
     Usage::
 
@@ -40,7 +45,17 @@ class KafkaEventProducer:
     ) -> None:
         self._topic_signals = topic_signals
         self._topic_risk = topic_risk
-        self._mgr = KafkaProducerManager(bootstrap_servers=bootstrap_servers)
+        # Use topic-class-aware config from kafka_config module
+        config = make_producer_config(
+            topic_class=TopicClass.EVENTS,
+            bootstrap_servers=bootstrap_servers,
+        )
+        self._mgr = KafkaProducerManager(
+            bootstrap_servers=bootstrap_servers,
+            compression_type=config.get("compression_type", "lz4"),
+            acks=config.get("acks", "all"),
+            linger_ms=config.get("linger_ms", 10),
+        )
 
     async def start(self) -> None:
         """Start the Kafka producer."""

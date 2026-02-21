@@ -91,6 +91,9 @@ class AdaptiveSizer:
         if price <= 0:
             return 0
 
+        # Clamp drawdown to valid range
+        current_drawdown_pct = max(0.0, min(current_drawdown_pct, 100.0))
+
         # 1. Half-Kelly fraction
         kelly_scale = self._kelly_scale(win_rate, avg_win, avg_loss)
 
@@ -162,5 +165,8 @@ class AdaptiveSizer:
 
         # Linear interpolation: _DD_BRAKE_START → max_dd → 1.0 → 0.1
         range_dd = self._max_dd_limit - _DD_BRAKE_START
+        if range_dd <= 0.01:  # Epsilon guard
+            return _DD_BRAKE_FLOOR
+            
         progress = (current_drawdown_pct - _DD_BRAKE_START) / range_dd
         return 1.0 - progress * (1.0 - _DD_BRAKE_FLOOR)

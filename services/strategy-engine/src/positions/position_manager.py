@@ -26,20 +26,17 @@ from chetak_strategies.position_sizing import (
     kelly_criterion,
     volatility_adjusted,
 )
+from chetak_infra_common.precision import to_money, ZERO as _ZERO
 
 from ..metrics import DAILY_PNL, OPEN_POSITIONS
 from ..models import Entry, NormalizedTick, OrderFill, OrderSide, Position
 
 logger = logging.getLogger(__name__)
 
-_ZERO = Decimal("0")
-
 
 def _to_decimal(value: float | Decimal | int) -> Decimal:
-    """Convert a numeric value to Decimal safely."""
-    if isinstance(value, Decimal):
-        return value
-    return Decimal(str(value))
+    """Convert a numeric value to Decimal safely (delegates to precision.to_money)."""
+    return to_money(value)
 
 
 class PositionManager:

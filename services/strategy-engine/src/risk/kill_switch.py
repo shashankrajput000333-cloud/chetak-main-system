@@ -47,6 +47,7 @@ class KillSwitch:
         self._last_heartbeat: float = time.monotonic()
         self._halted_strategies: set[str] = set()
         self._engine_halted: bool = False
+        self._engine_halt_reason: str = ""
         self._halt_reasons: dict[str, str] = {}  # strategy_id -> reason
         self._squareoff_callback = squareoff_callback
 
@@ -83,10 +84,11 @@ class KillSwitch:
 
     # ── Engine-level halt ──────────────────────────────────────────────
 
-    def halt_engine(self, reason: str) -> None:
+    def halt_engine(self, reason: str, detail: str = "") -> None:
         """Emergency halt: stop all strategies, square off positions."""
         self._engine_halted = True
-        logger.critical("KILL SWITCH [ENGINE]: HALT. Reason: %s", reason)
+        self._engine_halt_reason = reason
+        logger.critical("KILL SWITCH [ENGINE]: HALT. Reason: %s %s", reason, detail)
 
         # Trigger emergency squareoff if callback is registered
         if self._squareoff_callback is not None:
@@ -112,8 +114,18 @@ class KillSwitch:
     def resume_engine(self) -> None:
         """Resume engine (manual action after investigation)."""
         self._engine_halted = False
+        self._engine_halt_reason = ""
         self._last_heartbeat = time.monotonic()
         logger.info("Engine resumed")
+
+    @property
+    def halt_reason(self) -> str:
+        """Return the reason the engine was halted, or empty string."""
+        return self._engine_halt_reason
+
+    def strategy_halt_reason(self, strategy_id: str) -> str:
+        """Return halt reason for a specific strategy."""
+        return self._halt_reasons.get(strategy_id, "")
 
     # ── Queries ────────────────────────────────────────────────────────
 

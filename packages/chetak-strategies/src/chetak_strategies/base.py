@@ -34,7 +34,7 @@ class Signal:
         self.symbol = symbol
         self.signal_type = signal_type
         self.price = price
-        self.confidence = confidence
+        self.confidence = max(0.0, min(1.0, confidence))
         self.timestamp = timestamp
         self.metadata = metadata or {}
 

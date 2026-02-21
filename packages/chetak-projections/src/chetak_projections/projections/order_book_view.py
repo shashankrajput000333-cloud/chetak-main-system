@@ -33,7 +33,13 @@ class OrderBookView(BaseProjection):
         self.redis = redis_client
     
     async def handle_event(self, event: BaseEvent) -> None:
-        """Dispatch event to specific handlers."""
+        """Dispatch event to specific handlers with idempotency guard."""
+        if not event.event_id:
+            logger.warning("Event missing event_id, processing without idempotency guard")
+        elif await self.is_processed(event.event_id):
+            logger.debug("Event %s already processed by OrderBookView, skipping", event.event_id)
+            return
+
         if isinstance(event, OrderPlacedEvent):
             await self._handle_order_placed(event)
         elif isinstance(event, OrderFilledEvent):
@@ -42,6 +48,9 @@ class OrderBookView(BaseProjection):
             await self._handle_order_cancelled(event)
         elif isinstance(event, OrderRejectedEvent):
             await self._handle_order_rejected(event)
+            
+        if event.event_id:
+            await self.mark_processed(event.event_id)
     
     async def _handle_order_placed(self, event: OrderPlacedEvent) -> None:
         """Handle new order placement."""

@@ -1,6 +1,6 @@
 # Chetak Trading Platform
 
-**10-Pod Algorithmic Trading System** for Indian Markets (NSE/BSE) -- **QCLAW v2.2** "Cavalry Edition" (Event Sourcing + CQRS + SEBI Compliance)
+**11-Pod Algorithmic Trading System** for Indian Markets (NSE/BSE) -- **QCLAW v2.2** "Cavalry Edition" (Event Sourcing + CQRS + SEBI Compliance)
 
 ## Architecture
 
@@ -19,6 +19,7 @@
 | 8 | Simulation | **arena** | 8003 | Backtesting engine |
 | 9 | Frontend | **visor** | 3000 | React dashboard |
 | 10 | Monitoring | **watchtower/mirror/bugle** | 9090/3001/9094 | Prometheus + Grafana + AlertManager |
+| 11 | Telegram Bot | **messenger** | - | Alert notifications |
 
 ## Data Paths
 
@@ -36,9 +37,9 @@
 # 2. Start the full stack
 docker compose -f infrastructure/docker/docker-compose.yml up -d
 
-# 3. Run tests (875+ total)
-cd services/backend && pytest tests/ -v --ignore=tests/integration  # 170
-cd services/strategy-engine && pytest tests/ -v                      # 221
+# 3. Run tests (1040 total)
+cd services/backend && pytest tests/ -v                              # 179
+cd services/strategy-engine && pytest tests/ -v                      # 284
 cd services/feed-processor && pytest tests/ -v                       # 42
 cd services/simulation && pytest tests/ -v                           # 25
 cd services/frontend && npm test                                     # 223
@@ -116,7 +117,7 @@ cd services/backend && uvicorn src.main:app --reload --port 8000
 cd services/frontend && npm run dev
 
 # Tests by service
-cd services/backend && pytest tests/ -v --ignore=tests/integration
+cd services/backend && pytest tests/ -v
 cd services/strategy-engine && pytest tests/ -v
 cd services/simulation && pytest tests/ -v
 cd services/frontend && npm test

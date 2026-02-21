@@ -201,7 +201,8 @@ class BrokerAdapterBase(ABC):
             # Refresh credentials (handles token expiry)
             if self._credential_refresher is not None:
                 try:
-                    fresh_creds = self._credential_refresher()
+                    # Run synchronous refresher in executor to avoid blocking the loop
+                    fresh_creds = await self._loop.run_in_executor(None, self._credential_refresher)
                     self._credentials = fresh_creds
                     logger.info("[%s] Credentials refreshed for reconnection", self.broker_name)
                 except Exception:

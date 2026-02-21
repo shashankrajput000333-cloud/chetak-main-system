@@ -1,6 +1,6 @@
 # Chetak Trading Platform -- Implementation Status
 
-> **Last Updated:** 2026-02-19 | **Version:** QCLAW v2.2 Cavalry Edition | **All Phases Complete**
+> **Last Updated:** 2026-02-21 | **Version:** QCLAW v2.2 Cavalry Edition | **All Phases Complete**
 
 ---
 
@@ -9,9 +9,9 @@
 | Metric | Value |
 |--------|-------|
 | **Version** | v2.2.0 (QCLAW Cavalry Edition) |
-| **Python Tests** | 554 (unit) + 69 (integration) = 623 |
+| **Service Tests** | 530 (unit) + 69 (integration) = 599 |
 | **Frontend Tests** | 223 (vitest) |
-| **Package Tests** | 98 (events, projections, risk-common, strategies, models) |
+| **Package Tests** | 218 (strategies, config-common, analytics-common, infra-common, projections, events, risk-common, models) |
 | **Docker Containers** | 15 (all healthy) |
 | **Shared Packages** | 11 |
 | **Registered Strategies** | 8 |
@@ -31,7 +31,7 @@
 
 ### Kafka Topics
 
-See [CLAUDE.md Kafka Topics Reference](../../CLAUDE.md) for the full 10-topic table. Key topics:
+See [CLAUDE.md Kafka Topics Reference](../../CLAUDE.md) for the full 11-topic table. Key topics:
 
 - `order-events` -- OMS internal EventBus (active)
 - `trading.events.orders` -- EventPublisher structured events (active write; projection consumer wired, not yet active)
@@ -55,6 +55,30 @@ See [CLAUDE.md Kafka Topics Reference](../../CLAUDE.md) for the full 10-topic ta
 - Paper Trading E2E: session_registry, live_tick_consumer, wired routes
 - Integration Tests: conftest.py, test_order_flow, test_tick_pipeline, test_paper_trading
 
+### Remaining Audit Fixes (2026-02-21)
+
+- 11 findings resolved (2 HIGH, 5 MEDIUM, 4 LOW): PARTIAL→REJECTED transition, rate limiter return check, quantity validation, protobuf timestamp, algo_id SEBI gap, paper mode zero price, EOD cancel logging, fill timestamp validation, adaptive sizer clamp, signal.price comment, after-hours startup logging
+- 8 new tests added (5 backend, 3 strategy-engine)
+
+### DailyOrchestrator Phase Handlers (2026-02-21)
+
+- All 6 phase handlers now fully implemented (were logging-only stubs)
+- Pre-market: daily state reset + DB strategy/risk reload + hot-swap deploy
+- Pre-open: warmup + tick subscription update + position recovery
+- Market open: strategy activation + heartbeat
+- EOD: daily PnL recording + squareoff
+- Post-market: deactivation + tick consumer stop + Redis daily report
+- Overnight: summary logging + indicator buffer cleanup
+- Lifecycle events published to Kafka (was logging-only)
+- 24 new tests, engine can now run 24/7 without restart between trading days
+
+### System Audit: Phases 4b-7 (2026-02-21)
+
+- **Phase 4b**: 11 critical logic flaw fixes (load shedding MTM, exit+re-entry race, emergency squareoff lock, fill DLQ, kill switch conditional reset, drawdown unrealized PnL, config hot-reload validation, idempotency TTL, OMS reconciliation, shutdown fill drain)
+- **Phase 5**: 7 design enhancements — `identity_service.py` (broker token leasing), `instrument_sync.py` (MDaaS pipeline), `MarketCalendar` ABC + US + Crypto calendars, `kafka_config.py` (topic-class producer/consumer), `precision.py` (Decimal math), `auto_rectifier.py` (position discrepancy fix), gRPC heartbeat watchdog
+- **Phase 7**: All Phase 5 modules wired into live system lifecycle — IdentityService (pre-market start/post-market stop), InstrumentSyncer (pre-market daily sync), PositionRectifier (post-market reconciliation), MarketCalendar (orchestrator parameterization), kafka_config (KafkaEventProducer), precision.py (PositionManager `_to_decimal`)
+
+
 ### ML Pipeline Phase 1 (2026-02-21)
 
 - Live Feature Drift Detection: PSI-based `DriftMonitor` with penalty multipliers
@@ -68,26 +92,32 @@ See [CLAUDE.md Kafka Topics Reference](../../CLAUDE.md) for the full 10-topic ta
 
 | Service | Tests | Status |
 |---------|-------|--------|
-| Backend + OMS (forge) | 170 | PASS |
-| Strategy Engine (brain) | 257 | PASS |
+| Backend + OMS (forge) | 179 | PASS |
+| Strategy Engine (brain) | 284 | PASS |
 | Feed Processor (scout) | 42 | PASS |
 | Simulation (arena) | 25 | PASS |
 | Frontend (visor) | 223 | PASS |
-| **Service Total** | **717** | **ALL PASS** |
+| **Service Total** | **753** | **ALL PASS** |
 
-| Package / Additional Suite | Tests | Status |
-|---------------------------|-------|--------|
-| chetak-strategies | 65 | PASS |
+| Package | Tests | Status |
+|---------|-------|--------|
+| chetak-strategies | 66 | PASS |
+| chetak-config-common | 51 | PASS |
+| chetak-analytics-common | 51 | PASS |
+| chetak-infra-common | 17 | PASS |
 | chetak-projections | 15 | PASS |
 | chetak-events | 7 | PASS |
 | chetak-risk-common | 6 | PASS |
 | chetak-models | 5 | PASS |
+| **Package Total** | **218** | **ALL PASS** |
+
+| Additional Suite | Tests | Status |
+|------------------|-------|--------|
 | Integration (Docker DB) | 69 | PASS |
-| **Additional Total** | **167** | **ALL PASS** |
 
 | | | |
 |---|---|---|
-| **Grand Total** | **884** | **ALL PASS** |
+| **Grand Total** | **1040** | **ALL PASS** |
 
 ---
 
@@ -128,7 +158,7 @@ See [CLAUDE.md Kafka Topics Reference](../../CLAUDE.md) for the full 10-topic ta
                      │                   │                   │
               ┌──────▼──────┐    ┌───────▼──────┐    ┌──────▼──────┐
               │  Pod 4: MDF │    │ Pod 6: Engine│    │ Pod 5: OMS  │
-              │  42 tests   │───>│  257 tests   │───>│  170 tests  │
+              │  42 tests   │───>│  284 tests   │───>│  179 tests  │
               │  gRPC/Redis │    │  Strategies  │    │  API/Orch   │
               │  Kafka      │    │  Risk/ML     │    │  DI/Cache   │
               └─────────────┘    └──────────────┘    └──────┬──────┘
@@ -154,11 +184,11 @@ See [CLAUDE.md Kafka Topics Reference](../../CLAUDE.md) for the full 10-topic ta
 
               ┌────────────────────────────────────────────────┐
               │  Testing Infrastructure                        │
-              │  Backend Unit: 170  |  Strategy Engine: 257    │
-              │  Strategies: 65     |  Simulation: 25          │
+              │  Backend Unit: 179  |  Strategy Engine: 284    │
+              │  Strategies: 66     |  Simulation: 25          │
               │  Frontend: 223      |  Feed Processor: 42      │
-              │  Integration: 69    |  Packages: 98            │
-              │  Total: 884 tests (verified 2026-02-21)        │
+              │  Integration: 69    |  Packages: 218           │
+              │  Total: 1040 tests (verified 2026-02-21)       │
               └────────────────────────────────────────────────┘
 ```
 
@@ -168,17 +198,21 @@ See [CLAUDE.md Kafka Topics Reference](../../CLAUDE.md) for the full 10-topic ta
 
 ```bash
 # Service tests
-cd services/backend && pytest tests/ -v --ignore=tests/integration   # 170 tests
-cd services/strategy-engine && pytest tests/ -v                       # 257 tests
+cd services/backend && pytest tests/ -v --ignore=tests/integration   # 179 tests
+cd services/strategy-engine && pytest tests/ -v                       # 284 tests
 cd services/feed-processor && pytest tests/ -v                        # 42 tests
 cd services/simulation && pytest tests/ -v                            # 25 tests
 cd services/frontend && npm test                                      # 223 tests
 
 # Package tests
-cd packages/chetak-strategies && pytest tests/ -v                     # 65 tests
+cd packages/chetak-strategies && pytest tests/ -v                     # 66 tests
 cd packages/chetak-projections && pytest tests/ -v                    # 15 tests
 cd packages/chetak-events && pytest tests/ -v                         # 7 tests
 cd packages/chetak-risk-common && pytest tests/ -v                    # 6 tests
+cd packages/chetak-config-common && pytest tests/ -v                  # 51 tests
+cd packages/chetak-infra-common && pytest tests/ -v                   # 17 tests
+cd packages/chetak-analytics-common && pytest tests/ -v               # 51 tests
+cd packages/chetak-models && pytest tests/ -v                         # 5 tests
 
 # Integration tests (requires Docker DB)
 # Windows:

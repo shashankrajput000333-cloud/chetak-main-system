@@ -7,6 +7,52 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### System Audit: Phase 5-7 — Design Enhancements & Integration Wiring (2026-02-21)
+
+#### Added (chetak-infra-common)
+- **`identity_service.py`**: Centralized broker token leasing, proactive refresh (60min before expiry), rate-limit protection via per-broker asyncio locks, Redis-backed session persistence
+- **`instrument_sync.py`**: Daily MDaaS pipeline — multi-broker instrument sync → normalize → Redis Hash with 2-day TTL + Pub/Sub update notifications
+- **`kafka_config.py`**: Topic-class-aware producer/consumer config factory (TICKS: acks=1/LZ4, ORDERS: acks=all/strict ordering, EVENTS: acks=all/LZ4/batched)
+- **`precision.py`**: Decimal financial math utilities — `to_money()`, `pnl_diff()`, `safe_divide()`, `bps()` with proper quantization (2dp for INR)
+
+#### Added (chetak-models)
+- **`MarketCalendar` ABC**: Abstract base class with `is_trading_day()`, `is_market_hours()`, `get_timezone()`, `next_trading_day()`, `prev_trading_day()`
+- **`USMarketCalendar`**: NYSE/NASDAQ hours (09:30-16:00 ET) + 2025-2026 US federal holidays
+- **`CryptoCalendar`**: 24/7/365 calendar with UTC midnight session boundaries
+- `IndianMarketCalendar` now extends `MarketCalendar` ABC (backward-compatible)
+
+#### Added (strategy-engine)
+- **`auto_rectifier.py`**: Position auto-rectification — detects broker-internal discrepancies, sets strategy to SAFE_MODE, injects synthetic fills, logs to `engine:rectification_log` Redis stream
+- **gRPC heartbeat watchdog**: Detects silent feed failures within 5s, triggers automatic reconnect. Exposes `last_tick_age_ms` monitoring property
+
+#### Changed (Integration Wiring — Phase 7)
+- **`engine.py`**: `IdentityService` and `PositionRectifier` instantiated in `__init__`; precision imports wired
+- **`daily_orchestrator.py`**: Accepts `MarketCalendar` param (defaults to `IndianMarketCalendar`), starts/stops `IdentityService` in pre-market/post-market, runs `InstrumentSyncer` daily in pre-market, runs `PositionRectifier` post-market
+- **`kafka_producer.py`**: `KafkaEventProducer` now uses `make_producer_config(EVENTS)` for topic-class-aware settings
+- **`position_manager.py`**: `_to_decimal()` now delegates to `to_money()` from `precision.py`
+- **`chetak_infra_common/__init__.py`**: All new modules exported
+
+### System Audit: Phase 4b — Critical Logic Flaw Fixes (2026-02-21)
+
+#### Fixed (Strategy Engine)
+- **#7 Load Shedding**: `mark_to_market()` now called on last tick per symbol during load shed
+- **#8 Exit + Re-entry**: Exit signals collected first to prevent same-tick re-entry
+- **#10 Emergency Squareoff**: Engine locked via `halt_engine()` on timeout/error
+- **#11 Fill DLQ**: Failed fills persisted to `engine:fill_dlq` Redis stream (never silently discarded)
+- **#13 Drawdown**: Now includes unrealized PnL in drawdown calculation
+- **#19 Config Hot Reload**: Bounds-checking for dangerous parameters before applying
+- **#20 Shutdown Fill Race**: 5-second grace period drains fill queue before strategy shutdown
+
+#### Fixed (Backend OMS)
+- **#9 Idempotency Leak**: Replaced `dict` with TTL-aware `OrderedDict` (24h auto-eviction)
+- **#14 Reconciliation**: Aggregated filled orders by symbol into net positions
+
+#### Fixed (Daily Orchestrator)
+- **#12 Kill Switch**: Only auto-clears `system:shutdown`/`eod` halts; risk-based halts persist
+
+#### Changed (Kill Switch)
+- Added `halt_reason` persistence and `strategy_halt_reason()` property for conditional auto-reset
+
 ### Functional Correctness Audit — PnL and Slippage Fixes (2026-02-21)
 
 #### Fixed (Strategy Engine)

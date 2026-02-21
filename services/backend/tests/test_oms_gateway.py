@@ -149,6 +149,19 @@ class TestRiskLayer3:
         assert ack2.status == "rejected"
         assert "duplicate" in ack2.reason.lower()
 
+    async def test_zero_quantity_rejected_by_risk_layer3(self, gateway):
+        """RiskLayer3 rejects zero-quantity orders."""
+        order = OrderRequest(
+            strategy_id="strat-1",
+            symbol="NSE:RELIANCE-EQ",
+            side=OrderSide.BUY,
+            quantity=0,
+            price=D("2456.75"),
+            order_type=OrderType.MARKET,
+        )
+        ack = await gateway.submit_order(order)
+        assert ack.status == "rejected"
+
     async def test_daily_limit_respected(self, gateway):
         """RiskLayer3 enforces max daily order limit."""
         gateway._risk_layer3._max_daily = 2
@@ -214,6 +227,52 @@ class TestKillSwitchCallback:
         data = {"source": KillSwitchSource.OMS.value, "triggered": True}
         # OMS events should be ignored (source == oms)
         assert data["source"] != KillSwitchSource.ENGINE.value
+
+
+class TestQuantityValidation:
+    async def test_zero_quantity_rejected(self, gateway):
+        order = OrderRequest(
+            strategy_id="strat-1",
+            symbol="NSE:RELIANCE-EQ",
+            side=OrderSide.BUY,
+            quantity=0,
+            price=D("2456.75"),
+            order_type=OrderType.MARKET,
+        )
+        ack = await gateway.submit_order(order)
+        assert ack.status == "rejected"
+        assert "quantity" in ack.reason.lower()
+
+    async def test_negative_quantity_rejected(self, gateway):
+        order = OrderRequest(
+            strategy_id="strat-1",
+            symbol="NSE:RELIANCE-EQ",
+            side=OrderSide.BUY,
+            quantity=-5,
+            price=D("2456.75"),
+            order_type=OrderType.MARKET,
+        )
+        ack = await gateway.submit_order(order)
+        assert ack.status == "rejected"
+        assert "quantity" in ack.reason.lower()
+
+
+class TestRecordFillDecimal:
+    async def test_fill_price_passed_as_decimal(self, gateway, sample_order):
+        """Verify that record_fill passes Decimal fill_price to fill_tracker."""
+        ack = await gateway.submit_order(sample_order)
+
+        # Record a fill with float input — gateway should convert to Decimal
+        await gateway.record_fill(
+            order_id=ack.order_id,
+            fill_qty=10,
+            fill_price=2460.50,  # float input
+            fees=5.0,
+        )
+        managed = gateway.get_order(ack.order_id)
+        assert managed is not None
+        # avg_fill_price should be Decimal (set from Decimal arithmetic)
+        assert isinstance(managed.avg_fill_price, Decimal)
 
 
 class TestCancelOrder:

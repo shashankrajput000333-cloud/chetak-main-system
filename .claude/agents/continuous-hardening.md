@@ -63,6 +63,32 @@ For each `.claude/agents/*.md`, extract file paths from Key Files sections and v
 
 Verify `kill_switch.py` has a squareoff callback and it's wired in `engine.py`.
 
+### 7. Implementation Substance (Hollow Method Detection)
+
+**WHY**: Docstrings that promise real work but bodies that only log are invisible to structural audits. Three audits missed daily_orchestrator hollow phase handlers.
+
+Quick scan of lifecycle-critical methods:
+
+```
+Read these files and verify method bodies match docstrings:
+- services/strategy-engine/src/lifecycle/daily_orchestrator.py (all _phase methods)
+- services/strategy-engine/src/lifecycle/health_monitor.py (recovery methods)
+- services/backend/src/oms/gateway.py (lifecycle hooks)
+```
+
+**Detection rule**: If a method's docstring contains action verbs (load, warm, subscribe, flush, publish, trigger, update, refresh) but the body is ONLY logging statements + trivial resets → flag as **HOLLOW**.
+
+**Severity**: CRITICAL for money paths, HIGH for lifecycle paths, MEDIUM for observability.
+
+### 8. Boot vs Runtime Parity
+
+Verify that actions done at boot time in `main.py:_run()` are also available at runtime when needed:
+- Strategy loading from DB → should be callable by orchestrator for hot-reload
+- Risk policy loading → should refresh on schedule, not just at boot
+- Indicator warmup → should re-warm after data gaps
+
+Flag any boot-only action that has no runtime equivalent but should.
+
 ## Output Format
 
 ```
@@ -74,8 +100,10 @@ PASS: Decimal arithmetic in money paths
 WARN: Duplicate metric name "engine_ticks_processed_total" in [file1, file2]
 PASS: Agent paths valid (8/8 agents)
 PASS: Kill switch wired with squareoff
+PASS: Implementation substance (0 hollow methods)
+PASS: Boot/runtime parity OK
 
-Result: X/6 PASS, Y WARN, Z FAIL
+Result: X/8 PASS, Y WARN, Z FAIL
 ```
 
 Only report issues — don't report passing checks in detail unless all pass.

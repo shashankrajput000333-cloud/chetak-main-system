@@ -34,7 +34,7 @@ _VALID_TRANSITIONS: dict[OrderState, set[OrderState]] = {
         OrderState.CANCELLED,
         OrderState.REJECTED,
     },
-    OrderState.PARTIAL: {OrderState.FILLED, OrderState.CANCELLED},
+    OrderState.PARTIAL: {OrderState.FILLED, OrderState.CANCELLED, OrderState.REJECTED},
 }
 
 

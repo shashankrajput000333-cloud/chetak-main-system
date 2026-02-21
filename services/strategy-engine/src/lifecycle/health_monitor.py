@@ -267,6 +267,14 @@ class HealthMonitor:
         except Exception:
             logger.exception("Auto-restart failed: %s", strategy_id)
 
+    def reset_daily(self) -> None:
+        """Reset daily restart counts for all strategies."""
+        for health in self._strategies.values():
+            health.restart_count = 0
+            health.level = HealthLevel.HEALTHY
+            health.error_count = 0
+            health.cooldown_until = 0.0
+
     def cancel(self) -> None:
         """Cancel the health monitor loop."""
         self._cancel_event.set()

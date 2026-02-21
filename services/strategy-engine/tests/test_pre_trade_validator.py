@@ -37,6 +37,38 @@ def sample_order():
     )
 
 
+class TestQuantityCheck:
+    def test_zero_quantity_rejected(self, validator):
+        order = OrderRequest(
+            strategy_id="strat-1",
+            symbol="NSE:RELIANCE-EQ",
+            side=OrderSide.BUY,
+            quantity=0,
+            price=D("2500"),
+            order_type=OrderType.LIMIT,
+        )
+        result = validator.validate(order, 0, 0, 2500.0)
+        assert not result.approved
+        assert result.check_name == "quantity"
+
+    def test_negative_quantity_rejected(self, validator):
+        order = OrderRequest(
+            strategy_id="strat-1",
+            symbol="NSE:RELIANCE-EQ",
+            side=OrderSide.BUY,
+            quantity=-5,
+            price=D("2500"),
+            order_type=OrderType.LIMIT,
+        )
+        result = validator.validate(order, 0, 0, 2500.0)
+        assert not result.approved
+        assert result.check_name == "quantity"
+
+    def test_valid_quantity_passes(self, validator, sample_order):
+        result = validator.validate(sample_order, 0, 0, 2500.0)
+        assert result.approved
+
+
 class TestPositionSizeCheck:
     def test_within_limits(self, validator, sample_order):
         result = validator.validate(

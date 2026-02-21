@@ -43,6 +43,10 @@ class RedisOrderSubscriber(OrderSubscriber):
                 continue
             try:
                 data = orjson.loads(message["data"])
+                missing = [f for f in ("strategy_id", "symbol", "side", "quantity", "price") if f not in data]
+                if missing:
+                    logger.error("Order dropped — missing required fields %s: %s", missing, data)
+                    continue
                 _raw_sl = data.get("stop_loss")
                 _raw_tgt = data.get("target")
                 order = OrderRequest(

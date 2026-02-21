@@ -81,6 +81,13 @@ class RiskLayer3:
         prev_close: float = 0.0,
         circuit_limit_pct: float = 20.0,
     ) -> RiskCheckResult:
+        # Reject zero or negative quantity
+        if order.quantity <= 0:
+            return RiskCheckResult(
+                approved=False,
+                check_name="invalid_quantity",
+                reason=f"Invalid quantity: {order.quantity}",
+            )
         # F&O lot size validation
         lot_result = self._lot_size_check.check(order, lot_size)
         if not lot_result.approved:
