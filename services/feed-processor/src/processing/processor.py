@@ -195,11 +195,16 @@ class OptimizedFeedProcessor:
         last_price = self._last_prices.get(tick.symbol)
         if last_price is not None and last_price > 0:
             deviation_pct = abs(tick.price - last_price) / last_price * 100
-            if deviation_pct > self._max_price_deviation_pct:
+            
+            # Options (CE/PE) can have massive legitimate intra-tick swings.
+            is_option = tick.symbol.endswith("CE") or tick.symbol.endswith("PE") or "-OPT" in tick.symbol
+            max_dev = 200.0 if is_option else self._max_price_deviation_pct
+            
+            if deviation_pct > max_dev:
                 TICKS_REJECTED.labels(reason="price_deviation").inc()
                 logger.warning(
-                    "Tick rejected: price deviation %.1f%% for %s (last=%.2f, current=%.2f)",
-                    deviation_pct, tick.symbol, last_price, tick.price,
+                    "Tick rejected: price deviation %.1f%% for %s (last=%.2f, current=%.2f, max=%.1f%%)",
+                    deviation_pct, tick.symbol, last_price, tick.price, max_dev,
                 )
                 return False
 
