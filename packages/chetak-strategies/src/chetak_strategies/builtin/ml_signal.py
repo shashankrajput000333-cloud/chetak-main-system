@@ -49,7 +49,7 @@ class MLSignalStrategy(BaseStrategy):
         if self._model_server is None:
             return None
 
-        indicators = self._indicator_engine.on_tick(tick)
+        indicators = self._indicator_state or self._indicator_engine.on_tick(tick)
         if not indicators:
             return None
 

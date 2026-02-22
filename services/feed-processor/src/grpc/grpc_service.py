@@ -152,6 +152,23 @@ class TickServicer:
             message=f"Subscribed to {len(request.symbols)} symbols in {mode_str}",
         )
 
+    async def Unsubscribe(self, request, context):  # noqa: ARG002
+        """Unsubscribe symbols from the live feed."""
+        if not _PROTO_AVAILABLE:
+            return None
+
+        symbols = list(request.symbols)
+        if self._broker_mgr and symbols:
+            logger.info("gRPC Unsubscribe received: %d symbols", len(symbols))
+            asyncio.create_task(
+                self._broker_mgr.unsubscribe(symbols)
+            )
+
+        return tick_service_pb2.UnsubscribeResponse(
+            success=True,
+            message=f"Unsubscribed from {len(symbols)} symbols",
+        )
+
     async def GetHealth(self, request, context):  # noqa: ARG002
         """Health check RPC."""
         if not _PROTO_AVAILABLE:
@@ -220,6 +237,7 @@ async def start_grpc_server(
             ("grpc.max_send_message_length", 4 * 1024 * 1024),  # 4 MB
             ("grpc.keepalive_time_ms", 10_000),
             ("grpc.keepalive_timeout_ms", 5_000),
+            ("grpc.keepalive_permit_without_calls", 1),
         ],
     )
     tick_service_pb2_grpc.add_TickServiceServicer_to_server(servicer, server)

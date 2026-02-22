@@ -28,7 +28,10 @@ __all__ = ["RiskPipelineGuard"]
 
 # Checks already handled by RiskLayer3 -- skip in the pipeline to avoid
 # double-rejecting on the same rules with subtly different key schemas.
-_DEFAULT_EXCLUDED = frozenset({"duplicate_order", "max_order_value", "daily_order_limit"})
+_DEFAULT_EXCLUDED = frozenset({
+    "duplicate_order", "max_order_value", "daily_order_limit",
+    "lot_size", "circuit_limit",
+})
 
 
 class RiskPipelineGuard:

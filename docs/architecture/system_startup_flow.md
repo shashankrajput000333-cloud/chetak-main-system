@@ -172,11 +172,8 @@ The following flaws were identified through a line-by-line review of all major s
 **Why it's dangerous**: On Holi, Independence Day, or Diwali (non-Muhurat), the orchestrator will activate strategies at 09:15, attempt to subscribe to feed symbols, and report "0 ticks received". If the broker SDK caches the last known price, strategies will evaluate on stale data. In paper mode, this results in phantom simulated trades on non-existent market sessions.
 **Fix**: Integrate the `IndianMarketCalendar` and skip all trading phases on holidays.
 
-### 19. Config Hot Reload Has No Validation
-**Bug Location**: [engine.py#L897-L931](file:///C:/Users/shash/Documents/Algo/shashank-active-algo-24feb/shashank-algo-3-cursor/chetak-main-system/services/strategy-engine/src/engine.py#L897-L931)
-**Issue**: The `start_config_listener` subscribes to a Redis PubSub channel. When a config update arrives, it directly calls `strategy.on_config_update(new_params)` and `config.params.update(new_params)` without any validation.
-**Why it's dangerous**: A malicious or buggy Redis message can inject arbitrary parameters into live strategies (e.g., `max_position_size: 999999`, negative stop-losses, or zero Kelly fraction). There is no schema validation, no bounds checking, and no audit log of what changed. This is a supply-chain attack vector.
-**Fix**: Validate incoming params against the strategy's declared parameter schema before applying. Log before/after diffs. Rate-limit updates.
+### 19. ~~Config Hot Reload Has No Validation~~ (RESOLVED)
+**Status**: Fixed (2026-02-22). `start_config_listener()` already had bounds validation for critical params (max_position_size, base_capital, max_drawdown_limit, target_risk_pct). It was wired into `main.py` startup — previously it existed but was never called. The method rejects out-of-bounds values with a warning log before they reach live strategies.
 
 ### 20. Shutdown Order Races: Fills Arrive After Engine Stops Listening
 **Bug Location**: [engine.py#L848-L893](file:///C:/Users/shash/Documents/Algo/shashank-active-ago-24feb/shashank-algo-3-cursor/chetak-main-system/services/strategy-engine/src/engine.py#L848-L893)

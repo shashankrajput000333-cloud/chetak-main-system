@@ -94,6 +94,8 @@ class TestOrderBookView:
     @pytest.fixture
     def mock_redis(self):
         r = AsyncMock()
+        r.exists = AsyncMock(return_value=0)  # idempotency guard: not yet processed
+        r.setex = AsyncMock()  # mark_processed
         pipe = MagicMock()
         pipe.__aenter__ = AsyncMock(return_value=pipe)
         pipe.__aexit__ = AsyncMock(return_value=False)
@@ -173,6 +175,8 @@ class TestPositionView:
     @pytest.fixture
     def mock_redis(self):
         r = AsyncMock()
+        r.exists = AsyncMock(return_value=0)  # idempotency guard: not yet processed
+        r.setex = AsyncMock()  # mark_processed
         r.hget = AsyncMock(return_value=None)
         pipe = MagicMock()
         pipe.__aenter__ = AsyncMock(return_value=pipe)

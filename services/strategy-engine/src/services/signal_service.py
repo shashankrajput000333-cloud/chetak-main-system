@@ -1,0 +1,264 @@
+"""Signal service — handles signal processing, order construction, and publishing.
+
+Extracted from StrategyExecutionEngine._handle_signal() and publish_order().
+"""
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from chetak_config_common.logging import get_logger
+from chetak_config_common.tracing import trace_span
+
+from ..metrics import SIGNALS_GENERATED, SIGNALS_REJECTED
+from ..models import OrderRequest, OrderSide, StrategyConfig
+
+if TYPE_CHECKING:
+    from ..analytics.performance_tracker import PerformanceTracker
+    from ..analytics.trade_journal import TradeJournal
+    from ..communication.order_publisher import OrderPublisher
+    from ..positions.adaptive_sizer import AdaptiveSizer
+    from ..positions.portfolio_state import PortfolioState
+    from ..positions.position_manager import PositionManager
+    from ..risk.pre_trade_validator import PreTradeValidator
+    from ..strategies.base import BaseStrategy
+
+    from chetak_strategies.regime import MarketRegime, RegimeDetector
+    from chetak_strategies.risk import CorrelationRiskMonitor
+
+logger = get_logger(__name__)
+
+
+class SignalService:
+    """Processes signals: generates orders, applies sizing, risk checks, publishes.
+
+    All dict parameters are references to the same objects owned by the engine.
+    """
+
+    def __init__(
+        self,
+        *,
+        strategies: dict[str, BaseStrategy],
+        strategy_configs: dict[str, StrategyConfig],
+        position_managers: dict[str, PositionManager],
+        portfolio: PortfolioState,
+        pre_trade: PreTradeValidator,
+        performance_tracker: PerformanceTracker,
+        adaptive_sizer: AdaptiveSizer,
+        regime_detector: RegimeDetector,
+        correlation_monitor: CorrelationRiskMonitor,
+        trade_journal: TradeJournal,
+        indicator_cache: dict[str, dict[str, float]],
+    ) -> None:
+        self._strategies = strategies
+        self._strategy_configs = strategy_configs
+        self._position_managers = position_managers
+        self._portfolio = portfolio
+        self._pre_trade = pre_trade
+        self._performance_tracker = performance_tracker
+        self._adaptive_sizer = adaptive_sizer
+        self._regime_detector = regime_detector
+        self._correlation_monitor = correlation_monitor
+        self._trade_journal = trade_journal
+        self._indicator_cache = indicator_cache
+        self._order_publisher: OrderPublisher | None = None
+
+    def set_order_publisher(self, publisher: OrderPublisher) -> None:
+        """Late-bind the order publisher (created in engine.start())."""
+        self._order_publisher = publisher
+
+    async def handle_signal(
+        self, signal, strategy_id: str, *, ml_penalty: float = 1.0,
+    ) -> None:
+        """Process a signal: generate order -> risk check -> publish."""
+        from chetak_strategies.regime import MarketRegime
+
+        with trace_span("handle_signal", {
+            "strategy_id": strategy_id,
+            "signal_type": signal.signal_type.value,
+            "symbol": signal.symbol,
+        }):
+            if ml_penalty < 0.5:
+                SIGNALS_REJECTED.labels(
+                    strategy_id=strategy_id,
+                    reason="ml_safety",
+                ).inc()
+                return
+
+            SIGNALS_GENERATED.labels(
+                strategy_id=strategy_id,
+                signal_type=signal.signal_type.value,
+            ).inc()
+
+            strategy = self._strategies.get(strategy_id)
+            if strategy is None:
+                return
+
+            order = strategy.on_signal(signal)
+            if order is None:
+                return
+
+            config = self._strategy_configs.get(strategy_id)
+            order = self._stamp_algo_id(order, config)
+
+            pm = self._position_managers.get(strategy_id)
+            if pm and order.quantity == 0:
+                cached = self._indicator_cache.get(signal.symbol, {})
+                atr = cached.get("atr_14", 0.0)
+
+                perf = self._performance_tracker._get_or_create(strategy_id)
+                snap = self._portfolio.snapshot()
+                total_pnl = snap.total_realized_pnl + pm.total_unrealized_pnl
+                peak = max(snap.peak_pnl, total_pnl)
+                dd = max(0.0, peak - total_pnl)
+                dd_pct = (dd / peak * 100) if peak > 0 else 0.0
+
+                qty = self._adaptive_sizer.compute(
+                    price=float(signal.price),
+                    atr=atr,
+                    win_rate=perf.win_rate,
+                    avg_win=perf.avg_win,
+                    avg_loss=perf.avg_loss,
+                    current_drawdown_pct=dd_pct,
+                    max_position_size=config.max_position_size if config else 0,
+                )
+
+                if ml_penalty < 1.0:
+                    qty = int(qty * ml_penalty)
+
+                signal_regime = self._regime_detector.get_regime(signal.symbol)
+                if signal_regime == MarketRegime.CRISIS:
+                    qty = int(qty * 0.5)
+                elif signal_regime == MarketRegime.HIGH_VOL_RANGE:
+                    qty = int(qty * 0.75)
+
+                current_positions = {
+                    sid: [pos.symbol for pos in pm_.open_positions]
+                    for sid, pm_ in self._position_managers.items()
+                    if pm_.open_positions
+                }
+                corr_penalty = self._correlation_monitor.get_penalty(
+                    signal.symbol, current_positions,
+                )
+                if corr_penalty < 1.0:
+                    qty = int(qty * corr_penalty)
+
+                if qty <= 0:
+                    return
+                order = OrderRequest(
+                    strategy_id=order.strategy_id,
+                    symbol=order.symbol,
+                    side=order.side,
+                    quantity=qty,
+                    price=order.price,
+                    order_type=order.order_type,
+                    stop_loss=order.stop_loss,
+                    target=order.target,
+                    algo_id=order.algo_id,
+                    trailing_stop_pct=order.trailing_stop_pct,
+                    broker_id=order.broker_id,
+                    idempotency_key=order.idempotency_key,
+                    tag=order.tag,
+                )
+
+            current_pos = pm.get_position(signal.symbol) if pm else None
+            current_qty = current_pos.current_qty if current_pos else 0
+            exposure = pm.total_exposure if pm else 0.0
+            ltp = signal.price
+
+            result = self._pre_trade.validate(
+                order, current_qty, exposure, ltp
+            )
+            if not result.approved:
+                SIGNALS_REJECTED.labels(
+                    strategy_id=strategy_id,
+                    reason=result.check_name,
+                ).inc()
+                return
+
+            self._trade_journal.record_signal(
+                strategy_id=strategy_id,
+                symbol=signal.symbol,
+                side=signal.signal_type.value if hasattr(signal.signal_type, "value") else str(signal.signal_type),
+                signal_price=float(signal.price),
+                signal_type=signal.signal_type.value if hasattr(signal.signal_type, "value") else str(signal.signal_type),
+                confidence=getattr(signal, "confidence", 0.0),
+                metadata={"regime": self._regime_detector.get_regime(signal.symbol).value},
+            )
+
+            if self._order_publisher:
+                published = await self._order_publisher.publish_order(order)
+                if not published:
+                    SIGNALS_REJECTED.labels(
+                        strategy_id=strategy_id,
+                        reason="publish_failed",
+                    ).inc()
+
+    async def publish_order(self, order: OrderRequest) -> bool:
+        """Publish an order (e.g. EOD squareoff) with pre-trade validation.
+
+        Returns True if published, False if rejected by risk checks.
+        """
+        config = self._strategy_configs.get(order.strategy_id)
+        order = self._stamp_algo_id(order, config)
+
+        if order.tag not in ("eod_squareoff",):
+            pm = self._position_managers.get(order.strategy_id)
+            current_pos = pm.get_position(order.symbol) if pm else None
+            current_qty = current_pos.current_qty if current_pos else 0
+            exposure = pm.total_exposure if pm else 0.0
+            ltp = order.price
+
+            result = self._pre_trade.validate(order, current_qty, exposure, ltp)
+            if not result.approved:
+                SIGNALS_REJECTED.labels(
+                    strategy_id=order.strategy_id,
+                    reason=result.check_name,
+                ).inc()
+                return False
+
+        if self._order_publisher:
+            published = await self._order_publisher.publish_order(order)
+            if not published:
+                SIGNALS_REJECTED.labels(
+                    strategy_id=order.strategy_id,
+                    reason="publish_failed",
+                ).inc()
+                return False
+        return True
+
+    @staticmethod
+    def _stamp_algo_id(order: OrderRequest, config) -> OrderRequest:
+        """Stamp algo_id from strategy config onto order (SEBI compliance)."""
+        if config is None:
+            if not order.algo_id:
+                return OrderRequest(
+                    strategy_id=order.strategy_id,
+                    symbol=order.symbol,
+                    side=order.side,
+                    quantity=order.quantity,
+                    price=order.price,
+                    order_type=order.order_type,
+                    stop_loss=order.stop_loss,
+                    target=order.target,
+                    trailing_stop_pct=order.trailing_stop_pct,
+                    broker_id=order.broker_id,
+                    idempotency_key=order.idempotency_key,
+                    tag=order.tag,
+                    algo_id="LEGACY_MANUAL",
+                )
+            return order
+        return OrderRequest(
+            strategy_id=order.strategy_id,
+            symbol=order.symbol,
+            side=order.side,
+            quantity=order.quantity,
+            price=order.price,
+            order_type=order.order_type,
+            stop_loss=order.stop_loss,
+            target=order.target,
+            trailing_stop_pct=order.trailing_stop_pct,
+            broker_id=order.broker_id,
+            idempotency_key=order.idempotency_key,
+            tag=order.tag,
+            algo_id=config.algo_id,
+        )

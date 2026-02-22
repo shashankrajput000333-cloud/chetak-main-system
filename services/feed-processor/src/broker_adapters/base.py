@@ -63,6 +63,7 @@ class BrokerAdapterBase(ABC):
         self._reconnect_attempts: int = 0
         self._auto_reconnect: bool = True
         self._credential_refresher: callable | None = None
+        self._redis = None  # Optional Redis client for order update forwarding
 
     # ── Lifecycle ──────────────────────────────────────────────────────
 
@@ -94,6 +95,10 @@ class BrokerAdapterBase(ABC):
     def set_tick_queue(self, queue: asyncio.Queue[NormalizedTick]) -> None:
         """Inject the shared tick queue (called by BrokerConnectionManager)."""
         self._tick_queue = queue
+
+    def set_redis(self, redis_client) -> None:
+        """Inject Redis client for order update forwarding to OMS Gateway."""
+        self._redis = redis_client
 
     def _bridge_tick(self, tick: NormalizedTick) -> None:
         """Called from the **SDK thread**.  Thread-safe push into asyncio queue.

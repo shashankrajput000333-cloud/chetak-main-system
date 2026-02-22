@@ -1,8 +1,10 @@
 """Shared risk policy, check framework, and built-in checks for Chetak Trading Platform."""
 
 from chetak_risk_common.checks import (
+    CircuitLimitCheck,
     DailyOrderLimitCheck,
     DuplicateOrderCheck,
+    LotSizeCheck,
     MaxOrderValueCheck,
     PositionConcentrationCheck,
 )
@@ -31,4 +33,6 @@ __all__ = [
     "MaxOrderValueCheck",
     "DailyOrderLimitCheck",
     "PositionConcentrationCheck",
+    "LotSizeCheck",
+    "CircuitLimitCheck",
 ]

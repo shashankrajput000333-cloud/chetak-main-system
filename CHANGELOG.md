@@ -7,6 +7,226 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### End-to-End Deep Review & Wiring Fixes (2026-02-22)
+
+10 CRITICAL + 8 HIGH findings from comprehensive 5-agent deep review across OMS, engine, shared packages, worker, and infrastructure.
+
+#### Fixed (CRITICAL)
+- **C1**: `gateway.py` reconciliation called non-existent `report.broker_positions.items()` -- fixed to use `report.brokers_checked`
+- **C2**: Broker fill path in `gateway.py` didn't update local order state (filled_qty, avg_fill_price, status) -- added state sync + delta_qty guard
+- **C3**: `_listen_for_order_updates` called `self._lifecycle.transition()` without null check -- added `if self._lifecycle:` guards
+- **C4**: `AlgoRegistryValidator` never wired in `main.py` -- SEBI algo_id validation was completely disabled. Added lazy import + try/except wiring
+- **C5**: `cancel_order()` hardcoded `from_state=OrderStatus.SUBMITTED` -- fixed to capture `prev_status` before mutation
+- **C6**: `signal_service.py:110` used `snap.realized_pnl` (non-existent field) -- fixed to `snap.total_realized_pnl`
+- **C7**: `auto_rectifier.py` SyntheticFill used `fill_price: Any = 0` (int) -- fixed to `Decimal("0")` to prevent TypeError with Decimal math
+- **C8**: `grpc_tick_consumer.py` `_stream_active` never set to True -- heartbeat watchdog permanently disabled. Added True/False transitions on stream lifecycle
+- **C9**: `historical_writer.py` read `"ts"/"seq"/"broker"` but dispatcher sends `"t"/"q"/"b"` -- fixed key names to match dispatcher
+- **C10**: `db.py` and `maintenance_tasks.py` passed `postgresql+asyncpg://` DSN to asyncpg (invalid) -- stripped SQLAlchemy dialect prefix
+
+#### Fixed (HIGH)
+- **H1**: Derivative detection `"CE" in symbol` matched equities like "ICEMEN" -- fixed to `symbol.endswith("CE")`
+- **H2**: `RiskLayer3._daily_count` incremented inside `check()` even on downstream rejections -- moved to `gateway.submit_order()` after all guards pass
+- **H4**: `KillSwitchSync` never wired in engine `main.py` -- engine silently ignored OMS kill switch events. Added instantiation + start_listener + shutdown
+- **H5**: Partial fills that reduce but don't close a position never recorded PnL -- added `position_partial` detection alongside `position_closed`
+- **H6**: Position snapshot Redis TTL was 30s (expired between reporter intervals) -- increased to 300s
+- **H7**: RSI indicator used Cutler's smoothing (SMA-based) instead of Wilder's -- reimplemented with iterative exponential smoothing
+- **H8**: 4/8 builtin strategies (ema_crossover, momentum_intraday, mean_reversion, ml_signal) bypassed shared indicator cache -- added `self._indicator_state or` fallback pattern
+
+#### Files Modified (19)
+- `services/backend/src/oms/gateway.py` (C1-C5, H1, H2)
+- `services/backend/src/main.py` (C4)
+- `services/backend/src/oms/guards/risk_layer3.py` (H2)
+- `services/backend/tests/test_oms.py` (H2 test update)
+- `services/strategy-engine/src/main.py` (H4)
+- `services/strategy-engine/src/services/signal_service.py` (C6)
+- `services/strategy-engine/src/services/fill_processing.py` (H5)
+- `services/strategy-engine/src/positions/auto_rectifier.py` (C7)
+- `services/strategy-engine/src/communication/grpc_tick_consumer.py` (C8)
+- `services/strategy-engine/src/communication/position_reporter.py` (H6)
+- `services/worker/src/db.py` (C10)
+- `services/worker/src/tasks/historical_writer.py` (C9)
+- `services/worker/src/tasks/maintenance_tasks.py` (C10)
+- `packages/chetak-strategies/src/chetak_strategies/indicators/builtin.py` (H7)
+- `packages/chetak-strategies/src/chetak_strategies/builtin/ema_crossover.py` (H8)
+- `packages/chetak-strategies/src/chetak_strategies/builtin/momentum_intraday.py` (H8)
+- `packages/chetak-strategies/src/chetak_strategies/builtin/mean_reversion.py` (H8)
+- `packages/chetak-strategies/src/chetak_strategies/builtin/ml_signal.py` (H8)
+
+### Critical Bug Fixes from Open Items Review (2026-02-22)
+
+#### Fixed (CRITICAL)
+- **Eager `py_vollib_vectorized` import**: Moved module-level `import py_vollib_vectorized` in `chetak-analytics-common/options/greeks.py` to inside method bodies. The eager import crashed entire test suites when the optional dependency was missing, cascading through `__init__.py` lazy loader.
+- **Feed adapter `self._redis` undefined**: Added `self._redis = None` initialization to `BrokerAdapterBase.__init__()` and `set_redis()` setter method. Zerodha and Shoonya adapters referenced `self._redis` in `_on_order_update()` but it was never initialized — caused `AttributeError` on broker order updates.
+
+#### Fixed (Medium)
+- **CanonicalSymbolMapper `KEYS *`**: Replaced blocking `r.keys("instruments:*")` with non-blocking `r.scan_iter(match="instruments:*", count=200)` in `oms/symbols/mapper.py`. The `KEYS` command blocks Redis with O(N) scan on every cache hydration — dangerous in production with thousands of instruments.
+- **MarginSimulator float arithmetic**: Rewrote `oms/risk/margin_simulator.py` to use `Decimal` throughout for all money calculations (margin, exposure, avg_price). Added configurable `naked_margin_pct` and `spread_margin_reduction` constructor params. Fixed brittle derivative detection (was checking for `"24"` in symbol, now uses `endswith("CE")`/`endswith("PE")`).
+- **Unsubscribe RPC missing from proto**: Added `UnsubscribeRequest`, `UnsubscribeResponse` messages and `Unsubscribe` RPC to `proto/marketdata/v1/tick_service.proto`. Feed processor had `unsubscribe()` method but no corresponding proto definition.
+- **Orphaned `strategy.events` Kafka topic**: Removed from `docker-compose.yml` herald-init. No producer or consumer exists for this topic — it was provisioned but never implemented.
+
+#### Activated (Previously Unwired)
+- **`start_config_listener()` wired into main.py**: Config hot-reload via Redis pub/sub channel `config:strategy_updated` was fully implemented in engine.py (with bounds validation for max_position_size, base_capital, max_drawdown_limit, target_risk_pct) but never called. Now activated in `main.py` startup sequence after strategy deployment.
+
+#### Removed (Stale Docs)
+- **6 duplicate docs removed from `docs/design/`**: Deleted `architecture_feed_failover.md`, `architecture_oms_rectification.md`, `architecture_symbol_mapping.md`, `architecture_symbol_subscription.md`, `options_trading_framework.md`, `options_volatility_analysis.md` — canonical copies exist in `docs/architecture/`.
+- **Updated `system_startup_flow.md`**: Marked item #19 (Config Hot Reload validation) as RESOLVED — now properly wired and activated.
+
+#### Files Modified (8)
+- `packages/chetak-analytics-common/src/chetak_analytics_common/options/greeks.py`
+- `services/feed-processor/src/broker_adapters/base.py`
+- `services/backend/src/oms/symbols/mapper.py`
+- `services/backend/src/oms/risk/margin_simulator.py`
+- `proto/marketdata/v1/tick_service.proto`
+- `infrastructure/docker/docker-compose.yml`
+- `services/strategy-engine/src/engine.py`
+- `docs/architecture/system_startup_flow.md`
+
+#### Files Removed (6)
+- `docs/design/architecture_feed_failover.md` (duplicate of `docs/architecture/`)
+- `docs/design/architecture_oms_rectification.md` (duplicate)
+- `docs/design/architecture_symbol_mapping.md` (duplicate)
+- `docs/design/architecture_symbol_subscription.md` (duplicate)
+- `docs/design/options_trading_framework.md` (duplicate)
+- `docs/design/options_volatility_analysis.md` (duplicate)
+
+### Deferred Major Version Upgrades (2026-02-22)
+
+#### Changed (Frontend)
+- **React 18 -> 19**: Bumped `react`, `react-dom`, `@types/react`, `@types/react-dom` to ^19.0.0. Removed `forwardRef` wrappers from `Button.tsx`, `Input.tsx`, `Select.tsx` — ref is now a regular prop in React 19.
+- **Zustand 4 -> 5**: Bumped to ^5.0.0. No code changes — 9 stores use basic `create()` API.
+- **Vitest 1 -> 3**: Bumped to ^3.0.0. No code changes — 21 test files use standard APIs.
+- **Vite 5 -> 6**: Bumped to ^6.0.0. No code changes — standard `defineConfig` + `loadEnv` config.
+- **TailwindCSS 3 -> 4**: Bumped to ^4.0.0. Added `@tailwindcss/postcss` (PostCSS plugin separated in v4). Updated `postcss.config.js` to use `@tailwindcss/postcss`. Updated `index.css`: `@tailwind` directives replaced with `@import "tailwindcss"` + `@config` directive.
+- **@testing-library/react 14 -> 16**: Bumped for React 19 compatibility.
+- **@testing-library/dom 9 -> 10**: Bumped for React 19 compatibility.
+- **@vitejs/plugin-react 4.2 -> 4.3**: Bumped for Vite 6 compatibility.
+- **PinChallenge callback ref**: Fixed `(el) => (inputRefs.current[index] = el)` to use braces — React 19 callback refs must return void, not the assigned value.
+
+#### Changed (Python)
+- **NumPy 1.26 -> 2.0**: Updated `numpy==1.26.4` to `numpy>=2.0.0,<3` in strategy-engine, simulation, and worker requirements. Zero deprecated API usage in codebase (no `np.bool`, `np.int`, `np.float`, `np.distutils`, etc.).
+- **Numba 0.59 -> 0.60**: Updated `numba==0.59.0` to `numba>=0.60.0,<0.61` in strategy-engine and simulation requirements. Optional with graceful `try/except ImportError` fallback.
+
+#### Files Modified (12)
+- `services/frontend/package.json` (dependency bumps + @tailwindcss/postcss)
+- `services/frontend/src/components/ui/Button.tsx` (forwardRef removal)
+- `services/frontend/src/components/ui/Input.tsx` (forwardRef removal)
+- `services/frontend/src/components/ui/Select.tsx` (forwardRef removal)
+- `services/frontend/src/components/forms/PinChallenge.tsx` (callback ref fix)
+- `services/frontend/src/index.css` (TailwindCSS v4 CSS-first import)
+- `services/frontend/postcss.config.js` (@tailwindcss/postcss plugin)
+- `services/strategy-engine/requirements.txt` (numpy, numba)
+- `services/simulation/requirements.txt` (numpy, numba)
+- `services/worker/requirements.txt` (numpy)
+- `CHANGELOG.md`, `docs/design/IMPLEMENTATION_STATUS.md`
+
+### Context7 Library Audit Fixes (2026-02-22)
+
+#### Fixed (HIGH)
+- **Prometheus multiprocess mode**: Celery prefork workers now correctly aggregate metrics. Added `multiprocess_mode="livesum"` to Gauge, `MultiProcessCollector` registry in metrics server, `mark_process_dead()` on worker shutdown, `PROMETHEUS_MULTIPROC_DIR` env in docker-compose.
+- **Zod version pin**: Fixed `"zod": "^4.3.6"` (non-existent) → `"^3.23.8"` in frontend `package.json`.
+
+#### Fixed (MEDIUM)
+- **OpenTelemetry asyncpg instrumentation**: Added `instrument_asyncpg()` to shared tracing module and wired into backend startup. DB queries now traced.
+- **OpenTelemetry BatchSpanProcessor tuning**: Increased `max_queue_size` from 512 → 2048, `max_export_batch_size` → 512 in both shared and backend tracing. Prevents silent span drops under high-throughput tick processing.
+- **OpenTelemetry TracerProvider shutdown**: Added `shutdown_tracing()` to shared and backend tracing modules. Wired into backend lifespan, strategy-engine finally block, and worker shutdown signal. Spans near exit are now flushed.
+- **structlog deprecation**: Removed deprecated `context_class=dict` from `structlog.configure()`. Added `PositionalArgumentsFormatter` for stdlib %-style log compatibility.
+
+#### Fixed (LOW)
+- **gRPC keepalive**: Added `keepalive_permit_without_calls=1` to both feed-processor server and strategy-engine client channel options. Prevents idle connection kills between market hours.
+- **Backend grpc.txt alignment**: Pinned `grpcio>=1.68.0,<1.69` and `protobuf>=5.29.0,<6` (was loose `>=1.60.0`). Removed `grpcio-tools` (belongs in codegen-only requirements).
+- **SQLAlchemy pool config**: Added `pool_size=10, max_overflow=5, pool_timeout=30, pool_recycle=1800` to projection and compliance worker `create_async_engine()` calls.
+- **Vite loadEnv**: Switched from `process.env` to `loadEnv(mode, ...)` in `vite.config.ts` for proper `.env.development`/`.env.production` support.
+
+#### Files Modified (16)
+- `services/worker/src/metrics.py`, `metrics_server.py`, `celery_app.py`
+- `infrastructure/docker/docker-compose.yml`
+- `services/frontend/package.json`, `vite.config.ts`
+- `packages/chetak-config-common/src/chetak_config_common/tracing.py`, `logging.py`
+- `services/backend/src/core/tracing.py`, `main.py`, `requirements/grpc.txt`
+- `services/strategy-engine/src/main.py`, `communication/grpc_tick_consumer.py`
+- `services/feed-processor/src/grpc/grpc_service.py`
+- `services/worker/src/projections/projection_worker.py`, `compliance/compliance_worker.py`
+
+### DDD Refactoring R-1, R-2, R-6 (2026-02-22)
+
+#### Changed (Architecture)
+- **R-6: OrderStatus/OrderState merge**: Deleted duplicate `OrderState` enum from `order_lifecycle.py`. All lifecycle transitions now use `OrderStatus` (from `oms/models.py`). Eliminated fragile `OrderState(local_order.status.value)` conversions in gateway.py.
+- **R-1: Engine decomposition**: Extracted 5 application services from `engine.py` (1145→~400 lines): `TickEvaluationService`, `SignalService`, `FillProcessingService`, `StrategyLifecycleService`, `PositionRecoveryService`. Engine retains all instance variables and public API; services share mutable state via dict references.
+
+#### Changed (Risk Layer Unification)
+- **R-2: Unified duplicate detection**: `DuplicateOrderCheck` in chetak-risk-common now supports configurable key composition (`include_strategy_id`, `include_quantity`). Both `PreTradeValidator` (engine) and `RiskLayer3` (OMS) delegate to the shared implementation instead of maintaining separate dict-based clocks.
+- **R-2: Shared LotSizeCheck & CircuitLimitCheck**: Moved from local classes in `risk_layer3.py` to registered checks in chetak-risk-common. Both use `RiskContext.metadata` for parameters. RiskPipelineGuard excludes them by default (already handled by RiskLayer3).
+
+#### Added
+- `services/strategy-engine/src/services/` — 5 new application service files + `__init__.py`
+- `packages/chetak-risk-common/tests/test_checks.py` — 17 new tests for configurable duplicate check, LotSizeCheck, CircuitLimitCheck
+
+#### Test Impact
+- Risk Common: 6 → 23 (+17 new tests)
+- All 13 suites: zero regressions
+
+### Power Enhancements E1-E6: Production Infrastructure (2026-02-22)
+
+#### Added (Backend OMS)
+- **E1: Broker Rate Limiter** (`oms/guards/broker_rate_limiter.py`): Token-bucket per-broker rate limiting with per-second and per-minute windows. Default limits for fyers (8/s, 200/min), zerodha (3/s, 100/min), shoonya (5/s, 150/min), upstox (5/s, 150/min). Wired into `submit_order()` guard chain after wash trade check. 14 tests.
+- **E2: Fill Quality Scorer** (`oms/monitoring/fill_quality.py`): Rolling window fill quality analysis per broker+symbol. Composite score (40% fill rate, 30% slippage, 30% latency) with degraded broker detection. Wired into `fill_tracker.record_fill()`. 9 tests.
+
+#### Added (Shared Packages -- chetak-strategies)
+- **E3: Market Regime Detector** (`regime/detector.py`): ATR ratio + ADX + price-vs-MA regime classification (LOW_VOL_RANGE, HIGH_VOL_RANGE, TRENDING_UP, TRENDING_DOWN, CRISIS). Pure math, zero infra imports (QCLAW Logic). 13 tests.
+- **E6: Correlation Risk Monitor** (`risk/correlation_monitor.py`): Cross-strategy position correlation tracker using rolling Pearson correlation on return series. Penalty multiplier (0.3-1.0) and concentration warnings. Pure math, zero infra imports (QCLAW Logic). 13 tests.
+
+#### Added (Strategy Engine)
+- **E4: Performance Persistence** (`analytics/performance_store.py`): Redis-backed PerformanceTracker survival across restarts. Daily snapshots + daily_returns arrays with 90-day TTL. Restore on boot, save at EOD/post-market. 8 tests.
+- **E5: Trade Journal Extensions** (`analytics/trade_journal.py`): Added `flush_to_redis()` for Redis stream persistence and `reset_daily()` for daily cleanup. 8 tests.
+
+#### Changed (Engine Wiring)
+- **Regime-aware position sizing**: Crisis → 50% reduction, High Vol → 75% reduction in `_handle_signal()`
+- **Correlation penalty**: Max cross-symbol correlation penalty applied as quantity multiplier in `_handle_signal()`
+- **DailyOrchestrator integration**: Pre-market resets regime detector + correlation monitor; EOD saves performance snapshots; post-market flushes trade journal + saves performance data
+
+#### Metrics Added
+- `oms_broker_rate_limited_total{broker}` -- Counter for rate-limited orders
+- `oms_fill_quality_score{broker,symbol}` -- Gauge for fill quality composite score
+- `oms_fill_quality_degraded_total` -- Counter for degraded broker detections
+
+#### Test Impact
+- Backend: 179 → 202 (+23 new tests)
+- Strategy Engine: 284 → 300 (+16 new tests)
+- Chetak Strategies: 66 → 92 (+26 new tests)
+- **Total: 65 new tests, 0 regressions**
+
+### Antigravity Audit: Phases 8-12 Code Review & Fix (2026-02-22)
+
+#### Fixed (Backend OMS)
+- **Lazy MarginSimulator import**: `MarginSimulator` now uses try/except import in `gateway.py.__init__` — prevents crash if scipy/numpy missing
+- **Decimal fill prices**: `_listen_for_order_updates()` now uses `Decimal(str(...))` for all broker fill prices (was `float()`)
+- **Guard chain ordering**: `quantity > 0` check moved before O(N) wash trade check in `submit_order()`
+- **Fill tracker null check**: `_listen_for_order_updates()` now checks `self._fill_tracker` before calling `record_fill()`
+- **Wash trade status comparison**: Fixed uppercase string comparison (`"FILLED"`) to `OrderStatus` enum (`OrderStatus.FILLED`)
+- **Wrong import path**: `chetak_models.orders` → `chetak_models.order` in `gateway.py`
+- **Derivative detection**: Removed brittle `"24" in request.symbol` — now checks only `"CE"` or `"PE"` in symbol
+- **MarginSimulator null guard**: `hasattr(self, "_margin_simulator")` → `self._margin_simulator is not None`
+
+#### Fixed (Shared Packages)
+- **Lazy analytics imports**: `chetak_analytics_common/__init__.py` — `VectorizedGreeksCalculator` and `GreeksResult` now use `__getattr__` lazy import (was eager, crashed if `py_vollib_vectorized` missing)
+- **Lazy risk imports**: `strategy-engine/risk/__init__.py` — `VolatilitySurface` now uses `__getattr__` lazy import (was eager, crashed if `scipy` missing)
+- **OrderBookView init**: Fixed `super().__init__("OrderBookView")` → `super().__init__("OrderBookView", redis_client)` — idempotency guard was broken
+
+#### Fixed (Tests)
+- **Projection test mocks**: Added `r.exists = AsyncMock(return_value=0)` and `r.setex = AsyncMock()` to `TestOrderBookView` and `TestPositionView` fixtures — idempotency guard was skipping all events
+- **DailyOrchestrator test**: Added `engine._identity_service = AsyncMock()` to mock engine; set `halt_reason = "eod"` for safe-reason filtering
+
+#### Audit Findings (not yet fixed — low priority)
+- `CanonicalSymbolMapper` uses `KEYS *` pattern (O(N) blocking in production Redis)
+- MarginSimulator uses all-float arithmetic (should be Decimal for money)
+- MarginSimulator hardcodes 15% margin rate
+- `options/greeks.py` has unused `import py_vollib_vectorized` at line 1
+- Feed processor adapters: `self._redis` never defined on zerodha/shoonya adapters
+- `UnsubscribeRequest` RPC doesn't exist in proto (grpc_feed_adapter.py references it)
+- Proto enum default value inversion: `MODE_L1_QUOTE = 0` means omitted mode = L1 (should be L2)
+- 19 architecture docs have duplicates between `docs/architecture/` and `docs/design/`
+- `system_startup_flow.md` lists bugs already fixed as current findings
+
 ### System Audit: Phase 5-7 — Design Enhancements & Integration Wiring (2026-02-21)
 
 #### Added (chetak-infra-common)

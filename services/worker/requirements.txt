@@ -10,7 +10,7 @@ lz4==4.3.3
 
 # Data processing
 pandas==2.2.0
-numpy==1.26.4
+numpy>=2.0.0,<3
 
 # Validation & config
 pydantic>=2.10.0,<3.0

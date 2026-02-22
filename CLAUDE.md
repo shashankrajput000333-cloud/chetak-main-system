@@ -68,7 +68,7 @@ cd services/backend && uvicorn src.main:app --reload --port 8000
 # Frontend
 cd services/frontend && npm run dev
 
-# Tests — see "Test Count Baseline" table below for all 13 suites (971 unit/package + 69 integration = 1040 total)
+# Tests — see "Test Count Baseline" table below for all 13 suites (1055 total)
 # Example: cd services/backend && pytest tests/ -v
 
 # Integration tests (requires Docker DB)
@@ -100,8 +100,11 @@ mypy services/backend/src/
 | `src/repositories/*.py` | Database access (Q-Adapter layer) |
 | `src/tasks/*.py` | Celery tasks (Q-Worker layer) |
 | `src/communication/*.py` | Strategy engine Redis/gRPC (Q-Adapter) |
+| `src/services/*.py` | Engine application services: tick eval, signals, fills, lifecycle, recovery |
 | `src/signal_pipeline/*.py` | Indicator engine, signal aggregation (Q-Logic) |
 | `packages/chetak-strategies/` | Shared strategy library (Q-Logic) |
+| `packages/chetak-strategies/regime/` | Market regime detection (Q-Logic, pure math) |
+| `packages/chetak-strategies/risk/` | Correlation risk monitor (Q-Logic, pure math) |
 | `tests/test_*.py` | Unit tests (Q-Logic layer) |
 | `tests/integration/` | Integration tests (Q-Adapter + DB layer) |
 
@@ -121,13 +124,23 @@ mypy services/backend/src/
 - **json_col** (`repositories/mapper.py`): Use `json_col(row, "field")` -- never inline `json.loads(row["x"]) if isinstance(...)`
 - **Protocols** (`order_lifecycle.py`): Use `DBPool`, `EventBus`, `PubSubChannel` -- never `Any` for infra deps
 - **Guard methods**: Kill-switch/algo/idempotency checks are private methods, not inline in `submit_order`
-- **Guard chain** (`submit_order`): kill_switch → algo_id → idempotency → risk_layer3 → risk_pipeline → broker routing. All guards return `OrderAck | None`.
-- **RiskLayer3** (`oms/guards/risk_layer3.py`): Daily limit, max value (Decimal), duplicate TTL, lot size, circuit limit. Wired into `submit_order` — do NOT remove.
-- **Lifecycle from_state**: Always capture `prev_status = managed.status` BEFORE updating status, then pass correct `OrderState` to `lifecycle.transition()`.
+- **Guard chain** (`submit_order`): kill_switch → algo_id → idempotency → risk_layer3 → risk_pipeline → quantity > 0 → wash_trade → broker_rate_limit → margin_simulator (derivatives only) → broker routing. All guards return `OrderAck | None`.
+- **RiskLayer3** (`oms/guards/risk_layer3.py`): Daily limit, max value (Decimal), duplicate/lot/circuit checks delegated to `chetak-risk-common` shared implementations. Wired into `submit_order` — do NOT remove.
+- **Lifecycle from_state**: Always capture `prev_status = managed.status` BEFORE updating status, then pass correct `OrderStatus` to `lifecycle.transition()`.
 - **BaseEvent auto-populate**: Passing `event_id=""` and `timestamp=0` is intentional — `BaseEvent.__post_init__` fills them with UUID + epoch ms.
 - **Order state machine** (`order_lifecycle.py`): `PARTIAL → {FILLED, CANCELLED, REJECTED}`. The REJECTED transition covers broker-initiated rejections (margin call, credit limit) of partially-filled orders. Do NOT remove it.
 - **RiskPipelineGuard** (`oms/guards/risk_pipeline_guard.py`): Adapter wrapping `chetak-risk-common` RiskPipeline. Excludes checks already in RiskLayer3 via `_DEFAULT_EXCLUDED` frozenset. Only `position_concentration` active by default.
 - **KillSwitch callback** (`oms/guards/kill_switch.py`): `on_state_change: Callable[[KillSwitchState, str, str], None]` — injected by adapter layer for Redis pub/sub broadcast. Pure Logic, no infra imports.
+- **RiskLayer3 daily_count**: Incremented by `gateway.submit_order()` AFTER all guards pass, not inside `RiskLayer3.check()`. This prevents inflating the count when downstream guards (risk_pipeline, wash_trade, etc.) reject the order.
+- **KillSwitchSync** (`communication/kill_switch_sync.py`): Wired in engine `main.py` — subscribes to `killswitch:state` Redis channel. Filters by `source=oms` to prevent feedback loops. Must be shut down before engine shutdown.
+
+## Module Reference Notes
+
+- **BrokerRateLimiter** (`oms/guards/broker_rate_limiter.py`): Token-bucket per-broker rate limiter. Default limits loaded in `__init__`. Unknown brokers use fallback (5/s, 150/min). Wired after wash trade in guard chain.
+- **FillQualityScorer** (`oms/monitoring/fill_quality.py`): Rolling window fill quality per broker+symbol. When fill_rate=0, slippage/latency scores are 0 (not 100). Wired in `fill_tracker.record_fill()`.
+- **RegimeDetector** (`chetak_strategies/regime/detector.py`): Pure math (QCLAW Logic). Wired into `services/tick_evaluation.py:_evaluate_tick()` before strategy eval. Strategies can access `self._current_regime`. Reset daily in `_pre_market()`.
+- **CorrelationRiskMonitor** (`chetak_strategies/risk/correlation_monitor.py`): Pure math (QCLAW Logic). Penalty multiplied into quantity in `services/signal_service.py:handle_signal()`. Correlation cache invalidated on every `update()`. Reset daily in `_pre_market()`.
+- **PerformanceStore** (`strategy-engine/analytics/performance_store.py`): Redis DB 2. Keys: `perf:{strategy_id}:daily_returns` (list), `perf:{strategy_id}:{date}` (hash). 90-day TTL. Restore on boot in `main.py`, save at EOD/post-market.
 
 ## Strategy Engine DI Pattern
 
@@ -148,6 +161,7 @@ Available DI deps: `model_server` (ML inference), `fundamental_provider` (compan
 - **`@async_retry()`** (`chetak-config-common`): Decorator for retryable async ops. Never hand-roll retry loops.
 - **`Registry[T]`** (`chetak-config-common`): Generic registry. Use for all dict-based registries.
 - **`fill_math`** (`chetak-analytics-common`): `realized_pnl()`, `unrealized_pnl()`, `update_avg_price()`, `slippage_bps()`, `weighted_avg_price()`. Used by `position_manager.py` (brain) and `fill_tracker.py` (forge). Never hand-roll PnL/avg price math.
+- **`DuplicateOrderCheck`** (`chetak-risk-common`): Configurable key composition (`include_strategy_id`, `include_quantity`). Used by PreTradeValidator (engine) and RiskLayer3 (OMS). **`LotSizeCheck`**, **`CircuitLimitCheck`** also in shared package.
 
 ## Gotchas
 
@@ -170,6 +184,10 @@ Available DI deps: `model_server` (ML inference), `fundamental_provider` (compan
 - **Kill switch sync feedback loop**: Both OMS `KillSwitchSubscriber` and engine `KillSwitchSync._listen()` filter by `source` field — OMS ignores `source=oms`, engine ignores `source=engine`. Never remove these guards.
 - **Position snapshot v2**: `engine:positions:snapshot` Redis key now has `"version": 2` with per-position entries. `_recover_positions()` handles v1 (metadata-only, logs warning) and v2 (full restore). Keep backward compat.
 - **`publish_order()` return value**: `OrderPublisher.publish_order()` returns `bool`. ALL callers in engine.py (`_handle_signal`, `publish_order`) must check the return value — unchecked returns silently drop rate-limited/failed orders.
+- **Engine tick loop ordering** (`_evaluate_tick`): regime detection → ML safety (drift/anomaly) → correlation update → strategy eval. New pre-strategy checks must be inserted respecting this order.
+- **DailyOrchestrator lifecycle wiring**: New engine modules need: reset in `_pre_market()`, save/snapshot in `_eod()`, flush/persist in `_post_market()`. Currently wired: regime_detector, correlation_monitor, trade_journal, performance_store.
+- **Strategy shared indicators**: All 8 builtin strategies MUST use `self._indicator_state or self._indicator_engine.on_tick(tick)`. Engine sets `strategy._indicator_state = shared_indicators` per tick — bypassing this wastes CPU recomputing 14+ indicators per strategy per symbol.
+- **Partial fill PnL**: `fill_processing.py` records PnL on full close, side flip, AND partial reduction. `close_qty = before_qty - after_qty` for partials. Never assume PnL only on position close.
 
 ### OMS & Orders
 - **RiskLayer3 duplicate detection**: 1-second TTL window. Tests submitting identical orders (same strategy/symbol/side/qty) within 1s will be rejected. Use distinct orders in tests.
@@ -177,6 +195,11 @@ Available DI deps: `model_server` (ML inference), `fundamental_provider` (compan
 - **LEGACY_MANUAL algo_id sync**: Both `redis_order_subscriber.py` (OMS) and `engine.py:_stamp_algo_id()` use `"LEGACY_MANUAL"` as fallback algo_id. Keep these in sync — mismatch breaks SEBI audit trail.
 - **PreTradeValidator check ordering**: Checks run cheapest → most expensive. `_check_quantity()` (O(1), no state) must be first. Never add expensive checks (e.g., DB lookups) before cheap validation.
 - **CQRS status authority**: `docs/TECHNICAL_SPEC.md` and `docs/DATA_FLOWS.md` are authoritative for integration status. CQRS read side is **BUILT, NOT LIVE** — projection consumer is wired but not actively reading from live topics. Do not upgrade status without verifying actual Kafka consumer group activity.
+- **MarginSimulator lazy import**: `LocalOMSGateway.__init__` wraps `MarginSimulator` import in try/except — gracefully degrades if scipy/numpy are missing. Never make it an eager top-level import.
+- **Wash trade guard uses OrderStatus enum**: Compare with `OrderStatus.FILLED`, not string `"FILLED"`. OrderStatus values are lowercase (`"filled"`, `"cancelled"`, `"rejected"`), and `"CANCELED"` (single-L) does not exist.
+- **Derivative detection**: Use `symbol.endswith("CE")` or `symbol.endswith("PE")`, NOT `"CE" in symbol` — the latter matches equities like "ICEMEN", "IPCEPT", etc.
+- **asyncpg DSN format**: `asyncpg.create_pool()` and `asyncpg.connect()` only accept `postgresql://` scheme, NOT `postgresql+asyncpg://` (SQLAlchemy dialect). Always strip: `dsn = url.replace("postgresql+asyncpg://", "postgresql://")`.
+- **Worker Kafka message keys**: Feed dispatcher sends compact keys `"t"` (timestamp), `"q"` (sequence), `"b"` (broker). Historical writer and other Kafka consumers must use these, NOT `"ts"`, `"seq"`, `"broker"`.
 
 ### Code & Types
 - **Python 3.12 UnionType**: `get_type_hints()` with `X | None` returns `types.UnionType`, not `typing.Union`. Handle both in type-checking tests.
@@ -186,6 +209,8 @@ Available DI deps: `model_server` (ML inference), `fundamental_provider` (compan
 - **conftest.py loads everything**: `tests/conftest.py` imports `src.main` which triggers all OMS module imports. New test files in `tests/` inherit this.
 - **Prometheus metrics**: `oms/metrics.py` re-exports from `business_metrics.py`. Never create duplicate metric names. Always grep actual metric strings from `services/*/src/metrics.py` and `oms/monitoring/business_metrics.py` before writing docs or Grafana dashboards. Prefixes: `oms_`, `engine_`, `feed_`, `worker_`.
 - **Service file counts drift**: Service READMEs have file/module counts that silently become stale. When auditing docs, always verify counts with `find` / `Glob` rather than trusting documented numbers.
+- **Lazy imports for optional deps**: `scipy` (iv_surface), `py_vollib_vectorized` (options.greeks) are optional. Their `__init__.py` modules MUST use `__getattr__` lazy-load pattern — never eager `from .module import Class`. Eager imports cascade through `conftest.py` and destroy entire test suites.
+- **chetak_models module names**: Module is `chetak_models.order` (singular), NOT `chetak_models.orders` (plural). Also `chetak_models.enums`, `chetak_models.tick`, `chetak_models.kill_switch`.
 
 ### Kafka & Redis
 - **Kafka topic names**: Hyphens (`order-events`) for EventBus, dots (`trading.events.orders`) for EventPublisher. See Kafka Topics Reference table below for full list.
@@ -197,24 +222,24 @@ Available DI deps: `model_server` (ML inference), `fundamental_provider` (compan
 - **Historical docs**: `docs/archive/` and `docs/progress/` are point-in-time records -- never update during renames.
 - **gRPC codegen**: `generate_protos.py` post-processes `_pb2_grpc.py` for relative imports. Use `grpcio-tools>=1.68.0,<1.69`. Codegen deps are in `scripts/requirements-codegen.txt`, NOT runtime requirements.
 
-## Test Count Baseline (2026-02-21)
+## Test Count Baseline (2026-02-22)
 
 | Suite | Expected | Command |
 |-------|----------|---------|
-| Backend (forge) | 179 | `cd services/backend && pytest tests/ -v` |
-| Strategy Engine (brain) | 284 | `cd services/strategy-engine && pytest tests/ -v` |
+| Backend (forge) | 202 | `cd services/backend && pytest tests/ -v` |
+| Strategy Engine (brain) | 300 | `cd services/strategy-engine && pytest tests/ -v` |
 | Feed Processor (scout) | 42 | `cd services/feed-processor && pytest tests/ -v` |
 | Simulation (arena) | 25 | `cd services/simulation && pytest tests/ -v` |
-| Strategies | 66 | `cd packages/chetak-strategies && pytest tests/ -v` |
+| Strategies | 92 | `cd packages/chetak-strategies && pytest tests/ -v` |
 | Events | 7 | `cd packages/chetak-events && pytest tests/ -v` |
 | Projections | 15 | `cd packages/chetak-projections && pytest tests/ -v` |
-| Risk Common | 6 | `cd packages/chetak-risk-common && pytest tests/ -v` |
+| Risk Common | 23 | `cd packages/chetak-risk-common && pytest tests/ -v` |
 | Models | 5 | `cd packages/chetak-models && pytest tests/ -v` |
 | Config Common | 51 | `cd packages/chetak-config-common && pytest tests/ -v` |
 | Infra Common | 17 | `cd packages/chetak-infra-common && pytest tests/ -v` |
-| Analytics Common | 51 | `cd packages/chetak-analytics-common && pytest tests/ -v` |
+| Analytics Common | 53 | `cd packages/chetak-analytics-common && pytest tests/ -v` |
 | Frontend (visor) | 223 | `cd services/frontend && npm test` |
-| **Total** | **971** | |
+| **Total** | **1055** | |
 
 ## Redis Pub/Sub Channels
 
@@ -225,6 +250,9 @@ Available DI deps: `model_server` (ML inference), `fundamental_provider` (compan
 | `orders:fill` | OMS → Strategy Engine | Fill notifications |
 | `orders:cancel` | Strategy Engine → OMS | Cancel requests (EOD) |
 | `killswitch:state` | OMS ↔ Engine (bidirectional) | Kill switch sync — each side ignores own events |
+| `orders:updates` | Broker webhooks → OMS Gateway | Tier 1 & 2 real-time order status updates |
+| `instruments:updated` | InstrumentSyncer → SymbolMapper | Hot-swap instrument cache after daily sync |
+| `config:strategy_updated` | Backend API → Strategy Engine | Live strategy param hot-reload with bounds validation |
 
 ## Redis DB Allocation
 
@@ -329,6 +357,10 @@ Quick commands:
 | First-run setup | `scripts/bootstrap.sh` — seeds admin password, 8 strategies, 8 instruments, market data, Redis mappings |
 | Modify daily lifecycle | `lifecycle/daily_orchestrator.py` (brain) — phases call engine internals; `_kafka_producer` set by `main.py` |
 | Modify kill switch | `oms/guards/kill_switch.py` (Logic) + `oms/adapters/kill_switch_sync.py` (OMS broadcast/subscribe) + `communication/kill_switch_sync.py` (engine sync) + `chetak_models/kill_switch.py` (shared model) |
+| Add options strategy | `packages/chetak-strategies/options.py` (base) + `builtin/` + `@register_strategy` |
+| Modify symbol mapping | `oms/symbols/mapper.py` (forge) + `infra-common/instrument_sync.py` + Redis DB 3 `instruments:*` keys |
+| Modify margin check | `oms/risk/margin_simulator.py` (forge) — shadow portfolio Greeks; called in `gateway.py:submit_order()` |
+| Modify engine logic | `services/` dir: `tick_evaluation.py` (tick loop, regime, ML safety), `signal_service.py` (signal→order, sizing, algo_id), `fill_processing.py` (fill loop, DLQ), `strategy_lifecycle.py` (deploy/undeploy), `position_recovery.py` (Redis snapshots). Engine facade: `engine.py` |
 
 ## Context Loading Priority
 

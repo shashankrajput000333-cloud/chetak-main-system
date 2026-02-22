@@ -1,7 +1,12 @@
-import py_vollib_vectorized
+from __future__ import annotations
+
 import numpy as np
 import pandas as pd
 from typing import TypedDict, Union, Literal
+
+# py_vollib_vectorized is imported lazily inside methods — it monkey-patches
+# py_vollib's BSM functions to use SIMD vectorization.  Importing at module
+# level crashes any test suite where the optional dep is not installed.
 
 # Type aliases for vectorized inputs
 Vector = Union[np.ndarray, pd.Series, list[float], float]
@@ -38,6 +43,7 @@ class VectorizedGreeksCalculator:
         Using py_vollib_vectorized natively overrides py_vollib's black_scholes 
         to execute in C via NumPy.
         """
+        import py_vollib_vectorized  # noqa: F401 — monkey-patches py_vollib for SIMD
         import py_vollib.black_scholes_merton.implied_volatility as iv_lib
         import py_vollib.black_scholes_merton.greeks.analytical as greeks_lib
         from py_vollib.black_scholes_merton import black_scholes_merton
@@ -73,6 +79,7 @@ class VectorizedGreeksCalculator:
         q: Vector = 0.0
     ) -> np.ndarray:
         """Calculate Implied Volatility for a vector of options using market price."""
+        import py_vollib_vectorized  # noqa: F401 — monkey-patches py_vollib for SIMD
         from py_vollib.black_scholes_merton.implied_volatility import implied_volatility
         
         return implied_volatility(price, flag, S, K, t, r, q, return_as='numpy')

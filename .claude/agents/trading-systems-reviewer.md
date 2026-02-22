@@ -19,7 +19,7 @@ You are a trading systems specialist reviewing the Chetak Trading Platform. This
 1. **algo_id presence**: Every order submitted to the OMS MUST have `algo_id` populated (SEBI mandate)
 2. **Idempotency**: Check that `idempotency_key` is generated and duplicate detection is enforced
 3. **Kill switch**: Verify kill switch checks occur BEFORE order submission, not after
-4. **Guard method ordering**: Kill switch -> algo_id validation -> idempotency check -> risk checks -> submission
+4. **Guard method ordering**: Kill switch -> algo_id -> idempotency -> risk_layer3 -> risk_pipeline -> quantity > 0 -> wash_trade -> margin_simulator (derivatives) -> broker routing
 5. **Fill tracking**: Every fill must be recorded in the `fills` table with correct `fill_price_paisa`
 6. **Order state machine**: Valid transitions only: `new -> submitted -> accepted -> partial/filled/cancelled/rejected`
 

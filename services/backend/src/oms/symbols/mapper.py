@@ -37,8 +37,10 @@ class CanonicalSymbolMapper:
         r = await self._redis_manager.get(3)  # Use DB 3 as per InstrumentSyncer
         
         new_map: Dict[str, Dict[str, str]] = {}
-        # Fetch all instrument keys
-        keys = await r.keys("instruments:*")
+        # Fetch all instrument keys using SCAN (non-blocking, O(1) per call)
+        keys: list = []
+        async for k in r.scan_iter(match="instruments:*", count=200):
+            keys.append(k)
         
         if not keys:
             logger.warning("No instruments found in Redis. Cache is empty.")
@@ -54,11 +56,14 @@ class CanonicalSymbolMapper:
         
         for k, tokens_json in zip(keys, results):
             # Key format: instruments:EXCHANGE:SYMBOL -> "NSE:NIFTY50"
-            parts = k.decode('utf-8').split(":", 1)
+            # RedisManager.get() returns decoded strings by default (decode_responses=True)
+            key_str = k if isinstance(k, str) else k.decode("utf-8")
+            parts = key_str.split(":", 1)
             if len(parts) == 2 and tokens_json:
                 canonical_symbol = parts[1]
                 try:
-                    new_map[canonical_symbol] = json.loads(tokens_json.decode('utf-8'))
+                    token_str = tokens_json if isinstance(tokens_json, str) else tokens_json.decode("utf-8")
+                    new_map[canonical_symbol] = json.loads(token_str)
                 except json.JSONDecodeError:
                     logger.error(f"Failed to decode broker_tokens for {canonical_symbol}")
 

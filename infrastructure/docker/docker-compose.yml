@@ -131,7 +131,6 @@ services:
         kafka-topics --create --if-not-exists --bootstrap-server herald:9092 --topic market-data.ticks --partitions 6 --replication-factor 1 --config compression.type=lz4 --config retention.ms=604800000 &&
         kafka-topics --create --if-not-exists --bootstrap-server herald:9092 --topic market-data.dlq --partitions 1 --replication-factor 1 --config retention.ms=2592000000 &&
         kafka-topics --create --if-not-exists --bootstrap-server herald:9092 --topic strategy.signals --partitions 3 --replication-factor 1 --config compression.type=lz4 --config retention.ms=2592000000 &&
-        kafka-topics --create --if-not-exists --bootstrap-server herald:9092 --topic strategy.events --partitions 3 --replication-factor 1 --config compression.type=lz4 --config retention.ms=2592000000 &&
         kafka-topics --create --if-not-exists --bootstrap-server herald:9092 --topic order-events --partitions 3 --replication-factor 1 --config compression.type=lz4 --config retention.ms=7776000000 &&
         kafka-topics --create --if-not-exists --bootstrap-server herald:9092 --topic audit-events --partitions 1 --replication-factor 1 --config compression.type=lz4 --config retention.ms=31536000000 &&
         kafka-topics --create --if-not-exists --bootstrap-server herald:9092 --topic risk.events --partitions 1 --replication-factor 1 --config compression.type=lz4 --config retention.ms=7776000000 &&
@@ -351,6 +350,7 @@ services:
       WORKER_METRICS_PORT: 9100
       CELERY_BROKER_URL: redis://pulse:6379/0
       CELERY_RESULT_BACKEND: redis://pulse:6379/0
+      PROMETHEUS_MULTIPROC_DIR: /tmp/prometheus_multiproc
       ML_TRAINING_ENABLED: "false"
       HISTORICAL_WRITER_ENABLED: "true"
       TZ: Asia/Kolkata

@@ -17,6 +17,7 @@ from chetak_analytics_common.fill_math import slippage_bps, weighted_avg_price
 from chetak_events import EventPublisher, OrderFilledEvent
 
 from ..models import FillRecord, ManagedOrder, OrderStatus
+from ..monitoring.fill_quality import FillQualityScorer
 
 logger = logging.getLogger(__name__)
 
@@ -36,6 +37,9 @@ class FillTracker:
 
         # In-memory fill storage (keyed by order_id)
         self._fills: dict[str, list[FillRecord]] = {}
+
+        # Fill quality scoring (E2)
+        self._fill_quality_scorer = FillQualityScorer()
 
     def configure(
         self,
@@ -113,6 +117,24 @@ class FillTracker:
             total_qty,
             slip_bps,
             total_fees,
+        )
+
+        # Record fill quality (E2: Fill Quality Scorer)
+        broker_id = getattr(managed_order, "broker_id", "") if managed_order else ""
+        if not broker_id and managed_order:
+            broker_id = getattr(managed_order.request, "broker_id", "") or ""
+        symbol = managed_order.request.symbol if managed_order else ""
+        fill_latency_ms = 0.0
+        if managed_order and managed_order.latency_waterfall:
+            t_submit = managed_order.latency_waterfall.get("oms_received", 0)
+            if t_submit > 0:
+                fill_latency_ms = float(ts - t_submit)
+        self._fill_quality_scorer.record_fill(
+            broker_id=broker_id,
+            symbol=symbol,
+            slippage_bps=slip_bps,
+            latency_ms=fill_latency_ms,
+            was_filled=True,
         )
 
         # ── DB persistence ────────────────────────────────────────────
@@ -255,6 +277,11 @@ class FillTracker:
             logger.warning("Fill event publish failed (graceful degradation)", exc_info=True)
 
     # ── Queries ───────────────────────────────────────────────────────
+
+    @property
+    def fill_quality_scorer(self) -> FillQualityScorer:
+        """Access the fill quality scorer for degradation checks."""
+        return self._fill_quality_scorer
 
     def get_fills(self, order_id: str) -> list[FillRecord]:
         return self._fills.get(order_id, [])

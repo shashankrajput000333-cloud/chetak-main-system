@@ -208,6 +208,10 @@ class DailyOrchestrator:
         engine._drift_monitor.reset()
         engine._anomaly_detector.reset()
 
+        # 5b. Reset regime detector and correlation monitor (E3, E6)
+        engine._regime_detector.reset()
+        engine._correlation_monitor.reset()
+
         # 6. Clear stale indicator cache
         engine._indicator_cache.clear()
 
@@ -381,6 +385,14 @@ class DailyOrchestrator:
             daily_pnl = float(pm.daily_realized_pnl)
             engine.performance_tracker.end_of_day(sid, daily_pnl)
 
+        # 1b. Save daily snapshots to Redis (E4: Performance Persistence)
+        for sid, pm in engine._position_managers.items():
+            try:
+                perf = engine.performance_tracker._get_or_create(sid)
+                await engine._performance_store.save_daily(sid, perf.to_dict())
+            except Exception:
+                logger.exception("EOD: Failed to save daily snapshot for %s", sid)
+
         # 2. Execute squareoff (existing logic)
         if not engine._eod_handler._squared_off_today:
             await engine._eod_handler.execute_squareoff(engine)
@@ -421,7 +433,23 @@ class DailyOrchestrator:
         except Exception:
             logger.exception("POST-MARKET: Failed to publish daily report")
 
-        # 4. Run position reconciliation + auto-rectification
+        # 4. Flush trade journal to Redis (E5: Trade Journal)
+        try:
+            flushed = await engine._trade_journal.flush_to_redis(
+                engine._redis_manager, db=engine._config.redis_session_db,
+            )
+            logger.info("POST-MARKET: Flushed %d journal entries", flushed)
+            engine._trade_journal.reset_daily()
+        except Exception:
+            logger.exception("POST-MARKET: Journal flush failed")
+
+        # 5. Save all performance data to Redis (E4: Performance Persistence)
+        try:
+            await engine._performance_store.save_all(engine.performance_tracker)
+        except Exception:
+            logger.exception("POST-MARKET: Failed to save performance data")
+
+        # 5. Run position reconciliation + auto-rectification
         try:
             reports = await engine._rectifier.run_all_strategies()
             for sid, report in reports.items():

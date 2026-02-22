@@ -29,8 +29,7 @@ class OrderBookView(BaseProjection):
     """
     
     def __init__(self, redis_client: redis.Redis):
-        super().__init__("OrderBookView")
-        self.redis = redis_client
+        super().__init__("OrderBookView", redis_client)
     
     async def handle_event(self, event: BaseEvent) -> None:
         """Dispatch event to specific handlers with idempotency guard."""

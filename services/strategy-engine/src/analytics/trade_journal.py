@@ -296,3 +296,74 @@ class TradeJournal:
 
     def get_trade_count(self) -> int:
         return len(self._completed)
+
+    async def flush_to_redis(self, redis_manager, db: int = 2) -> int:
+        """Flush completed trades to Redis stream for persistence/replay.
+
+        Key: journal:{strategy_id}:{date} -> Redis stream, trimmed to 10K entries/day.
+        Returns count flushed.
+        """
+        import json
+        from datetime import datetime, timedelta, timezone
+
+        IST = timezone(timedelta(hours=5, minutes=30))
+        date_str = datetime.now(IST).strftime("%Y-%m-%d")
+        flushed = 0
+
+        try:
+            r = await redis_manager.get(db)
+            for entry in self._completed:
+                stream_key = f"journal:{entry.strategy_id}:{date_str}"
+                try:
+                    await r.xadd(
+                        stream_key,
+                        {
+                            "journal_id": entry.journal_id,
+                            "symbol": entry.symbol,
+                            "side": entry.side,
+                            "state": entry.state.value,
+                            "signal_price": str(entry.signal_price),
+                            "fill_price": str(entry.fill_price),
+                            "exit_price": str(entry.exit_price),
+                            "quantity": str(entry.fill_quantity),
+                            "pnl": str(round(entry.pnl, 2)),
+                            "exit_reason": entry.exit_reason,
+                            "signal_type": entry.signal_type,
+                            "confidence": str(entry.signal_confidence),
+                            "metadata": json.dumps(entry.signal_metadata),
+                        },
+                        maxlen=10_000,
+                    )
+                    flushed += 1
+                except Exception:
+                    logger.exception("Failed to flush journal entry %s", entry.journal_id)
+                    break
+            # Also flush active (open) trades
+            for entry in self._entries.values():
+                stream_key = f"journal:{entry.strategy_id}:{date_str}:active"
+                try:
+                    await r.xadd(
+                        stream_key,
+                        {
+                            "journal_id": entry.journal_id,
+                            "symbol": entry.symbol,
+                            "side": entry.side,
+                            "state": entry.state.value,
+                            "signal_price": str(entry.signal_price),
+                            "fill_price": str(entry.fill_price),
+                            "quantity": str(entry.fill_quantity),
+                        },
+                        maxlen=1_000,
+                    )
+                    flushed += 1
+                except Exception:
+                    logger.exception("Failed to flush active entry %s", entry.journal_id)
+        except Exception:
+            logger.exception("Journal flush failed")
+
+        logger.info("Journal flushed %d entries to Redis", flushed)
+        return flushed
+
+    def reset_daily(self) -> None:
+        """Clear completed entries for a fresh day. Keeps active trades."""
+        self._completed.clear()

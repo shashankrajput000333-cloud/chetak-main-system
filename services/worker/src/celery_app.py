@@ -6,16 +6,29 @@ Includes:
 - Worker lifecycle hooks for metrics
 - BaseTaskWithRetry for exponential backoff on transient failures
 - OpenTelemetry auto-instrumentation for Celery tasks
+- Prometheus multiprocess mode for prefork worker pool
 """
+from __future__ import annotations
+
+import os
+import tempfile
+
 from celery import Celery, Task
 from celery.schedules import crontab
-from celery.signals import worker_ready, worker_shutdown
+from celery.signals import worker_process_shutdown, worker_ready, worker_shutdown
 
-from chetak_config_common.tracing import configure_tracing, instrument_redis
+from chetak_config_common.tracing import configure_tracing, instrument_redis, shutdown_tracing
 
 from . import metrics as _metrics  # noqa: F401 - register Prometheus collectors
 from .config import WorkerConfig
 from .metrics_server import start_metrics_server, stop_metrics_server
+
+# Prometheus multiprocess mode: each Celery prefork worker writes metrics to
+# shared mmap files in this directory.  The metrics HTTP server aggregates them.
+if not os.environ.get("PROMETHEUS_MULTIPROC_DIR"):
+    _prom_dir = os.path.join(tempfile.gettempdir(), "prometheus_multiproc")
+    os.makedirs(_prom_dir, exist_ok=True)
+    os.environ["PROMETHEUS_MULTIPROC_DIR"] = _prom_dir
 
 
 class BaseTaskWithRetry(Task):
@@ -223,6 +236,18 @@ def _on_worker_ready(**_kwargs) -> None:
         pass
 
 
+@worker_process_shutdown.connect
+def _on_worker_process_shutdown(pid: int, **_kwargs) -> None:
+    """Mark dead worker process so Prometheus can clean up its metrics."""
+    try:
+        from prometheus_client import multiprocess
+
+        multiprocess.mark_process_dead(pid)
+    except Exception:
+        pass
+
+
 @worker_shutdown.connect
 def _on_worker_shutdown(**_kwargs) -> None:
     stop_metrics_server()
+    shutdown_tracing()

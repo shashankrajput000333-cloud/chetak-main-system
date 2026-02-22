@@ -38,6 +38,15 @@ message StreamTicksRequest {
   repeated string symbols = 1;
 }
 
+message UnsubscribeRequest {
+  repeated string symbols = 1;
+}
+
+message UnsubscribeResponse {
+  bool success = 1;
+  string message = 2;
+}
+
 message HealthResponse {
   string status = 1;
   int32 active_symbols = 2;
@@ -48,5 +57,6 @@ message HealthResponse {
 service TickService {
   rpc StreamTicks(StreamTicksRequest) returns (stream Tick);
   rpc Subscribe(SubscribeRequest) returns (SubscribeResponse);
+  rpc Unsubscribe(UnsubscribeRequest) returns (UnsubscribeResponse);
   rpc GetHealth(google.protobuf.Empty) returns (HealthResponse);
 }

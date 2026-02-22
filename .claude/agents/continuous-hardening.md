@@ -48,6 +48,8 @@ Grep for `float(` in these money-critical files:
 - `packages/chetak-strategies/src/chetak_strategies/position_sizing.py`
 - `packages/chetak-risk-common/src/chetak_risk_common/`
 - `services/backend/src/oms/guards/slippage_monitor.py`
+- `services/backend/src/oms/risk/margin_simulator.py`
+- `services/backend/src/oms/gateway.py` (_listen_for_order_updates broker prices)
 
 Allowlist: `float()` wrapping Decimal for Prometheus metrics or serialization is OK.
 

@@ -74,13 +74,13 @@ class HistoricalWriter:
                     batch.append(
                         (
                             data.get("s", ""),  # symbol
-                            data.get("ts", 0),  # timestamp
+                            data.get("t", 0),  # timestamp
                             data.get("p", 0.0),  # price
                             data.get("v", 0),  # volume
                             data.get("bid", 0.0),
                             data.get("ask", 0.0),
-                            data.get("broker", ""),
-                            data.get("seq", 0),
+                            data.get("b", ""),  # broker
+                            data.get("q", 0),  # sequence
                         )
                     )
 

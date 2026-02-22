@@ -79,7 +79,7 @@ class PositionReporter:
                 )
                 if self._redis:
                     await self._redis.set(
-                        "engine:positions:snapshot", payload, ex=30
+                        "engine:positions:snapshot", payload, ex=300
                     )
             except Exception:
                 logger.exception("Error reporting positions")

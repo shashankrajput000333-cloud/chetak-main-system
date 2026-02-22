@@ -6,7 +6,8 @@ from typing import Any, Union, get_type_hints
 
 import pytest
 
-from src.oms.lifecycle.order_lifecycle import OrderLifecycle, OrderState, _VALID_TRANSITIONS
+from src.oms.lifecycle.order_lifecycle import OrderLifecycle, _VALID_TRANSITIONS
+from src.oms.models import OrderStatus
 
 
 def _unwrap_optional(hint: Any) -> Any:
@@ -36,7 +37,7 @@ def test_configure_uses_protocol_types():
         assert name != "Any", f"{param_name} is typed as Any, should be a Protocol"
 
 
-class TestOrderStateTransitions:
+class TestOrderStatusTransitions:
     """Verify the _VALID_TRANSITIONS state machine."""
 
     @pytest.mark.asyncio
@@ -44,7 +45,7 @@ class TestOrderStateTransitions:
         """A partially-filled order can be rejected by the broker."""
         lifecycle = OrderLifecycle()
         ok = await lifecycle.transition(
-            "order-123", OrderState.PARTIAL, OrderState.REJECTED,
+            "order-123", OrderStatus.PARTIAL, OrderStatus.REJECTED,
             reason="margin call",
         )
         assert ok is True
@@ -53,7 +54,7 @@ class TestOrderStateTransitions:
     async def test_partial_to_filled_transition(self):
         lifecycle = OrderLifecycle()
         ok = await lifecycle.transition(
-            "order-124", OrderState.PARTIAL, OrderState.FILLED,
+            "order-124", OrderStatus.PARTIAL, OrderStatus.FILLED,
         )
         assert ok is True
 
@@ -61,7 +62,7 @@ class TestOrderStateTransitions:
     async def test_partial_to_cancelled_transition(self):
         lifecycle = OrderLifecycle()
         ok = await lifecycle.transition(
-            "order-125", OrderState.PARTIAL, OrderState.CANCELLED,
+            "order-125", OrderStatus.PARTIAL, OrderStatus.CANCELLED,
         )
         assert ok is True
 
@@ -69,10 +70,10 @@ class TestOrderStateTransitions:
     async def test_invalid_transition_rejected(self):
         lifecycle = OrderLifecycle()
         ok = await lifecycle.transition(
-            "order-126", OrderState.FILLED, OrderState.NEW,
+            "order-126", OrderStatus.FILLED, OrderStatus.NEW,
         )
         assert ok is False
 
     def test_partial_transitions_include_rejected(self):
         """Explicit check that REJECTED is in the PARTIAL transition set."""
-        assert OrderState.REJECTED in _VALID_TRANSITIONS[OrderState.PARTIAL]
+        assert OrderStatus.REJECTED in _VALID_TRANSITIONS[OrderStatus.PARTIAL]

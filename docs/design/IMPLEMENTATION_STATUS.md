@@ -1,6 +1,6 @@
 # Chetak Trading Platform -- Implementation Status
 
-> **Last Updated:** 2026-02-21 | **Version:** QCLAW v2.2 Cavalry Edition | **All Phases Complete**
+> **Last Updated:** 2026-02-22 | **Version:** QCLAW v2.2 Cavalry Edition | **All Phases Complete**
 
 ---
 
@@ -9,13 +9,13 @@
 | Metric | Value |
 |--------|-------|
 | **Version** | v2.2.0 (QCLAW Cavalry Edition) |
-| **Service Tests** | 530 (unit) + 69 (integration) = 599 |
+| **Service Tests** | 569 (unit) + 69 (integration) = 638 (services only) |
 | **Frontend Tests** | 223 (vitest) |
-| **Package Tests** | 218 (strategies, config-common, analytics-common, infra-common, projections, events, risk-common, models) |
+| **Package Tests** | 263 (strategies, config-common, analytics-common, infra-common, projections, events, risk-common, models) |
 | **Docker Containers** | 15 (all healthy) |
 | **Shared Packages** | 11 |
 | **Registered Strategies** | 8 |
-| **Build Phases** | All complete (Phases 0-11 + Hardening Waves 1-5 + Enhancements E-I) |
+| **Build Phases** | All complete (Phases 0-12 + Hardening Waves 1-5 + Enhancements E-I + Power E1-E6) |
 | **Live Verified** | 2026-02-17 14:50 IST (Fyers ticks ~34/s, gRPC ~12/s) |
 
 ---
@@ -38,6 +38,28 @@ See [CLAUDE.md Kafka Topics Reference](../../CLAUDE.md) for the full 11-topic ta
 - `trading.events.positions` -- EventPublisher position events (active write; projection consumer wired, not yet active)
 - `trading.events.dlq` -- Projection consumer dead-letter queue (active)
 - `market-data.ticks` -- Feed processor (active)
+
+### End-to-End Deep Review (2026-02-22)
+
+- **10 CRITICAL + 8 HIGH wiring bugs fixed** across 19 files via 5-agent parallel deep review
+- OMS: AlgoRegistryValidator wired, broker fill state sync, cancel order state capture, reconciliation fix
+- Engine: KillSwitchSync wired (OMS→Engine kill switch), partial fill PnL, signal_service field name, grpc_tick_consumer stream_active
+- Worker: historical_writer key mismatch, asyncpg DSN dialect stripping
+- Strategies: 8/8 now use shared indicator cache (was 4/8), RSI switched to Wilder's smoothing
+- Risk: daily_count moved to gateway (avoids inflating on downstream rejections), derivative detection fixed
+- **All 594 tests passing** (202 backend + 300 strategy-engine + 92 strategies)
+
+### Context7 Library Audit (2026-02-22)
+
+- **10 fixes applied** across 16 files (3 HIGH, 4 MEDIUM, 3 LOW severity)
+- Prometheus multiprocess mode for Celery workers, OTel asyncpg/BSP/shutdown, structlog deprecations, gRPC keepalive, Zod version pin, Vite loadEnv, SQLAlchemy pool config, grpc.txt alignment
+- **Deferred upgrades APPLIED** (2026-02-22): React 18→19 (forwardRef removal in 3 UI components), Zustand 4→5, Vitest 1→3, Vite 5→6, TailwindCSS 3→4, @testing-library/react 14→16, NumPy 1.26→2.0, Numba 0.59→0.60
+
+### DDD Refactoring (2026-02-22)
+
+- **R-6**: `OrderState` enum deleted; unified to `OrderStatus` across order_lifecycle.py and gateway.py
+- **R-2**: 3 duplicate detection impls unified into configurable `DuplicateOrderCheck` (chetak-risk-common). `LotSizeCheck` and `CircuitLimitCheck` moved to shared package.
+- **R-1**: `engine.py` decomposed into 5 application services (~400 lines facade + 5 service files). Services share mutable state via dict references. Public API unchanged.
 
 ### Improvement Roadmap (All 6 Phases Complete)
 
@@ -79,6 +101,56 @@ See [CLAUDE.md Kafka Topics Reference](../../CLAUDE.md) for the full 11-topic ta
 - **Phase 7**: All Phase 5 modules wired into live system lifecycle — IdentityService (pre-market start/post-market stop), InstrumentSyncer (pre-market daily sync), PositionRectifier (post-market reconciliation), MarketCalendar (orchestrator parameterization), kafka_config (KafkaEventProducer), precision.py (PositionManager `_to_decimal`)
 
 
+### Phases 8-12: Options Trading, Scalability, Margin (2026-02-22)
+
+Added by "antigravity" tool, audited and fixed on 2026-02-22.
+
+**Phase 8**: Options framework base class, Kelly criterion fix, slippage sign fix
+**Phase 9**: IV Surface (`iv_surface.py`), Vectorized Greeks (`options/greeks.py`), options strategy base class (`options.py`)
+**Phase 10**: IdentityService, InstrumentSyncer, PositionRectifier, MarketCalendar, kafka_config, precision.py
+**Phase 11**: L1/L2 bandwidth optimization (feed adapters), symbol subscription management
+**Phase 12**: MarginSimulator (shadow portfolio Greeks check), wash trade prevention, CanonicalSymbolMapper
+
+| Component | Status | Location |
+|-----------|--------|----------|
+| CanonicalSymbolMapper | ACTIVE | `oms/symbols/mapper.py` — wired in `main.py` → `OrderRouter` |
+| MarginSimulator | ACTIVE (fail-open) | `oms/risk/margin_simulator.py` — checks derivatives in `submit_order()` |
+| Wash Trade Prevention | ACTIVE | `gateway.py:_check_wash_trade()` — cross-strategy price crossing |
+| L1/L2 Bandwidth | CONFIG-READY | Feed adapters default `MODE_L2_FULL`, configurable |
+| IV Surface | ANALYSIS-ONLY | `risk/iv_surface.py` — pure math, not integrated |
+| Vectorized Greeks | ANALYSIS-ONLY | `options/greeks.py` — pure math, not integrated |
+| OptionsStrategy base | PENDING | `strategies/options.py` — no concrete implementations |
+| InstrumentSyncer | PENDING | `infra-common/instrument_sync.py` — defined, not instantiated |
+| IdentityService | PARTIAL | `engine.py` instantiates, but refresh callbacks never registered |
+
+### Power Enhancements E1-E6 (2026-02-22)
+
+Production infrastructure modules following the antigravity pattern: standalone modules wired into existing lifecycle hooks.
+
+| # | Enhancement | Status | Location | Tests |
+|---|-------------|--------|----------|-------|
+| E1 | Broker Rate Limiter | ACTIVE | `oms/guards/broker_rate_limiter.py` → `gateway.py` guard chain | 14 |
+| E2 | Fill Quality Scorer | ACTIVE | `oms/monitoring/fill_quality.py` → `fill_tracker.record_fill()` | 9 |
+| E3 | Market Regime Detector | ACTIVE | `chetak-strategies/regime/detector.py` → `engine.py:_evaluate_tick()` | 13 |
+| E4 | Performance Persistence | ACTIVE | `analytics/performance_store.py` → `main.py` boot + `daily_orchestrator` EOD/post-market | 8 |
+| E5 | Trade Journal Extensions | ACTIVE | `analytics/trade_journal.py` → `engine.py` signals/fills + `daily_orchestrator` flush | 8 |
+| E6 | Correlation Risk Monitor | ACTIVE | `chetak-strategies/risk/correlation_monitor.py` → `engine.py:_handle_signal()` | 13 |
+
+**Regime-aware sizing**: Crisis → 50% position reduction, High Vol → 75% in `_handle_signal()`.
+**Correlation penalty**: Max cross-symbol correlation penalty (0.3-1.0) applied as quantity multiplier.
+**Guard chain updated**: `... → wash_trade → broker_rate_limit → margin_simulator → ...`
+
+**Audit fixes applied (2026-02-22)**:
+- Lazy imports for `scipy` (iv_surface) and `py_vollib_vectorized` (greeks) to prevent import-time crashes
+- Fixed `chetak_models.orders` → `chetak_models.order` (wrong module name)
+- Fixed wash trade guard: uppercase status strings → `OrderStatus` enum comparison
+- Fixed `OrderBookView.__init__` not passing `redis_client` to `BaseProjection.__init__`
+- Guard chain reordering: `quantity > 0` moved before O(N) wash trade check
+- Broker fill prices: `float()` → `Decimal(str())` in `_listen_for_order_updates`
+- MarginSimulator import made lazy (graceful degradation if scipy missing)
+- Removed brittle `"24" in symbol` derivative detection
+- Added fill_tracker null check in update listener
+
 ### ML Pipeline Phase 1 (2026-02-21)
 
 - Live Feature Drift Detection: PSI-based `DriftMonitor` with penalty multipliers
@@ -92,24 +164,24 @@ See [CLAUDE.md Kafka Topics Reference](../../CLAUDE.md) for the full 11-topic ta
 
 | Service | Tests | Status |
 |---------|-------|--------|
-| Backend + OMS (forge) | 179 | PASS |
-| Strategy Engine (brain) | 284 | PASS |
+| Backend + OMS (forge) | 202 | PASS |
+| Strategy Engine (brain) | 300 | PASS |
 | Feed Processor (scout) | 42 | PASS |
 | Simulation (arena) | 25 | PASS |
 | Frontend (visor) | 223 | PASS |
-| **Service Total** | **753** | **ALL PASS** |
+| **Service Total** | **792** | **ALL PASS** |
 
 | Package | Tests | Status |
 |---------|-------|--------|
-| chetak-strategies | 66 | PASS |
+| chetak-strategies | 92 | PASS |
 | chetak-config-common | 51 | PASS |
-| chetak-analytics-common | 51 | PASS |
+| chetak-analytics-common | 53 | PASS |
 | chetak-infra-common | 17 | PASS |
 | chetak-projections | 15 | PASS |
 | chetak-events | 7 | PASS |
-| chetak-risk-common | 6 | PASS |
+| chetak-risk-common | 23 | PASS |
 | chetak-models | 5 | PASS |
-| **Package Total** | **218** | **ALL PASS** |
+| **Package Total** | **263** | **ALL PASS** |
 
 | Additional Suite | Tests | Status |
 |------------------|-------|--------|
@@ -117,7 +189,7 @@ See [CLAUDE.md Kafka Topics Reference](../../CLAUDE.md) for the full 11-topic ta
 
 | | | |
 |---|---|---|
-| **Grand Total** | **1040** | **ALL PASS** |
+| **Grand Total** | **1124** | **ALL PASS** |
 
 ---
 
@@ -187,8 +259,8 @@ See [CLAUDE.md Kafka Topics Reference](../../CLAUDE.md) for the full 11-topic ta
               │  Backend Unit: 179  |  Strategy Engine: 284    │
               │  Strategies: 66     |  Simulation: 25          │
               │  Frontend: 223      |  Feed Processor: 42      │
-              │  Integration: 69    |  Packages: 218           │
-              │  Total: 1040 tests (verified 2026-02-21)       │
+              │  Integration: 69    |  Packages: 220           │
+              │  Total: 1042 tests (verified 2026-02-22)       │
               └────────────────────────────────────────────────┘
 ```
 
@@ -211,7 +283,7 @@ cd packages/chetak-events && pytest tests/ -v                         # 7 tests
 cd packages/chetak-risk-common && pytest tests/ -v                    # 6 tests
 cd packages/chetak-config-common && pytest tests/ -v                  # 51 tests
 cd packages/chetak-infra-common && pytest tests/ -v                   # 17 tests
-cd packages/chetak-analytics-common && pytest tests/ -v               # 51 tests
+cd packages/chetak-analytics-common && pytest tests/ -v               # 53 tests
 cd packages/chetak-models && pytest tests/ -v                         # 5 tests
 
 # Integration tests (requires Docker DB)

@@ -8,7 +8,8 @@ Each check must complete in <0.1 ms.
 from __future__ import annotations
 
 import logging
-import time
+
+from chetak_risk_common import DuplicateOrderCheck, RiskContext
 
 from ..metrics import RISK_CHECKS, RISK_REJECTIONS
 from ..models import OrderRequest, RiskCheckResult
@@ -41,8 +42,13 @@ class PreTradeValidator:
         self.max_exposure = max_exposure
         self.duplicate_window_ms = duplicate_window_ms
 
-        # Duplicate tracking
-        self._recent_orders: dict[str, float] = {}  # key -> timestamp_ms
+        # Delegate to shared DuplicateOrderCheck with strategy_id in key,
+        # no quantity (prevents rejecting different-sized orders from same strategy).
+        self._dup_check = DuplicateOrderCheck(
+            window_sec=duplicate_window_ms / 1000.0,
+            include_strategy_id=True,
+            include_quantity=False,
+        )
 
     def validate(
         self,
@@ -150,20 +156,10 @@ class PreTradeValidator:
         return RiskCheckResult(approved=True, check_name="exposure")
 
     def _check_duplicate(self, order: OrderRequest) -> RiskCheckResult:
-        key = f"{order.strategy_id}:{order.symbol}:{order.side.value}"
-        now = time.time() * 1_000
-        last = self._recent_orders.get(key)
-        if last is not None and (now - last) < self.duplicate_window_ms:
-            return RiskCheckResult(
-                approved=False,
-                check_name="duplicate",
-                reason=f"Duplicate order within {self.duplicate_window_ms}ms",
-            )
-        self._recent_orders[key] = now
-        # Cleanup old entries periodically
-        if len(self._recent_orders) > 1000:
-            cutoff = now - self.duplicate_window_ms * 10
-            self._recent_orders = {
-                k: v for k, v in self._recent_orders.items() if v > cutoff
-            }
-        return RiskCheckResult(approved=True, check_name="duplicate")
+        result = self._dup_check.check(order, RiskContext())
+        # Re-map check_name to match existing metrics label
+        return RiskCheckResult(
+            approved=result.approved,
+            check_name="duplicate",
+            reason=result.reason,
+        )

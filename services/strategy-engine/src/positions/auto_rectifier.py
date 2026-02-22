@@ -27,6 +27,7 @@ import json
 import logging
 import time
 from dataclasses import dataclass, field
+from decimal import Decimal
 from typing import Any, TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -222,9 +223,9 @@ class PositionRectifier:
                 symbol: str = symbol
                 side: Any = OrderSide.BUY if diff > 0 else OrderSide.SELL
                 quantity: int = abs(diff)
-                fill_price: Any = 0  # Will be set from broker data
+                fill_price: Decimal = Decimal("0")  # Will be set from broker data
                 timestamp: int = int(time.time() * 1000)
-                fees: float = 0.0
+                fees: Decimal = Decimal("0")
 
             fill = SyntheticFill()
             pm.on_fill(fill)

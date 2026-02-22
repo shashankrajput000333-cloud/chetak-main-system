@@ -80,7 +80,10 @@ class TestRiskLayer3:
 
     def test_reject_daily_limit(self, sample_order):
         risk = RiskLayer3(max_daily_orders=2)
-        risk.check(sample_order)
+        result1 = risk.check(sample_order)
+        assert result1.approved
+        # Gateway increments _daily_count after all guards pass
+        risk._daily_count += 1
         order2 = OrderRequest(
             strategy_id="s2",
             symbol="NSE:TEST2",
@@ -88,7 +91,9 @@ class TestRiskLayer3:
             quantity=5,
             price=D("100"),
         )
-        risk.check(order2)
+        result2 = risk.check(order2)
+        assert result2.approved
+        risk._daily_count += 1
         order3 = OrderRequest(
             strategy_id="s3",
             symbol="NSE:TEST3",
@@ -101,7 +106,9 @@ class TestRiskLayer3:
 
     def test_reset_daily(self, sample_order):
         risk = RiskLayer3(max_daily_orders=1)
-        risk.check(sample_order)
+        result = risk.check(sample_order)
+        assert result.approved
+        risk._daily_count += 1
         risk.reset_daily()
         result = risk.check(sample_order)
         assert result.approved

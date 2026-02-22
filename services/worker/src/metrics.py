@@ -1,4 +1,10 @@
-"""Worker Prometheus metrics."""
+"""Worker Prometheus metrics.
+
+Celery uses prefork pool — each worker process has its own metric state.
+Gauge metrics must specify ``multiprocess_mode`` so the metrics HTTP server
+(running in the main process) can aggregate across all forked workers.
+Counter and Histogram aggregate automatically via shared mmap files.
+"""
 
 from prometheus_client import Counter, Gauge, Histogram
 
@@ -28,4 +34,8 @@ ML_MODELS_PUBLISHED = Counter(
     "Models published to Redis",
     ["symbol", "model_type"],
 )
-ACTIVE_TASKS = Gauge("worker_active_tasks", "Currently running tasks")
+ACTIVE_TASKS = Gauge(
+    "worker_active_tasks",
+    "Currently running tasks",
+    multiprocess_mode="livesum",
+)

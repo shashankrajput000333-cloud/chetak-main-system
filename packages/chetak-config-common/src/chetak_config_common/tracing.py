@@ -23,6 +23,7 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 _tracer = None
+_provider = None
 _configured = False
 
 
@@ -35,7 +36,7 @@ def configure_tracing(
 
     Returns True if tracing was successfully configured.
     """
-    global _tracer, _configured  # noqa: PLW0603
+    global _tracer, _provider, _configured  # noqa: PLW0603
 
     try:
         from opentelemetry import trace
@@ -52,8 +53,14 @@ def configure_tracing(
 
         exporter = OTLPSpanExporter(endpoint=otlp_endpoint, insecure=True)
         provider = TracerProvider(resource=resource)
-        provider.add_span_processor(BatchSpanProcessor(exporter))
+        provider.add_span_processor(BatchSpanProcessor(
+            exporter,
+            max_queue_size=2048,
+            schedule_delay_millis=5000,
+            max_export_batch_size=512,
+        ))
         trace.set_tracer_provider(provider)
+        _provider = provider
         _tracer = trace.get_tracer(service_name)
         _configured = True
         logger.info("OTel tracing configured: %s -> %s", service_name, otlp_endpoint)
@@ -120,3 +127,32 @@ def instrument_redis() -> None:
         logger.debug("opentelemetry-instrumentation-redis not installed -- skipping")
     except Exception:
         logger.exception("Failed to instrument Redis")
+
+
+def instrument_asyncpg() -> None:
+    """Auto-instrument asyncpg if OTel asyncpg instrumentation is available."""
+    try:
+        from opentelemetry.instrumentation.asyncpg import AsyncPGInstrumentor
+
+        AsyncPGInstrumentor().instrument()
+        logger.info("asyncpg auto-instrumented with OTel")
+    except ImportError:
+        logger.debug("opentelemetry-instrumentation-asyncpg not installed -- skipping")
+    except Exception:
+        logger.exception("Failed to instrument asyncpg")
+
+
+def shutdown_tracing() -> None:
+    """Flush remaining spans and shut down the tracer provider.
+
+    Call during application teardown to ensure spans created near
+    exit are exported before the process terminates.
+    """
+    global _provider  # noqa: PLW0603
+
+    if _provider is not None:
+        try:
+            _provider.shutdown()
+        except Exception:
+            logger.exception("Failed to shut down tracer provider")
+        _provider = None

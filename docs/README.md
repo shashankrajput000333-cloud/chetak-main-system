@@ -2,7 +2,7 @@
 
 ![CI](https://github.com/shashankrajput000333-cloud/chetak-main-system/actions/workflows/ci.yml/badge.svg)
 
-**QCLAW v2.2 "Cavalry Edition"** | Updated: 2026-02-20
+**QCLAW v2.2 "Cavalry Edition"** | Updated: 2026-02-22
 
 ## Documentation Map
 

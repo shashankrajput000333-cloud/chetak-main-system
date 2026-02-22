@@ -85,7 +85,14 @@ async def main() -> None:
     start_metrics_server(9102)
 
     # Initialize DB
-    db_engine = create_async_engine(database_url, echo=False)
+    db_engine = create_async_engine(
+        database_url,
+        echo=False,
+        pool_size=10,
+        max_overflow=5,
+        pool_timeout=30,
+        pool_recycle=1800,
+    )
 
     # Initialize Kafka producer for compliance events
     producer = KafkaProducerManager(bootstrap_servers=kafka_bootstrap)

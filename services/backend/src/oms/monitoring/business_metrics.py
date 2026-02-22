@@ -222,6 +222,24 @@ broker_request_latency = Histogram(
     buckets=LATENCY_BUCKETS,
 )
 
+broker_rate_limited = Counter(
+    "oms_broker_rate_limited_total",
+    "Orders rejected by per-broker rate limiter",
+    ["broker"],
+)
+
+fill_quality_score = Gauge(
+    "oms_fill_quality_score",
+    "Rolling fill quality score per broker+symbol (0-100)",
+    ["broker", "symbol"],
+)
+
+fill_quality_degraded = Counter(
+    "oms_fill_quality_degraded_total",
+    "Number of times a broker+symbol was flagged as degraded",
+    ["broker"],
+)
+
 
 # ============================================================
 # Info Metrics

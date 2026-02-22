@@ -1,6 +1,6 @@
 # Chetak Trading Platform — Data Flows Reference
 
-> Authoritative reference for all inter-service communication. Updated 2026-02-19.
+> Authoritative reference for all inter-service communication. Updated 2026-02-22.
 
 ---
 
@@ -43,7 +43,7 @@
 |----|---------|-------------|-----|-----------|-----------|
 | 0 | Celery/Worker | (Celery internal) | Varies | Celery | rider, guru, scribe, sentinel |
 | 1 | Feed/Ticks | `tick:{symbol}` (Redis Streams) | ~10K items/symbol (MAXLEN) | scout | brain, arena (paper trading) |
-| 2 | Sessions/Engine | `sub:sym:{symbol}`, `sub:strat:{strategy_id}`, `config:strategy_updated` (pub/sub) | None | forge | forge, brain |
+| 2 | Sessions/Engine | `sub:sym:{symbol}`, `sub:strat:{strategy_id}`, `config:strategy_updated` (pub/sub), `perf:{strategy_id}:daily_returns` (list), `perf:{strategy_id}:{date}` (hash), `journal:{strategy_id}:{date}` (stream) | 90 days (perf), None (sub/config) | forge, brain | forge, brain |
 | 3 | Cache/Sim | `cache:{key}`, `backtest:result:{id}`, `backtest:index` | Configurable | forge, arena | forge, arena |
 | 4 | ML | `ml:model:{type}:champion`, `ml:model:{type}:meta`, `ml:model:updated` (pub/sub) | None (overwrite) | guru | brain (ModelServer) |
 | 5 | OMS | `oms:book:{symbol}`, `oms:heartbeat`, `engine:heartbeat`, `engine:positions:snapshot` (v2 with entries), `auth:refresh:revoked:{jti}`, `ws:session:{id}`, `ws:user_sessions:{user}`, `positions:{user_id}`, `position_details:{user_id}:{symbol}`, `open_orders:{user_id}` | Various (10s heartbeat, 30s snapshot, 3600s sessions) | forge, brain, scribe | forge, brain, visor |

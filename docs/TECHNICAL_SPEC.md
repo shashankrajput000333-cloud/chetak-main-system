@@ -1,6 +1,6 @@
 # Chetak Trading Platform — Technical Specification
 
-> **Authoritative module-by-module reference. Updated 2026-02-19.**
+> **Authoritative module-by-module reference. Updated 2026-02-22.**
 > Replaces the outdated `IMPLEMENTATION_BLUEPRINT.md` for accurate file paths and structures.
 > Architecture: QCLAW v2.2 "Cavalry Edition" — Quantitative Command-Logic-Adapter-Worker.
 
@@ -95,12 +95,14 @@
 | `risk_layer3.py` | Pre-trade risk checks (duplicate, position limit) | Logic | `RiskLayer3` (TTL-based duplicate check) |
 | `risk_pipeline_guard.py` | Adapter for chetak-risk-common RiskPipeline | Logic | `RiskPipelineGuard` (excludes checks in RiskLayer3; `position_concentration` active) |
 | `slippage_monitor.py` | Execution slippage tracking (Decimal BPS) | Logic | `SlippageMonitor` |
+| `broker_rate_limiter.py` | Token-bucket per-broker rate limiting (per-second + per-minute windows) | Logic | `BrokerRateLimiter`, `BrokerRateLimit` (default limits: fyers 8/s, zerodha 3/s, shoonya 5/s, upstox 5/s) |
 
 ### 2.6 OMS Monitoring — `src/oms/monitoring/`
 
 | Path | Description | QCLAW | Key Classes |
 |------|-------------|-------|-------------|
-| `business_metrics.py` | Prometheus counters/histograms | Worker | OMS metric definitions |
+| `business_metrics.py` | Prometheus counters/histograms | Worker | OMS metric definitions (`oms_broker_rate_limited_total`, `oms_fill_quality_score`, `oms_fill_quality_degraded_total`) |
+| `fill_quality.py` | Rolling window fill quality analysis per broker+symbol | Worker | `FillQualityScorer`, `FillQualityScore` (composite: 40% fill rate + 30% slippage + 30% latency) |
 | `reconciliation.py` | Order/fill reconciliation | Worker | `ReconciliationEngine` |
 
 ### 2.7 OMS Adapters — `src/oms/adapters/`
@@ -299,8 +301,8 @@
 | Path | Description | QCLAW | Key Classes |
 |------|-------------|-------|-------------|
 | `performance_tracker.py` | Real-time strategy performance | Logic | `PerformanceTracker` |
-| `trade_journal.py` | Automatic trade journaling | Logic | `TradeJournal` |
-| `correlation_monitor.py` | Cross-strategy correlation | Logic | `CorrelationMonitor` |
+| `performance_store.py` | Redis-backed performance persistence (90-day TTL, restore on boot) | Adapter | `PerformanceStore` (keys: `perf:{strategy_id}:daily_returns`, `perf:{strategy_id}:{date}`) |
+| `trade_journal.py` | Automatic trade journaling with Redis flush | Logic | `TradeJournal` (`flush_to_redis()`, `reset_daily()`) |
 
 ### 4.9 ML — `src/ml/`
 
@@ -528,7 +530,7 @@ All packages installed once in `chetak/deps-base:dev` image. **Never list in ser
 | **chetak-models** | `packages/chetak-models/` | Logic | `NormalizedTick` (use `.price` not `.ltp`), `OrderRequest` (Decimal prices), `OrderAck`, `OrderFill` (Decimal fill_price), `Position`, `StrategyConfig`, `IndianMarketCalendar`, `KillSwitchSyncMessage`, `KillSwitchSource`, enums | All services | None |
 | **chetak-config-common** | `packages/chetak-config-common/` | Config | `ChetakBaseSettings`, `create_health_router`, `@async_retry()`, `Registry[T]`, `configure_logging()`, `get_logger()`, `trace_span()` | All services | pydantic-settings, structlog |
 | **chetak-infra-common** | `packages/chetak-infra-common/` | Adapter | `RedisManager` (multi-DB lazy connections), `KafkaProducerManager` (`.publish()` durable, `.fire_and_forget()` low-latency) | All services | redis, aiokafka |
-| **chetak-strategies** | `packages/chetak-strategies/` | Logic | `BaseStrategy`, `Signal` (requires `strategy_id` as first arg), `IndicatorEngine`, position sizing (Kelly, fixed, ATR-based), `STRATEGY_REGISTRY`, builtin strategies (VwapReversion, MacdMomentum, SupertrendFollow, StochasticScalper), `SupertrendIndicator` | brain, arena | chetak-models, numpy |
+| **chetak-strategies** | `packages/chetak-strategies/` | Logic | `BaseStrategy`, `Signal` (requires `strategy_id` as first arg), `IndicatorEngine`, position sizing (Kelly, fixed, ATR-based), `STRATEGY_REGISTRY`, builtin strategies (VwapReversion, MacdMomentum, SupertrendFollow, StochasticScalper), `SupertrendIndicator`, `RegimeDetector`/`MarketRegime` (regime/), `CorrelationRiskMonitor`/`ConcentrationWarning` (risk/) | brain, arena | chetak-models, numpy |
 | **chetak-features** | `packages/chetak-features/` | Logic | `CORE_FEATURES` (18 features), `FeatureComputer`, `FeatureRegistry` | brain (ML), guru | numpy |
 | **chetak-risk-common** | `packages/chetak-risk-common/` | Logic | `RiskCheck` (ABC), `RiskContext`, `RiskPipeline`, 4 builtin checks, `RiskPolicy`, `RiskThresholds` | forge, brain | chetak-models |
 | **chetak-broker-common** | `packages/chetak-broker-common/` | Logic | `BrokerName`, `BrokerCredentials`, `BrokerHealth`, `CircuitBreaker` | scout | None |
@@ -671,20 +673,20 @@ All Dockerfiles: multi-stage builds, non-root users, Python 3.12-slim, BuildKit 
 
 | Service | Framework | Count | Command |
 |---------|-----------|-------|---------|
-| Backend (forge) | pytest | 170 | `cd services/backend && pytest tests/ -v --ignore=tests/integration` |
-| Strategy Engine (brain) | pytest | 257 | `cd services/strategy-engine && pytest tests/ -v` |
+| Backend (forge) | pytest | 202 | `cd services/backend && pytest tests/ -v --ignore=tests/integration` |
+| Strategy Engine (brain) | pytest | 300 | `cd services/strategy-engine && pytest tests/ -v` |
 | Feed Processor (scout) | pytest | 42 | `cd services/feed-processor && pytest tests/ -v` |
 | Simulation (arena) | pytest | 25 | `cd services/simulation && pytest tests/ -v` |
-| Strategies (shared) | pytest | 65 | `cd packages/chetak-strategies && pytest tests/ -v` |
+| Strategies (shared) | pytest | 92 | `cd packages/chetak-strategies && pytest tests/ -v` |
 | Events | pytest | 7 | `cd packages/chetak-events && pytest tests/ -v` |
 | Risk Common | pytest | 6 | `cd packages/chetak-risk-common && pytest tests/ -v` |
 | Models | pytest | 5 | `cd packages/chetak-models && pytest tests/ -v` |
 | Infra Common | pytest | 17 | `cd packages/chetak-infra-common && pytest tests/ -v` |
 | Config Common | pytest | 51 | `cd packages/chetak-config-common && pytest tests/ -v` |
-| Analytics Common | pytest | 28 | `cd packages/chetak-analytics-common && pytest tests/ -v` |
+| Analytics Common | pytest | 53 | `cd packages/chetak-analytics-common && pytest tests/ -v` |
 | Projections | pytest | 15 | `cd packages/chetak-projections && pytest tests/ -v` |
 | Frontend (visor) | vitest | 223 | `cd services/frontend && npm test` |
-| **Total** | | **875** | |
+| **Total** | | **1038** | |
 
 **Lint**: `ruff check services/ packages/` | `mypy services/backend/src/`
 

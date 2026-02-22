@@ -37,8 +37,10 @@ async def create_worker_pool(
         """Per-connection init: set statement timeout as a pre-ping equivalent."""
         await conn.execute(f"SET statement_timeout = '{int(_COMMAND_TIMEOUT_S * 1000)}'")
 
+    # asyncpg only accepts postgresql:// (not +asyncpg dialect used by SQLAlchemy)
+    dsn = config.database_url.replace("postgresql+asyncpg://", "postgresql://")
     return await asyncpg.create_pool(
-        config.database_url,
+        dsn,
         min_size=min_size,
         max_size=max_size,
         max_inactive_connection_lifetime=_MAX_INACTIVE_LIFETIME_S,

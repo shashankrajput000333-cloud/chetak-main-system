@@ -136,6 +136,7 @@ class GrpcTickConsumer:
                     options=[
                         ("grpc.keepalive_time_ms", 10_000),
                         ("grpc.keepalive_timeout_ms", 5_000),
+                        ("grpc.keepalive_permit_without_calls", 1),
                     ],
                 )
 
@@ -164,6 +165,7 @@ class GrpcTickConsumer:
                     len(self._symbols),
                 )
 
+                self._stream_active = True
                 async for tick_proto in stub.StreamTicks(request):
                     if self._shutdown.is_set():
                         break
@@ -202,14 +204,17 @@ class GrpcTickConsumer:
                     backoff = 1.0  # reset on success
 
             except grpc.aio.AioRpcError as e:
+                self._stream_active = False
                 logger.warning(
                     "gRPC stream error: %s. Reconnecting in %.0fs...",
                     e.code(),
                     backoff,
                 )
             except asyncio.CancelledError:
+                self._stream_active = False
                 break
             except Exception:
+                self._stream_active = False
                 logger.exception("Unexpected error in gRPC consumer")
 
             # Close current channel before reconnect

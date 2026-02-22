@@ -1,17 +1,42 @@
-"""Lightweight metrics/health HTTP server for worker process."""
+"""Lightweight metrics/health HTTP server for worker process.
+
+Supports Prometheus multiprocess mode for Celery prefork workers:
+when ``PROMETHEUS_MULTIPROC_DIR`` is set, metrics are aggregated from
+all forked worker processes via shared mmap files.
+"""
 
 from __future__ import annotations
 
 import logging
+import os
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
 
-from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
+from prometheus_client import CONTENT_TYPE_LATEST, CollectorRegistry, generate_latest
 
 logger = logging.getLogger(__name__)
 
 _server: ThreadingHTTPServer | None = None
 _server_thread: Thread | None = None
+
+
+def _get_registry() -> CollectorRegistry:
+    """Get the appropriate Prometheus registry.
+
+    In multiprocess mode (Celery prefork), creates a fresh CollectorRegistry
+    with MultiProcessCollector to aggregate metrics from all worker processes.
+    In single-process mode (tests, dev), uses the default global registry.
+    """
+    prom_dir = os.environ.get("PROMETHEUS_MULTIPROC_DIR")
+    if prom_dir:
+        from prometheus_client.multiprocess import MultiProcessCollector
+
+        registry = CollectorRegistry()
+        MultiProcessCollector(registry)
+        return registry
+    from prometheus_client import REGISTRY
+
+    return REGISTRY
 
 
 class _MetricsHandler(BaseHTTPRequestHandler):
@@ -26,7 +51,8 @@ class _MetricsHandler(BaseHTTPRequestHandler):
             return
 
         if self.path == "/metrics":
-            metrics_payload = generate_latest()
+            registry = _get_registry()
+            metrics_payload = generate_latest(registry)
             self.send_response(200)
             self.send_header("Content-Type", CONTENT_TYPE_LATEST)
             self.send_header("Content-Length", str(len(metrics_payload)))

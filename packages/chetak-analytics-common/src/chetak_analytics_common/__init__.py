@@ -20,11 +20,6 @@ from chetak_analytics_common.metrics import (
     sharpe_ratio,
     win_rate,
 )
-from chetak_analytics_common.options.greeks import (
-    GreeksResult,
-    VectorizedGreeksCalculator,
-)
-
 __all__ = [
     # Portfolio metrics
     "sharpe_ratio",
@@ -40,7 +35,20 @@ __all__ = [
     "slippage_bps",
     "realized_pnl",
     "unrealized_pnl",
-    # Options
+    # Options (lazy — requires py_vollib_vectorized)
     "VectorizedGreeksCalculator",
     "GreeksResult",
 ]
+
+
+def __getattr__(name: str):
+    """Lazy-load options module to avoid hard dependency on py_vollib_vectorized."""
+    if name in ("VectorizedGreeksCalculator", "GreeksResult"):
+        from chetak_analytics_common.options.greeks import (
+            GreeksResult as _GreeksResult,
+            VectorizedGreeksCalculator as _VectorizedGreeksCalculator,
+        )
+        globals()["VectorizedGreeksCalculator"] = _VectorizedGreeksCalculator
+        globals()["GreeksResult"] = _GreeksResult
+        return globals()[name]
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

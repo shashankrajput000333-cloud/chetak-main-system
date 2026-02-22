@@ -8,33 +8,25 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from enum import Enum
 from typing import Any, Protocol, runtime_checkable
 
 from chetak_events import EventPublisher
 
+from ..models import OrderStatus
+
 logger = logging.getLogger(__name__)
 
 
-class OrderState(Enum):
-    NEW = "new"
-    SUBMITTED = "submitted"
-    PARTIAL = "partial"
-    FILLED = "filled"
-    CANCELLED = "cancelled"
-    REJECTED = "rejected"
-
-
 # Valid state transitions (from -> {to, ...})
-_VALID_TRANSITIONS: dict[OrderState, set[OrderState]] = {
-    OrderState.NEW: {OrderState.SUBMITTED, OrderState.REJECTED},
-    OrderState.SUBMITTED: {
-        OrderState.PARTIAL,
-        OrderState.FILLED,
-        OrderState.CANCELLED,
-        OrderState.REJECTED,
+_VALID_TRANSITIONS: dict[OrderStatus, set[OrderStatus]] = {
+    OrderStatus.NEW: {OrderStatus.SUBMITTED, OrderStatus.REJECTED},
+    OrderStatus.SUBMITTED: {
+        OrderStatus.PARTIAL,
+        OrderStatus.FILLED,
+        OrderStatus.CANCELLED,
+        OrderStatus.REJECTED,
     },
-    OrderState.PARTIAL: {OrderState.FILLED, OrderState.CANCELLED, OrderState.REJECTED},
+    OrderStatus.PARTIAL: {OrderStatus.FILLED, OrderStatus.CANCELLED, OrderStatus.REJECTED},
 }
 
 
@@ -86,8 +78,8 @@ class OrderLifecycle:
     async def transition(
         self,
         order_id: str,
-        from_state: OrderState,
-        to_state: OrderState,
+        from_state: OrderStatus,
+        to_state: OrderStatus,
         reason: str = "",
         user_id: int | None = None,
         symbol: str = "",
@@ -181,7 +173,7 @@ class OrderLifecycle:
     def _fire_state_change_event(
         self,
         order_id: str,
-        to_state: OrderState,
+        to_state: OrderStatus,
         reason: str,
         symbol: str,
         user_id: int | None,
@@ -192,7 +184,7 @@ class OrderLifecycle:
 
         uid = str(user_id) if user_id is not None else ""
 
-        if to_state == OrderState.CANCELLED:
+        if to_state == OrderStatus.CANCELLED:
             from chetak_events import OrderCancelledEvent
 
             event = OrderCancelledEvent(
@@ -204,7 +196,7 @@ class OrderLifecycle:
                 reason=reason,
                 cancelled_by="SYSTEM" if "kill_switch" in reason else "USER",
             )
-        elif to_state == OrderState.REJECTED:
+        elif to_state == OrderStatus.REJECTED:
             from chetak_events import OrderRejectedEvent
 
             event = OrderRejectedEvent(

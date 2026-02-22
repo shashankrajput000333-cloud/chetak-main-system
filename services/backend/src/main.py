@@ -33,7 +33,7 @@ from .core.middleware import (
 )
 from .core.audit import audit_logger
 from .core.cache import app_cache
-from .core.tracing import configure_tracing, TracingMiddleware
+from .core.tracing import TracingMiddleware, configure_tracing, shutdown_tracing
 from .notifications.in_app_notifier import in_app_notifier
 from chetak_events import EventPublisher
 from chetak_infra_common import KafkaProducerManager
@@ -201,6 +201,13 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
             service_name="chetak-backend",
             otlp_endpoint=config.otlp_endpoint,
         )
+        # Activate asyncpg auto-instrumentation for DB query tracing
+        try:
+            from chetak_config_common.tracing import instrument_asyncpg
+
+            instrument_asyncpg()
+        except ImportError:
+            pass
 
     # 6. OMS Gateway + Broker wiring (in-process)
     oms_gateway = LocalOMSGateway()
@@ -236,11 +243,21 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
             kafka_manager = None
             event_publisher = None
 
+    # Wire AlgoRegistryValidator for SEBI algo_id compliance
+    algo_validator = None
+    if db:
+        try:
+            from .oms.guards.algo_registry_validator import AlgoRegistryValidator
+            algo_validator = AlgoRegistryValidator(db=db)
+        except Exception:
+            logger.warning("AlgoRegistryValidator unavailable -- algo_id validation disabled")
+
     oms_gateway.configure(
         router=order_router,
         lifecycle=order_lifecycle,
         fill_tracker=fill_tracker,
         event_publisher=event_publisher,
+        algo_validator=algo_validator,
     )
     application.state.order_router = order_router
     application.state.kafka_manager = kafka_manager
@@ -368,6 +385,9 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     # 8. Close database pool (after Redis so any pending DB-backed ops complete)
     if db is not None:
         await db.close()
+
+    # 9. Flush remaining OTel spans
+    shutdown_tracing()
 
     logger.info("Backend API stopped")
 

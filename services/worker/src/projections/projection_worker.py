@@ -71,7 +71,14 @@ async def main() -> None:
                              if redis_url.count("/") > 2 else redis_url)
     # DB 5 = OMS data — projections write position/order views alongside OMS state
     redis_client = await redis_mgr.get(5)
-    db_engine = create_async_engine(database_url, echo=False)
+    db_engine = create_async_engine(
+        database_url,
+        echo=False,
+        pool_size=10,
+        max_overflow=5,
+        pool_timeout=30,
+        pool_recycle=1800,
+    )
 
     # Initialize consumer with metrics callback
     consumer = EventConsumer(

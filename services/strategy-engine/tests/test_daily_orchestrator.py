@@ -99,6 +99,9 @@ def _make_engine_mock() -> MagicMock:
     engine._fundamental_provider = MagicMock()
     engine._fundamental_provider.refresh = AsyncMock()
 
+    # Identity service (Phase 12 — broker token management)
+    engine._identity_service = AsyncMock()
+
     # gRPC consumer
     engine._grpc_consumer = MagicMock()
     engine._grpc_consumer.update_symbols = MagicMock()
@@ -152,10 +155,12 @@ class TestPreMarket:
 
     @pytest.mark.asyncio
     async def test_resumes_kill_switch(self) -> None:
-        """Verify kill switch is resumed when halted."""
+        """Verify kill switch is resumed when halted with a safe reason."""
         engine = _make_engine_mock()
         engine.kill_switch.is_engine_halted.return_value = True
+        engine.kill_switch.halt_reason = "eod"
         engine.kill_switch.halted_strategies = {"s1"}
+        engine.kill_switch.strategy_halt_reason = MagicMock(return_value="eod")
         orch = DailyOrchestrator(engine)
 
         with patch("src.lifecycle.daily_orchestrator.DatabaseReader") as MockDB:

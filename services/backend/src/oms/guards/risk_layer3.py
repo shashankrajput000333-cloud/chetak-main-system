@@ -4,59 +4,31 @@ Layer 3 risk checks run just before sending to broker:
   * Position concentration limit
   * Daily order count limit
   * Max order value check
-  * Duplicate order prevention
-  * F&O lot size validation
-  * Circuit limit detection
+  * Duplicate order prevention (delegates to shared DuplicateOrderCheck)
+  * F&O lot size validation (delegates to shared LotSizeCheck)
+  * Circuit limit detection (delegates to shared CircuitLimitCheck)
 """
 from __future__ import annotations
 
 import logging
-import time
 from decimal import Decimal
 
 from chetak_models.order import OrderRequest
+from chetak_risk_common import (
+    CircuitLimitCheck as _SharedCircuitLimitCheck,
+    DuplicateOrderCheck as _SharedDuplicateOrderCheck,
+    LotSizeCheck as _SharedLotSizeCheck,
+    RiskContext,
+)
 from chetak_risk_common.result import RiskCheckResult
 
 logger = logging.getLogger(__name__)
 
 __all__ = ["RiskLayer3", "LotSizeCheck", "CircuitLimitCheck"]
 
-
-class LotSizeCheck:
-    """Validate F&O orders are multiples of lot_size."""
-
-    def check(self, order: OrderRequest, lot_size: int) -> RiskCheckResult:
-        if lot_size <= 1:
-            return RiskCheckResult(approved=True, check_name="lot_size")
-        if order.quantity % lot_size != 0:
-            return RiskCheckResult(
-                approved=False,
-                check_name="lot_size",
-                reason=f"Qty {order.quantity} not multiple of lot_size {lot_size}",
-            )
-        return RiskCheckResult(approved=True, check_name="lot_size")
-
-
-class CircuitLimitCheck:
-    """Reject orders when last price is at circuit limit."""
-
-    def check(
-        self,
-        last_price: float,
-        prev_close: float,
-        circuit_limit_pct: float = 20.0,
-    ) -> RiskCheckResult:
-        if prev_close <= 0:
-            return RiskCheckResult(approved=True, check_name="circuit_limit")
-        change_pct = abs(last_price - prev_close) / prev_close * 100
-        if change_pct >= circuit_limit_pct:
-            direction = "upper" if last_price > prev_close else "lower"
-            return RiskCheckResult(
-                approved=False,
-                check_name="circuit_limit",
-                reason=f"Price at {direction} circuit ({change_pct:.1f}% >= {circuit_limit_pct}%)",
-            )
-        return RiskCheckResult(approved=True, check_name="circuit_limit")
+# Backward-compatible aliases for external code that may import these classes
+LotSizeCheck = _SharedLotSizeCheck
+CircuitLimitCheck = _SharedCircuitLimitCheck
 
 
 class RiskLayer3:
@@ -68,10 +40,14 @@ class RiskLayer3:
         self._max_value = Decimal(str(max_order_value))
         self._max_daily = max_daily_orders
         self._daily_count = 0
-        self._recent_keys: dict[str, float] = {}  # key -> timestamp
-        self._duplicate_window_sec: float = 1.0
-        self._lot_size_check = LotSizeCheck()
-        self._circuit_limit_check = CircuitLimitCheck()
+        # Shared checks — OMS key includes strategy_id + quantity
+        self._dup_check = _SharedDuplicateOrderCheck(
+            window_sec=1.0,
+            include_strategy_id=True,
+            include_quantity=True,
+        )
+        self._lot_size_check = _SharedLotSizeCheck()
+        self._circuit_limit_check = _SharedCircuitLimitCheck()
 
     def check(
         self,
@@ -88,16 +64,21 @@ class RiskLayer3:
                 check_name="invalid_quantity",
                 reason=f"Invalid quantity: {order.quantity}",
             )
-        # F&O lot size validation
-        lot_result = self._lot_size_check.check(order, lot_size)
+
+        # F&O lot size validation (via shared check)
+        ctx = RiskContext(metadata={"lot_size": lot_size})
+        lot_result = self._lot_size_check.check(order, ctx)
         if not lot_result.approved:
             return lot_result
 
-        # Circuit limit check
+        # Circuit limit check (via shared check)
         if last_price > 0 and prev_close > 0:
-            circuit_result = self._circuit_limit_check.check(
-                last_price, prev_close, circuit_limit_pct,
-            )
+            circuit_ctx = RiskContext(metadata={
+                "last_price": last_price,
+                "prev_close": prev_close,
+                "circuit_limit_pct": circuit_limit_pct,
+            })
+            circuit_result = self._circuit_limit_check.check(order, circuit_ctx)
             if not circuit_result.approved:
                 return circuit_result
 
@@ -116,23 +97,20 @@ class RiskLayer3:
                 check_name="max_value",
                 reason=f"Value {value:.0f} > {self._max_value:.0f}",
             )
-        # Duplicate prevention (TTL-based to avoid unbounded growth)
-        now = time.monotonic()
-        expired = [k for k, t in self._recent_keys.items() if now - t > self._duplicate_window_sec]
-        for k in expired:
-            del self._recent_keys[k]
 
-        key = f"{order.strategy_id}:{order.symbol}:{order.side.value}:{order.quantity}"
-        if key in self._recent_keys:
+        # Duplicate prevention (via shared check)
+        dup_result = self._dup_check.check(order, RiskContext())
+        if not dup_result.approved:
             return RiskCheckResult(
                 approved=False,
                 check_name="duplicate",
                 reason="Duplicate order detected",
             )
-        self._recent_keys[key] = now
-        self._daily_count += 1
+
+        # NOTE: daily_count is incremented by gateway.submit_order() AFTER all
+        # guards pass, to avoid inflating the count on downstream rejections.
         return RiskCheckResult(approved=True, check_name="layer3_all")
 
     def reset_daily(self) -> None:
         self._daily_count = 0
-        self._recent_keys = {}
+        self._dup_check._recent_keys.clear()

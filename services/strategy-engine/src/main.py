@@ -9,8 +9,9 @@ Starts all components in order:
   6. Start StrategyExecutionEngine
   7. Deploy strategies loaded from DB
   8. Start gRPC tick consumer (Pod 4)
-  9. Enter main tick loop
- 10. On SIGINT/SIGTERM -> graceful shutdown
+  9. Start config hot reload listener (Redis pub/sub)
+ 10. Enter main tick loop
+ 11. On SIGINT/SIGTERM -> graceful shutdown
 """
 from __future__ import annotations
 
@@ -22,11 +23,12 @@ import threading
 
 import uvicorn
 
-from chetak_config_common.tracing import configure_tracing, instrument_redis
+from chetak_config_common.tracing import configure_tracing, instrument_redis, shutdown_tracing
 
 from .communication.control_plane import ControlPlaneServer
 from .communication.db_reader import DatabaseReader
 from .communication.kafka_producer import KafkaEventProducer
+from .communication.kill_switch_sync import KillSwitchSync
 from .config import EngineConfig
 from .engine import StrategyExecutionEngine
 from .health import app as health_app
@@ -106,9 +108,28 @@ async def _run(config: EngineConfig) -> None:
     control_plane: ControlPlaneServer | None = None
     orchestrator: DailyOrchestrator | None = None
     orch_task: asyncio.Task | None = None
+    kill_switch_sync: KillSwitchSync | None = None
 
     try:
         await engine.start()
+
+        # ── Kill Switch Sync (bidirectional OMS ↔ Engine) ────────────
+        try:
+            kill_switch_sync = KillSwitchSync(
+                kill_switch=engine._kill_switch,
+                redis_manager=engine._redis_manager,
+            )
+            await kill_switch_sync.start_listener()
+            logger.info("Kill switch sync listener started (OMS ↔ Engine)")
+        except Exception:
+            logger.warning("Kill switch sync failed to start -- engine won't receive OMS kill switch events")
+            kill_switch_sync = None
+
+        # ── Restore performance data from Redis (E4) ─────────────────
+        try:
+            await engine._performance_store.restore_tracker(engine._performance_tracker)
+        except Exception:
+            logger.warning("Performance restore failed — starting with empty history")
 
         # ── Kafka Event Producer ──────────────────────────────────────
         kafka_bootstrap = config.kafka_bootstrap
@@ -197,6 +218,13 @@ async def _run(config: EngineConfig) -> None:
 
         await engine.start_tick_consumer(all_symbols)
 
+        # ── Config Hot Reload Listener ─────────────────────────────────
+        try:
+            await engine.start_config_listener()
+            logger.info("Config hot reload listener activated")
+        except Exception:
+            logger.warning("Config hot reload listener failed to start -- live param updates disabled")
+
         # ── Daily Lifecycle Orchestrator ──────────────────────────────
         orchestrator = DailyOrchestrator(engine)
         orch_task = asyncio.create_task(orchestrator.run(), name="daily-orchestrator")
@@ -232,6 +260,9 @@ async def _run(config: EngineConfig) -> None:
             orch_task.cancel()
 
         # Graceful shutdown in order
+        if kill_switch_sync:
+            await kill_switch_sync.stop()
+
         await engine.shutdown()
 
         if control_plane:
@@ -239,6 +270,9 @@ async def _run(config: EngineConfig) -> None:
 
         if kafka_producer:
             await kafka_producer.stop()
+
+        # Flush remaining OTel spans
+        shutdown_tracing()
 
         logger.info("Strategy engine fully shut down")
 

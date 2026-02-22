@@ -108,7 +108,8 @@ async def _async_health_check() -> dict:
 
     # PostgreSQL
     try:
-        conn = await asyncpg.connect(config.database_url)
+        dsn = config.database_url.replace("postgresql+asyncpg://", "postgresql://")
+        conn = await asyncpg.connect(dsn)
         await conn.execute("SELECT 1")
         checks["postgres"] = True
         await conn.close()
