@@ -56,6 +56,8 @@ class BrokerConnectionManager:
         )
         # symbol -> broker name  (populated by subscribe)
         self._symbol_broker_map: dict[str, str] = {}
+        # Dedup: track already-subscribed symbols to avoid duplicate broker calls
+        self._subscribed_symbols: set[str] = set()
 
     # ── Lifecycle ──────────────────────────────────────────────────────
 
@@ -125,6 +127,12 @@ class BrokerConnectionManager:
                 connected adapters.
             mode: Subscription mode (e.g., "MODE_L1_QUOTE" or "MODE_L2_FULL").
         """
+        # Filter out already-subscribed symbols
+        new_symbols = [s for s in symbols if s not in self._subscribed_symbols]
+        if not new_symbols:
+            logger.debug("All %d symbols already subscribed, skipping", len(symbols))
+            return
+
         if broker_map:
             self._symbol_broker_map.update(broker_map)
         else:
@@ -133,14 +141,14 @@ class BrokerConnectionManager:
             if not adapter_names:
                 logger.error("No adapters connected; cannot subscribe")
                 return
-            for i, sym in enumerate(symbols):
+            for i, sym in enumerate(new_symbols):
                 self._symbol_broker_map[sym] = adapter_names[
                     i % len(adapter_names)
                 ]
 
         # Group symbols per broker then subscribe
         per_broker: dict[str, list[str]] = {}
-        for sym in symbols:
+        for sym in new_symbols:
             broker = self._symbol_broker_map.get(sym)
             if broker and broker in self._adapters:
                 per_broker.setdefault(broker, []).append(sym)
@@ -148,6 +156,7 @@ class BrokerConnectionManager:
         for broker_name, syms in per_broker.items():
             adapter = self._adapters[broker_name]
             await self._loop.run_in_executor(None, adapter.subscribe, syms, mode)
+            self._subscribed_symbols.update(syms)
             logger.info("[%s] Subscribed to %d symbols in %s mode", broker_name, len(syms), mode)
 
     # ── Tick consumption ───────────────────────────────────────────────

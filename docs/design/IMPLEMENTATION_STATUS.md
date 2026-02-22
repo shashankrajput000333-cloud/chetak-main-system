@@ -49,6 +49,37 @@ See [CLAUDE.md Kafka Topics Reference](../../CLAUDE.md) for the full 11-topic ta
 - Risk: daily_count moved to gateway (avoids inflating on downstream rejections), derivative detection fixed
 - **All 594 tests passing** (202 backend + 300 strategy-engine + 92 strategies)
 
+### M1 Docker Startup (2026-02-23)
+
+- **All 15 containers healthy** — full stack boots end-to-end with seed data
+- **7 fixes during Docker debug**: pandas/numpy version conflict (worker + simulation), lucide-react/React 19 incompatibility, .env.example missing 6 Fyers vars, Prometheus multiproc dir creation order in Celery worker, Dockerfile pre-creation of prometheus dir, UserRecord column mapping (`id` vs `user_id`, `is_admin` vs `role`, `pin_hash` vs `trading_pin_hash`)
+- **Bootstrap verified**: 8 strategies (7 active), 8 instruments, 8 Redis symbol mappings, admin user with password
+- **Smoke tests passed**: forge API (login + strategies), scout/brain metrics, visor frontend, Prometheus, Grafana
+
+### M1 API Endpoint Hardening (2026-02-23)
+
+- **27/27 GET endpoints passing** — comprehensive test of all registered API paths
+- **9 missing DB tables added to init.sql**: Alembic migrations 002 + 003 defined tables (trade_log, margin_snapshot, backtest_results, walk_forward_results, paper_trading_sessions, monte_carlo_results, risk_snapshots, performance_reports, options_chain_cache) that were never synced into Docker's init.sql. DB now has 25 tables (was 16).
+- **`Database.instance()` bug fixed**: `market_data.py` used nonexistent `Database.instance()` method (4 occurrences) — replaced with DI pool pattern via `Request` parameter matching `api/deps.py` convention
+- **Endpoint groups verified**: auth (4), trading (3), risk (4), analytics (3), reports (4), market-data (3), backtest/walk-forward (2), journal/audit (2), orchestrator/debug (2)
+
+#### Why Docker Testing Caught What Unit Tests Missed
+
+All 12 issues found across M1 Docker sessions (7 build/boot + 5 API endpoint) share a common theme: **unit tests mock infrastructure boundaries, so integration failures are invisible**.
+
+| Bug Class | Count | Why Invisible to pytest |
+|-----------|-------|------------------------|
+| Missing DB tables | 9 | Tests mock asyncpg pool — never touch real schema |
+| Dead code paths (never-called endpoints) | 4 | No smoke tests for scaffolded endpoints; Python doesn't flag missing methods at import |
+| Dual schema paths (init.sql vs Alembic) | 1 | Integration tests use Alembic; Docker uses init.sql — no process to sync |
+| Cross-package version conflicts | 2 | Local venv has pre-resolved versions; clean Docker pip resolves from scratch |
+| Process ordering (import before dir exists) | 1 | Dev environment has dir pre-created; fresh container does not |
+| Schema/code column name drift | 1 | Tests mock rows with expected names, never hit real DB columns |
+| Protobuf gencode/runtime mismatch | 1 | Dev has single protobuf version; Docker has different version |
+| Python `{}` = dict not set | 1 | Type annotation looks correct; only crashes on `.update()` at runtime |
+
+**Process improvements**: (1) New Alembic migrations must update init.sql (PR checklist). (2) All endpoints need at least one smoke test. (3) CI should run `docker compose up` + curl all endpoints after build.
+
 ### Inter-Component Wiring Fixes — Round 2 (2026-02-23)
 
 - **7 CRITICAL fixes** across 8 files

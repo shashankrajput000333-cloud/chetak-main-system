@@ -4,9 +4,9 @@ import grpc
 import warnings
 
 from google.protobuf import empty_pb2 as google_dot_protobuf_dot_empty__pb2
-from marketdata.v1 import tick_service_pb2 as marketdata_dot_v1_dot_tick__service__pb2
+from . import tick_service_pb2 as marketdata_dot_v1_dot_tick__service__pb2
 
-GRPC_GENERATED_VERSION = '1.78.0'
+GRPC_GENERATED_VERSION = '1.68.1'
 GRPC_VERSION = grpc.__version__
 _version_not_supported = False
 
@@ -19,7 +19,7 @@ except ImportError:
 if _version_not_supported:
     raise RuntimeError(
         f'The grpc package installed is at version {GRPC_VERSION},'
-        + ' but the generated code in marketdata/v1/tick_service_pb2_grpc.py depends on'
+        + f' but the generated code in marketdata/v1/tick_service_pb2_grpc.py depends on'
         + f' grpcio>={GRPC_GENERATED_VERSION}.'
         + f' Please upgrade your grpc module to grpcio>={GRPC_GENERATED_VERSION}'
         + f' or downgrade your generated code using grpcio-tools<={GRPC_VERSION}.'
@@ -46,6 +46,11 @@ class TickServiceStub(object):
                 request_serializer=marketdata_dot_v1_dot_tick__service__pb2.SubscribeRequest.SerializeToString,
                 response_deserializer=marketdata_dot_v1_dot_tick__service__pb2.SubscribeResponse.FromString,
                 _registered_method=True)
+        self.Unsubscribe = channel.unary_unary(
+                '/marketdata.v1.TickService/Unsubscribe',
+                request_serializer=marketdata_dot_v1_dot_tick__service__pb2.UnsubscribeRequest.SerializeToString,
+                response_deserializer=marketdata_dot_v1_dot_tick__service__pb2.UnsubscribeResponse.FromString,
+                _registered_method=True)
         self.GetHealth = channel.unary_unary(
                 '/marketdata.v1.TickService/GetHealth',
                 request_serializer=google_dot_protobuf_dot_empty__pb2.Empty.SerializeToString,
@@ -69,6 +74,12 @@ class TickServiceServicer(object):
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def Unsubscribe(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
     def GetHealth(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
@@ -87,6 +98,11 @@ def add_TickServiceServicer_to_server(servicer, server):
                     servicer.Subscribe,
                     request_deserializer=marketdata_dot_v1_dot_tick__service__pb2.SubscribeRequest.FromString,
                     response_serializer=marketdata_dot_v1_dot_tick__service__pb2.SubscribeResponse.SerializeToString,
+            ),
+            'Unsubscribe': grpc.unary_unary_rpc_method_handler(
+                    servicer.Unsubscribe,
+                    request_deserializer=marketdata_dot_v1_dot_tick__service__pb2.UnsubscribeRequest.FromString,
+                    response_serializer=marketdata_dot_v1_dot_tick__service__pb2.UnsubscribeResponse.SerializeToString,
             ),
             'GetHealth': grpc.unary_unary_rpc_method_handler(
                     servicer.GetHealth,
@@ -149,6 +165,33 @@ class TickService(object):
             '/marketdata.v1.TickService/Subscribe',
             marketdata_dot_v1_dot_tick__service__pb2.SubscribeRequest.SerializeToString,
             marketdata_dot_v1_dot_tick__service__pb2.SubscribeResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def Unsubscribe(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/marketdata.v1.TickService/Unsubscribe',
+            marketdata_dot_v1_dot_tick__service__pb2.UnsubscribeRequest.SerializeToString,
+            marketdata_dot_v1_dot_tick__service__pb2.UnsubscribeResponse.FromString,
             options,
             channel_credentials,
             insecure,

@@ -350,18 +350,21 @@ class PgUserRepository(UserRepository):
             args.append(val)
             idx += 1
         args.append(user_id)
-        query = f"UPDATE users SET {', '.join(sets)} WHERE user_id = ${idx}"
+        query = f"UPDATE users SET {', '.join(sets)} WHERE id = ${idx}"
         await self._pool.execute(query, *args)
 
     @staticmethod
     def _to_record(row: asyncpg.Record) -> UserRecord:
+        # DB columns: id, username, email, hashed_password, pin_hash,
+        #             is_active, is_admin, created_at, updated_at
+        role = "admin" if row.get("is_admin") else "trader"
         return UserRecord(
-            user_id=row["user_id"],
+            user_id=str(row["id"]),
             username=row["username"],
-            email=row.get("email", ""),
-            role=row.get("role", "trader"),
-            hashed_password=row.get("hashed_password", ""),
-            trading_pin_hash=row.get("trading_pin_hash", ""),
+            email=row.get("email") or "",
+            role=role,
+            hashed_password=row.get("hashed_password") or "",
+            trading_pin_hash=row.get("pin_hash") or "",
             created_at=row.get("created_at", 0),
         )
 

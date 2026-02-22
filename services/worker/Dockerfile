@@ -17,5 +17,8 @@ ENV PYTHONPATH=/app
 HEALTHCHECK --interval=30s --timeout=10s --retries=3 \
     CMD celery -A src.celery_app inspect ping -d celery@$HOSTNAME
 RUN groupadd -r appuser && useradd -r -g appuser -d /app -s /sbin/nologin appuser && chown -R appuser:appuser /app
+# Pre-create Prometheus multiprocess dir (writable by appuser)
+RUN mkdir -p /tmp/prometheus_multiproc && chown appuser:appuser /tmp/prometheus_multiproc
+ENV PROMETHEUS_MULTIPROC_DIR=/tmp/prometheus_multiproc
 USER appuser
 CMD ["celery", "-A", "src.celery_app", "worker", "--loglevel=info", "--concurrency=4"]

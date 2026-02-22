@@ -20,6 +20,14 @@ from .base import BrokerAdapterBase
 logger = logging.getLogger(__name__)
 
 
+def _normalize_ts(ts: int | float) -> int:
+    """Convert to epoch milliseconds.  Fyers may send seconds or ms."""
+    ts_int = int(ts)
+    if 0 < ts_int < 1_000_000_000_000:  # < 1e12 means seconds
+        return ts_int * 1_000
+    return ts_int
+
+
 class FyersAdapter(BrokerAdapterBase):
     """Wraps ``fyers_apiv3.FyersWebsocket.data_ws.FyersDataSocket``."""
 
@@ -88,7 +96,7 @@ class FyersAdapter(BrokerAdapterBase):
     def normalize(self, raw: dict) -> NormalizedTick:
         return NormalizedTick(
             symbol=raw.get("symbol", ""),
-            timestamp=raw.get("exch_feed_time", 0),
+            timestamp=_normalize_ts(raw.get("exch_feed_time", 0)),
             price=raw.get("ltp", 0.0),
             volume=int(raw.get("vol_traded_today", 0)),
             bid=raw.get("bid", 0.0),

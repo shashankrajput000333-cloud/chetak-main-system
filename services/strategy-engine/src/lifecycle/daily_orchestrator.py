@@ -268,11 +268,17 @@ class DailyOrchestrator:
             logger.exception("PRE-MARKET: DB reload failed — using existing state")
 
         # 10. Start IdentityService (centralized broker token management)
-        try:
-            await engine._identity_service.start()
-            logger.info("IdentityService started")
-        except Exception:
-            logger.exception("PRE-MARKET: IdentityService startup failed")
+        if engine._identity_service._refreshers:
+            try:
+                await engine._identity_service.start()
+                logger.info(
+                    "IdentityService started (%d broker refreshers)",
+                    len(engine._identity_service._refreshers),
+                )
+            except Exception:
+                logger.exception("PRE-MARKET: IdentityService startup failed")
+        else:
+            logger.info("IdentityService skipped -- no broker refreshers registered (manual auth mode)")
 
         # 11. Run daily instrument sync (MDaaS pipeline)
         try:
@@ -487,9 +493,10 @@ class DailyOrchestrator:
         except Exception:
             logger.exception("POST-MARKET: Position rectification failed")
 
-        # 5. Stop IdentityService
+        # 5. Stop IdentityService (only if it was started)
         try:
-            await engine._identity_service.stop()
+            if engine._identity_service._refresh_task is not None:
+                await engine._identity_service.stop()
         except Exception:
             logger.exception("POST-MARKET: IdentityService stop failed")
 

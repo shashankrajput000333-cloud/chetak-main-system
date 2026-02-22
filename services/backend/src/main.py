@@ -228,20 +228,33 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     event_publisher: EventPublisher | None = None
     kafka_manager: KafkaProducerManager | None = None
     if config.event_publishing_enabled:
-        try:
-            kafka_manager = KafkaProducerManager(
-                bootstrap_servers=config.kafka_bootstrap_servers,
-            )
-            await kafka_manager.start()
-            event_publisher = EventPublisher(kafka_manager=kafka_manager)
-            await event_publisher.start()
-            fill_tracker.configure(event_publisher=event_publisher)
-            order_lifecycle.configure(event_publisher=event_publisher)
-            logger.info("Event sourcing enabled (Kafka: %s)", config.kafka_bootstrap_servers)
-        except Exception:
-            logger.warning("Kafka not available -- event sourcing disabled (graceful degradation)")
-            kafka_manager = None
-            event_publisher = None
+        _kafka_max_retries = 3
+        for _kafka_attempt in range(1, _kafka_max_retries + 1):
+            try:
+                kafka_manager = KafkaProducerManager(
+                    bootstrap_servers=config.kafka_bootstrap_servers,
+                )
+                await kafka_manager.start()
+                event_publisher = EventPublisher(kafka_manager=kafka_manager)
+                await event_publisher.start()
+                fill_tracker.configure(event_publisher=event_publisher)
+                order_lifecycle.configure(event_publisher=event_publisher)
+                logger.info("Event sourcing enabled (Kafka: %s)", config.kafka_bootstrap_servers)
+                break
+            except Exception:
+                if _kafka_attempt < _kafka_max_retries:
+                    logger.warning(
+                        "Kafka connect attempt %d/%d failed, retrying in %ds...",
+                        _kafka_attempt, _kafka_max_retries, _kafka_attempt * 2,
+                    )
+                    await asyncio.sleep(_kafka_attempt * 2)
+                else:
+                    logger.error(
+                        "Kafka unavailable after %d attempts -- event sourcing DISABLED",
+                        _kafka_max_retries,
+                    )
+                    kafka_manager = None
+                    event_publisher = None
 
     # Wire AlgoRegistryValidator for SEBI algo_id compliance
     algo_validator = None

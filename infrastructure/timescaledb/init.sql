@@ -503,3 +503,155 @@ BEGIN
         REFERENCES algo_registry(algo_id);
     END IF;
 END $$;
+
+-- =============================================================================
+-- Reporting: trade_log + margin_snapshot (from migration 002)
+-- =============================================================================
+
+CREATE TABLE IF NOT EXISTS trade_log (
+    id              BIGSERIAL PRIMARY KEY,
+    order_id        VARCHAR(128) NOT NULL,
+    trade_id        VARCHAR(128),
+    timestamp       TIMESTAMPTZ NOT NULL,
+    fill_timestamp  TIMESTAMPTZ,
+    symbol          VARCHAR(32) NOT NULL,
+    exchange        VARCHAR(16) DEFAULT 'NSE',
+    segment         VARCHAR(8) DEFAULT 'EQ',
+    side            VARCHAR(8) NOT NULL,
+    quantity        INTEGER NOT NULL,
+    order_price     NUMERIC(14,4),
+    fill_price      NUMERIC(14,4),
+    order_type      VARCHAR(16) DEFAULT 'MARKET',
+    product_type    VARCHAR(8) DEFAULT 'MIS',
+    status          VARCHAR(32) NOT NULL,
+    broker          VARCHAR(32),
+    strategy_id     VARCHAR(128),
+    strategy_name   VARCHAR(128),
+    brokerage       NUMERIC(14,4) DEFAULT 0,
+    stt             NUMERIC(14,4) DEFAULT 0,
+    exchange_charges NUMERIC(14,4) DEFAULT 0,
+    gst             NUMERIC(14,4) DEFAULT 0,
+    sebi_fee        NUMERIC(14,4) DEFAULT 0,
+    stamp_duty      NUMERIC(14,4) DEFAULT 0,
+    total_charges   NUMERIC(14,4) DEFAULT 0,
+    net_value       NUMERIC(14,4) DEFAULT 0,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_trade_log_symbol ON trade_log(symbol);
+CREATE INDEX IF NOT EXISTS idx_trade_log_timestamp ON trade_log(timestamp DESC);
+CREATE INDEX IF NOT EXISTS idx_trade_log_strategy ON trade_log(strategy_id);
+CREATE INDEX IF NOT EXISTS idx_trade_log_status ON trade_log(status);
+
+CREATE TABLE IF NOT EXISTS margin_snapshot (
+    id              BIGSERIAL PRIMARY KEY,
+    timestamp       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    broker          VARCHAR(32) NOT NULL,
+    total_available NUMERIC(14,2) NOT NULL,
+    total_used      NUMERIC(14,2) NOT NULL,
+    utilization_pct NUMERIC(5,2),
+    by_strategy     JSONB,
+    by_segment      JSONB
+);
+
+CREATE INDEX IF NOT EXISTS idx_margin_snapshot_ts ON margin_snapshot(timestamp DESC);
+CREATE INDEX IF NOT EXISTS idx_margin_snapshot_broker ON margin_snapshot(broker);
+
+-- =============================================================================
+-- Result tables: backtest, walk-forward, paper trading, monte carlo,
+-- risk snapshots, performance reports, options cache (from migration 003)
+-- =============================================================================
+
+CREATE TABLE IF NOT EXISTS backtest_results (
+    id              SERIAL PRIMARY KEY,
+    result_uid      VARCHAR(128) NOT NULL UNIQUE,
+    strategy_name   VARCHAR(128) NOT NULL DEFAULT '',
+    config          JSONB NOT NULL DEFAULT '{}',
+    metrics         JSONB NOT NULL DEFAULT '{}',
+    equity_curve    JSONB NOT NULL DEFAULT '[]',
+    trades          JSONB NOT NULL DEFAULT '[]',
+    status          VARCHAR(32) NOT NULL DEFAULT 'pending',
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_backtest_results_uid ON backtest_results(result_uid);
+CREATE INDEX IF NOT EXISTS idx_backtest_results_created ON backtest_results(created_at DESC);
+
+CREATE TABLE IF NOT EXISTS walk_forward_results (
+    id                  SERIAL PRIMARY KEY,
+    result_uid          VARCHAR(128) NOT NULL UNIQUE,
+    strategy_name       VARCHAR(128) NOT NULL DEFAULT '',
+    config              JSONB NOT NULL DEFAULT '{}',
+    windows             JSONB NOT NULL DEFAULT '[]',
+    aggregated_metrics  JSONB NOT NULL DEFAULT '{}',
+    status              VARCHAR(32) NOT NULL DEFAULT 'pending',
+    created_at          TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_wf_results_uid ON walk_forward_results(result_uid);
+CREATE INDEX IF NOT EXISTS idx_wf_results_created ON walk_forward_results(created_at DESC);
+
+CREATE TABLE IF NOT EXISTS paper_trading_sessions (
+    id              SERIAL PRIMARY KEY,
+    session_uid     VARCHAR(128) NOT NULL UNIQUE,
+    strategy_name   VARCHAR(128) NOT NULL DEFAULT '',
+    symbols         JSONB NOT NULL DEFAULT '[]',
+    status          VARCHAR(32) NOT NULL DEFAULT 'created',
+    portfolio       JSONB NOT NULL DEFAULT '{}',
+    initial_capital DOUBLE PRECISION NOT NULL DEFAULT 1000000.0,
+    started_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    stopped_at      TIMESTAMPTZ
+);
+
+CREATE INDEX IF NOT EXISTS idx_paper_session_uid ON paper_trading_sessions(session_uid);
+CREATE INDEX IF NOT EXISTS idx_paper_session_status ON paper_trading_sessions(status);
+
+CREATE TABLE IF NOT EXISTS monte_carlo_results (
+    id              SERIAL PRIMARY KEY,
+    result_uid      VARCHAR(128) NOT NULL UNIQUE,
+    backtest_id     INTEGER REFERENCES backtest_results(id) ON DELETE SET NULL,
+    config          JSONB NOT NULL DEFAULT '{}',
+    result          JSONB NOT NULL DEFAULT '{}',
+    status          VARCHAR(32) NOT NULL DEFAULT 'pending',
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_mc_results_uid ON monte_carlo_results(result_uid);
+CREATE INDEX IF NOT EXISTS idx_mc_results_created ON monte_carlo_results(created_at DESC);
+
+CREATE TABLE IF NOT EXISTS risk_snapshots (
+    id              SERIAL PRIMARY KEY,
+    snapshot_uid    VARCHAR(128) NOT NULL UNIQUE,
+    timestamp       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    var_result      JSONB NOT NULL DEFAULT '{}',
+    stress_result   JSONB NOT NULL DEFAULT '{}',
+    concentration   JSONB NOT NULL DEFAULT '{}',
+    correlations    JSONB NOT NULL DEFAULT '{}'
+);
+
+CREATE INDEX IF NOT EXISTS idx_risk_snap_ts ON risk_snapshots(timestamp DESC);
+CREATE INDEX IF NOT EXISTS idx_risk_snap_uid ON risk_snapshots(snapshot_uid);
+
+CREATE TABLE IF NOT EXISTS performance_reports (
+    id              SERIAL PRIMARY KEY,
+    report_uid      VARCHAR(128) NOT NULL UNIQUE,
+    period          VARCHAR(32) NOT NULL DEFAULT '',
+    attribution     JSONB NOT NULL DEFAULT '{}',
+    monthly         JSONB NOT NULL DEFAULT '{}',
+    by_strategy     JSONB NOT NULL DEFAULT '{}',
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_perf_report_uid ON performance_reports(report_uid);
+CREATE INDEX IF NOT EXISTS idx_perf_report_created ON performance_reports(created_at DESC);
+
+CREATE TABLE IF NOT EXISTS options_chain_cache (
+    id              SERIAL PRIMARY KEY,
+    symbol          VARCHAR(32) NOT NULL,
+    expiry          DATE NOT NULL,
+    chain_data      JSONB NOT NULL DEFAULT '{}',
+    fetched_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_options_cache_sym_exp ON options_chain_cache(symbol, expiry);
+CREATE INDEX IF NOT EXISTS idx_options_cache_fetched ON options_chain_cache(fetched_at DESC);

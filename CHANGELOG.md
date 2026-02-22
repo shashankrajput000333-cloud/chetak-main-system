@@ -7,6 +7,58 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### M1 API Endpoint Hardening (2026-02-23)
+
+Comprehensive API endpoint testing across all 70+ registered paths. Found 8 endpoints returning 500 errors from 5 root causes. All issues were invisible to unit tests and only surfaced during Docker integration testing.
+
+#### Fixed (Missing DB Tables)
+- **9 tables missing from init.sql**: `trade_log`, `margin_snapshot`, `backtest_results`, `walk_forward_results`, `paper_trading_sessions`, `monte_carlo_results`, `risk_snapshots`, `performance_reports`, `options_chain_cache` were defined in Alembic migrations (002, 003) but never added to `infrastructure/timescaledb/init.sql` — Docker creates tables from init.sql, not Alembic. DB now has 25 tables (was 16).
+
+#### Fixed (Code Bug)
+- **`Database.instance()` does not exist**: `market_data.py` called `Database.instance()` (4 occurrences) but the `Database` class has no such method — replaced with DI pool pattern via `_get_pool(request)` helper matching the `api/deps.py` convention
+
+#### Why These Were Missed During Development
+| Issue | Why invisible to unit tests |
+|-------|----------------------------|
+| 9 missing tables | Unit tests mock DB layer (`AsyncMock` pools) — never touch real schema. Integration tests run Alembic (which has the tables), not init.sql (which Docker uses). Two separate schema paths with no sync process. |
+| `Database.instance()` | No tests exist for market-data endpoints. Python import succeeds (class exists), method absence is runtime-only. Static type checkers don't flag missing methods on dynamic classes. |
+| Protobuf gencode mismatch (prior session) | Dev machine has protobuf 6.x, Docker runtime has 5.x. Stubs import fine locally where versions match. |
+| `set[str] = {}` dict bug (prior session) | Type annotation looks correct. mypy doesn't flag `{}` as wrong for `set[str]`. Only crashes at runtime when `.update()` receives strings. |
+| pandas/numpy conflict (prior session) | Local venv has compatible pre-installed versions. Clean Docker `pip install` resolves from scratch, hitting the conflict. |
+| Column name drift (prior session) | Unit tests mock `asyncpg.Record` with expected field names. Real DB has different column names. |
+
+**Takeaway**: Unit tests validate logic; Docker tests validate integration. Every bug found was invisible to pytest because DB is mocked, endpoints never called, imports succeed even when methods don't exist, and version resolution differs from clean install.
+
+#### Files Modified (2)
+- `infrastructure/timescaledb/init.sql` (added 9 tables + indexes from migrations 002, 003)
+- `services/backend/src/api/v1/endpoints/market_data.py` (Database.instance() → DI pool pattern)
+
+#### Verified
+- 27/27 GET endpoints return HTTP 200
+- Zero errors in forge container logs
+
+### M1 Docker Startup Complete (2026-02-23)
+
+Full stack boots, all 15 containers healthy, API responds, seed data loaded.
+
+#### Fixed (Docker Build)
+- **pandas/numpy conflict**: `pandas==2.2.0` requires `numpy<2` but services pinned `numpy>=2.0.0` — updated to `pandas>=2.2.2,<3` in `services/worker/requirements.txt` and `services/simulation/requirements.txt`
+- **lucide-react/React 19 conflict**: `lucide-react@0.312.0` only supports React 16-18 — updated to `^0.469.0` in `services/frontend/package.json`
+- **.env.example sync**: Added 6 missing Fyers env vars (`FYERS_CLIENT_ID`, `FYERS_SECRET_KEY`, `FYERS_ACCESS_TOKEN`, `FYERS_FY_ID`, `FYERS_TOTP_KEY`, `FYERS_PIN`) referenced by docker-compose.yml
+
+#### Fixed (Runtime)
+- **Prometheus multiproc crash**: Worker `celery_app.py` imported `metrics.py` (creates Counter objects) before creating `/tmp/prometheus_multiproc/` directory — reordered imports and pre-created dir in `services/worker/Dockerfile` with `ENV PROMETHEUS_MULTIPROC_DIR`
+- **UserRecord column mismatch**: `PgUserRepository._to_record()` used `row["user_id"]` but DB column is `id`; used `row.get("role")` but DB has `is_admin` boolean; used `trading_pin_hash` but column is `pin_hash` — fixed all mappings in `services/backend/src/repositories/postgres.py`
+
+#### Files Modified (7)
+- `.env.example` (added 6 Fyers vars)
+- `services/worker/requirements.txt` (pandas version)
+- `services/simulation/requirements.txt` (pandas version)
+- `services/frontend/package.json` (lucide-react version)
+- `services/worker/src/celery_app.py` (import order)
+- `services/worker/Dockerfile` (prometheus dir + env)
+- `services/backend/src/repositories/postgres.py` (user column mapping)
+
 ### Documentation Sync & System Flows (2026-02-23)
 
 Comprehensive documentation audit and sync after 2 days of intensive changes (60+ files modified).

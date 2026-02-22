@@ -90,8 +90,18 @@ class OptimizedFeedProcessor:
 
     # -- Lifecycle -------------------------------------------------------------
 
+    def reset_price_tracking(self) -> None:
+        """Clear last-price cache (call at start-of-day or session restart)."""
+        count = len(self._last_prices)
+        self._last_prices.clear()
+        if count:
+            logger.info("Price deviation tracking reset (%d symbols cleared)", count)
+
     async def start(self) -> None:
         """Initialise and connect all components."""
+        # SOD reset — don't carry over yesterday's prices across restarts
+        self.reset_price_tracking()
+
         FEED_INFO.info(
             {
                 "version": "2.0.0",

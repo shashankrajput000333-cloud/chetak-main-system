@@ -89,7 +89,17 @@
       "Bash(cd:*)",
       "mcp__plugin_context7_context7__resolve-library-id",
       "mcp__plugin_context7_context7__query-docs",
-      "Bash(cd /c/Users/shash/Documents/Algo/shashank-active-algo-24feb/shashank-algo-3-cursor/chetak-main-system && python3.12 << 'EOF'\n# Simulate what happens with decode_responses=True\nclass FakeRedis:\n    # When decode_responses=True, keys and values are already strings\n    pass\n\n# With decode_responses=True:\nkey_from_scan = \"instruments:NSE:NIFTY50\"  # This is a string\n# If you call .decode\\(\\) on a string:\ntry:\n    result = key_from_scan.decode\\('utf-8'\\)\nexcept AttributeError as e:\n    print\\(f\"ERROR: {e}\"\\)\n    print\\(\"Trying to call .decode\\(\\) on a string fails!\"\\)\nEOF)"
+      "Bash(cd /c/Users/shash/Documents/Algo/shashank-active-algo-24feb/shashank-algo-3-cursor/chetak-main-system && python3.12 << 'EOF'\n# Simulate what happens with decode_responses=True\nclass FakeRedis:\n    # When decode_responses=True, keys and values are already strings\n    pass\n\n# With decode_responses=True:\nkey_from_scan = \"instruments:NSE:NIFTY50\"  # This is a string\n# If you call .decode\\(\\) on a string:\ntry:\n    result = key_from_scan.decode\\('utf-8'\\)\nexcept AttributeError as e:\n    print\\(f\"ERROR: {e}\"\\)\n    print\\(\"Trying to call .decode\\(\\) on a string fails!\"\\)\nEOF)",
+      "Bash(head:*)",
+      "Bash(echo === chetak-$svc ===:*)",
+      "Bash(sleep 10:*)",
+      "Bash(echo === Trading: Orders ===:*)",
+      "Bash(echo === Analytics: By Strategy ===:*)",
+      "Bash(echo === Instruments ===:*)",
+      "Bash(tail:*)",
+      "Bash(echo === Health ===:*)",
+      "Bash(unzip:*)",
+      "Bash(bash:*)"
     ]
   },
   "enableAllProjectMcpServers": true,

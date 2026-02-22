@@ -165,16 +165,9 @@ async def _run(config: EngineConfig) -> None:
                         strat_cfg.strategy_type,
                     )
         else:
-            # Fallback: deploy default EMA crossover for testing/dev
-            logger.info("No DB strategies found -- deploying default EMA crossover")
-            await engine.deploy_strategy(
-                StrategyConfig(
-                    strategy_id="default_ema",
-                    name="Default EMA Crossover",
-                    strategy_type="ema_crossover",
-                    symbols=["NSE:NIFTY50-INDEX", "NSE:RELIANCE-EQ"],
-                    params={"fast_period": 9, "slow_period": 21},
-                )
+            logger.warning(
+                "No strategies loaded from database. Engine running with 0 strategies. "
+                "Use bootstrap.sh or the API to deploy strategies."
             )
 
         # ── Load risk policies from DB ────────────────────────────────

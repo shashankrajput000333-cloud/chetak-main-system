@@ -1,0 +1,49 @@
+# Backend / Forge (OMS) - Claude Code Context
+
+> Auto-loaded when working in `services/backend/`. See root `CLAUDE.md` for platform-wide context.
+
+## Quick Start
+
+```bash
+uvicorn src.main:app --reload --port 8000
+pytest tests/ -v                    # 202 tests expected
+ruff check src/ tests/
+```
+
+## OMS Code Patterns (Established)
+
+- **DI factories** (`deps.py`): Return ABC types, lazy-import Pg* inside function body
+- **OrderAckFactory** (`oms/models.py`): Use `.accepted()/.rejected()/.cancelled()/.duplicate()` -- never inline `OrderAck(...)`
+- **json_col** (`repositories/mapper.py`): Use `json_col(row, "field")` -- never inline `json.loads(row["x"]) if isinstance(...)`
+- **Protocols** (`order_lifecycle.py`): Use `DBPool`, `EventBus`, `PubSubChannel` -- never `Any` for infra deps
+- **Guard methods**: Kill-switch/algo/idempotency checks are private methods, not inline in `submit_order`
+- **Guard chain** (`submit_order`): kill_switch -> algo_id -> idempotency -> risk_layer3 -> risk_pipeline -> quantity > 0 -> wash_trade -> broker_rate_limit -> margin_simulator (derivatives only) -> broker routing. All guards return `OrderAck | None`.
+- **RiskLayer3** (`oms/guards/risk_layer3.py`): Daily limit, max value (Decimal), duplicate/lot/circuit checks delegated to `chetak-risk-common` shared implementations. Wired into `submit_order` -- do NOT remove.
+- **RiskLayer3 daily_count**: Incremented by `gateway.submit_order()` AFTER all guards pass, not inside `RiskLayer3.check()`. Prevents inflating count when downstream guards reject.
+- **Lifecycle from_state**: Always capture `prev_status = managed.status` BEFORE updating status, then pass correct `OrderStatus` to `lifecycle.transition()`.
+- **BaseEvent auto-populate**: Passing `event_id=""` and `timestamp=0` is intentional -- `BaseEvent.__post_init__` fills them with UUID + epoch ms.
+- **Order state machine** (`order_lifecycle.py`): `PARTIAL -> {FILLED, CANCELLED, REJECTED}`. The REJECTED transition covers broker-initiated rejections of partially-filled orders. Do NOT remove it.
+- **RiskPipelineGuard** (`oms/guards/risk_pipeline_guard.py`): Adapter wrapping `chetak-risk-common` RiskPipeline. Excludes checks already in RiskLayer3 via `_DEFAULT_EXCLUDED` frozenset. Only `position_concentration` active by default.
+- **KillSwitch callback** (`oms/guards/kill_switch.py`): `on_state_change: Callable[[KillSwitchState, str, str], None]` -- injected by adapter layer for Redis pub/sub broadcast. Pure Logic, no infra imports.
+- **KillSwitchSync** (`communication/kill_switch_sync.py`): Subscribes to `killswitch:state` Redis channel. Filters by `source=oms` to prevent feedback loops. Must be shut down before engine shutdown.
+
+## Module Notes
+
+- **BrokerRateLimiter** (`oms/guards/broker_rate_limiter.py`): Token-bucket per-broker rate limiter. Default limits loaded in `__init__`. Unknown brokers use fallback (5/s, 150/min). Wired after wash trade in guard chain.
+- **FillQualityScorer** (`oms/monitoring/fill_quality.py`): Rolling window fill quality per broker+symbol. When fill_rate=0, slippage/latency scores are 0 (not 100). Wired in `fill_tracker.record_fill()`.
+
+## Gotchas
+
+- **RiskLayer3 duplicate detection**: 1-second TTL window. Tests submitting identical orders within 1s will be rejected. Use distinct orders in tests.
+- **Decimal throughout**: `OrderFill.fill_price`, `OrderFill.fees`, `OrderRequest.price/stop_loss/target`, `SlippageRecord` prices, and `Position.avg_entry_price` are all `Decimal`. Use `Decimal(str(value))` when converting from float inputs. `PositionSnapshot` fields remain `float` (serialization DTO). Redis boundary: `str(decimal_value)` out, `Decimal(str(data["field"]))` in.
+- **LEGACY_MANUAL algo_id sync**: Both `redis_order_subscriber.py` (OMS) and `engine.py:_stamp_algo_id()` use `"LEGACY_MANUAL"` as fallback algo_id. Keep in sync -- mismatch breaks SEBI audit trail.
+- **PreTradeValidator check ordering**: Checks run cheapest -> most expensive. `_check_quantity()` (O(1)) must be first. Never add expensive checks before cheap validation.
+- **CQRS status authority**: CQRS read side is **BUILT, NOT LIVE** -- projection consumer is wired but not actively reading from live topics.
+- **MarginSimulator lazy import**: `LocalOMSGateway.__init__` wraps `MarginSimulator` import in try/except -- degrades if scipy/numpy missing. Never make it an eager top-level import.
+- **Wash trade guard uses OrderStatus enum**: Compare with `OrderStatus.FILLED`, not string `"FILLED"`. Values are lowercase (`"filled"`, `"cancelled"`), and `"CANCELED"` (single-L) does not exist.
+- **OrderSide enum comparison**: Always compare `side == OrderSide.SELL`, NEVER `side.value == "SELL"` (values are lowercase). Uppercase comparison silently evaluates to False.
+- **Derivative detection**: Use `symbol.endswith("CE")` or `symbol.endswith("PE")`, NOT `"CE" in symbol` -- the latter matches equities like "ICEMEN".
+- **asyncpg DSN format**: `asyncpg.create_pool()` only accepts `postgresql://` scheme, NOT `postgresql+asyncpg://`. Always strip the dialect.
+- **Users table column names**: DB column is `id` (not `user_id`), `is_admin` boolean (not `role` string), `pin_hash` (not `trading_pin_hash`).
+- **init.sql vs Alembic**: Docker uses `infrastructure/timescaledb/init.sql` on first boot. New Alembic migrations MUST also update init.sql.
+- **market_data.py pool access**: Uses `_get_pool(request)` helper, not repository DI. Do NOT use `Database.instance()` -- that method does not exist.
