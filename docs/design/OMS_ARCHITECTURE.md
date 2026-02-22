@@ -5,13 +5,14 @@
 > **Version 2.0 (QCLAW)** | Pod 5 (co-located, separable) | Event-Sourced Order Lifecycle | 2026-02-16
 
 > [!IMPORTANT]
-> **QCLAW v2.0 Upgrade (Feb 2026)**: The OMS has been upgraded with Event Sourcing and SEBI Compliance:
-> - **Event Publishing**: `OMSGateway.place_order()` now publishes `OrderPlacedEvent` to Kafka via `EventPublisher` from `chetak-events`. All state changes (fill, cancel, reject) emit corresponding events. **No direct DB writes for order state.**
-> - **Algo ID Enforcement**: Every `OrderRequest` MUST include a valid `algo_id`. Orders without `algo_id` are rejected with `ComplianceError`.
-> - **CQRS Queries**: Order/position queries now read from Redis DB 5 projections (real-time) or TimescaleDB (historical), maintained by `worker-projection`.
+> **Current Architecture (Feb 2026)**:
+> - **Write Path**: Strategy Engine publishes orders via Redis pub/sub (`orders:new`). OMS (`LocalOMSGateway`) processes them and writes directly to TimescaleDB.
+> - **Algo ID Enforcement**: Every `OrderRequest` MUST include a valid `algo_id`. Orders without `algo_id` are rejected.
 > - **OTR Monitoring**: The `worker-compliance` service monitors Order-to-Trade Ratio per algo_id. Alert threshold: OTR > 50.
+> - **Position Reads**: Redis snapshots (from `PositionReporter`) for real-time, TimescaleDB for historical.
 >
-> **Design Principle P3 Updated**: Order state source of truth is now **Kafka event log**, not in-memory `order_map`. Redis projections serve as the fast read model.
+> **Future Architecture (Not Yet Integrated)**:
+> The `chetak-events` and `chetak-projections` packages are built and tested but NOT YET wired into the live order path. When integrated: `OMSGateway.place_order()` will publish events to Kafka, and reads will use CQRS projections maintained by `worker-projection`.
 
 ---
 
@@ -422,6 +423,9 @@ class FillRecord:
 ---
 
 ## 6. Order Book Data Structures (PyLimitBook-Inspired)
+
+> [!CAUTION]
+> **NOT IMPLEMENTED (2026-02-17):** The PriceLevelTree, OrderList, SymbolBook, and BookManager classes described in this section are **planned data structures that have not been built**. The file `oms/order_book.py` does not exist. Current order tracking uses `redis_book_publisher.py` for Redis hash snapshots. See [`docs/TECHNICAL_SPEC.md`](../TECHNICAL_SPEC.md) for actual OMS module structure.
 
 **File:** `oms/order_book.py`
 

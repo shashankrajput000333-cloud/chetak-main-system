@@ -1,29 +1,34 @@
-"""Strategy Execution Engine -- the orchestrator for Pod 6.
+"""Strategy Execution Engine -- thin facade for Pod 6.
 
-Wires together all components and runs the main tick evaluation loop::
-
-    tick (from gRPC)
-      -> strategy.on_tick(tick)          # evaluate strategy
-      -> risk_manager.pre_trade_check()  # validate order
-      -> order_publisher.publish()       # send to OMS
-      -> position_manager.on_fill()      # update position (async)
+Constructs all components and application services, then delegates to them.
+The engine owns all shared mutable state (dicts); services receive references.
 
 Lifecycle:
     1. Load strategy configs
     2. Instantiate strategy instances
     3. Start gRPC consumer (Pod 4)
     4. Start order publisher (Redis to Pod 5)
-    5. Enter tick loop
+    5. Enter tick loop (delegated to TickEvaluationService)
     6. On shutdown: stop all strategies, cancel pending orders
 """
 
 from __future__ import annotations
 
 import asyncio
-import logging
 import time
+from typing import Any
+
+import numpy as np
+import structlog
+from chetak_config_common.logging import configure_logging, get_logger
+from chetak_config_common.tracing import configure_tracing, trace_span
+
+from chetak_infra_common import RedisManager, IdentityService
+from chetak_infra_common.precision import to_money, pnl_diff, safe_divide
 
 from .communication.grpc_tick_consumer import GrpcTickConsumer
+from .communication.kafka_producer import KafkaEventProducer
+from .data.fundamental_provider import FundamentalDataProvider
 from .communication.order_publisher import OrderPublisher
 from .communication.position_reporter import PositionReporter
 from .config import EngineConfig
@@ -37,20 +42,37 @@ from .metrics import (
     TICK_EVAL_LATENCY,
     TICKS_RECEIVED,
 )
+from .ml.drift_monitor import DriftMonitor
 from .ml.model_server import ModelServer
-from .models import NormalizedTick, OrderRequest, StrategyConfig, StrategyState
+from .models import NormalizedTick, OrderRequest, OrderSide, StrategyConfig, StrategyState
+from .positions.adaptive_sizer import AdaptiveSizer
+from .risk.anomaly_detector import AnomalyDetector
 from .positions.portfolio_state import PortfolioState
 from .positions.position_manager import PositionManager
 from .positions.eod_handler import EODHandler
 from .positions.exit_manager import ExitConfig, ExitManager
 from .positions.trailing_stop import StopConfig, TrailingStopManager
+from .analytics.performance_store import PerformanceStore
+from .analytics.performance_tracker import PerformanceTracker, TradeRecord
+from .analytics.trade_journal import TradeJournal
+from .lifecycle.health_monitor import HealthConfig, HealthMonitor
 from .risk.kill_switch import KillSwitch
 from .risk.pre_trade_validator import PreTradeValidator
 from .risk.realtime_monitor import RealTimeMonitor
+from .signal_pipeline.indicator_engine import IndicatorEngine
 from .strategies import STRATEGY_REGISTRY
 from .strategies.base import BaseStrategy
+from .positions.auto_rectifier import PositionRectifier
+from .services.tick_evaluation import TickEvaluationService
+from .services.signal_service import SignalService
+from .services.fill_processing import FillProcessingService
+from .services.strategy_lifecycle import StrategyLifecycleService
+from .services.position_recovery import PositionRecoveryService
 
-logger = logging.getLogger(__name__)
+from chetak_strategies.regime import MarketRegime, RegimeDetector
+from chetak_strategies.risk import CorrelationRiskMonitor
+
+logger = get_logger(__name__)
 
 
 class StrategyExecutionEngine:
@@ -67,14 +89,19 @@ class StrategyExecutionEngine:
     def __init__(self, config: EngineConfig) -> None:
         self._config = config
 
-        # Strategy instances
+        # ── Shared mutable state (owned by engine, referenced by services) ──
         self._strategies: dict[str, BaseStrategy] = {}
         self._strategy_configs: dict[str, StrategyConfig] = {}
         self._strategy_states: dict[str, StrategyState] = {}
-        # O(1) symbol -> strategy lookup index
         self._symbol_index: dict[str, list[str]] = {}
 
-        # Position management (one per strategy)
+        # Shared indicator engine
+        self._shared_indicators = IndicatorEngine(
+            timeframes=config.indicator_timeframes,
+        )
+        self._indicator_cache: dict[str, dict[str, float]] = {}
+
+        # Position management
         self._position_managers: dict[str, PositionManager] = {}
         self._trailing_stops: dict[str, TrailingStopManager] = {}
         self._exit_managers: dict[str, ExitManager] = {}
@@ -84,9 +111,17 @@ class StrategyExecutionEngine:
         self._eod_handler = EODHandler()
         self._eod_task: asyncio.Task | None = None
 
+        # Performance tracking
+        self._performance_tracker = PerformanceTracker()
+
+        # Health monitoring
+        self._health_monitor = HealthMonitor(self, HealthConfig())
+        self._health_task: asyncio.Task | None = None
+
         # Risk
         self._kill_switch = KillSwitch(
-            heartbeat_timeout_sec=config.kill_switch_heartbeat_timeout_sec
+            heartbeat_timeout_sec=config.kill_switch_heartbeat_timeout_sec,
+            squareoff_callback=self._emergency_squareoff,
         )
         self._pre_trade = PreTradeValidator(
             max_position_size=config.max_position_size,
@@ -102,10 +137,30 @@ class StrategyExecutionEngine:
             max_exposure=config.max_exposure,
         )
 
+        # Shared Redis manager
+        self._redis_manager = RedisManager(base_url=config.redis_url.rsplit("/", 1)[0]
+                                           if config.redis_url.count("/") > 2
+                                           else config.redis_url)
+
         # ML
         self._model_server = ModelServer(
-            redis_url=f"redis://redis:6379/{config.redis_ml_db}"
+            redis_url=f"redis://pulse:6379/{config.redis_ml_db}",
+            redis_manager=self._redis_manager,
+            redis_db=config.redis_ml_db,
         )
+        self._drift_monitor = DriftMonitor()
+        self._anomaly_detector = AnomalyDetector()
+        self._adaptive_sizer = AdaptiveSizer(
+            max_drawdown_limit=config.max_drawdown_pct,
+        )
+
+        # Fundamental data
+        self._fundamental_provider = FundamentalDataProvider(
+            base_url="http://forge:8000",
+        )
+
+        # Kafka event producer (set by main.py after creation)
+        self._kafka_producer: KafkaEventProducer | None = None
 
         # Communication
         self._tick_queue: asyncio.Queue[NormalizedTick] = asyncio.Queue(
@@ -118,13 +173,146 @@ class StrategyExecutionEngine:
         # Control
         self._shutdown_event = asyncio.Event()
         self._fill_task: asyncio.Task | None = None
-        # Track background tasks per strategy for clean undeploy
         self._strategy_tasks: dict[str, list[asyncio.Task]] = {}
+
+        # DI registry
+        self._dep_registry: dict[str, object] = {
+            "model_server": self._model_server,
+            "fundamental_provider": self._fundamental_provider,
+        }
+
+        # Identity Service
+        self._identity_service = IdentityService(
+            redis_manager=self._redis_manager,
+            db_index=config.redis_session_db,
+        )
+
+        # Market regime detector (E3)
+        self._regime_detector = RegimeDetector()
+
+        # Trade journal (E5)
+        self._trade_journal = TradeJournal()
+
+        # Correlation risk monitor (E6)
+        self._correlation_monitor = CorrelationRiskMonitor()
+
+        # Performance persistence (E4)
+        self._performance_store = PerformanceStore(
+            redis_manager=self._redis_manager,
+            db=config.redis_session_db,
+        )
+
+        # Position auto-rectifier
+        self._rectifier = PositionRectifier(
+            engine=self,
+            redis_manager=self._redis_manager,
+            db_index=config.redis_session_db,
+        )
+
+        # ── Application Services ────────────────────────────────────────
+        self._signal_service = SignalService(
+            strategies=self._strategies,
+            strategy_configs=self._strategy_configs,
+            position_managers=self._position_managers,
+            portfolio=self._portfolio,
+            pre_trade=self._pre_trade,
+            performance_tracker=self._performance_tracker,
+            adaptive_sizer=self._adaptive_sizer,
+            regime_detector=self._regime_detector,
+            correlation_monitor=self._correlation_monitor,
+            trade_journal=self._trade_journal,
+            indicator_cache=self._indicator_cache,
+        )
+
+        self._tick_eval = TickEvaluationService(
+            strategies=self._strategies,
+            strategy_states=self._strategy_states,
+            symbol_index=self._symbol_index,
+            position_managers=self._position_managers,
+            trailing_stops=self._trailing_stops,
+            exit_managers=self._exit_managers,
+            shared_indicators=self._shared_indicators,
+            indicator_cache=self._indicator_cache,
+            kill_switch=self._kill_switch,
+            realtime_monitor=self._realtime_monitor,
+            health_monitor=self._health_monitor,
+            drift_monitor=self._drift_monitor,
+            anomaly_detector=self._anomaly_detector,
+            regime_detector=self._regime_detector,
+            correlation_monitor=self._correlation_monitor,
+            signal_service=self._signal_service,
+        )
+
+        self._fill_service = FillProcessingService(
+            strategies=self._strategies,
+            position_managers=self._position_managers,
+            performance_tracker=self._performance_tracker,
+            trade_journal=self._trade_journal,
+            redis_manager=self._redis_manager,
+            redis_session_db=config.redis_session_db,
+        )
+
+        self._lifecycle_service = StrategyLifecycleService(
+            strategies=self._strategies,
+            strategy_configs=self._strategy_configs,
+            strategy_states=self._strategy_states,
+            symbol_index=self._symbol_index,
+            position_managers=self._position_managers,
+            trailing_stops=self._trailing_stops,
+            exit_managers=self._exit_managers,
+            portfolio=self._portfolio,
+            health_monitor=self._health_monitor,
+            strategy_tasks=self._strategy_tasks,
+            dep_registry=self._dep_registry,
+        )
+
+        self._recovery_service = PositionRecoveryService(
+            position_managers=self._position_managers,
+            redis_manager=self._redis_manager,
+        )
+
+    # ── Emergency squareoff (stays on engine — kill switch callback) ────
+
+    async def _emergency_squareoff(self) -> None:
+        """Emergency squareoff triggered by kill switch."""
+        logger.critical("EMERGENCY SQUAREOFF initiated by kill switch")
+        try:
+            await asyncio.wait_for(
+                self._eod_handler.execute_squareoff(self),
+                timeout=30.0,
+            )
+        except asyncio.TimeoutError:
+            logger.critical("Emergency squareoff TIMED OUT after 30s")
+            self._kill_switch.halt_engine(
+                "system:squareoff_timeout",
+                "Emergency squareoff timed out — manual intervention required",
+            )
+            logger.critical(
+                "ENGINE LOCKED: squareoff_timeout – verify broker positions manually"
+            )
+        except Exception:
+            logger.exception("Emergency squareoff failed")
+            self._kill_switch.halt_engine(
+                "system:squareoff_error",
+                "Emergency squareoff raised exception — manual intervention required",
+            )
+
+    # ── Feature extraction (kept as static for backward compat) ────────
+
+    @staticmethod
+    def _extract_features(
+        tick: NormalizedTick, indicators: dict[str, float],
+    ) -> np.ndarray:
+        """Extract feature vector from tick + indicators for ML safety checks."""
+        return TickEvaluationService._extract_features(tick, indicators)
 
     # ── Lifecycle ──────────────────────────────────────────────────────
 
     async def start(self) -> None:
         """Initialise all components."""
+        configure_logging(service_name="chetak-strategy-engine", json_output=True)
+        configure_tracing(service_name="chetak-strategy-engine")
+
         ENGINE_INFO.info(
             {
                 "version": "2.0.0",
@@ -141,116 +329,75 @@ class StrategyExecutionEngine:
             except Exception:
                 logger.warning("ML model loading failed -- inference disabled")
 
+        # Pre-populate fundamental data cache
+        try:
+            await self._fundamental_provider.refresh()
+        except Exception:
+            logger.warning("Fundamental data pre-fetch failed -- strategies will fetch on demand")
+
         # Order publisher
         self._order_publisher = OrderPublisher(
             redis_url=self._config.redis_url,
             order_channel=self._config.order_channel,
             fill_channel=self._config.fill_channel,
+            paper_mode=self._config.paper_mode,
+            paper_slippage_bps=self._config.paper_slippage_bps,
+            redis_manager=self._redis_manager,
+            redis_db=5,
         )
-        await self._order_publisher.connect()
+        if not self._config.paper_mode:
+            await self._order_publisher.connect()
+        else:
+            logger.info("PAPER TRADING MODE -- orders will be simulated locally")
+
+        # Wire order publisher to services that need it (late binding)
+        self._signal_service.set_order_publisher(self._order_publisher)
+        self._fill_service.set_order_publisher(self._order_publisher)
 
         # Start fill processor
         self._fill_task = asyncio.create_task(
-            self._process_fills(), name="fill-processor"
+            self._fill_service.run(self._shutdown_event), name="fill-processor"
         )
 
         # Position reporter
         self._position_reporter = PositionReporter(
             redis_url=self._config.redis_url,
             portfolio=self._portfolio,
+            redis_manager=self._redis_manager,
+            redis_db=5,
         )
         await self._position_reporter.start()
+
+        # Recover position state from previous session
+        await self._recovery_service.recover()
 
         # EOD square-off scheduler
         self._eod_task = asyncio.create_task(
             self._eod_handler.schedule(self), name="eod-handler"
         )
 
+        # Health monitor
+        self._health_task = asyncio.create_task(
+            self._health_monitor.run(), name="health-monitor"
+        )
+
         logger.info("Strategy Execution Engine started")
+
+    # ── Strategy deployment (delegates to lifecycle service) ───────────
+
+    def _create_strategy(self, cls: type[BaseStrategy]) -> BaseStrategy:
+        """Instantiate a strategy, injecting any declared dependencies."""
+        return self._lifecycle_service._create_strategy(cls)
 
     async def deploy_strategy(self, config: StrategyConfig) -> None:
         """Deploy a strategy instance."""
-        sid = config.strategy_id
-        strategy_type = config.strategy_type
-
-        cls = STRATEGY_REGISTRY.get(strategy_type)
-        if cls is None:
-            raise ValueError(f"Unknown strategy type: {strategy_type}")
-
-        # MLSignal needs model_server injection
-        if strategy_type == "ml_signal":
-            from .strategies.ml_signal import MLSignalStrategy
-
-            strategy = MLSignalStrategy(self._model_server)
-        else:
-            strategy = cls()
-
-        strategy.on_start(config)
-
-        # Create position manager
-        pm = PositionManager(
-            strategy_id=sid,
-            max_position_size=config.max_position_size,
-            risk_budget=config.risk_budget,
-        )
-        tsm = TrailingStopManager(StopConfig())
-
-        # Exit manager (target + time exits)
-        exit_cfg = ExitConfig(
-            target_pct=config.params.get("target_pct", 2.0),
-            enable_target=config.params.get("enable_target", True),
-            max_hold_seconds=config.params.get("max_hold_seconds", 0),
-            enable_time_exit=config.params.get("enable_time_exit", False),
-        )
-        em = ExitManager(exit_cfg)
-
-        self._strategies[sid] = strategy
-        self._strategy_configs[sid] = config
-        self._strategy_states[sid] = StrategyState.ACTIVE
-        self._position_managers[sid] = pm
-        self._trailing_stops[sid] = tsm
-        self._exit_managers[sid] = em
-        self._portfolio.register(sid, pm)
-
-        self._strategy_tasks[sid] = []
-        # Build symbol -> strategy_id index for O(1) tick dispatch
-        for sym in config.symbols:
-            self._symbol_index.setdefault(sym, []).append(sid)
-        ACTIVE_STRATEGIES.inc()
-        STRATEGY_STATE.labels(strategy_id=sid).set(1)
-        logger.info("Deployed strategy: %s (%s)", sid, strategy_type)
+        await self._lifecycle_service.deploy(config)
 
     async def undeploy_strategy(self, strategy_id: str) -> None:
-        """Stop and remove a strategy instance, cancelling all background tasks."""
-        # Cancel all background tasks for this strategy
-        tasks = self._strategy_tasks.pop(strategy_id, [])
-        for task in tasks:
-            if not task.done():
-                task.cancel()
-        if tasks:
-            await asyncio.gather(*tasks, return_exceptions=True)
+        """Stop and remove a strategy instance."""
+        await self._lifecycle_service.undeploy(strategy_id)
 
-        strategy = self._strategies.pop(strategy_id, None)
-        if strategy:
-            strategy.on_stop()
-        # Remove from symbol index
-        config = self._strategy_configs.pop(strategy_id, None)
-        if config:
-            for sym in config.symbols:
-                sids = self._symbol_index.get(sym, [])
-                if strategy_id in sids:
-                    sids.remove(strategy_id)
-                if not sids:
-                    self._symbol_index.pop(sym, None)
-        self._strategy_states[strategy_id] = StrategyState.STOPPED
-        self._position_managers.pop(strategy_id, None)
-        self._trailing_stops.pop(strategy_id, None)
-        self._exit_managers.pop(strategy_id, None)
-        self._portfolio.unregister(strategy_id)
-
-        ACTIVE_STRATEGIES.dec()
-        STRATEGY_STATE.labels(strategy_id=strategy_id).set(0)
-        logger.info("Undeployed strategy: %s (cancelled %d tasks)", strategy_id, len(tasks))
+    # ── Tick consumer ─────────────────────────────────────────────────
 
     async def start_tick_consumer(self, symbols: list[str]) -> None:
         """Start consuming ticks from Feed Processor (Pod 4)."""
@@ -259,230 +406,32 @@ class StrategyExecutionEngine:
         await self._grpc_consumer.start(self._tick_queue)
         logger.info("gRPC tick consumer started: %s", address)
 
-    # ── Main tick loop ─────────────────────────────────────────────────
-
-    async def run(self) -> None:
-        """Main tick processing loop.  Blocks until shutdown."""
-        logger.info("Entering tick evaluation loop...")
-
-        while not self._shutdown_event.is_set():
-            try:
-                tick = await asyncio.wait_for(
-                    self._tick_queue.get(), timeout=1.0
-                )
-            except asyncio.TimeoutError:
-                # Heartbeat even when no ticks
-                self._kill_switch.heartbeat()
-                continue
-            except asyncio.CancelledError:
-                break
-
-            self._kill_switch.heartbeat()
-            TICKS_RECEIVED.inc()
-
-            # Portfolio-level risk check
-            if not self._realtime_monitor.check_portfolio():
-                continue  # engine halted
-
-            await self._evaluate_tick(tick)
+    # ── Main tick loop (delegates to tick evaluation service) ──────────
 
     async def _evaluate_tick(self, tick: NormalizedTick) -> None:
-        """Evaluate strategies subscribed to this tick's symbol (O(1) lookup)."""
-        start = time.monotonic()
+        """Evaluate strategies for a single tick (delegated to tick evaluation service)."""
+        await self._tick_eval._evaluate_tick(tick)
 
-        # Use symbol index for O(1) dispatch instead of iterating all strategies
-        candidate_sids = self._symbol_index.get(tick.symbol, [])
+    async def run(self) -> None:
+        """Main tick processing loop. Blocks until shutdown."""
+        await self._tick_eval.run(self._tick_queue, self._shutdown_event)
 
-        for sid in candidate_sids:
-            strat_start = time.monotonic()
-            strategy = self._strategies.get(sid)
-            if strategy is None:
-                continue
-            if self._strategy_states.get(sid) != StrategyState.ACTIVE:
-                continue
-            if self._kill_switch.is_strategy_halted(sid):
-                continue
-
-            # Strategy-level risk check
-            pm = self._position_managers.get(sid)
-            if pm:
-                pm.mark_to_market(tick)
-                if not self._realtime_monitor.check_strategy(sid, pm):
-                    continue
-
-                # Check trailing stops
-                tsm = self._trailing_stops.get(sid)
-                if tsm:
-                    for pos in pm.open_positions:
-                        if pos.symbol == tick.symbol:
-                            exit_signal = tsm.update(pos, tick)
-                            if exit_signal:
-                                await self._handle_signal(exit_signal, sid)
-
-                # Check target/time exits
-                em = self._exit_managers.get(sid)
-                if em:
-                    for pos in pm.open_positions:
-                        if pos.symbol == tick.symbol:
-                            exit_signal = em.check_exits(pos, tick)
-                            if exit_signal:
-                                await self._handle_signal(exit_signal, sid)
-
-            # Evaluate strategy
-            try:
-                signal = strategy.on_tick(tick)
-            except Exception:
-                logger.exception("Strategy %s error on tick", sid)
-                continue
-
-            if signal is not None:
-                await self._handle_signal(signal, sid)
-
-            STRATEGY_EVAL_LATENCY.labels(strategy_id=sid).observe(
-                time.monotonic() - strat_start
-            )
-
-        TICK_EVAL_LATENCY.observe(time.monotonic() - start)
-
-    async def _handle_signal(self, signal, strategy_id: str) -> None:
-        """Process a signal: generate order -> risk check -> publish."""
-        SIGNALS_GENERATED.labels(
-            strategy_id=strategy_id,
-            signal_type=signal.signal_type.value,
-        ).inc()
-
-        strategy = self._strategies.get(strategy_id)
-        if strategy is None:
-            return
-
-        # Convert signal to order
-        order = strategy.on_signal(signal)
-        if order is None:
-            return
-
-        # Stamp algo_id from strategy config (SEBI compliance)
-        config = self._strategy_configs.get(strategy_id)
-        if config:
-            order = OrderRequest(
-                strategy_id=order.strategy_id,
-                symbol=order.symbol,
-                side=order.side,
-                quantity=order.quantity,
-                price=order.price,
-                order_type=order.order_type,
-                stop_loss=order.stop_loss,
-                target=order.target,
-                trailing_stop_pct=order.trailing_stop_pct,
-                broker_id=order.broker_id,
-                idempotency_key=order.idempotency_key,
-                tag=order.tag,
-                algo_id=config.algo_id,
-            )
-
-        # Size the order
-        pm = self._position_managers.get(strategy_id)
-        if pm and order.quantity == 0:
-            qty = pm.calculate_quantity(signal.symbol, signal.price)
-            if qty <= 0:
-                return
-            order = OrderRequest(
-                strategy_id=order.strategy_id,
-                symbol=order.symbol,
-                side=order.side,
-                quantity=qty,
-                price=order.price,
-                order_type=order.order_type,
-                stop_loss=order.stop_loss,
-                target=order.target,
-                algo_id=order.algo_id,
-            )
-
-        # Pre-trade risk check
-        current_pos = pm.get_position(signal.symbol) if pm else None
-        current_qty = current_pos.current_qty if current_pos else 0
-        exposure = pm.total_exposure if pm else 0.0
-        ltp = signal.price
-
-        result = self._pre_trade.validate(
-            order, current_qty, exposure, ltp
-        )
-        if not result.approved:
-            SIGNALS_REJECTED.labels(
-                strategy_id=strategy_id,
-                reason=result.check_name,
-            ).inc()
-            return
-
-        # Publish to OMS
-        if self._order_publisher:
-            await self._order_publisher.publish_order(order)
+    # ── Signal/order publishing (delegates to signal service) ─────────
 
     async def publish_order(self, order: OrderRequest) -> bool:
-        """Publish an order (e.g. EOD squareoff) with pre-trade validation.
+        """Publish an order with pre-trade validation."""
+        return await self._signal_service.publish_order(order)
 
-        Returns True if published, False if rejected by risk checks.
-        """
-        # Stamp algo_id from strategy config (SEBI compliance)
-        config = self._strategy_configs.get(order.strategy_id)
-        if config:
-            order = OrderRequest(
-                strategy_id=order.strategy_id,
-                symbol=order.symbol,
-                side=order.side,
-                quantity=order.quantity,
-                price=order.price,
-                order_type=order.order_type,
-                stop_loss=order.stop_loss,
-                target=order.target,
-                trailing_stop_pct=order.trailing_stop_pct,
-                broker_id=order.broker_id,
-                idempotency_key=order.idempotency_key,
-                tag=order.tag,
-                algo_id=config.algo_id,
-            )
+    @staticmethod
+    def _stamp_algo_id(order: OrderRequest, config) -> OrderRequest:
+        """Stamp algo_id from strategy config onto order (SEBI compliance)."""
+        return SignalService._stamp_algo_id(order, config)
 
-        pm = self._position_managers.get(order.strategy_id)
-        current_pos = pm.get_position(order.symbol) if pm else None
-        current_qty = current_pos.current_qty if current_pos else 0
-        exposure = pm.total_exposure if pm else 0.0
-        ltp = order.price
+    # ── Position recovery (delegates to recovery service) ─────────────
 
-        result = self._pre_trade.validate(order, current_qty, exposure, ltp)
-        if not result.approved:
-            SIGNALS_REJECTED.labels(
-                strategy_id=order.strategy_id,
-                reason=result.check_name,
-            ).inc()
-            return False
-
-        if self._order_publisher:
-            await self._order_publisher.publish_order(order)
-        return True
-
-    # ── Fill processing ────────────────────────────────────────────────
-
-    async def _process_fills(self) -> None:
-        """Background task: process fills from OMS."""
-        if self._order_publisher is None:
-            return
-
-        while not self._shutdown_event.is_set():
-            try:
-                fill = await asyncio.wait_for(
-                    self._order_publisher.fill_queue.get(), timeout=1.0
-                )
-            except asyncio.TimeoutError:
-                continue
-            except asyncio.CancelledError:
-                break
-
-            pm = self._position_managers.get(fill.strategy_id)
-            if pm:
-                pm.on_fill(fill)
-
-            strategy = self._strategies.get(fill.strategy_id)
-            if strategy:
-                strategy.on_fill(fill)
+    async def _recover_positions(self) -> None:
+        """Recover position state from Redis snapshots on restart."""
+        await self._recovery_service.recover()
 
     # ── Shutdown ───────────────────────────────────────────────────────
 
@@ -494,6 +443,11 @@ class StrategyExecutionEngine:
         logger.info("Engine shutdown initiated")
         self._shutdown_event.set()
 
+        # Stop health monitor
+        self._health_monitor.cancel()
+        if self._health_task:
+            self._health_task.cancel()
+
         # Stop EOD handler
         self._eod_handler.cancel()
         if self._eod_task:
@@ -503,9 +457,38 @@ class StrategyExecutionEngine:
         if self._grpc_consumer:
             await self._grpc_consumer.stop()
 
+        # Drain remaining fills
+        if self._order_publisher:
+            drain_deadline = time.monotonic() + 5.0
+            drained = 0
+            while time.monotonic() < drain_deadline:
+                try:
+                    fill = self._order_publisher.fill_queue.get_nowait()
+                    pm = self._position_managers.get(fill.strategy_id)
+                    if pm:
+                        pm.on_fill(fill)
+                    drained += 1
+                except asyncio.QueueEmpty:
+                    break
+                except Exception:
+                    logger.exception("Error draining fill during shutdown")
+            if drained:
+                logger.info("Drained %d remaining fills during shutdown", drained)
+
         # Stop fill processor
         if self._fill_task:
             self._fill_task.cancel()
+
+        # Cancel system tasks (config hot reload listener, etc.)
+        system_tasks = self._strategy_tasks.pop("__system__", [])
+        for t in system_tasks:
+            if not t.done():
+                t.cancel()
+        for t in system_tasks:
+            try:
+                await t
+            except (asyncio.CancelledError, Exception):
+                pass
 
         # Stop all strategies
         for sid in list(self._strategies.keys()):
@@ -523,6 +506,12 @@ class StrategyExecutionEngine:
         await self._model_server.stop_reload_listener()
         await self._model_server.close()
 
+        # Close fundamental provider HTTP client
+        await self._fundamental_provider.close()
+
+        # Close shared Redis connections
+        await self._redis_manager.close_all()
+
         logger.info("Engine shutdown complete")
 
     # ── Config Hot Reload ────────────────────────────────────────────
@@ -531,14 +520,8 @@ class StrategyExecutionEngine:
         """Subscribe to Redis config updates for live strategy param reload."""
         import json
 
-        try:
-            import redis.asyncio as aioredis
-        except ImportError:
-            logger.warning("redis.asyncio not available; config hot reload disabled")
-            return
-
         async def _listen() -> None:
-            r = aioredis.from_url(self._config.redis_url, db=self._config.redis_session_db)
+            r = await self._redis_manager.get(self._config.redis_session_db)
             pubsub = r.pubsub()
             await pubsub.subscribe("config:strategy_updated")
             logger.info("Config hot reload listener started")
@@ -551,23 +534,41 @@ class StrategyExecutionEngine:
                         sid = data.get("strategy_id", "")
                         new_params = data.get("params", {})
                         if sid in self._strategies:
+                            _BOUNDS = {
+                                "max_position_size": (1, 10000),
+                                "base_capital": (1000, 100_000_000),
+                                "max_drawdown_limit": (0.1, 50.0),
+                                "target_risk_pct": (0.01, 10.0),
+                            }
+                            rejected = False
+                            for key, (lo, hi) in _BOUNDS.items():
+                                if key in new_params:
+                                    val = new_params[key]
+                                    if not isinstance(val, (int, float)) or val < lo or val > hi:
+                                        logger.warning(
+                                            "Config reload REJECTED for %s: %s=%s out of bounds [%s, %s]",
+                                            sid, key, val, lo, hi,
+                                        )
+                                        rejected = True
+                                        break
+                            if rejected:
+                                continue
+
                             strategy = self._strategies[sid]
                             if hasattr(strategy, "on_config_update"):
                                 strategy.on_config_update(new_params)
                             config = self._strategy_configs.get(sid)
                             if config:
                                 config.params.update(new_params)
-                            logger.info("Hot-reloaded config for %s", sid)
+                            logger.info("Hot-reloaded config for %s: %s", sid, list(new_params.keys()))
                     except Exception:
                         logger.exception("Config reload parse error")
             except asyncio.CancelledError:
                 pass
             finally:
                 await pubsub.unsubscribe("config:strategy_updated")
-                await r.aclose()
 
         task = asyncio.create_task(_listen(), name="config-hot-reload")
-        # Track for cleanup on shutdown
         self._strategy_tasks.setdefault("__system__", []).append(task)
 
     # ── Queries ────────────────────────────────────────────────────────
@@ -587,3 +588,22 @@ class StrategyExecutionEngine:
     @property
     def portfolio(self) -> PortfolioState:
         return self._portfolio
+
+    @property
+    def performance_tracker(self) -> PerformanceTracker:
+        return self._performance_tracker
+
+    @property
+    def health_monitor(self) -> HealthMonitor:
+        return self._health_monitor
+
+    def get_timeframe_indicators(
+        self, symbol: str, timeframe: str = "1m"
+    ) -> dict[str, float]:
+        """Get indicators for a specific symbol and timeframe on demand."""
+        return self._shared_indicators.get_indicators(symbol, timeframe)
+
+    @property
+    def indicator_timeframes(self) -> list[str]:
+        """Return configured indicator timeframes."""
+        return self._config.indicator_timeframes

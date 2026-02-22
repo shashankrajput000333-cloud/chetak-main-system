@@ -14,7 +14,7 @@ rule_files:
 alerting:
   alertmanagers:
     - static_configs:
-        - targets: ["alertmanager:9093"]
+        - targets: ["bugle:9093"]
 
 scrape_configs:
   # Prometheus self-monitoring
@@ -23,31 +23,49 @@ scrape_configs:
       - targets: ["localhost:9090"]
 
   # Pod 4: Market Data Feed
-  - job_name: "feed-processor"
+  - job_name: "scout"
     static_configs:
-      - targets: ["feed-processor:8001"]
+      - targets: ["scout:8001"]
     metrics_path: /metrics
 
   # Pod 5: Backend API + Orchestrator + OMS
-  - job_name: "backend"
+  - job_name: "forge"
     static_configs:
-      - targets: ["backend:8000"]
+      - targets: ["forge:8000"]
     metrics_path: /metrics
 
   # Pod 6: Strategy Engine + Risk Manager + ML Inference
-  - job_name: "strategy-engine"
+  - job_name: "brain"
     static_configs:
-      - targets: ["strategy-engine:8002"]
+      - targets: ["brain:8002"]
     metrics_path: /metrics
 
-  # Pod 7: Workers
-  - job_name: "worker"
+  # Pod 7a: Workers -- Standard (Celery + Historical Writer)
+  - job_name: "rider"
     static_configs:
-      - targets: ["worker:9100"]
+      - targets: ["rider:9100"]
+    metrics_path: /metrics
+
+  # Pod 7b: Workers -- ML Training
+  - job_name: "guru"
+    static_configs:
+      - targets: ["guru:9100"]
+    metrics_path: /metrics
+
+  # Pod 7c: Workers -- CQRS Projection
+  - job_name: "scribe"
+    static_configs:
+      - targets: ["scribe:9101"]
+    metrics_path: /metrics
+
+  # Pod 7d: Workers -- Compliance (OTR Monitoring)
+  - job_name: "sentinel"
+    static_configs:
+      - targets: ["sentinel:9102"]
     metrics_path: /metrics
 
   # Pod 8: Simulation
-  - job_name: "simulation"
+  - job_name: "arena"
     static_configs:
-      - targets: ["simulation:8003"]
+      - targets: ["arena:8003"]
     metrics_path: /metrics

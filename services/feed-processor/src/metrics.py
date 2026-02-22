@@ -147,6 +147,14 @@ GAP_RECOVERY_FAILURES = Counter(
     "Gap recovery tasks that failed",
 )
 
+# ── Tick validation ────────────────────────────────────────────────────────
+
+TICKS_REJECTED = Counter(
+    "feed_ticks_rejected_total",
+    "Ticks rejected by sanity validation",
+    ["reason"],
+)
+
 # ── DLQ ────────────────────────────────────────────────────────────────────
 
 DLQ_WRITES = Counter(

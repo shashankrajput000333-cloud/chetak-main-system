@@ -3,11 +3,14 @@
 global:
   resolve_timeout: 5m
   # SMTP for email alerts
+  # NOTE: AlertManager does NOT expand ${VAR} shell variables.
+  # Override via --cluster.advertise-address or use envsubst in entrypoint.
+  # For local dev, email alerts are effectively disabled (sends to literal "${ALERT_EMAIL_TO}").
   smtp_smarthost: "smtp.gmail.com:587"
-  smtp_from: "${ALERT_EMAIL_FROM}"
-  smtp_auth_username: "${ALERT_EMAIL_USERNAME}"
-  smtp_auth_password: "${ALERT_EMAIL_PASSWORD}"
-  smtp_require_tls: true
+  smtp_from: "chetak-alerts@localhost"
+  smtp_auth_username: ""
+  smtp_auth_password: ""
+  smtp_require_tls: false
 
 route:
   receiver: "default"
@@ -54,12 +57,12 @@ route:
 receivers:
   - name: "default"
     webhook_configs:
-      - url: "http://backend:8000/api/v1/webhooks/alertmanager"
+      - url: "http://forge:8000/api/v1/webhooks/alertmanager"
         send_resolved: true
 
   - name: "critical-multi"
     webhook_configs:
-      - url: "http://backend:8000/api/v1/webhooks/alertmanager"
+      - url: "http://forge:8000/api/v1/webhooks/alertmanager"
         send_resolved: true
     email_configs:
       - to: "${ALERT_EMAIL_TO}"
@@ -69,7 +72,7 @@ receivers:
 
   - name: "risk-alerts"
     webhook_configs:
-      - url: "http://backend:8000/api/v1/webhooks/alertmanager"
+      - url: "http://forge:8000/api/v1/webhooks/alertmanager"
         send_resolved: true
     email_configs:
       - to: "${ALERT_EMAIL_TO}"
@@ -79,7 +82,7 @@ receivers:
 
   - name: "kill-switch"
     webhook_configs:
-      - url: "http://backend:8000/api/v1/webhooks/alertmanager"
+      - url: "http://forge:8000/api/v1/webhooks/alertmanager"
         send_resolved: true
     email_configs:
       - to: "${ALERT_EMAIL_TO}"

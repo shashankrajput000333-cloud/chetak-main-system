@@ -1,5 +1,5 @@
 import { clsx } from "clsx";
-import { forwardRef, type ButtonHTMLAttributes } from "react";
+import type { ButtonHTMLAttributes, Ref } from "react";
 import { Loader2 } from "lucide-react";
 
 export type ButtonVariant = "primary" | "secondary" | "danger" | "ghost";
@@ -9,6 +9,7 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: ButtonVariant;
   size?: ButtonSize;
   loading?: boolean;
+  ref?: Ref<HTMLButtonElement>;
 }
 
 const variantStyles: Record<ButtonVariant, string> = {
@@ -28,45 +29,39 @@ const sizeStyles: Record<ButtonSize, string> = {
   lg: "px-6 py-3 text-base gap-3",
 };
 
-const Button = forwardRef<HTMLButtonElement, ButtonProps>(
-  (
-    {
-      variant = "primary",
-      size = "md",
-      disabled,
-      loading = false,
-      children,
-      className,
-      type = "button",
-      ...props
-    },
-    ref
-  ) => {
-    const isDisabled = disabled || loading;
+function Button({
+  variant = "primary",
+  size = "md",
+  disabled,
+  loading = false,
+  children,
+  className,
+  type = "button",
+  ref,
+  ...props
+}: ButtonProps) {
+  const isDisabled = disabled || loading;
 
-    return (
-      <button
-        ref={ref}
-        type={type}
-        disabled={isDisabled}
-        className={clsx(
-          "inline-flex items-center justify-center font-medium rounded-lg transition-colors focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-offset-surface-900",
-          variantStyles[variant],
-          sizeStyles[size],
-          isDisabled && "cursor-not-allowed",
-          className
-        )}
-        {...props}
-      >
-        {loading ? (
-          <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
-        ) : null}
-        {children}
-      </button>
-    );
-  }
-);
-
-Button.displayName = "Button";
+  return (
+    <button
+      ref={ref}
+      type={type}
+      disabled={isDisabled}
+      className={clsx(
+        "inline-flex items-center justify-center font-medium rounded-lg transition-colors focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-offset-surface-900",
+        variantStyles[variant],
+        sizeStyles[size],
+        isDisabled && "cursor-not-allowed",
+        className
+      )}
+      {...props}
+    >
+      {loading ? (
+        <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
+      ) : null}
+      {children}
+    </button>
+  );
+}
 
 export default Button;

@@ -7,11 +7,12 @@ Broker-specific credentials use the broker name as prefix
 
 from __future__ import annotations
 
+from chetak_config_common import ChetakBaseSettings
 from pydantic import Field
 from pydantic_settings import BaseSettings
 
 
-class FeedConfig(BaseSettings):
+class FeedConfig(ChetakBaseSettings):
     """All feed-processor environment variables (Pod 4)."""
 
     # ── gRPC ──────────────────────────────────────────────────────────
@@ -22,10 +23,10 @@ class FeedConfig(BaseSettings):
     metrics_port: int = 8001
 
     # ── Redis (DB 1 = tick streams) ───────────────────────────────────
-    redis_url: str = "redis://redis:6379/1"
+    redis_url: str = "redis://pulse:6379/1"
 
     # ── Kafka ─────────────────────────────────────────────────────────
-    kafka_bootstrap_servers: str = "kafka:9092"
+    kafka_bootstrap_servers: str = "herald:9092"
     kafka_topic_ticks: str = "market-data.ticks"
     kafka_topic_dlq: str = "market-data.dlq"
     kafka_partitions: int = 6

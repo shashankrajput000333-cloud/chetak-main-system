@@ -33,13 +33,17 @@ from .core.middleware import (
 )
 from .core.audit import audit_logger
 from .core.cache import app_cache
-from .core.tracing import configure_tracing, TracingMiddleware
+from .core.tracing import TracingMiddleware, configure_tracing, shutdown_tracing
 from .notifications.in_app_notifier import in_app_notifier
+from chetak_events import EventPublisher
+from chetak_infra_common import KafkaProducerManager
+
 from .oms import metrics as _oms_metrics  # noqa: F401 - register Prometheus collectors
-from .oms.fill_tracker import FillTracker
 from .oms.gateway import LocalOMSGateway
-from .oms.order_lifecycle import OrderLifecycle
-from .oms.order_router import OrderRouter
+from .oms.lifecycle.fill_tracker import FillTracker
+from .oms.lifecycle.order_lifecycle import OrderLifecycle
+from .oms.lifecycle.order_router import OrderRouter
+from .oms.symbols.mapper import CanonicalSymbolMapper
 
 logger = logging.getLogger(__name__)
 
@@ -197,22 +201,67 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
             service_name="chetak-backend",
             otlp_endpoint=config.otlp_endpoint,
         )
+        # Activate asyncpg auto-instrumentation for DB query tracing
+        try:
+            from chetak_config_common.tracing import instrument_asyncpg
+
+            instrument_asyncpg()
+        except ImportError:
+            pass
 
     # 6. OMS Gateway + Broker wiring (in-process)
     oms_gateway = LocalOMSGateway()
     application.state.oms_gateway = oms_gateway
     application.state.broker_tokens = {}  # broker_name -> BrokerTokenSet
 
-    # 6a. Wire OMS components: router, lifecycle, fill tracker
-    order_router = OrderRouter()
+    # 6a. Wire OMS components: symbol mapper, router, lifecycle, fill tracker
+    symbol_mapper = None
+    if redis is not None:
+        symbol_mapper = CanonicalSymbolMapper(redis_manager=redis)
+        await symbol_mapper.start()
+        
+    order_router = OrderRouter(symbol_mapper=symbol_mapper)
     order_lifecycle = OrderLifecycle()
     fill_tracker = FillTracker()
+
+    # 6a-i. Event sourcing: KafkaProducerManager -> EventPublisher
+    event_publisher: EventPublisher | None = None
+    kafka_manager: KafkaProducerManager | None = None
+    if config.event_publishing_enabled:
+        try:
+            kafka_manager = KafkaProducerManager(
+                bootstrap_servers=config.kafka_bootstrap_servers,
+            )
+            await kafka_manager.start()
+            event_publisher = EventPublisher(kafka_manager=kafka_manager)
+            await event_publisher.start()
+            fill_tracker.configure(event_publisher=event_publisher)
+            order_lifecycle.configure(event_publisher=event_publisher)
+            logger.info("Event sourcing enabled (Kafka: %s)", config.kafka_bootstrap_servers)
+        except Exception:
+            logger.warning("Kafka not available -- event sourcing disabled (graceful degradation)")
+            kafka_manager = None
+            event_publisher = None
+
+    # Wire AlgoRegistryValidator for SEBI algo_id compliance
+    algo_validator = None
+    if db:
+        try:
+            from .oms.guards.algo_registry_validator import AlgoRegistryValidator
+            algo_validator = AlgoRegistryValidator(db=db)
+        except Exception:
+            logger.warning("AlgoRegistryValidator unavailable -- algo_id validation disabled")
+
     oms_gateway.configure(
         router=order_router,
         lifecycle=order_lifecycle,
         fill_tracker=fill_tracker,
+        event_publisher=event_publisher,
+        algo_validator=algo_validator,
     )
     application.state.order_router = order_router
+    application.state.kafka_manager = kafka_manager
+    application.state.event_publisher = event_publisher
 
     # 6b. Load broker credentials from config.json and initialize adapters
     # Import execution adapters so @register_execution_adapter decorators fire
@@ -279,6 +328,8 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
             listen_for_session_revocations(),
             name="session-revoke-listener",
         )
+        if oms_gateway is not None:
+            await oms_gateway.start_update_listener(redis)
 
     logger.info("Backend API ready on :%d", config.api_port)
     yield
@@ -303,10 +354,11 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         except Exception:
             logger.warning("Order router shutdown failed")
 
-    # 3. Stop reconciliation periodic task
+    # 3. Stop reconciliation periodic task + update listener
     if oms_gateway is not None:
         try:
             await oms_gateway.reconciliation.stop_periodic()
+            await oms_gateway.stop_update_listener()
         except Exception:
             logger.warning("Reconciliation stop failed")
 
@@ -320,13 +372,22 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     # 5. Disconnect all WebSocket clients
     await in_app_notifier.disconnect_all()
 
-    # 6. Close Redis connections
+    # 6. Stop event publisher + Kafka producer
+    if event_publisher is not None:
+        await event_publisher.stop()
+    if kafka_manager is not None:
+        await kafka_manager.stop()
+
+    # 7. Close Redis connections
     if redis is not None:
         await redis.close_all()
 
-    # 7. Close database pool (after Redis so any pending DB-backed ops complete)
+    # 8. Close database pool (after Redis so any pending DB-backed ops complete)
     if db is not None:
         await db.close()
+
+    # 9. Flush remaining OTel spans
+    shutdown_tracing()
 
     logger.info("Backend API stopped")
 
@@ -372,11 +433,17 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
         request.url.path,
         exc.errors(),
     )
+    errors = []
+    for err in exc.errors():
+        clean = {k: (str(v) if not isinstance(v, (str, int, float, bool, list, dict, type(None))) else v) for k, v in err.items()}
+        if "ctx" in err and isinstance(err["ctx"], dict):
+            clean["ctx"] = {k: str(v) for k, v in err["ctx"].items()}
+        errors.append(clean)
     return JSONResponse(
         status_code=422,
         content={
             "error": "validation_error",
-            "detail": exc.errors(),
+            "detail": errors,
             "path": request.url.path,
         },
     )

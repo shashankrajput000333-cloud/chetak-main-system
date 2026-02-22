@@ -4,7 +4,7 @@
 Step-by-step guide to add a new trading strategy to Chetak, from code to live deployment.
 
 ## Prerequisites
-- Python 3.11+ environment
+- Python 3.12+ environment
 - Understanding of the strategy's entry/exit logic
 - Access to historical data for backtesting
 
@@ -33,13 +33,18 @@ touch services/strategy-engine/src/strategies/my_strategy.py
 """My Strategy -- brief description of what it does."""
 from __future__ import annotations
 
-from chetak_strategies import StrategyBase, register_strategy
+from chetak_strategies.base import BaseStrategy, Signal
+from chetak_strategies.registry import register_strategy
 from chetak_strategies.indicators import get_indicator
+from chetak_models import NormalizedTick
 
 
 @register_strategy("my_strategy")
-class MyStrategy(StrategyBase):
+class MyStrategy(BaseStrategy):
     """One-line description."""
+
+    name = "my_strategy"
+    version = "1.0.0"
 
     def __init__(self, config: dict):
         super().__init__(config)
@@ -49,19 +54,15 @@ class MyStrategy(StrategyBase):
         rsi_cls = get_indicator("rsi")
         self.rsi = rsi_cls(period=14) if rsi_cls else None
 
-    async def on_tick(self, tick) -> "Signal | None":
+    def on_tick(self, tick: NormalizedTick) -> Signal | None:
+        # Use tick.price (not tick.ltp -- field was renamed)
         # 1. Update internal state
         # 2. Evaluate conditions
-        # 3. Return Signal or None
+        # 3. Return Signal(strategy_id=self.name, ...) or None
         return None
 
-    async def on_fill(self, fill) -> None:
-        # React to fills (trailing stop adjustment, state update)
+    def on_stop(self) -> None:
         pass
-
-    async def on_eod(self) -> list:
-        # EOD square-off logic
-        return []
 ```
 
 ## Step 4: Register the Strategy
@@ -105,16 +106,14 @@ class TestMyStrategy:
     def setup_method(self):
         self.strategy = get_strategy("my_strategy")({"lookback": 20})
 
-    @pytest.mark.asyncio
-    async def test_no_signal_on_neutral(self):
-        signal = await self.strategy.on_tick(make_tick(ltp=100.0))
+    def test_no_signal_on_neutral(self):
+        signal = self.strategy.on_tick(make_tick(price=100.0))
         assert signal is None
 
-    @pytest.mark.asyncio
-    async def test_buy_signal_on_condition(self):
+    def test_buy_signal_on_condition(self):
         # Feed sequence of ticks that trigger the buy condition
         for price in [98, 99, 100, 101, 102]:
-            signal = await self.strategy.on_tick(make_tick(ltp=price))
+            signal = self.strategy.on_tick(make_tick(price=price))
         assert signal is not None
         assert signal.side == "BUY"
 ```

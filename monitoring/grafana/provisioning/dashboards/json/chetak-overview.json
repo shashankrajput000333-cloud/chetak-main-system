@@ -270,7 +270,7 @@
       },
       "targets": [
         {
-          "expr": "histogram_quantile(0.95, sum(rate(oms_fill_latency_seconds_bucket[5m])) by (le))",
+          "expr": "histogram_quantile(0.95, sum(rate(oms_order_fill_latency_seconds_bucket[5m])) by (le))",
           "legendFormat": "p95 fill latency",
           "refId": "A"
         }
@@ -399,7 +399,7 @@
       },
       "targets": [
         {
-          "expr": "sum(rate(process_cpu_seconds_total{job=~\"feed-processor|backend|strategy-engine|worker|simulation\"}[5m])) by (job)",
+          "expr": "sum(rate(process_cpu_seconds_total{job=~\"scout|forge|brain|rider|arena\"}[5m])) by (job)",
           "legendFormat": "{{job}}",
           "refId": "A"
         }
@@ -442,7 +442,7 @@
       },
       "targets": [
         {
-          "expr": "sum(process_resident_memory_bytes{job=~\"feed-processor|backend|strategy-engine|worker|simulation\"}) by (job)",
+          "expr": "sum(process_resident_memory_bytes{job=~\"scout|forge|brain|rider|arena\"}) by (job)",
           "legendFormat": "{{job}}",
           "refId": "A"
         }

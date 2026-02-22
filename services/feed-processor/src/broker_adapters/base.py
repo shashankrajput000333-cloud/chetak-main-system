@@ -62,6 +62,8 @@ class BrokerAdapterBase(ABC):
         self._credentials: dict | None = None
         self._reconnect_attempts: int = 0
         self._auto_reconnect: bool = True
+        self._credential_refresher: callable | None = None
+        self._redis = None  # Optional Redis client for order update forwarding
 
     # ── Lifecycle ──────────────────────────────────────────────────────
 
@@ -71,8 +73,8 @@ class BrokerAdapterBase(ABC):
         ...
 
     @abstractmethod
-    def subscribe(self, symbols: list[str]) -> None:
-        """Subscribe to symbols on an already-connected WebSocket."""
+    def subscribe(self, symbols: list[str], mode: str = "MODE_L2_FULL") -> None:
+        """Subscribe to instruments on an already-connected WebSocket."""
         ...
 
     @abstractmethod
@@ -93,6 +95,10 @@ class BrokerAdapterBase(ABC):
     def set_tick_queue(self, queue: asyncio.Queue[NormalizedTick]) -> None:
         """Inject the shared tick queue (called by BrokerConnectionManager)."""
         self._tick_queue = queue
+
+    def set_redis(self, redis_client) -> None:
+        """Inject Redis client for order update forwarding to OMS Gateway."""
+        self._redis = redis_client
 
     def _bridge_tick(self, tick: NormalizedTick) -> None:
         """Called from the **SDK thread**.  Thread-safe push into asyncio queue.
@@ -186,12 +192,27 @@ class BrokerAdapterBase(ABC):
             pass
 
     async def _do_reconnect(self) -> None:
-        """Perform the actual reconnection (runs on the event loop)."""
+        """Perform the actual reconnection (runs on the event loop).
+
+        If a credential refresher is set, calls it to get fresh credentials
+        (e.g. re-running Fyers auto-login when the token has expired).
+        """
         if self._credentials is None:
             return
         try:
             logger.info("[%s] Attempting reconnection...", self.broker_name)
             await self._loop.run_in_executor(None, self.disconnect)
+
+            # Refresh credentials (handles token expiry)
+            if self._credential_refresher is not None:
+                try:
+                    # Run synchronous refresher in executor to avoid blocking the loop
+                    fresh_creds = await self._loop.run_in_executor(None, self._credential_refresher)
+                    self._credentials = fresh_creds
+                    logger.info("[%s] Credentials refreshed for reconnection", self.broker_name)
+                except Exception:
+                    logger.exception("[%s] Credential refresh failed -- using cached", self.broker_name)
+
             await self._loop.run_in_executor(None, self.connect, self._credentials)
 
             # Re-subscribe to previously subscribed symbols
@@ -210,6 +231,14 @@ class BrokerAdapterBase(ABC):
     def store_credentials(self, credentials: dict) -> None:
         """Store credentials for use during reconnection."""
         self._credentials = credentials
+
+    def set_credential_refresher(self, refresher: callable) -> None:
+        """Set a callback that returns fresh credentials on reconnection.
+
+        Used by BrokerConnectionManager to inject auto-login logic so that
+        reconnections after token expiry get a fresh access token.
+        """
+        self._credential_refresher = refresher
 
     # ── Health ─────────────────────────────────────────────────────────
 

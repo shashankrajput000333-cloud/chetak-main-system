@@ -45,11 +45,16 @@ class RSIIndicator(BaseIndicator):
         closes = np.array([c.close for c in candles], dtype=np.float64)
         if len(closes) < self.min_candles:
             return {}
+        period = 14
         deltas = np.diff(closes)
         gains = np.where(deltas > 0, deltas, 0.0)
         losses = np.where(deltas < 0, -deltas, 0.0)
-        avg_gain = float(gains[-14:].mean())
-        avg_loss = float(losses[-14:].mean())
+        # Wilder's smoothing (matches IndicatorEngine._rsi)
+        avg_gain = float(gains[:period].mean())
+        avg_loss = float(losses[:period].mean())
+        for i in range(period, len(gains)):
+            avg_gain = (avg_gain * (period - 1) + gains[i]) / period
+            avg_loss = (avg_loss * (period - 1) + losses[i]) / period
         if avg_loss == 0:
             return {"rsi_14": 100.0}
         rs = avg_gain / avg_loss

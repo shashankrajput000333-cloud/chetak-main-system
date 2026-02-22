@@ -2,18 +2,19 @@
 
 Models are loaded from **Redis DB 4** where they are published by the
 training pipeline in Pod 7 (Worker).  The server supports:
-  * XGBoost (via pickled ``XGBClassifier``)
+  * XGBoost (via native JSON format -- preferred, secure, versionable)
   * LightGBM (via pickled model or model string)
   * Fallback: pickle for any sklearn-like model
 
 Model lifecycle:
-  1. Pod 7 serialises model via ``pickle.dumps()`` + writes to Redis DB 4
+  1. Pod 7 serialises model (XGBoost JSON or pickle) + writes to Redis DB 4
   2. Pod 6 loads on startup and on ``ml:model:updated`` pub/sub notification
-  3. Inference: feature vector -> model.predict_proba() -> score in [-1, 1]
+  3. Pod 6 listens for ``__keyevent@4__:expired`` to handle model TTL expiry
+  4. Inference: feature vector -> model.predict_proba() -> score in [-1, 1]
 
 Redis key pattern (set by ModelPublisher):
   * ``ml:model:{model_type}:champion``  -- serialised model bytes
-  * ``ml:model:{model_type}:meta``      -- JSON metadata
+  * ``ml:model:{model_type}:meta``      -- JSON metadata (includes serialization_format)
 """
 
 from __future__ import annotations
@@ -24,6 +25,7 @@ import pickle
 import time
 
 import numpy as np
+from chetak_infra_common import RedisManager
 from redis.asyncio import Redis
 
 from ..metrics import ML_INFERENCE_LATENCY, ML_INFERENCES, ML_MODEL_LOADED
@@ -44,27 +46,48 @@ class ModelServer:
 
     Usage::
 
-        server = ModelServer(redis_url="redis://redis:6379/4")
+        server = ModelServer(redis_url="redis://pulse:6379/4")
         await server.load_models()
         score = server.predict(feature_vector)
     """
 
     def __init__(
         self,
-        redis_url: str = "redis://redis:6379/4",
+        redis_url: str = "redis://pulse:6379/4",
         model_types: tuple[str, ...] = _DEFAULT_MODEL_TYPES,
+        redis_manager: RedisManager | None = None,
+        redis_db: int = 4,
     ) -> None:
         self._redis_url = redis_url
+        self._redis_manager = redis_manager
+        self._redis_db = redis_db
         self._redis: Redis | None = None
         self._models: dict[str, object] = {}
         self._model_versions: dict[str, str] = {}
+        self._model_formats: dict[str, str] = {}  # serialization_format per model
         self._model_types = model_types
         self._reload_task: asyncio.Task[None] | None = None
+        self._expiry_task: asyncio.Task[None] | None = None
+
+        # Champion/Challenger support
+        self._challengers: dict[str, object] = {}
+        self._challenger_versions: dict[str, str] = {}
+        self._champion_accuracy: dict[str, float] = {}  # rolling accuracy
+        self._challenger_accuracy: dict[str, float] = {}
+        self._champion_predictions: dict[str, int] = {}  # total predictions
+        self._champion_correct: dict[str, int] = {}  # correct predictions
+        self._challenger_predictions: dict[str, int] = {}
+        self._challenger_correct: dict[str, int] = {}
+        self._auto_promote_threshold: int = 100  # min predictions before promote
+        self._accuracy_drop_days: int = 3  # days of low accuracy before retire
 
     async def connect(self) -> None:
-        self._redis = Redis.from_url(self._redis_url, decode_responses=False)
-        await self._redis.ping()
-        logger.info("ModelServer connected to Redis: %s", self._redis_url)
+        if self._redis_manager:
+            self._redis = await self._redis_manager.get(self._redis_db, decode_responses=False)
+        else:
+            self._redis = Redis.from_url(self._redis_url, decode_responses=False)
+            await self._redis.ping()
+        logger.info("ModelServer connected to Redis (db=%d)", self._redis_db)
 
     async def close(self) -> None:
         if self._redis:
@@ -89,19 +112,22 @@ class ModelServer:
                 meta_key = f"ml:model:{model_type}:meta"
                 meta_raw = await self._redis.get(meta_key)
                 version_str = "unknown"
+                fmt = ""
                 if meta_raw:
                     import orjson
 
                     meta = orjson.loads(meta_raw)
                     version_str = meta.get("version", "unknown")
+                    fmt = meta.get("serialization_format", "")
 
-                model = self._deserialize(data)
+                model = self._deserialize(data, fmt)
                 if model is not None:
                     self._models[model_type] = model
                     self._model_versions[model_type] = version_str
+                    self._model_formats[model_type] = fmt
                     ML_MODEL_LOADED.labels(model_name=model_type).set(1)
                     logger.info(
-                        "Loaded model: %s version=%s", model_type, version_str
+                        "Loaded model: %s version=%s fmt=%s", model_type, version_str, fmt or "auto"
                     )
             except Exception:
                 logger.exception("Failed to load model: %s", model_type)
@@ -166,6 +192,94 @@ class ModelServer:
         self._reload_task = None
         logger.info("ML model reload listener stopped")
 
+    # ── Keyspace expiry listener ─────────────────────────────────────
+
+    async def start_expiry_listener(self) -> None:
+        """Subscribe to ``__keyevent@4__:expired`` to handle model TTL expiry.
+
+        When a model key expires in Redis DB 4, this listener removes the
+        stale model from the in-memory cache so inference falls back gracefully.
+        Requires Redis ``notify-keyspace-events Ex`` configuration.
+        """
+        if self._expiry_task is not None:
+            logger.warning("Expiry listener already running")
+            return
+
+        self._expiry_task = asyncio.create_task(
+            self._expiry_loop(), name="ml-model-expiry-listener"
+        )
+        logger.info("ML model expiry listener started")
+
+    async def stop_expiry_listener(self) -> None:
+        """Cancel the background expiry listener task."""
+        if self._expiry_task is None:
+            return
+
+        self._expiry_task.cancel()
+        try:
+            await self._expiry_task
+        except asyncio.CancelledError:
+            pass
+        self._expiry_task = None
+        logger.info("ML model expiry listener stopped")
+
+    async def _expiry_loop(self) -> None:
+        """Listen for Redis keyspace expiry events on DB 4."""
+        channel = "__keyevent@4__:expired"
+        retry_delay = 1.0
+        max_retry_delay = 30.0
+
+        while True:
+            sub_redis: Redis | None = None
+            try:
+                if self._redis_manager:
+                    sub_redis = await self._redis_manager.get(self._redis_db, decode_responses=True)
+                else:
+                    sub_redis = Redis.from_url(self._redis_url, decode_responses=True)
+                    await sub_redis.ping()
+                pubsub = sub_redis.pubsub()
+                await pubsub.subscribe(channel)
+                logger.info("Subscribed to '%s' for model expiry handling", channel)
+                retry_delay = 1.0
+
+                async for message in pubsub.listen():
+                    if message["type"] != "message":
+                        continue
+                    expired_key = message.get("data", "")
+                    if not expired_key or not expired_key.startswith("ml:model:"):
+                        continue
+
+                    # Parse: ml:model:{model_type}:{role}
+                    parts = expired_key.split(":")
+                    if len(parts) >= 4:
+                        model_type = parts[2]
+                        role = parts[3]
+                        if role == "champion" and model_type in self._models:
+                            del self._models[model_type]
+                            self._model_versions.pop(model_type, None)
+                            self._model_formats.pop(model_type, None)
+                            ML_MODEL_LOADED.labels(model_name=model_type).set(0)
+                            logger.warning(
+                                "Model expired and removed from cache: %s:%s",
+                                model_type,
+                                role,
+                            )
+
+            except asyncio.CancelledError:
+                break
+            except Exception:
+                logger.exception(
+                    "Expiry listener error -- reconnecting in %.0fs", retry_delay
+                )
+                await asyncio.sleep(retry_delay)
+                retry_delay = min(retry_delay * 2, max_retry_delay)
+            finally:
+                if sub_redis is not None and not self._redis_manager:
+                    try:
+                        await sub_redis.close()
+                    except Exception:
+                        pass
+
     async def _reload_loop(self) -> None:
         """Internal loop: subscribe, listen, reload, reconnect on failure."""
         retry_delay = 1.0
@@ -174,8 +288,11 @@ class ModelServer:
         while True:
             sub_redis: Redis | None = None
             try:
-                sub_redis = Redis.from_url(self._redis_url, decode_responses=True)
-                await sub_redis.ping()
+                if self._redis_manager:
+                    sub_redis = await self._redis_manager.get(self._redis_db, decode_responses=True)
+                else:
+                    sub_redis = Redis.from_url(self._redis_url, decode_responses=True)
+                    await sub_redis.ping()
                 pubsub = sub_redis.pubsub()
                 await pubsub.subscribe(_RELOAD_CHANNEL)
                 logger.info("Subscribed to '%s' for model hot-reload", _RELOAD_CHANNEL)
@@ -205,7 +322,7 @@ class ModelServer:
                 await asyncio.sleep(retry_delay)
                 retry_delay = min(retry_delay * 2, max_retry_delay)
             finally:
-                if sub_redis is not None:
+                if sub_redis is not None and not self._redis_manager:
                     try:
                         await sub_redis.close()
                     except Exception:
@@ -214,16 +331,45 @@ class ModelServer:
     # ── Internal ───────────────────────────────────────────────────────
 
     @staticmethod
-    def _deserialize(data: bytes) -> object | None:
+    def _deserialize(data: bytes, serialization_format: str = "") -> object | None:
         """Deserialise model bytes from Redis.
 
-        All models are published via ``pickle.dumps()`` by ModelPublisher,
-        so we use ``pickle.loads()`` uniformly.
+        Supports:
+          * ``xgboost_json``: XGBoost native JSON via load_model() (preferred)
+          * ``pickle``: legacy pickle.loads() fallback
+          * Empty/unknown: try XGBoost JSON first, then pickle
         """
+        if serialization_format == "xgboost_json":
+            try:
+                import xgboost as xgb
+
+                model = xgb.XGBClassifier()
+                model.load_model(bytearray(data))
+                return model
+            except Exception:
+                logger.exception("XGBoost JSON deserialize failed")
+                return None
+
+        if serialization_format == "pickle":
+            try:
+                return pickle.loads(data)  # noqa: S301
+            except Exception:
+                logger.exception("Pickle deserialize failed")
+                return None
+
+        # Unknown format: try XGBoost JSON first, then pickle
+        try:
+            import xgboost as xgb
+
+            model = xgb.XGBClassifier()
+            model.load_model(bytearray(data))
+            return model
+        except Exception:
+            pass
         try:
             return pickle.loads(data)  # noqa: S301
         except Exception:
-            logger.exception("Deserialise failed")
+            logger.exception("Deserialize failed (tried xgboost_json + pickle)")
             return None
 
     @staticmethod
@@ -254,3 +400,134 @@ class ModelServer:
         # Map: 0=hold->0.0, 1=buy->+1.0, 2=sell->-1.0
         _label_to_score = {0: 0.0, 1: 1.0, 2: -1.0}
         return _label_to_score.get(label, 0.0)
+
+    # ── Champion/Challenger ─────────────────────────────────────────────
+
+    def predict_with_challenger(
+        self, features: np.ndarray,
+    ) -> tuple[dict[str, float], dict[str, float]]:
+        """Run inference on both champion and challenger models.
+
+        Returns (champion_scores, challenger_scores).
+        Only champion scores should be used for live trading.
+        Challenger scores are for shadow comparison.
+        """
+        champion_scores = self.predict(features)
+        challenger_scores: dict[str, float] = {}
+
+        for model_type, model in self._challengers.items():
+            start = time.monotonic()
+            try:
+                score = self._run_inference(model, features)
+                challenger_scores[model_type] = score
+            except Exception:
+                logger.exception("Challenger inference error: %s", model_type)
+            finally:
+                ML_INFERENCE_LATENCY.observe(time.monotonic() - start)
+
+        return champion_scores, challenger_scores
+
+    def record_outcome(
+        self,
+        model_type: str,
+        predicted_direction: float,
+        actual_direction: float,
+    ) -> None:
+        """Record prediction outcome for accuracy tracking.
+
+        Args:
+            model_type: The model identifier.
+            predicted_direction: Predicted score (positive=buy, negative=sell).
+            actual_direction: Actual price movement direction.
+        """
+        # Champion
+        if model_type in self._models:
+            self._champion_predictions[model_type] = (
+                self._champion_predictions.get(model_type, 0) + 1
+            )
+            if (predicted_direction > 0 and actual_direction > 0) or \
+               (predicted_direction < 0 and actual_direction < 0):
+                self._champion_correct[model_type] = (
+                    self._champion_correct.get(model_type, 0) + 1
+                )
+            total = self._champion_predictions[model_type]
+            correct = self._champion_correct.get(model_type, 0)
+            self._champion_accuracy[model_type] = correct / total if total > 0 else 0.0
+
+        # Challenger
+        if model_type in self._challengers:
+            self._challenger_predictions[model_type] = (
+                self._challenger_predictions.get(model_type, 0) + 1
+            )
+            if (predicted_direction > 0 and actual_direction > 0) or \
+               (predicted_direction < 0 and actual_direction < 0):
+                self._challenger_correct[model_type] = (
+                    self._challenger_correct.get(model_type, 0) + 1
+                )
+            total = self._challenger_predictions[model_type]
+            correct = self._challenger_correct.get(model_type, 0)
+            self._challenger_accuracy[model_type] = correct / total if total > 0 else 0.0
+
+    def check_promotion(self, model_type: str) -> bool:
+        """Check if challenger should be promoted to champion.
+
+        Promotes if challenger has more predictions than threshold and
+        higher accuracy than champion.
+
+        Returns True if promotion occurred.
+        """
+        challenger_total = self._challenger_predictions.get(model_type, 0)
+        if challenger_total < self._auto_promote_threshold:
+            return False
+
+        challenger_acc = self._challenger_accuracy.get(model_type, 0.0)
+        champion_acc = self._champion_accuracy.get(model_type, 0.0)
+
+        if challenger_acc > champion_acc:
+            # Promote challenger to champion
+            challenger_model = self._challengers.pop(model_type, None)
+            if challenger_model is None:
+                return False
+
+            old_champion = self._models.get(model_type)
+            old_version = self._model_versions.get(model_type, "unknown")
+            new_version = self._challenger_versions.get(model_type, "unknown")
+
+            self._models[model_type] = challenger_model
+            self._model_versions[model_type] = new_version
+
+            # Reset counters
+            self._champion_predictions[model_type] = 0
+            self._champion_correct[model_type] = 0
+            self._challenger_predictions.pop(model_type, None)
+            self._challenger_correct.pop(model_type, None)
+            self._challenger_accuracy.pop(model_type, None)
+
+            logger.info(
+                "MODEL PROMOTED: %s challenger (v%s, acc=%.1f%%) -> champion "
+                "(was v%s, acc=%.1f%%)",
+                model_type,
+                new_version,
+                challenger_acc * 100,
+                old_version,
+                champion_acc * 100,
+            )
+            return True
+
+        return False
+
+    def get_model_status(self) -> dict:
+        """Return status of all champion and challenger models."""
+        status: dict[str, dict] = {}
+        for mt in set(list(self._models.keys()) + list(self._challengers.keys())):
+            status[mt] = {
+                "has_champion": mt in self._models,
+                "champion_version": self._model_versions.get(mt, "none"),
+                "champion_accuracy": round(self._champion_accuracy.get(mt, 0.0), 4),
+                "champion_predictions": self._champion_predictions.get(mt, 0),
+                "has_challenger": mt in self._challengers,
+                "challenger_version": self._challenger_versions.get(mt, "none"),
+                "challenger_accuracy": round(self._challenger_accuracy.get(mt, 0.0), 4),
+                "challenger_predictions": self._challenger_predictions.get(mt, 0),
+            }
+        return status

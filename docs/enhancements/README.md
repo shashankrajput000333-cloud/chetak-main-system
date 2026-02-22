@@ -1,5 +1,7 @@
 # Enhancement Logs
 
+> **DEPRECATED (2026-02-19):** Enhancement logs were planned but never created. The referenced ENH-001 through ENH-005 files do not exist. Performance tuning and hardening work is tracked in CHANGELOG.md and IMPLEMENTATION_STATUS_ARCHIVE.md instead. This directory is kept for the template only.
+
 > Tracking performance tuning, reliability improvements, and system optimizations.
 
 ## What is an Enhancement Log?

@@ -5,6 +5,7 @@ All infrastructure wiring is in the StrategyExecutionEngine (Pod 6 service).
 """
 
 from chetak_strategies.base import BaseStrategy
+from chetak_strategies.options import OptionsStrategy
 from chetak_strategies.conditions import Condition, ConditionEvaluator, ConditionResult
 from chetak_strategies.indicators import Candle, IndicatorEngine, SymbolState
 from chetak_strategies.registry import (
@@ -16,6 +17,7 @@ from chetak_strategies.registry import (
 
 __all__ = [
     "BaseStrategy",
+    "OptionsStrategy",
     "IndicatorEngine",
     "Candle",
     "SymbolState",

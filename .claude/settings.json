@@ -7,13 +7,76 @@
     "commit-commands@claude-plugins-official": true,
     "context7@claude-plugins-official": true,
     "feature-dev@claude-plugins-official": true,
-    "frontend-design@claude-plugins-official": true,
-    "greptile@claude-plugins-official": true,
+    "frontend-design@claude-plugins-official": false,
+    "greptile@claude-plugins-official": false,
     "hookify@claude-plugins-official": false,
-    "playwright@claude-plugins-official": true,
-    "ralph-loop@claude-plugins-official": true,
+    "playwright@claude-plugins-official": false,
+    "ralph-loop@claude-plugins-official": false,
     "security-guidance@claude-plugins-official": true,
-    "superpowers@claude-plugins-official": true,
-    "typescript-lsp@claude-plugins-official": true
+    "superpowers@claude-plugins-official": false,
+    "typescript-lsp@claude-plugins-official": false,
+    "Notion@claude-plugins-official": false
+  },
+  "permissions": {
+    "deny": [
+      "Bash(chmod 777:*)",
+      "Bash(git push --force:*)",
+      "Bash(git reset --hard:*)",
+      "Bash(rm -rf:*)",
+      "Bash(docker system prune:*)",
+      "Bash(docker compose down -v:*)",
+      "Bash(git clean -f:*)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python -c \"import os,sys; t=os.environ.get('CLAUDE_TOOL_INPUT',''); blocked=any(p in t for p in ['.env','.pem','.key','credentials.json','secrets.yml','secrets.yaml']); sys.exit(1) if blocked else sys.exit(0)\" 2>/dev/null || echo BLOCKED: Cannot write to sensitive files"
+          }
+        ]
+      },
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python -c \"import os,sys; t=os.environ.get('CLAUDE_TOOL_INPUT',''); blocked=any(p in t for p in ['package-lock.json','poetry.lock','yarn.lock','pnpm-lock.yaml','uv.lock']); sys.exit(1) if blocked else sys.exit(0)\" 2>/dev/null || echo BLOCKED: Do not manually edit lock files"
+          }
+        ]
+      },
+      {
+        "matcher": "Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python -c \"import os,sys; t=os.environ.get('CLAUDE_TOOL_INPUT',''); blocked='eod_manager.py' in t or ('generated' in t and '_pb2' in t); sys.exit(1) if blocked else sys.exit(0)\" 2>/dev/null || echo BLOCKED: This file was deliberately deleted"
+          }
+        ]
+      },
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python -c \"import os,sys,re; t=os.environ.get('CLAUDE_TOOL_INPUT',''); is_logic=bool(re.search(r'[/\\\\\\\\](oms|strategies)[/\\\\\\\\].*\\.py',t)); has_infra=bool(re.search(r'import.*(asyncpg|aiokafka|grpcio|grpc|redis\\.asyncio|aioredis|httpx|confluent_kafka|requests|aiohttp|fyers_apiv3|kiteconnect)',t)); sys.exit(1) if is_logic and has_infra else sys.exit(0)\" 2>/dev/null || echo WARNING: Infrastructure import in QCLAW Logic layer"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python -c \"import os,json,subprocess,sys; t=os.environ.get('CLAUDE_TOOL_INPUT',''); fp=json.loads(t).get('file_path','') if t.startswith('{') else ''; fp and fp.endswith('.py') and subprocess.run([sys.executable,'-m','ruff','check','--fix','--quiet',fp],capture_output=True); sys.exit(0)\""
+          }
+        ]
+      }
+    ]
   }
 }

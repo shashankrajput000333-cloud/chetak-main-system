@@ -19,9 +19,24 @@ class BaseProjection(ABC):
     (e.g., in Redis or TimescaleDB).
     """
     
-    def __init__(self, name: str):
+    def __init__(self, name: str, redis_client: redis.Redis | None = None):
         self.name = name
+        self.redis = redis_client
     
+    async def is_processed(self, event_id: str) -> bool:
+        """Check if an event has already been processed by this projection."""
+        if not self.redis or not event_id:
+            return False
+        key = f"projection:processed:{self.name}:{event_id}"
+        return await self.redis.exists(key)
+
+    async def mark_processed(self, event_id: str, ttl: int = 86400) -> None:
+        """Mark an event as processed by this projection."""
+        if not self.redis or not event_id:
+            return
+        key = f"projection:processed:{self.name}:{event_id}"
+        await self.redis.setex(key, ttl, "1")
+
     @abstractmethod
     async def handle_event(self, event: BaseEvent) -> None:
         """

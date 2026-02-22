@@ -18,9 +18,15 @@ message Tick {
   uint64 sequence = 8;
 }
 
+enum SubscriptionMode {
+  MODE_L1_QUOTE = 0;
+  MODE_L2_FULL = 1;
+}
+
 message SubscribeRequest {
   repeated string symbols = 1;
   string session_id = 2;
+  SubscriptionMode mode = 3;
 }
 
 message SubscribeResponse {
@@ -30,6 +36,15 @@ message SubscribeResponse {
 
 message StreamTicksRequest {
   repeated string symbols = 1;
+}
+
+message UnsubscribeRequest {
+  repeated string symbols = 1;
+}
+
+message UnsubscribeResponse {
+  bool success = 1;
+  string message = 2;
 }
 
 message HealthResponse {
@@ -42,5 +57,6 @@ message HealthResponse {
 service TickService {
   rpc StreamTicks(StreamTicksRequest) returns (stream Tick);
   rpc Subscribe(SubscribeRequest) returns (SubscribeResponse);
+  rpc Unsubscribe(UnsubscribeRequest) returns (UnsubscribeResponse);
   rpc GetHealth(google.protobuf.Empty) returns (HealthResponse);
 }

@@ -1,0 +1,101 @@
+"""VWAP Mean Reversion Strategy -- buy/sell at VWAP +/- std deviation extremes.
+
+Entry BUY:  price < VWAP - multiplier * band_width  (oversold)
+Entry SELL: price > VWAP + multiplier * band_width  (overbought)
+Confidence: proportional to distance from VWAP.
+Cooldown:   configurable minimum interval between signals per symbol.
+"""
+from __future__ import annotations
+
+from chetak_models import NormalizedTick, StrategyConfig
+from chetak_models.enums import SignalType
+
+from chetak_strategies.base import BaseStrategy, Signal
+from chetak_strategies.indicators import IndicatorEngine
+from chetak_strategies.registry import register_strategy
+
+
+@register_strategy("vwap_reversion")
+class VWAPReversionStrategy(BaseStrategy):
+    """VWAP mean reversion using Bollinger Band width as volatility proxy."""
+
+    name = "vwap_reversion"
+    version = "1.0.0"
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._indicator_engine = IndicatorEngine()
+        self._vwap_std_multiplier: float = 2.0
+        self._min_interval_ms: int = 300_000
+        self._last_signal_at: dict[str, int] = {}
+
+    def on_start(self, config: StrategyConfig) -> None:
+        self.config = config
+        self._vwap_std_multiplier = config.params.get("vwap_std_multiplier", 2.0)
+        self._min_interval_ms = config.params.get("min_signal_interval_ms", 300_000)
+
+    def on_tick(self, tick: NormalizedTick) -> Signal | None:
+        indicators = self._indicator_state or self._indicator_engine.on_tick(tick)
+        if not indicators:
+            return None
+
+        vwap = indicators.get("vwap")
+        bb_upper = indicators.get("bb_upper")
+        bb_lower = indicators.get("bb_lower")
+        bb_middle = indicators.get("bb_middle")
+
+        if vwap is None or bb_upper is None or bb_lower is None or bb_middle is None:
+            return None
+
+        # Use half Bollinger Band width as std deviation proxy
+        band_width = (bb_upper - bb_lower) / 2.0
+        if band_width <= 0:
+            return None
+
+        # Cooldown check
+        now = tick.timestamp
+        last = self._last_signal_at.get(tick.symbol, 0)
+        if now - last < self._min_interval_ms:
+            return None
+
+        sid = self.config.strategy_id if self.config else ""
+        deviation = (tick.price - vwap) / band_width if band_width > 0 else 0.0
+
+        # BUY: price is significantly below VWAP (oversold)
+        if deviation < -self._vwap_std_multiplier:
+            confidence = min(1.0, abs(deviation) / (self._vwap_std_multiplier * 2))
+            self._last_signal_at[tick.symbol] = now
+            return Signal(
+                strategy_id=sid,
+                symbol=tick.symbol,
+                signal_type=SignalType.BUY,
+                price=tick.price,
+                confidence=confidence,
+                metadata={
+                    "vwap": vwap,
+                    "deviation": deviation,
+                    "band_width": band_width,
+                },
+            )
+
+        # SELL: price is significantly above VWAP (overbought)
+        if deviation > self._vwap_std_multiplier:
+            confidence = min(1.0, abs(deviation) / (self._vwap_std_multiplier * 2))
+            self._last_signal_at[tick.symbol] = now
+            return Signal(
+                strategy_id=sid,
+                symbol=tick.symbol,
+                signal_type=SignalType.SELL,
+                price=tick.price,
+                confidence=confidence,
+                metadata={
+                    "vwap": vwap,
+                    "deviation": deviation,
+                    "band_width": band_width,
+                },
+            )
+
+        return None
+
+    def on_stop(self) -> None:
+        self._last_signal_at.clear()

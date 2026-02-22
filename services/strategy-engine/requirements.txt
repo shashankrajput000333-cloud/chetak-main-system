@@ -4,10 +4,9 @@ uvicorn[standard]>=0.32.0
 pydantic>=2.10.0,<3.0
 pydantic-settings>=2.6.0
 
-# ── gRPC (tick stream from Pod 4) ────────────────────────────────
-grpcio==1.60.0
-grpcio-tools==1.60.0
-protobuf==4.25.0
+# ── gRPC (tick stream from Pod 4; grpcio-tools for codegen is in scripts/requirements-codegen.txt)
+grpcio>=1.68.0,<1.69
+protobuf>=5.29.0,<6
 
 # ── Data stores ──────────────────────────────────────────────────
 redis[hiredis]==5.2.0
@@ -15,10 +14,11 @@ asyncpg==0.30.0
 aiokafka==0.10.0
 
 # ── Performance-critical ─────────────────────────────────────────
+lz4==4.3.3
 orjson==3.10.0
 xxhash==3.4.0
-numpy==1.26.4
-numba==0.59.0
+numpy>=2.0.0,<3
+numba>=0.60.0,<0.61
 
 # ── ML inference ─────────────────────────────────────────────────
 xgboost==2.0.0
@@ -26,6 +26,12 @@ lightgbm==4.0.0
 
 # ── Monitoring ───────────────────────────────────────────────────
 prometheus-client==0.21.0
+
+# ── OpenTelemetry (Tracing) ──────────────────────────────────────
+opentelemetry-api==1.29.0
+opentelemetry-sdk==1.29.0
+opentelemetry-exporter-otlp==1.29.0
+opentelemetry-instrumentation-redis==0.50b0
 
 # ── Utilities ────────────────────────────────────────────────────
 structlog==24.4.0

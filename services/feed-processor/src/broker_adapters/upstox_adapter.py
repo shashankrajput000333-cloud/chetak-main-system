@@ -70,7 +70,7 @@ class UpstoxAdapter(BrokerAdapterBase):
         )
         self._ws.run_forever(ping_interval=30, ping_timeout=10)
 
-    def subscribe(self, symbols: list[str]) -> None:
+    def subscribe(self, symbols: list[str], mode: str = "MODE_L2_FULL") -> None:
         """Subscribe to instruments.
 
         Upstox requires instrument keys in ``EXCHANGE|SYMBOL`` format
@@ -82,17 +82,19 @@ class UpstoxAdapter(BrokerAdapterBase):
             return
         import json
 
+        upstox_mode = "full" if mode == "MODE_L2_FULL" else "ltpc"
+
         payload = {
             "guid": "feed-processor",
             "method": "sub",
             "data": {
-                "mode": "full",
+                "mode": upstox_mode,
                 "instrumentKeys": symbols,
             },
         }
         self._ws.send(json.dumps(payload))
         self._subscribed_symbols.update(symbols)
-        logger.info("[upstox] Subscribed to %d instruments", len(symbols))
+        logger.info("[upstox] Subscribed to %d instruments in %s mode", len(symbols), mode)
 
     def disconnect(self) -> None:
         if self._ws is not None:
@@ -110,9 +112,14 @@ class UpstoxAdapter(BrokerAdapterBase):
         The raw dict is produced by ``_decode_protobuf`` after decoding the
         binary protobuf message from the WebSocket.
         """
+        ts = raw.get("exchange_timestamp", 0)
+        # Ensure millisecond precision (Upstox sometimes sends seconds for LTPC)
+        if ts > 0 and ts < 1e12:
+            ts *= 1_000
+
         return NormalizedTick(
             symbol=raw.get("instrument_token", ""),
-            timestamp=raw.get("exchange_timestamp", 0),
+            timestamp=ts,
             price=raw.get("last_traded_price", 0.0),
             volume=int(raw.get("volume", 0)),
             bid=raw.get("best_bid_price", 0.0),

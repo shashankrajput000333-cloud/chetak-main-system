@@ -1,32 +1,21 @@
-"""OMS Prometheus metrics."""
+"""OMS Prometheus metrics (legacy shim).
+
+The comprehensive metric definitions live in ``business_metrics.py``.
+This module re-exports the subset that was historically imported via
+``from .oms import metrics`` so existing references continue to work.
+"""
 from __future__ import annotations
 
-from prometheus_client import Counter, Gauge, Histogram
+from .monitoring.business_metrics import (  # noqa: F401  -- re-export
+    orders_submitted as ORDERS_SUBMITTED,
+    orders_filled as ORDERS_FILLED,
+    orders_rejected as ORDERS_REJECTED,
+    order_fill_latency as FILL_LATENCY,
+)
+from prometheus_client import Gauge, Histogram
 
-ORDERS_RECEIVED = Counter(
-    "oms_orders_received_total",
-    "Orders received from strategies",
-    ["strategy_id"],
-)
-ORDERS_SUBMITTED = Counter(
-    "oms_orders_submitted_total",
-    "Orders submitted to broker",
-    ["broker"],
-)
-ORDERS_FILLED = Counter(
-    "oms_orders_filled_total",
-    "Orders fully filled",
-    ["strategy_id"],
-)
-ORDERS_REJECTED = Counter(
-    "oms_orders_rejected_total",
-    "Orders rejected by risk checks",
-    ["reason"],
-)
-FILL_LATENCY = Histogram(
-    "oms_fill_latency_seconds",
-    "Time from submission to fill",
-)
+ORDERS_RECEIVED = ORDERS_SUBMITTED  # alias for legacy compat
+
 SLIPPAGE_BPS = Histogram(
     "oms_slippage_bps",
     "Fill slippage in basis points",

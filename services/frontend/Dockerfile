@@ -30,7 +30,8 @@ COPY docker-entrypoint.sh /docker-entrypoint.sh
 LABEL project="chetak"
 LABEL layer="frontend"
 
-RUN chmod +x /docker-entrypoint.sh && \
+RUN sed -i 's/\r$//' /docker-entrypoint.sh && \
+    chmod +x /docker-entrypoint.sh && \
     chown -R nginx:nginx /usr/share/nginx/html && \
     chown -R nginx:nginx /var/cache/nginx && \
     chown -R nginx:nginx /var/log/nginx && \

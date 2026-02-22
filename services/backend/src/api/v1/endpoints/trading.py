@@ -342,6 +342,44 @@ async def run_reconciliation(
 
 
 # ---------------------------------------------------------------------------
+# Tier 2: Broker Webhooks (Postbacks)
+# ---------------------------------------------------------------------------
+
+@router.post("/webhooks/{broker}/orders", status_code=202)
+async def broker_order_webhook(
+    request: Request,
+    broker: str,
+):
+    """
+    Tier 2 Backup: Receive order updates directly from brokers via HTTP push.
+    This protects against WebSocket disconnects or dropped packets.
+    """
+    try:
+        payload = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid JSON payload")
+
+    # Access Redis from application state
+    redis_manager = getattr(request.app.state, "redis_manager", None)
+    if not redis_manager:
+        raise HTTPException(status_code=503, detail="Message broker unavailable")
+
+    try:
+        import orjson
+        import asyncio
+        pubsub_payload = {
+            "broker": broker.lower(),
+            "event_type": "order_update_webhook",
+            "raw_data": payload,
+        }
+        # Push to the exact same channel as Tier 1. The OMS Gateway handles idempotency.
+        await redis_manager.publish("orders:updates", orjson.dumps(pubsub_payload))
+        return {"status": "accepted", "message": "Webhook payload received and queued"}
+    except Exception:
+        raise HTTPException(status_code=500, detail="Failed to publish webhook payload")
+
+
+# ---------------------------------------------------------------------------
 # Latency Waterfall
 # ---------------------------------------------------------------------------
 

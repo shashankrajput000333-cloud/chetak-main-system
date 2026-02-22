@@ -14,6 +14,7 @@ from typing import Any
 
 import asyncpg
 
+from .mapper import json_col
 from .base import (
     OrderRecord,
     OrderRepository,
@@ -41,6 +42,8 @@ from .base import (
     FillRepository,
     InstrumentRecord,
     InstrumentRepository,
+    FundamentalDataRecord,
+    FundamentalDataRepository,
 )
 
 logger = logging.getLogger(__name__)
@@ -51,7 +54,7 @@ __all__ = [
     "PgPaperTradingSessionRepository", "PgMonteCarloResultRepository",
     "PgRiskSnapshotRepository", "PgPerformanceReportRepository",
     "PgTradeLogRepository", "PgMarginSnapshotRepository", "PgFillRepository",
-    "PgInstrumentRepository",
+    "PgInstrumentRepository", "PgFundamentalDataRepository",
 ]
 
 
@@ -272,10 +275,9 @@ class PgStrategyRepository(StrategyRepository):
         )
         results = []
         for r in rows:
-            params = r["parameters"]
             results.append({
                 "version": r["version"],
-                "parameters": json.loads(params) if isinstance(params, str) else params,
+                "parameters": json_col(r, "parameters"),
                 "change_reason": r.get("change_reason", ""),
                 "created_at": str(r["created_at"]) if r.get("created_at") else "",
             })
@@ -283,14 +285,12 @@ class PgStrategyRepository(StrategyRepository):
 
     @staticmethod
     def _to_record(row: asyncpg.Record) -> StrategyRecord:
-        symbols = row.get("symbols", "[]")
-        params = row.get("params", "{}")
         return StrategyRecord(
             strategy_id=row["strategy_id"],
             name=row["name"],
             strategy_type=row["strategy_type"],
-            symbols=json.loads(symbols) if isinstance(symbols, str) else symbols,
-            params=json.loads(params) if isinstance(params, str) else params,
+            symbols=json_col(row, "symbols", default=[]),
+            params=json_col(row, "params"),
             enabled=row.get("enabled", True),
             risk_budget=float(row.get("risk_budget", 50_000)),
             max_position_size=int(row.get("max_position_size", 100)),
@@ -403,10 +403,10 @@ class PgBacktestResultRepository(BacktestResultRepository):
             id=row["id"],
             result_uid=row["result_uid"],
             strategy_name=row.get("strategy_name", ""),
-            config=json.loads(row["config"]) if isinstance(row.get("config"), str) else (row.get("config") or {}),
-            metrics=json.loads(row["metrics"]) if isinstance(row.get("metrics"), str) else (row.get("metrics") or {}),
-            equity_curve=json.loads(row["equity_curve"]) if isinstance(row.get("equity_curve"), str) else (row.get("equity_curve") or []),
-            trades=json.loads(row["trades"]) if isinstance(row.get("trades"), str) else (row.get("trades") or []),
+            config=json_col(row, "config"),
+            metrics=json_col(row, "metrics"),
+            equity_curve=json_col(row, "equity_curve", default=[]),
+            trades=json_col(row, "trades", default=[]),
             status=row["status"],
             created_at=row.get("created_at"),
         )
@@ -443,9 +443,9 @@ class PgWalkForwardResultRepository(WalkForwardResultRepository):
             id=row["id"],
             result_uid=row["result_uid"],
             strategy_name=row.get("strategy_name", ""),
-            config=json.loads(row["config"]) if isinstance(row.get("config"), str) else (row.get("config") or {}),
-            windows=json.loads(row["windows"]) if isinstance(row.get("windows"), str) else (row.get("windows") or []),
-            aggregated_metrics=json.loads(row["aggregated_metrics"]) if isinstance(row.get("aggregated_metrics"), str) else (row.get("aggregated_metrics") or {}),
+            config=json_col(row, "config"),
+            windows=json_col(row, "windows", default=[]),
+            aggregated_metrics=json_col(row, "aggregated_metrics"),
             status=row["status"],
             created_at=row.get("created_at"),
         )
@@ -501,9 +501,9 @@ class PgPaperTradingSessionRepository(PaperTradingSessionRepository):
             id=row["id"],
             session_uid=row["session_uid"],
             strategy_name=row.get("strategy_name", ""),
-            symbols=json.loads(row["symbols"]) if isinstance(row.get("symbols"), str) else (row.get("symbols") or []),
+            symbols=json_col(row, "symbols", default=[]),
             status=row["status"],
-            portfolio=json.loads(row["portfolio"]) if isinstance(row.get("portfolio"), str) else (row.get("portfolio") or {}),
+            portfolio=json_col(row, "portfolio"),
             initial_capital=float(row.get("initial_capital", 1_000_000.0)),
             started_at=row.get("started_at"),
             stopped_at=row.get("stopped_at"),
@@ -540,8 +540,8 @@ class PgMonteCarloResultRepository(MonteCarloResultRepository):
             id=row["id"],
             result_uid=row["result_uid"],
             backtest_id=row.get("backtest_id"),
-            config=json.loads(row["config"]) if isinstance(row.get("config"), str) else (row.get("config") or {}),
-            result=json.loads(row["result"]) if isinstance(row.get("result"), str) else (row.get("result") or {}),
+            config=json_col(row, "config"),
+            result=json_col(row, "result"),
             status=row["status"],
             created_at=row.get("created_at"),
         )
@@ -578,10 +578,10 @@ class PgRiskSnapshotRepository(RiskSnapshotRepository):
             id=row["id"],
             snapshot_uid=row["snapshot_uid"],
             timestamp=row.get("timestamp"),
-            var_result=json.loads(row["var_result"]) if isinstance(row.get("var_result"), str) else (row.get("var_result") or {}),
-            stress_result=json.loads(row["stress_result"]) if isinstance(row.get("stress_result"), str) else (row.get("stress_result") or {}),
-            concentration=json.loads(row["concentration"]) if isinstance(row.get("concentration"), str) else (row.get("concentration") or {}),
-            correlations=json.loads(row["correlations"]) if isinstance(row.get("correlations"), str) else (row.get("correlations") or {}),
+            var_result=json_col(row, "var_result"),
+            stress_result=json_col(row, "stress_result"),
+            concentration=json_col(row, "concentration"),
+            correlations=json_col(row, "correlations"),
         )
 
 
@@ -616,9 +616,9 @@ class PgPerformanceReportRepository(PerformanceReportRepository):
             id=row["id"],
             report_uid=row["report_uid"],
             period=row.get("period", ""),
-            attribution=json.loads(row["attribution"]) if isinstance(row.get("attribution"), str) else (row.get("attribution") or {}),
-            monthly=json.loads(row["monthly"]) if isinstance(row.get("monthly"), str) else (row.get("monthly") or {}),
-            by_strategy=json.loads(row["by_strategy"]) if isinstance(row.get("by_strategy"), str) else (row.get("by_strategy") or {}),
+            attribution=json_col(row, "attribution"),
+            monthly=json_col(row, "monthly"),
+            by_strategy=json_col(row, "by_strategy"),
             created_at=row.get("created_at"),
         )
 
@@ -748,8 +748,8 @@ class PgMarginSnapshotRepository(MarginSnapshotRepository):
             total_available=float(row.get("total_available", 0.0)),
             total_used=float(row.get("total_used", 0.0)),
             utilization_pct=float(row.get("utilization_pct", 0.0)),
-            by_strategy=json.loads(row["by_strategy"]) if isinstance(row.get("by_strategy"), str) else (row.get("by_strategy") or {}),
-            by_segment=json.loads(row["by_segment"]) if isinstance(row.get("by_segment"), str) else (row.get("by_segment") or {}),
+            by_strategy=json_col(row, "by_strategy"),
+            by_segment=json_col(row, "by_segment"),
         )
 
 
@@ -876,4 +876,68 @@ class PgInstrumentRepository(InstrumentRepository):
             expiry_date=r.get("expiry_date"), strike_price=float(r["strike_price"]) if r.get("strike_price") else None,
             option_type=r.get("option_type"), sector=r.get("sector", ""),
             isin=r.get("isin", ""), is_active=r["is_active"],
+        )
+
+
+class PgFundamentalDataRepository(FundamentalDataRepository):
+    """asyncpg-backed fundamental data repository."""
+
+    def __init__(self, pool: asyncpg.Pool) -> None:
+        self._pool = pool
+
+    async def get_by_symbol(self, symbol: str) -> FundamentalDataRecord | None:
+        row = await self._pool.fetchrow(
+            "SELECT * FROM fundamental_data WHERE symbol = $1", symbol,
+        )
+        return self._to_record(row) if row else None
+
+    async def get_sector_peers(self, sector: str, limit: int = 20) -> list[FundamentalDataRecord]:
+        rows = await self._pool.fetch(
+            "SELECT * FROM fundamental_data WHERE sector = $1 ORDER BY market_cap DESC NULLS LAST LIMIT $2",
+            sector, limit,
+        )
+        return [self._to_record(r) for r in rows]
+
+    async def upsert(self, record: FundamentalDataRecord) -> int:
+        row = await self._pool.fetchrow(
+            """INSERT INTO fundamental_data
+                (symbol, pe_ratio, pb_ratio, market_cap, sector, industry,
+                 earnings_date, dividend_yield, eps, book_value, face_value,
+                 high_52w, low_52w)
+               VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+               ON CONFLICT (symbol)
+               DO UPDATE SET pe_ratio=$2, pb_ratio=$3, market_cap=$4, sector=$5,
+                industry=$6, earnings_date=$7, dividend_yield=$8, eps=$9,
+                book_value=$10, face_value=$11, high_52w=$12, low_52w=$13,
+                updated_at=NOW()
+               RETURNING id""",
+            record.symbol, record.pe_ratio, record.pb_ratio, record.market_cap,
+            record.sector, record.industry, record.earnings_date,
+            record.dividend_yield, record.eps, record.book_value,
+            record.face_value, record.high_52w, record.low_52w,
+        )
+        return row["id"] if row else 0
+
+    async def list_all(self, limit: int = 500) -> list[FundamentalDataRecord]:
+        rows = await self._pool.fetch(
+            "SELECT * FROM fundamental_data ORDER BY symbol LIMIT $1", limit,
+        )
+        return [self._to_record(r) for r in rows]
+
+    @staticmethod
+    def _to_record(r: asyncpg.Record) -> FundamentalDataRecord:
+        return FundamentalDataRecord(
+            id=r["id"], symbol=r["symbol"],
+            pe_ratio=float(r["pe_ratio"]) if r.get("pe_ratio") else None,
+            pb_ratio=float(r["pb_ratio"]) if r.get("pb_ratio") else None,
+            market_cap=float(r["market_cap"]) if r.get("market_cap") else None,
+            sector=r.get("sector", ""), industry=r.get("industry", ""),
+            earnings_date=r.get("earnings_date"),
+            dividend_yield=float(r["dividend_yield"]) if r.get("dividend_yield") else None,
+            eps=float(r["eps"]) if r.get("eps") else None,
+            book_value=float(r["book_value"]) if r.get("book_value") else None,
+            face_value=float(r["face_value"]) if r.get("face_value") else None,
+            high_52w=float(r["high_52w"]) if r.get("high_52w") else None,
+            low_52w=float(r["low_52w"]) if r.get("low_52w") else None,
+            updated_at=r.get("updated_at"),
         )

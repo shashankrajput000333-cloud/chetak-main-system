@@ -1,27 +1,56 @@
 # Chetak Trading Platform -- Documentation
 
-**QCLAW v2.0** | Updated: 2026-02-16
+![CI](https://github.com/shashankrajput000333-cloud/chetak-main-system/actions/workflows/ci.yml/badge.svg)
+
+**QCLAW v2.2 "Cavalry Edition"** | Updated: 2026-02-23
 
 ## Documentation Map
 
 | Directory | Purpose | Contents |
 |-----------|---------|----------|
 | [`design/`](design/) | Architecture & design docs | System architecture, OMS, strategy engine, worker, ML, frontend |
-| [`adr/`](adr/) | Architecture Decision Records | ADR-001 CLAW, ADR-002 Registry Pattern |
+| [`adr/`](adr/) | Architecture Decision Records | ADR-001 through ADR-008 (CLAW, Registry, Redis, TimescaleDB, Price, Events, Deps-base, Naming) |
 | [`workflows/`](workflows/) | How-to guides | Add endpoint, add strategy, add broker, run backtest, go-live |
 | [`user-guides/`](user-guides/) | End-user guides | Quick start |
-| [`enhancements/`](enhancements/) | Enhancement proposals | Template + proposals |
+| [`enhancements/`](enhancements/) | Enhancement proposals | ENH-001 (Power E1-E6), ENH-002 (DDD Refactoring) |
 | [`progress/`](progress/) | Session progress logs | Daily development logs |
 | [`learnings/`](learnings/) | Research & learnings | HFT repos, orderbook, strategy learnings |
 | [`tdd/`](tdd/) | Technical Design Docs | OMS TDD |
 | [`broker-documentation/`](broker-documentation/) | Broker API reference | Fyers, Zerodha, Upstox, Shoonya endpoints & summaries |
+| [`architecture/`](architecture/) | Phase 8-12 architecture + system flows | Startup flow, order/tick/lifecycle flows, audit findings, 19 architecture docs |
 | [`archive/`](archive/) | Historical/stale docs | AI-generated status dumps, old completion reports |
+
+## Service Naming (Cavalry Edition)
+
+All Docker services use cavalry-themed codenames since v2.1:
+
+| Codename | Role | Port | Old Name |
+|----------|------|------|----------|
+| **vault** | TimescaleDB (PostgreSQL 14) | 5432 | timescaledb |
+| **pulse** | Redis 7.2+ | 6379 | redis |
+| **herald** | Kafka 3.6 (KRaft) | 9092 | kafka |
+| **scout** | Market Data Feed | 8001, 50051 | feed-processor |
+| **forge** | Backend API + OMS | 8000 | backend |
+| **brain** | Strategy Engine | 8002 | strategy-engine |
+| **rider** | Celery Worker | 9100 | worker |
+| **guru** | ML Worker | 9100 | worker-ml |
+| **scribe** | Projection Worker | 9101 | worker-projection |
+| **sentinel** | Compliance Worker | 9102 | worker-compliance |
+| **arena** | Simulation | 8003 | simulation |
+| **visor** | React Frontend | 3000 | frontend |
+| **watchtower** | Prometheus | 9090 | prometheus |
+| **mirror** | Grafana | 3001 | grafana |
+| **bugle** | AlertManager | 9094 | alertmanager |
+
+Container names follow the pattern `chetak-<codename>` (e.g., `chetak-forge`).
 
 ## Start Here
 
-1. **Architecture**: [`design/SYSTEM_ARCHITECTURE.md`](design/SYSTEM_ARCHITECTURE.md) -- 10-pod topology, Event Sourcing, CQRS
-2. **OMS Design**: [`design/OMS_ARCHITECTURE.md`](design/OMS_ARCHITECTURE.md) -- Order lifecycle, risk checks, SEBI compliance
-3. **Quick Start**: [`user-guides/QUICK_START.md`](user-guides/QUICK_START.md) -- Get the stack running
+1. **Technical Spec**: [`TECHNICAL_SPEC.md`](TECHNICAL_SPEC.md) -- Authoritative module-by-module reference (all 7 services + 11 packages)
+2. **Data Flows**: [`DATA_FLOWS.md`](DATA_FLOWS.md) -- Redis keys, Kafka topics, gRPC, DB schema, order/tick flow traces
+3. **Roadmap**: [`ROADMAP.md`](ROADMAP.md) -- 3-phase priorities with scope, dependencies, and file paths
+4. **Architecture**: [`design/SYSTEM_ARCHITECTURE.md`](design/SYSTEM_ARCHITECTURE.md) -- 10-pod topology, Event Sourcing, CQRS
+5. **Quick Start**: [`user-guides/QUICK_START.md`](user-guides/QUICK_START.md) -- Get the stack running
 
 ## Key Architecture Docs
 
@@ -34,6 +63,7 @@
 | [`design/MARKET_DATA_FEED_ARCHITECTURE.md`](design/MARKET_DATA_FEED_ARCHITECTURE.md) | Feed processor, gRPC, Redis streams |
 | [`design/FRONTEND_ARCHITECTURE.md`](design/FRONTEND_ARCHITECTURE.md) | React components, stores, WebSocket |
 | [`design/AI_ML_ARCHITECTURE.md`](design/AI_ML_ARCHITECTURE.md) | ML pipeline, feature store, model serving |
+| [`architecture/system_startup_flow.md`](architecture/system_startup_flow.md) | **System flows**: order, tick, daily lifecycle, position snapshot, kill switch sync |
 | [`design/IMPLEMENTATION_STATUS.md`](design/IMPLEMENTATION_STATUS.md) | What's done, what's pending |
 
 ## How-To Workflows

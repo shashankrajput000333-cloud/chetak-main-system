@@ -8,7 +8,7 @@ positions:
   filename: /tmp/positions.yaml
 
 clients:
-  - url: http://loki:3100/loki/api/v1/push
+  - url: http://chronicle:3100/loki/api/v1/push
 
 scrape_configs:
   # Docker container logs
@@ -64,15 +64,15 @@ scrape_configs:
           replace: 'critical'
 
   # Backend application logs (if mounted)
-  - job_name: backend-app
+  - job_name: forge-app
     static_configs:
       - targets:
           - localhost
         labels:
           job: chetak
           source: app
-          service: backend
-          __path__: /var/log/chetak/backend/*.log
+          service: forge
+          __path__: /var/log/chetak/forge/*.log
 
     pipeline_stages:
       - regex:
@@ -85,15 +85,15 @@ scrape_configs:
           format: "2006-01-02T15:04:05.000"
 
   # Worker application logs
-  - job_name: worker-app
+  - job_name: rider-app
     static_configs:
       - targets:
           - localhost
         labels:
           job: chetak
           source: app
-          service: worker
-          __path__: /var/log/chetak/worker/*.log
+          service: rider
+          __path__: /var/log/chetak/rider/*.log
 
     pipeline_stages:
       - regex:
@@ -106,15 +106,15 @@ scrape_configs:
           format: "2006-01-02T15:04:05.000"
 
   # Strategy engine logs
-  - job_name: strategy-engine-app
+  - job_name: brain-app
     static_configs:
       - targets:
           - localhost
         labels:
           job: chetak
           source: app
-          service: strategy-engine
-          __path__: /var/log/chetak/strategy-engine/*.log
+          service: brain
+          __path__: /var/log/chetak/brain/*.log
 
     pipeline_stages:
       - regex:

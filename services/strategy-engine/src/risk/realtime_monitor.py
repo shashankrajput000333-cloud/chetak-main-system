@@ -116,8 +116,11 @@ class RealTimeMonitor:
             return False
 
         # Portfolio drawdown
+        # Use minimum peak threshold (₹10,000) to avoid false drawdown alerts
+        # when peak P&L is very small (e.g. ₹100 peak, ₹50 drawdown = 50%)
+        _MIN_PEAK_FOR_DD = 10_000.0
         snapshot = self._portfolio.snapshot()
-        if snapshot.peak_pnl > 0:
+        if snapshot.peak_pnl > _MIN_PEAK_FOR_DD:
             drawdown_pct = (snapshot.drawdown / snapshot.peak_pnl) * 100
             if drawdown_pct > self._max_drawdown_pct:
                 logger.critical(

@@ -82,7 +82,7 @@ WHERE user_id = {user_id} AND broker_name = '{broker}';
 
 2. Broker API errors in logs:
 ```bash
-docker logs chetak-backend 2>&1 | grep "order_id={id}"
+docker logs chetak-forge 2>&1 | grep "order_id={id}"
 ```
 
 **Common causes**:
@@ -167,14 +167,14 @@ curl http://localhost:8000/api/v1/debug/pool-stats \
 # Returns: { "size": 10, "free": 8, "used": 2, "min": 5, "max": 20 }
 
 # Redis connectivity
-docker exec chetak-redis redis-cli ping
+docker exec chetak-pulse redis-cli ping
 
 # Kafka consumer groups
-docker exec chetak-kafka kafka-consumer-groups.sh \
+docker exec chetak-herald kafka-consumer-groups.sh \
   --bootstrap-server localhost:9092 --list
 
 # Database connections (raw PostgreSQL view)
-docker exec chetak-timescaledb psql -U chetak -c "SELECT count(*) FROM pg_stat_activity;"
+docker exec chetak-vault psql -U chetak -c "SELECT count(*) FROM pg_stat_activity;"
 ```
 
 **Pool Stats Interpretation:**
@@ -194,13 +194,13 @@ docker exec chetak-timescaledb psql -U chetak -c "SELECT count(*) FROM pg_stat_a
 ### Log Search:
 ```bash
 # Backend OMS logs
-docker logs chetak-backend 2>&1 | grep -E "(ERROR|order_id={id})" | tail -20
+docker logs chetak-forge 2>&1 | grep -E "(ERROR|order_id={id})" | tail -20
 
 # Strategy Engine logs
-docker logs chetak-strategy-engine 2>&1 | grep -E "(ERROR|signal)" | tail -20
+docker logs chetak-brain 2>&1 | grep -E "(ERROR|signal)" | tail -20
 
 # Worker reconciliation logs
-docker logs chetak-worker 2>&1 | grep "reconcil" | tail -10
+docker logs chetak-rider 2>&1 | grep "reconcil" | tail -10
 ```
 
 ## Step 6: Resolve

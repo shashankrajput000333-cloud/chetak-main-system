@@ -272,10 +272,10 @@ GITHUB_TOKEN=ghp_your_token
 GITHUB_REPO=username/chetak-main-system
 
 # Start the bot
-docker compose -f infrastructure/docker/docker-compose.yml up -d telegram-bot
+docker compose -f infrastructure/docker/docker-compose.yml --profile telegram up -d messenger
 
 # Check logs
-docker logs -f chetak-telegram-bot
+docker logs -f chetak-messenger
 ```
 
 ### Bot Commands
@@ -323,7 +323,7 @@ To restrict bot access to specific users/groups:
 ### Troubleshooting Interactive Bot
 
 #### Bot not responding to commands
-- Ensure bot is running: `docker logs chetak-telegram-bot`
+- Ensure bot is running: `docker logs chetak-messenger`
 - Check token is correct
 - Verify you started a chat with the bot
 

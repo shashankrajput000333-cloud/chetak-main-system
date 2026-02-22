@@ -1,0 +1,160 @@
+"""Fill processing service — background task that processes fills from OMS.
+
+Extracted from StrategyExecutionEngine._process_fills().
+"""
+from __future__ import annotations
+
+import asyncio
+import time
+from typing import TYPE_CHECKING
+
+from chetak_config_common.logging import get_logger
+from chetak_config_common.tracing import trace_span
+
+from ..models import OrderSide
+
+if TYPE_CHECKING:
+    from chetak_infra_common import RedisManager
+
+    from ..analytics.performance_tracker import PerformanceTracker, TradeRecord
+    from ..analytics.trade_journal import TradeJournal
+    from ..communication.order_publisher import OrderPublisher
+    from ..positions.position_manager import PositionManager
+    from ..strategies.base import BaseStrategy
+
+logger = get_logger(__name__)
+
+
+class FillProcessingService:
+    """Processes fills from the OMS fill queue.
+
+    All dict parameters are references to the same objects owned by the engine.
+    """
+
+    def __init__(
+        self,
+        *,
+        strategies: dict[str, BaseStrategy],
+        position_managers: dict[str, PositionManager],
+        performance_tracker: PerformanceTracker,
+        trade_journal: TradeJournal,
+        redis_manager: RedisManager,
+        redis_session_db: int,
+    ) -> None:
+        self._strategies = strategies
+        self._position_managers = position_managers
+        self._performance_tracker = performance_tracker
+        self._trade_journal = trade_journal
+        self._redis_manager = redis_manager
+        self._redis_session_db = redis_session_db
+        self._order_publisher: OrderPublisher | None = None
+
+    def set_order_publisher(self, publisher: OrderPublisher) -> None:
+        """Late-bind the order publisher (created in engine.start())."""
+        self._order_publisher = publisher
+
+    async def run(self, shutdown_event: asyncio.Event) -> None:
+        """Background task: process fills from OMS."""
+        from ..analytics.performance_tracker import TradeRecord
+
+        if self._order_publisher is None:
+            return
+
+        while not shutdown_event.is_set():
+            try:
+                fill = await asyncio.wait_for(
+                    self._order_publisher.fill_queue.get(), timeout=1.0
+                )
+            except asyncio.TimeoutError:
+                continue
+            except asyncio.CancelledError:
+                break
+            except Exception:
+                logger.exception("Fill queue read error — retrying")
+                continue
+
+            try:
+                now_ms = int(time.time() * 1000)
+                if fill.timestamp > now_ms + 5000:
+                    logger.warning("Fill timestamp in future: %d (now=%d)", fill.timestamp, now_ms)
+                elif fill.timestamp < now_ms - 60_000:
+                    logger.warning("Stale fill timestamp: %d (%.1fs old)", fill.timestamp, (now_ms - fill.timestamp) / 1000)
+
+                with trace_span("process_fill", {
+                    "strategy_id": fill.strategy_id,
+                    "symbol": fill.symbol,
+                    "fill_price": float(fill.fill_price),
+                }):
+                    pm = self._position_managers.get(fill.strategy_id)
+                    if pm:
+                        pos_before = pm.get_position(fill.symbol)
+                        had_position = pos_before is not None and pos_before.current_qty > 0
+                        before_qty = pos_before.current_qty if pos_before else 0
+                        before_side = pos_before.side if pos_before else None
+                        entry_price = float(pos_before.avg_entry_price) if pos_before else 0.0
+
+                        pm.on_fill(fill)
+
+                        pos_after = pm.get_position(fill.symbol)
+                        after_qty = pos_after.current_qty if pos_after else 0
+                        position_closed = had_position and (
+                            pos_after is None
+                            or after_qty == 0
+                            or pos_after.side != before_side
+                        )
+                        # Record PnL on full close, side flip, or partial reduction
+                        position_partial = (
+                            had_position
+                            and not position_closed
+                            and after_qty < before_qty
+                        )
+                        if (position_closed or position_partial) and entry_price > 0:
+                            close_qty = before_qty - after_qty if not position_closed else before_qty
+                            exit_price = float(fill.fill_price)
+                            is_long = before_side == OrderSide.BUY
+                            pnl = (exit_price - entry_price) * close_qty if is_long else (entry_price - exit_price) * close_qty
+                            self._performance_tracker.record_trade(
+                                TradeRecord(
+                                    strategy_id=fill.strategy_id,
+                                    symbol=fill.symbol,
+                                    side=fill.side.value,
+                                    entry_price=entry_price,
+                                    exit_price=exit_price,
+                                    quantity=close_qty,
+                                    entry_time=0,
+                                    exit_time=fill.timestamp,
+                                    pnl=pnl,
+                                    fees=float(fill.fees),
+                                )
+                            )
+
+                    self._trade_journal.record_fill_by_symbol(
+                        strategy_id=fill.strategy_id,
+                        symbol=fill.symbol,
+                        fill_price=float(fill.fill_price),
+                        quantity=fill.quantity,
+                        fees=float(fill.fees),
+                    )
+
+                    strategy = self._strategies.get(fill.strategy_id)
+                    if strategy:
+                        strategy.on_fill(fill)
+            except Exception as e:
+                logger.critical(
+                    "FILL PROCESSING ERROR: order=%s strategy=%s — routing to DLQ",
+                    getattr(fill, "order_id", "?"), getattr(fill, "strategy_id", "?"),
+                    exc_info=True,
+                )
+                try:
+                    r = await self._redis_manager.get(self._redis_session_db)
+                    await r.xadd("engine:fill_dlq", {
+                        "order_id": getattr(fill, "order_id", ""),
+                        "strategy_id": getattr(fill, "strategy_id", ""),
+                        "symbol": getattr(fill, "symbol", ""),
+                        "fill_price": str(getattr(fill, "fill_price", "")),
+                        "quantity": str(getattr(fill, "quantity", "")),
+                        "timestamp": str(getattr(fill, "timestamp", "")),
+                        "error": str(e),
+                    }, maxlen=10000)
+                except Exception:
+                    logger.exception("Failed to write fill to DLQ — fill is lost")

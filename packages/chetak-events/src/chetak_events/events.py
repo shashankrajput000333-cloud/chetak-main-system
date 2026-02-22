@@ -122,6 +122,7 @@ class PositionUpdatedEvent(PositionEvent):
     quantity: float
     avg_price: float
     unrealized_pnl: float = 0.0
+    realized_pnl: float = 0.0
 
     def to_dict(self) -> dict[str, Any]:
         """Convert to dictionary."""
@@ -131,6 +132,7 @@ class PositionUpdatedEvent(PositionEvent):
             "quantity": self.quantity,
             "avg_price": self.avg_price,
             "unrealized_pnl": self.unrealized_pnl,
+            "realized_pnl": self.realized_pnl,
         })
         return base_dict
 
@@ -146,6 +148,7 @@ class PositionClosedEvent(PositionEvent):
 
     realized_pnl: float
     exit_price: float
+    entry_price: float = 0.0
     holding_period_ms: int = 0
 
     def to_dict(self) -> dict[str, Any]:
@@ -154,6 +157,7 @@ class PositionClosedEvent(PositionEvent):
         base_dict.update({
             "realized_pnl": self.realized_pnl,
             "exit_price": self.exit_price,
+            "entry_price": self.entry_price,
             "holding_period_ms": self.holding_period_ms,
         })
         return base_dict

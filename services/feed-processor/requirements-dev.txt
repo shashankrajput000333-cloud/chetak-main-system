@@ -2,6 +2,7 @@
 -e ../../packages/chetak-models
 -e ../../packages/chetak-config-common
 -e ../../packages/chetak-broker-common
+-e ../../packages/chetak-infra-common
 
 # Include all production deps
 -r requirements.txt

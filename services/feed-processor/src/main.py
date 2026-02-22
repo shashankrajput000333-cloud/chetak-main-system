@@ -26,7 +26,7 @@ import uvicorn
 from .config import FeedConfig
 from .health import app as health_app
 from .health import configure as configure_health
-from .processor import OptimizedFeedProcessor
+from .processing.processor import OptimizedFeedProcessor
 
 logger = logging.getLogger(__name__)
 

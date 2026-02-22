@@ -11,9 +11,12 @@ The kill switch is checked inline on every tick evaluation and by the
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
+from collections.abc import Callable, Coroutine
 from enum import Enum
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -35,12 +38,18 @@ class KillSwitch:
             ks.halt_engine("timeout")
     """
 
-    def __init__(self, heartbeat_timeout_sec: int = 120) -> None:
+    def __init__(
+        self,
+        heartbeat_timeout_sec: int = 120,
+        squareoff_callback: Callable[[], Coroutine[Any, Any, None]] | None = None,
+    ) -> None:
         self.heartbeat_timeout_sec = heartbeat_timeout_sec
         self._last_heartbeat: float = time.monotonic()
         self._halted_strategies: set[str] = set()
         self._engine_halted: bool = False
+        self._engine_halt_reason: str = ""
         self._halt_reasons: dict[str, str] = {}  # strategy_id -> reason
+        self._squareoff_callback = squareoff_callback
 
     # ── Heartbeat ──────────────────────────────────────────────────────
 
@@ -75,19 +84,48 @@ class KillSwitch:
 
     # ── Engine-level halt ──────────────────────────────────────────────
 
-    def halt_engine(self, reason: str) -> None:
+    def halt_engine(self, reason: str, detail: str = "") -> None:
         """Emergency halt: stop all strategies, square off positions."""
         self._engine_halted = True
-        logger.critical("KILL SWITCH [ENGINE]: HALT. Reason: %s", reason)
+        self._engine_halt_reason = reason
+        logger.critical("KILL SWITCH [ENGINE]: HALT. Reason: %s %s", reason, detail)
+
+        # Trigger emergency squareoff if callback is registered
+        if self._squareoff_callback is not None:
+            try:
+                loop = asyncio.get_running_loop()
+                loop.create_task(
+                    self._squareoff_callback(),
+                    name="emergency-squareoff",
+                )
+            except RuntimeError:
+                logger.error(
+                    "Cannot schedule emergency squareoff -- no running event loop"
+                )
 
     def is_engine_halted(self) -> bool:
+        return self._engine_halted
+
+    @property
+    def is_active(self) -> bool:
+        """Alias for ``is_engine_halted()`` — satisfies ``GlobalHaltProtocol``."""
         return self._engine_halted
 
     def resume_engine(self) -> None:
         """Resume engine (manual action after investigation)."""
         self._engine_halted = False
+        self._engine_halt_reason = ""
         self._last_heartbeat = time.monotonic()
         logger.info("Engine resumed")
+
+    @property
+    def halt_reason(self) -> str:
+        """Return the reason the engine was halted, or empty string."""
+        return self._engine_halt_reason
+
+    def strategy_halt_reason(self, strategy_id: str) -> str:
+        """Return halt reason for a specific strategy."""
+        return self._halt_reasons.get(strategy_id, "")
 
     # ── Queries ────────────────────────────────────────────────────────
 

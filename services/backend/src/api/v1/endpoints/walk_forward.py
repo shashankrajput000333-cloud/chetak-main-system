@@ -75,7 +75,7 @@ async def run_walk_forward(
     try:
         from celery import Celery
 
-        celery_app = Celery(broker="redis://redis:6379/0")
+        celery_app = Celery(broker="redis://pulse:6379/0")
         celery_app.send_task(
             "worker.run_walk_forward",
             kwargs={

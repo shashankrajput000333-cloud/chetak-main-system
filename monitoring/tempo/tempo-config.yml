@@ -44,7 +44,7 @@ metrics_generator:
   storage:
     path: /tmp/tempo/generator/wal
     remote_write:
-      - url: http://prometheus:9090/api/v1/write
+      - url: http://watchtower:9090/api/v1/write
 
 # Query frontend
 query_frontend:

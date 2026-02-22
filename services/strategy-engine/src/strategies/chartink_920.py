@@ -41,7 +41,9 @@ class ChartInk920Strategy(BaseStrategy):
         self._scan_results = config.params.get("scanner_symbols", [])
 
     def on_tick(self, tick: NormalizedTick) -> Signal | None:
-        self._indicator_engine.on_tick(tick)
+        # Use shared indicators; fall back to local engine
+        if not self._indicator_state:
+            self._indicator_engine.on_tick(tick)
         symbol = tick.symbol
         sid = self.config.strategy_id if self.config else ""
 
@@ -56,7 +58,7 @@ class ChartInk920Strategy(BaseStrategy):
             return None
 
         # Volume check
-        indicators = self._indicator_engine.get_indicators(symbol)
+        indicators = self._indicator_state or self._indicator_engine.get_indicators(symbol)
         vol_ratio = indicators.get("volume_ratio", 0.0)
         if vol_ratio < 1.5:
             return None

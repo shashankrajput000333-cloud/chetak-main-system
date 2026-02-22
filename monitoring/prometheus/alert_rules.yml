@@ -2,7 +2,7 @@ groups:
   - name: chetak_service_availability
     rules:
       - alert: ChetakServiceDown
-        expr: up{job=~"feed-processor|backend|strategy-engine|worker|simulation"} == 0
+        expr: up{job=~"scout|forge|brain|rider|guru|scribe|sentinel|arena"} == 0
         for: 1m
         labels:
           severity: critical
@@ -94,16 +94,6 @@ groups:
 
   - name: chetak_infrastructure
     rules:
-      - alert: ServiceDown
-        expr: up == 0
-        for: 1m
-        labels:
-          severity: critical
-          team: platform
-        annotations:
-          summary: "Service {{ $labels.job }} is down"
-          description: "Prometheus target {{ $labels.instance }} (job {{ $labels.job }}) has been unreachable for more than 1 minute."
-
       - alert: HighMemoryUsage
         expr: process_resident_memory_bytes > 1e+09
         for: 5m

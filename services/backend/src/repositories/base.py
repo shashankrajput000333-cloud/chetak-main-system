@@ -19,6 +19,7 @@ __all__ = [
     "RiskSnapshotRepository", "PerformanceReportRepository",
     "TradeLogRepository", "MarginSnapshotRepository", "FillRepository",
     "InstrumentRecord", "InstrumentRepository",
+    "FundamentalDataRecord", "FundamentalDataRepository",
 ]
 
 
@@ -488,3 +489,45 @@ class InstrumentRepository(ABC):
 
     @abstractmethod
     async def upsert(self, record: InstrumentRecord) -> int: ...
+
+
+# ---------------------------------------------------------------------------
+# Fundamental Data
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class FundamentalDataRecord:
+    """Persisted fundamental data for a symbol."""
+
+    id: int = 0
+    symbol: str = ""
+    pe_ratio: float | None = None
+    pb_ratio: float | None = None
+    market_cap: float | None = None
+    sector: str = ""
+    industry: str = ""
+    earnings_date: datetime | None = None
+    dividend_yield: float | None = None
+    eps: float | None = None
+    book_value: float | None = None
+    face_value: float | None = None
+    high_52w: float | None = None
+    low_52w: float | None = None
+    updated_at: datetime | None = None
+
+
+class FundamentalDataRepository(ABC):
+    """Interface for fundamental data persistence."""
+
+    @abstractmethod
+    async def get_by_symbol(self, symbol: str) -> FundamentalDataRecord | None: ...
+
+    @abstractmethod
+    async def get_sector_peers(self, sector: str, limit: int = 20) -> list[FundamentalDataRecord]: ...
+
+    @abstractmethod
+    async def upsert(self, record: FundamentalDataRecord) -> int: ...
+
+    @abstractmethod
+    async def list_all(self, limit: int = 500) -> list[FundamentalDataRecord]: ...

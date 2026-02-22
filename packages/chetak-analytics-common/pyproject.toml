@@ -1,0 +1,29 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "chetak-analytics-common"
+version = "1.0.0"
+description = "Shared analytics calculations: Sharpe ratio, drawdown, profit factor, win rate"
+requires-python = ">=3.12"
+dependencies = [
+    "numpy>=2.4.2",
+    "pandas>=3.0.1",
+    "py-vollib-vectorized>=0.1.1",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=7.0"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 120
+select = ["E", "F", "W", "I", "N", "UP", "B", "A", "SIM", "ARG", "PLW"]
+
+[tool.ruff.isort]
+known-first-party = ["chetak_analytics_common"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true

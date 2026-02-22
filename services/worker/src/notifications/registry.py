@@ -86,54 +86,19 @@ class NotificationChannel(ABC):
 
 
 # ---------------------------------------------------------------------------
-# Registry
+# Registry (backed by chetak_config_common.Registry[T])
 # ---------------------------------------------------------------------------
 
-CHANNEL_REGISTRY: dict[str, type[NotificationChannel]] = {}
+from chetak_config_common.registry import Registry as _Registry
 
+_registry: _Registry[NotificationChannel] = _Registry(
+    "channel", base_class=NotificationChannel
+)
 
-def register_channel(name: str):
-    """Decorator to register a notification channel.
-
-    Usage::
-
-        @register_channel("telegram")
-        class TelegramChannel(NotificationChannel):
-            ...
-    """
-
-    def decorator(cls: type[NotificationChannel]) -> type[NotificationChannel]:
-        if not issubclass(cls, NotificationChannel):
-            raise TypeError(
-                f"{cls.__name__} must extend NotificationChannel to be registered"
-            )
-        if name in CHANNEL_REGISTRY:
-            logger.warning(
-                "Overwriting channel '%s' (%s -> %s)",
-                name,
-                CHANNEL_REGISTRY[name].__name__,
-                cls.__name__,
-            )
-        CHANNEL_REGISTRY[name] = cls
-        cls.name = name
-        logger.debug("Registered notification channel: %s -> %s", name, cls.__name__)
-        return cls
-
-    return decorator
-
-
-def get_channel(name: str) -> type[NotificationChannel]:
-    """Retrieve a registered channel class by name.
-
-    Raises:
-        KeyError: If the channel is not registered.
-    """
-    if name not in CHANNEL_REGISTRY:
-        available = ", ".join(sorted(CHANNEL_REGISTRY.keys())) or "(none)"
-        raise KeyError(
-            f"Channel '{name}' not registered. Available: {available}"
-        )
-    return CHANNEL_REGISTRY[name]
+# Backward-compat aliases
+CHANNEL_REGISTRY = _registry.entries
+register_channel = _registry.register
+get_channel = _registry.get
 
 
 # ---------------------------------------------------------------------------

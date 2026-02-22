@@ -37,7 +37,7 @@ class EMACrossoverStrategy(BaseStrategy):
         self._min_interval_ms = config.params.get("min_signal_interval_ms", 300_000)
 
     def on_tick(self, tick: NormalizedTick) -> Signal | None:
-        indicators = self._indicator_engine.on_tick(tick)
+        indicators = self._indicator_state or self._indicator_engine.on_tick(tick)
         if not indicators:
             return None
 

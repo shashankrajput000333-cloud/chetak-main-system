@@ -8,7 +8,8 @@ Each check must complete in <0.1 ms.
 from __future__ import annotations
 
 import logging
-import time
+
+from chetak_risk_common import DuplicateOrderCheck, RiskContext
 
 from ..metrics import RISK_CHECKS, RISK_REJECTIONS
 from ..models import OrderRequest, RiskCheckResult
@@ -41,8 +42,13 @@ class PreTradeValidator:
         self.max_exposure = max_exposure
         self.duplicate_window_ms = duplicate_window_ms
 
-        # Duplicate tracking
-        self._recent_orders: dict[str, float] = {}  # key -> timestamp_ms
+        # Delegate to shared DuplicateOrderCheck with strategy_id in key,
+        # no quantity (prevents rejecting different-sized orders from same strategy).
+        self._dup_check = DuplicateOrderCheck(
+            window_sec=duplicate_window_ms / 1000.0,
+            include_strategy_id=True,
+            include_quantity=False,
+        )
 
     def validate(
         self,
@@ -56,6 +62,7 @@ class PreTradeValidator:
         Checks are ordered cheapest → most expensive.
         """
         checks = [
+            self._check_quantity(order),
             self._check_position_size(order, current_position),
             self._check_order_value(order),
             self._check_price_deviation(order, last_traded_price),
@@ -86,6 +93,15 @@ class PreTradeValidator:
 
     # ── Individual checks ──────────────────────────────────────────────
 
+    def _check_quantity(self, order: OrderRequest) -> RiskCheckResult:
+        if order.quantity <= 0:
+            return RiskCheckResult(
+                approved=False,
+                check_name="quantity",
+                reason=f"Invalid quantity: {order.quantity}",
+            )
+        return RiskCheckResult(approved=True, check_name="quantity")
+
     def _check_position_size(
         self, order: OrderRequest, current_position: int
     ) -> RiskCheckResult:
@@ -99,7 +115,7 @@ class PreTradeValidator:
         return RiskCheckResult(approved=True, check_name="position_size")
 
     def _check_order_value(self, order: OrderRequest) -> RiskCheckResult:
-        value = order.quantity * order.price
+        value = float(order.quantity * order.price)
         if value > self.max_order_value:
             return RiskCheckResult(
                 approved=False,
@@ -113,19 +129,24 @@ class PreTradeValidator:
     ) -> RiskCheckResult:
         if ltp <= 0:
             return RiskCheckResult(approved=True, check_name="price_deviation")
-        dev = abs(order.price - ltp) / ltp * 100
-        if dev > self.max_price_deviation_pct:
+        dev = abs(float(order.price) - ltp) / ltp * 100
+        
+        # Options (CE/PE) can have massive valid intra-tick/order wings
+        is_option = order.symbol.endswith("CE") or order.symbol.endswith("PE") or "-OPT" in order.symbol
+        max_dev = 200.0 if is_option else self.max_price_deviation_pct
+        
+        if dev > max_dev:
             return RiskCheckResult(
                 approved=False,
                 check_name="price_deviation",
-                reason=f"Deviation {dev:.1f}% exceeds max {self.max_price_deviation_pct}%",
+                reason=f"Deviation {dev:.1f}% exceeds max {max_dev}%",
             )
         return RiskCheckResult(approved=True, check_name="price_deviation")
 
     def _check_exposure(
         self, order: OrderRequest, current_exposure: float
     ) -> RiskCheckResult:
-        new_exposure = current_exposure + (order.quantity * order.price)
+        new_exposure = current_exposure + float(order.quantity * order.price)
         if new_exposure > self.max_exposure:
             return RiskCheckResult(
                 approved=False,
@@ -135,20 +156,10 @@ class PreTradeValidator:
         return RiskCheckResult(approved=True, check_name="exposure")
 
     def _check_duplicate(self, order: OrderRequest) -> RiskCheckResult:
-        key = f"{order.strategy_id}:{order.symbol}:{order.side.value}"
-        now = time.time() * 1_000
-        last = self._recent_orders.get(key)
-        if last is not None and (now - last) < self.duplicate_window_ms:
-            return RiskCheckResult(
-                approved=False,
-                check_name="duplicate",
-                reason=f"Duplicate order within {self.duplicate_window_ms}ms",
-            )
-        self._recent_orders[key] = now
-        # Cleanup old entries periodically
-        if len(self._recent_orders) > 1000:
-            cutoff = now - self.duplicate_window_ms * 10
-            self._recent_orders = {
-                k: v for k, v in self._recent_orders.items() if v > cutoff
-            }
-        return RiskCheckResult(approved=True, check_name="duplicate")
+        result = self._dup_check.check(order, RiskContext())
+        # Re-map check_name to match existing metrics label
+        return RiskCheckResult(
+            approved=result.approved,
+            check_name="duplicate",
+            reason=result.reason,
+        )

@@ -32,6 +32,8 @@ for pkg_dir in _PACKAGE_SRC_DIRS:
 @pytest.fixture
 def sample_fill():
     """Provide a sample OrderFill for position management tests."""
+    from decimal import Decimal
+
     from src.models import OrderFill, OrderSide
 
     return OrderFill(
@@ -40,6 +42,6 @@ def sample_fill():
         symbol="NSE:RELIANCE-EQ",
         side=OrderSide.BUY,
         quantity=10,
-        fill_price=2456.75,
+        fill_price=Decimal("2456.75"),
         timestamp=1700000000000,
     )

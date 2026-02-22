@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
+from collections.abc import Callable
 from typing import Any
 
 from aiokafka import AIOKafkaConsumer, AIOKafkaProducer
@@ -42,6 +44,8 @@ class EventConsumer:
         group_id: str,
         redis_client: redis.Redis,
         db_engine: AsyncEngine,
+        on_event_processed: Callable[[str, float], None] | None = None,
+        on_event_error: Callable[[str], None] | None = None,
     ):
         self.bootstrap_servers = bootstrap_servers
         self.group_id = group_id
@@ -51,11 +55,13 @@ class EventConsumer:
         # Initialize projections
         self.position_view = PositionView(redis_client)
         self.order_book_view = OrderBookView(redis_client)
-        self.pnl_view = PnLView(db_engine)
+        self.pnl_view = PnLView(db_engine, redis_client)
 
         self.consumer: AIOKafkaConsumer | None = None
         self._dlq_producer: AIOKafkaProducer | None = None
         self._running = False
+        self._on_event_processed = on_event_processed
+        self._on_event_error = on_event_error
 
         # Topic subscription list
         self.topics = [
@@ -161,6 +167,8 @@ class EventConsumer:
                 if last_error:
                     # All retries exhausted → route to DLQ
                     await self._send_to_dlq(msg, last_error)
+                    if self._on_event_error:
+                        self._on_event_error("retries_exhausted")
                     pending_commits += 1
 
                 # Batch commit: flush every COMMIT_BATCH_SIZE messages
@@ -183,17 +191,25 @@ class EventConsumer:
         event = self._rehydrate_event(data)
         if not event:
             logger.warning("Could not hydrate event", extra={"data": data})
+            if self._on_event_error:
+                self._on_event_error("unhydratable")
             return
 
+        event_type = type(event).__name__
         logger.debug(
             "Processing event",
-            extra={"event_type": type(event).__name__, "event_id": event.event_id},
+            extra={"event_type": event_type, "event_id": event.event_id},
         )
 
         # Route to projections
         await self.position_view.handle_event(event)
         await self.order_book_view.handle_event(event)
         await self.pnl_view.handle_event(event)
+
+        # Report metrics
+        if self._on_event_processed:
+            lag = time.time() - (event.timestamp / 1000.0) if event.timestamp else 0.0
+            self._on_event_processed(event_type, lag)
 
     @staticmethod
     def _rehydrate_event(data: dict[str, Any]) -> Any | None:

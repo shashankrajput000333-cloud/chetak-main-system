@@ -7,6 +7,8 @@ from __future__ import annotations
 import logging
 from collections.abc import Awaitable, Callable
 
+from decimal import Decimal
+
 import orjson
 from chetak_models.enums import OrderSide, OrderType
 from chetak_models.order import OrderRequest
@@ -41,14 +43,26 @@ class RedisOrderSubscriber(OrderSubscriber):
                 continue
             try:
                 data = orjson.loads(message["data"])
+                missing = [f for f in ("strategy_id", "symbol", "side", "quantity", "price") if f not in data]
+                if missing:
+                    logger.error("Order dropped — missing required fields %s: %s", missing, data)
+                    continue
+                _raw_sl = data.get("stop_loss")
+                _raw_tgt = data.get("target")
                 order = OrderRequest(
                     strategy_id=data["strategy_id"],
                     symbol=data["symbol"],
                     side=OrderSide(data["side"]),
                     quantity=data["quantity"],
-                    price=data["price"],
+                    price=Decimal(str(data["price"])),
                     order_type=OrderType(data.get("order_type", "MARKET")),
                     tag=data.get("tag", ""),
+                    algo_id=data.get("algo_id", "LEGACY_MANUAL"),
+                    idempotency_key=data.get("idempotency_key", ""),
+                    broker_id=data.get("broker_id", ""),
+                    stop_loss=Decimal(str(_raw_sl)) if _raw_sl is not None else None,
+                    target=Decimal(str(_raw_tgt)) if _raw_tgt is not None else None,
+                    trailing_stop_pct=data.get("trailing_stop_pct"),
                 )
                 await callback(order)
             except Exception:

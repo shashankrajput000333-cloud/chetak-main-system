@@ -2,6 +2,10 @@
 
 Key pattern: ml:model:{type}:champion
 After publishing, sends pub/sub notification on ml:model:updated.
+
+Serialization strategy:
+  * XGBoost models: native JSON format via save_raw() (versionable, secure)
+  * Other models: pickle fallback (LightGBM, sklearn)
 """
 
 from __future__ import annotations
@@ -18,7 +22,7 @@ logger = logging.getLogger(__name__)
 class ModelPublisher:
     """Publish serialized ML models to Redis for online inference."""
 
-    def __init__(self, redis_url: str = "redis://redis:6379/4") -> None:
+    def __init__(self, redis_url: str = "redis://pulse:6379/4") -> None:
         self._redis_url = redis_url
         self._redis = None
 
@@ -52,23 +56,37 @@ class ModelPublisher:
         if self._redis is None:
             raise RuntimeError("ModelPublisher: not connected. Call connect() first.")
         key = f"ml:model:{model_type}:{role}"
-        serialized = pickle.dumps(model)
+        serialized, fmt = self._serialize(model)
         await self._redis.set(key, serialized, ex=ttl_seconds)
 
-        if metadata:
-            meta_key = f"ml:model:{model_type}:meta"
-            await self._redis.set(meta_key, orjson.dumps(metadata), ex=ttl_seconds)
+        if metadata is None:
+            metadata = {}
+        metadata["serialization_format"] = fmt
+        meta_key = f"ml:model:{model_type}:meta"
+        await self._redis.set(meta_key, orjson.dumps(metadata), ex=ttl_seconds)
 
         # Notify subscribers
         await self._redis.publish("ml:model:updated", f"{model_type}:{role}")
         logger.info(
-            "Published model %s:%s (%d bytes, TTL=%ds)",
+            "Published model %s:%s (%d bytes, fmt=%s, TTL=%ds)",
             model_type,
             role,
             len(serialized),
+            fmt,
             ttl_seconds,
         )
         return key
+
+    @staticmethod
+    def _serialize(model: Any) -> tuple[bytes, str]:
+        """Serialize model, preferring XGBoost native JSON over pickle."""
+        try:
+            if hasattr(model, "save_raw"):
+                data = model.save_raw(raw_format="json")
+                return data, "xgboost_json"
+        except Exception:
+            logger.debug("XGBoost save_raw failed, falling back to pickle")
+        return pickle.dumps(model), "pickle"
 
     async def close(self) -> None:
         if self._redis:

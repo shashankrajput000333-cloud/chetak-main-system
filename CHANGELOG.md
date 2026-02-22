@@ -5,6 +5,869 @@ All notable changes to the Chetak Trading Platform will be documented in this fi
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Documentation Sync & System Flows (2026-02-23)
+
+Comprehensive documentation audit and sync after 2 days of intensive changes (60+ files modified).
+
+#### Updated
+- **IMPLEMENTATION_STATUS.md**: Fixed 5 stale test counts (179→202, 284→300, 66→92, 6→23, 1042→1124), added Inter-Component Wiring Round 2 section
+- **TECHNICAL_SPEC.md**: React 18→19, added 5-service DDD decomposition (TickEvaluationService, SignalService, FillProcessingService, StrategyLifecycleService, PositionRecoveryService)
+- **DATA_FLOWS.md**: Updated date
+- **system_startup_flow.md**: Added 5 comprehensive flow docs — order flow (signal→fill), tick flow (feed→strategy), daily lifecycle (6 IST phases), position snapshot/recovery (v2 format), kill switch sync (bidirectional). Marked 11 audit findings as RESOLVED.
+- **docs/README.md**: Added architecture/ directory, system flows doc reference, updated enhancements entry
+- **services/backend/README.md**: Test count 170→202
+- **services/strategy-engine/README.md**: Test count 221→300
+
+### Inter-Component Wiring Fixes — Round 2 (2026-02-23)
+
+Targeted 5-agent deep review of inter-component boundaries found critical wiring bugs across order flow, position state, daily lifecycle, type boundaries, and error handling.
+
+#### Fixed (CRITICAL)
+- **C1 (orchestrator)**: `daily_orchestrator.py:219` accessed non-existent `engine._pre_trade._recent_orders` — crashes entire pre-market sequence (DB reload, risk refresh, instrument sync all skipped). Fixed to `_dup_check._recent_keys`
+- **C2 (orchestrator)**: Pre-market phase had no error isolation — one failure cascaded and skipped all subsequent steps. Wrapped each step in individual try/except
+- **C3 (gateway)**: `gateway.py:539` reconciliation compared `side.value == "SELL"` but OrderSide values are lowercase `"sell"` — all sell positions counted as 0 qty, reconciliation always showed wrong positions. Fixed to `side == OrderSide.SELL`
+- **C4 (tick eval)**: Shared indicator/ML crash in `tick_evaluation.py` killed ALL strategies for that tick — single exception in indicator engine, regime detector, drift monitor, or anomaly detector was unrecoverable. Wrapped each component in isolated try/except
+- **C5 (tick eval)**: Exit signal handling had no try/except — crash in any exit signal processing lost all pending exits for that tick. Added per-signal error isolation
+- **C6 (position)**: Position snapshot missing `last_price` field — after engine restart, `total_exposure` = 0 (qty * last_price where last_price = 0). Added to snapshot serialization and recovery
+- **C7 (position)**: Position snapshot missing `daily_realized_pnl` — daily loss limit bypassed after restart (counter reset to 0). Added to strategy-level snapshot and recovery
+
+#### Files Modified (8)
+- `services/strategy-engine/src/lifecycle/daily_orchestrator.py` (C1, C2)
+- `services/strategy-engine/tests/test_daily_orchestrator.py` (C1 test update)
+- `services/backend/src/oms/gateway.py` (C3)
+- `services/strategy-engine/src/services/tick_evaluation.py` (C4, C5)
+- `services/strategy-engine/src/communication/position_reporter.py` (C6, C7)
+- `services/strategy-engine/src/positions/position_manager.py` (C6)
+- `services/strategy-engine/src/services/position_recovery.py` (C7)
+
+### End-to-End Deep Review & Wiring Fixes (2026-02-22)
+
+10 CRITICAL + 8 HIGH findings from comprehensive 5-agent deep review across OMS, engine, shared packages, worker, and infrastructure.
+
+#### Fixed (CRITICAL)
+- **C1**: `gateway.py` reconciliation called non-existent `report.broker_positions.items()` -- fixed to use `report.brokers_checked`
+- **C2**: Broker fill path in `gateway.py` didn't update local order state (filled_qty, avg_fill_price, status) -- added state sync + delta_qty guard
+- **C3**: `_listen_for_order_updates` called `self._lifecycle.transition()` without null check -- added `if self._lifecycle:` guards
+- **C4**: `AlgoRegistryValidator` never wired in `main.py` -- SEBI algo_id validation was completely disabled. Added lazy import + try/except wiring
+- **C5**: `cancel_order()` hardcoded `from_state=OrderStatus.SUBMITTED` -- fixed to capture `prev_status` before mutation
+- **C6**: `signal_service.py:110` used `snap.realized_pnl` (non-existent field) -- fixed to `snap.total_realized_pnl`
+- **C7**: `auto_rectifier.py` SyntheticFill used `fill_price: Any = 0` (int) -- fixed to `Decimal("0")` to prevent TypeError with Decimal math
+- **C8**: `grpc_tick_consumer.py` `_stream_active` never set to True -- heartbeat watchdog permanently disabled. Added True/False transitions on stream lifecycle
+- **C9**: `historical_writer.py` read `"ts"/"seq"/"broker"` but dispatcher sends `"t"/"q"/"b"` -- fixed key names to match dispatcher
+- **C10**: `db.py` and `maintenance_tasks.py` passed `postgresql+asyncpg://` DSN to asyncpg (invalid) -- stripped SQLAlchemy dialect prefix
+
+#### Fixed (HIGH)
+- **H1**: Derivative detection `"CE" in symbol` matched equities like "ICEMEN" -- fixed to `symbol.endswith("CE")`
+- **H2**: `RiskLayer3._daily_count` incremented inside `check()` even on downstream rejections -- moved to `gateway.submit_order()` after all guards pass
+- **H4**: `KillSwitchSync` never wired in engine `main.py` -- engine silently ignored OMS kill switch events. Added instantiation + start_listener + shutdown
+- **H5**: Partial fills that reduce but don't close a position never recorded PnL -- added `position_partial` detection alongside `position_closed`
+- **H6**: Position snapshot Redis TTL was 30s (expired between reporter intervals) -- increased to 300s
+- **H7**: RSI indicator used Cutler's smoothing (SMA-based) instead of Wilder's -- reimplemented with iterative exponential smoothing
+- **H8**: 4/8 builtin strategies (ema_crossover, momentum_intraday, mean_reversion, ml_signal) bypassed shared indicator cache -- added `self._indicator_state or` fallback pattern
+
+#### Files Modified (19)
+- `services/backend/src/oms/gateway.py` (C1-C5, H1, H2)
+- `services/backend/src/main.py` (C4)
+- `services/backend/src/oms/guards/risk_layer3.py` (H2)
+- `services/backend/tests/test_oms.py` (H2 test update)
+- `services/strategy-engine/src/main.py` (H4)
+- `services/strategy-engine/src/services/signal_service.py` (C6)
+- `services/strategy-engine/src/services/fill_processing.py` (H5)
+- `services/strategy-engine/src/positions/auto_rectifier.py` (C7)
+- `services/strategy-engine/src/communication/grpc_tick_consumer.py` (C8)
+- `services/strategy-engine/src/communication/position_reporter.py` (H6)
+- `services/worker/src/db.py` (C10)
+- `services/worker/src/tasks/historical_writer.py` (C9)
+- `services/worker/src/tasks/maintenance_tasks.py` (C10)
+- `packages/chetak-strategies/src/chetak_strategies/indicators/builtin.py` (H7)
+- `packages/chetak-strategies/src/chetak_strategies/builtin/ema_crossover.py` (H8)
+- `packages/chetak-strategies/src/chetak_strategies/builtin/momentum_intraday.py` (H8)
+- `packages/chetak-strategies/src/chetak_strategies/builtin/mean_reversion.py` (H8)
+- `packages/chetak-strategies/src/chetak_strategies/builtin/ml_signal.py` (H8)
+
+### Critical Bug Fixes from Open Items Review (2026-02-22)
+
+#### Fixed (CRITICAL)
+- **Eager `py_vollib_vectorized` import**: Moved module-level `import py_vollib_vectorized` in `chetak-analytics-common/options/greeks.py` to inside method bodies. The eager import crashed entire test suites when the optional dependency was missing, cascading through `__init__.py` lazy loader.
+- **Feed adapter `self._redis` undefined**: Added `self._redis = None` initialization to `BrokerAdapterBase.__init__()` and `set_redis()` setter method. Zerodha and Shoonya adapters referenced `self._redis` in `_on_order_update()` but it was never initialized — caused `AttributeError` on broker order updates.
+
+#### Fixed (Medium)
+- **CanonicalSymbolMapper `KEYS *`**: Replaced blocking `r.keys("instruments:*")` with non-blocking `r.scan_iter(match="instruments:*", count=200)` in `oms/symbols/mapper.py`. The `KEYS` command blocks Redis with O(N) scan on every cache hydration — dangerous in production with thousands of instruments.
+- **MarginSimulator float arithmetic**: Rewrote `oms/risk/margin_simulator.py` to use `Decimal` throughout for all money calculations (margin, exposure, avg_price). Added configurable `naked_margin_pct` and `spread_margin_reduction` constructor params. Fixed brittle derivative detection (was checking for `"24"` in symbol, now uses `endswith("CE")`/`endswith("PE")`).
+- **Unsubscribe RPC missing from proto**: Added `UnsubscribeRequest`, `UnsubscribeResponse` messages and `Unsubscribe` RPC to `proto/marketdata/v1/tick_service.proto`. Feed processor had `unsubscribe()` method but no corresponding proto definition.
+- **Orphaned `strategy.events` Kafka topic**: Removed from `docker-compose.yml` herald-init. No producer or consumer exists for this topic — it was provisioned but never implemented.
+
+#### Activated (Previously Unwired)
+- **`start_config_listener()` wired into main.py**: Config hot-reload via Redis pub/sub channel `config:strategy_updated` was fully implemented in engine.py (with bounds validation for max_position_size, base_capital, max_drawdown_limit, target_risk_pct) but never called. Now activated in `main.py` startup sequence after strategy deployment.
+
+#### Removed (Stale Docs)
+- **6 duplicate docs removed from `docs/design/`**: Deleted `architecture_feed_failover.md`, `architecture_oms_rectification.md`, `architecture_symbol_mapping.md`, `architecture_symbol_subscription.md`, `options_trading_framework.md`, `options_volatility_analysis.md` — canonical copies exist in `docs/architecture/`.
+- **Updated `system_startup_flow.md`**: Marked item #19 (Config Hot Reload validation) as RESOLVED — now properly wired and activated.
+
+#### Files Modified (8)
+- `packages/chetak-analytics-common/src/chetak_analytics_common/options/greeks.py`
+- `services/feed-processor/src/broker_adapters/base.py`
+- `services/backend/src/oms/symbols/mapper.py`
+- `services/backend/src/oms/risk/margin_simulator.py`
+- `proto/marketdata/v1/tick_service.proto`
+- `infrastructure/docker/docker-compose.yml`
+- `services/strategy-engine/src/engine.py`
+- `docs/architecture/system_startup_flow.md`
+
+#### Files Removed (6)
+- `docs/design/architecture_feed_failover.md` (duplicate of `docs/architecture/`)
+- `docs/design/architecture_oms_rectification.md` (duplicate)
+- `docs/design/architecture_symbol_mapping.md` (duplicate)
+- `docs/design/architecture_symbol_subscription.md` (duplicate)
+- `docs/design/options_trading_framework.md` (duplicate)
+- `docs/design/options_volatility_analysis.md` (duplicate)
+
+### Deferred Major Version Upgrades (2026-02-22)
+
+#### Changed (Frontend)
+- **React 18 -> 19**: Bumped `react`, `react-dom`, `@types/react`, `@types/react-dom` to ^19.0.0. Removed `forwardRef` wrappers from `Button.tsx`, `Input.tsx`, `Select.tsx` — ref is now a regular prop in React 19.
+- **Zustand 4 -> 5**: Bumped to ^5.0.0. No code changes — 9 stores use basic `create()` API.
+- **Vitest 1 -> 3**: Bumped to ^3.0.0. No code changes — 21 test files use standard APIs.
+- **Vite 5 -> 6**: Bumped to ^6.0.0. No code changes — standard `defineConfig` + `loadEnv` config.
+- **TailwindCSS 3 -> 4**: Bumped to ^4.0.0. Added `@tailwindcss/postcss` (PostCSS plugin separated in v4). Updated `postcss.config.js` to use `@tailwindcss/postcss`. Updated `index.css`: `@tailwind` directives replaced with `@import "tailwindcss"` + `@config` directive.
+- **@testing-library/react 14 -> 16**: Bumped for React 19 compatibility.
+- **@testing-library/dom 9 -> 10**: Bumped for React 19 compatibility.
+- **@vitejs/plugin-react 4.2 -> 4.3**: Bumped for Vite 6 compatibility.
+- **PinChallenge callback ref**: Fixed `(el) => (inputRefs.current[index] = el)` to use braces — React 19 callback refs must return void, not the assigned value.
+
+#### Changed (Python)
+- **NumPy 1.26 -> 2.0**: Updated `numpy==1.26.4` to `numpy>=2.0.0,<3` in strategy-engine, simulation, and worker requirements. Zero deprecated API usage in codebase (no `np.bool`, `np.int`, `np.float`, `np.distutils`, etc.).
+- **Numba 0.59 -> 0.60**: Updated `numba==0.59.0` to `numba>=0.60.0,<0.61` in strategy-engine and simulation requirements. Optional with graceful `try/except ImportError` fallback.
+
+#### Files Modified (12)
+- `services/frontend/package.json` (dependency bumps + @tailwindcss/postcss)
+- `services/frontend/src/components/ui/Button.tsx` (forwardRef removal)
+- `services/frontend/src/components/ui/Input.tsx` (forwardRef removal)
+- `services/frontend/src/components/ui/Select.tsx` (forwardRef removal)
+- `services/frontend/src/components/forms/PinChallenge.tsx` (callback ref fix)
+- `services/frontend/src/index.css` (TailwindCSS v4 CSS-first import)
+- `services/frontend/postcss.config.js` (@tailwindcss/postcss plugin)
+- `services/strategy-engine/requirements.txt` (numpy, numba)
+- `services/simulation/requirements.txt` (numpy, numba)
+- `services/worker/requirements.txt` (numpy)
+- `CHANGELOG.md`, `docs/design/IMPLEMENTATION_STATUS.md`
+
+### Context7 Library Audit Fixes (2026-02-22)
+
+#### Fixed (HIGH)
+- **Prometheus multiprocess mode**: Celery prefork workers now correctly aggregate metrics. Added `multiprocess_mode="livesum"` to Gauge, `MultiProcessCollector` registry in metrics server, `mark_process_dead()` on worker shutdown, `PROMETHEUS_MULTIPROC_DIR` env in docker-compose.
+- **Zod version pin**: Fixed `"zod": "^4.3.6"` (non-existent) → `"^3.23.8"` in frontend `package.json`.
+
+#### Fixed (MEDIUM)
+- **OpenTelemetry asyncpg instrumentation**: Added `instrument_asyncpg()` to shared tracing module and wired into backend startup. DB queries now traced.
+- **OpenTelemetry BatchSpanProcessor tuning**: Increased `max_queue_size` from 512 → 2048, `max_export_batch_size` → 512 in both shared and backend tracing. Prevents silent span drops under high-throughput tick processing.
+- **OpenTelemetry TracerProvider shutdown**: Added `shutdown_tracing()` to shared and backend tracing modules. Wired into backend lifespan, strategy-engine finally block, and worker shutdown signal. Spans near exit are now flushed.
+- **structlog deprecation**: Removed deprecated `context_class=dict` from `structlog.configure()`. Added `PositionalArgumentsFormatter` for stdlib %-style log compatibility.
+
+#### Fixed (LOW)
+- **gRPC keepalive**: Added `keepalive_permit_without_calls=1` to both feed-processor server and strategy-engine client channel options. Prevents idle connection kills between market hours.
+- **Backend grpc.txt alignment**: Pinned `grpcio>=1.68.0,<1.69` and `protobuf>=5.29.0,<6` (was loose `>=1.60.0`). Removed `grpcio-tools` (belongs in codegen-only requirements).
+- **SQLAlchemy pool config**: Added `pool_size=10, max_overflow=5, pool_timeout=30, pool_recycle=1800` to projection and compliance worker `create_async_engine()` calls.
+- **Vite loadEnv**: Switched from `process.env` to `loadEnv(mode, ...)` in `vite.config.ts` for proper `.env.development`/`.env.production` support.
+
+#### Files Modified (16)
+- `services/worker/src/metrics.py`, `metrics_server.py`, `celery_app.py`
+- `infrastructure/docker/docker-compose.yml`
+- `services/frontend/package.json`, `vite.config.ts`
+- `packages/chetak-config-common/src/chetak_config_common/tracing.py`, `logging.py`
+- `services/backend/src/core/tracing.py`, `main.py`, `requirements/grpc.txt`
+- `services/strategy-engine/src/main.py`, `communication/grpc_tick_consumer.py`
+- `services/feed-processor/src/grpc/grpc_service.py`
+- `services/worker/src/projections/projection_worker.py`, `compliance/compliance_worker.py`
+
+### DDD Refactoring R-1, R-2, R-6 (2026-02-22)
+
+#### Changed (Architecture)
+- **R-6: OrderStatus/OrderState merge**: Deleted duplicate `OrderState` enum from `order_lifecycle.py`. All lifecycle transitions now use `OrderStatus` (from `oms/models.py`). Eliminated fragile `OrderState(local_order.status.value)` conversions in gateway.py.
+- **R-1: Engine decomposition**: Extracted 5 application services from `engine.py` (1145→~400 lines): `TickEvaluationService`, `SignalService`, `FillProcessingService`, `StrategyLifecycleService`, `PositionRecoveryService`. Engine retains all instance variables and public API; services share mutable state via dict references.
+
+#### Changed (Risk Layer Unification)
+- **R-2: Unified duplicate detection**: `DuplicateOrderCheck` in chetak-risk-common now supports configurable key composition (`include_strategy_id`, `include_quantity`). Both `PreTradeValidator` (engine) and `RiskLayer3` (OMS) delegate to the shared implementation instead of maintaining separate dict-based clocks.
+- **R-2: Shared LotSizeCheck & CircuitLimitCheck**: Moved from local classes in `risk_layer3.py` to registered checks in chetak-risk-common. Both use `RiskContext.metadata` for parameters. RiskPipelineGuard excludes them by default (already handled by RiskLayer3).
+
+#### Added
+- `services/strategy-engine/src/services/` — 5 new application service files + `__init__.py`
+- `packages/chetak-risk-common/tests/test_checks.py` — 17 new tests for configurable duplicate check, LotSizeCheck, CircuitLimitCheck
+
+#### Test Impact
+- Risk Common: 6 → 23 (+17 new tests)
+- All 13 suites: zero regressions
+
+### Power Enhancements E1-E6: Production Infrastructure (2026-02-22)
+
+#### Added (Backend OMS)
+- **E1: Broker Rate Limiter** (`oms/guards/broker_rate_limiter.py`): Token-bucket per-broker rate limiting with per-second and per-minute windows. Default limits for fyers (8/s, 200/min), zerodha (3/s, 100/min), shoonya (5/s, 150/min), upstox (5/s, 150/min). Wired into `submit_order()` guard chain after wash trade check. 14 tests.
+- **E2: Fill Quality Scorer** (`oms/monitoring/fill_quality.py`): Rolling window fill quality analysis per broker+symbol. Composite score (40% fill rate, 30% slippage, 30% latency) with degraded broker detection. Wired into `fill_tracker.record_fill()`. 9 tests.
+
+#### Added (Shared Packages -- chetak-strategies)
+- **E3: Market Regime Detector** (`regime/detector.py`): ATR ratio + ADX + price-vs-MA regime classification (LOW_VOL_RANGE, HIGH_VOL_RANGE, TRENDING_UP, TRENDING_DOWN, CRISIS). Pure math, zero infra imports (QCLAW Logic). 13 tests.
+- **E6: Correlation Risk Monitor** (`risk/correlation_monitor.py`): Cross-strategy position correlation tracker using rolling Pearson correlation on return series. Penalty multiplier (0.3-1.0) and concentration warnings. Pure math, zero infra imports (QCLAW Logic). 13 tests.
+
+#### Added (Strategy Engine)
+- **E4: Performance Persistence** (`analytics/performance_store.py`): Redis-backed PerformanceTracker survival across restarts. Daily snapshots + daily_returns arrays with 90-day TTL. Restore on boot, save at EOD/post-market. 8 tests.
+- **E5: Trade Journal Extensions** (`analytics/trade_journal.py`): Added `flush_to_redis()` for Redis stream persistence and `reset_daily()` for daily cleanup. 8 tests.
+
+#### Changed (Engine Wiring)
+- **Regime-aware position sizing**: Crisis → 50% reduction, High Vol → 75% reduction in `_handle_signal()`
+- **Correlation penalty**: Max cross-symbol correlation penalty applied as quantity multiplier in `_handle_signal()`
+- **DailyOrchestrator integration**: Pre-market resets regime detector + correlation monitor; EOD saves performance snapshots; post-market flushes trade journal + saves performance data
+
+#### Metrics Added
+- `oms_broker_rate_limited_total{broker}` -- Counter for rate-limited orders
+- `oms_fill_quality_score{broker,symbol}` -- Gauge for fill quality composite score
+- `oms_fill_quality_degraded_total` -- Counter for degraded broker detections
+
+#### Test Impact
+- Backend: 179 → 202 (+23 new tests)
+- Strategy Engine: 284 → 300 (+16 new tests)
+- Chetak Strategies: 66 → 92 (+26 new tests)
+- **Total: 65 new tests, 0 regressions**
+
+### Antigravity Audit: Phases 8-12 Code Review & Fix (2026-02-22)
+
+#### Fixed (Backend OMS)
+- **Lazy MarginSimulator import**: `MarginSimulator` now uses try/except import in `gateway.py.__init__` — prevents crash if scipy/numpy missing
+- **Decimal fill prices**: `_listen_for_order_updates()` now uses `Decimal(str(...))` for all broker fill prices (was `float()`)
+- **Guard chain ordering**: `quantity > 0` check moved before O(N) wash trade check in `submit_order()`
+- **Fill tracker null check**: `_listen_for_order_updates()` now checks `self._fill_tracker` before calling `record_fill()`
+- **Wash trade status comparison**: Fixed uppercase string comparison (`"FILLED"`) to `OrderStatus` enum (`OrderStatus.FILLED`)
+- **Wrong import path**: `chetak_models.orders` → `chetak_models.order` in `gateway.py`
+- **Derivative detection**: Removed brittle `"24" in request.symbol` — now checks only `"CE"` or `"PE"` in symbol
+- **MarginSimulator null guard**: `hasattr(self, "_margin_simulator")` → `self._margin_simulator is not None`
+
+#### Fixed (Shared Packages)
+- **Lazy analytics imports**: `chetak_analytics_common/__init__.py` — `VectorizedGreeksCalculator` and `GreeksResult` now use `__getattr__` lazy import (was eager, crashed if `py_vollib_vectorized` missing)
+- **Lazy risk imports**: `strategy-engine/risk/__init__.py` — `VolatilitySurface` now uses `__getattr__` lazy import (was eager, crashed if `scipy` missing)
+- **OrderBookView init**: Fixed `super().__init__("OrderBookView")` → `super().__init__("OrderBookView", redis_client)` — idempotency guard was broken
+
+#### Fixed (Tests)
+- **Projection test mocks**: Added `r.exists = AsyncMock(return_value=0)` and `r.setex = AsyncMock()` to `TestOrderBookView` and `TestPositionView` fixtures — idempotency guard was skipping all events
+- **DailyOrchestrator test**: Added `engine._identity_service = AsyncMock()` to mock engine; set `halt_reason = "eod"` for safe-reason filtering
+
+#### Audit Findings (not yet fixed — low priority)
+- `CanonicalSymbolMapper` uses `KEYS *` pattern (O(N) blocking in production Redis)
+- MarginSimulator uses all-float arithmetic (should be Decimal for money)
+- MarginSimulator hardcodes 15% margin rate
+- `options/greeks.py` has unused `import py_vollib_vectorized` at line 1
+- Feed processor adapters: `self._redis` never defined on zerodha/shoonya adapters
+- `UnsubscribeRequest` RPC doesn't exist in proto (grpc_feed_adapter.py references it)
+- Proto enum default value inversion: `MODE_L1_QUOTE = 0` means omitted mode = L1 (should be L2)
+- 19 architecture docs have duplicates between `docs/architecture/` and `docs/design/`
+- `system_startup_flow.md` lists bugs already fixed as current findings
+
+### System Audit: Phase 5-7 — Design Enhancements & Integration Wiring (2026-02-21)
+
+#### Added (chetak-infra-common)
+- **`identity_service.py`**: Centralized broker token leasing, proactive refresh (60min before expiry), rate-limit protection via per-broker asyncio locks, Redis-backed session persistence
+- **`instrument_sync.py`**: Daily MDaaS pipeline — multi-broker instrument sync → normalize → Redis Hash with 2-day TTL + Pub/Sub update notifications
+- **`kafka_config.py`**: Topic-class-aware producer/consumer config factory (TICKS: acks=1/LZ4, ORDERS: acks=all/strict ordering, EVENTS: acks=all/LZ4/batched)
+- **`precision.py`**: Decimal financial math utilities — `to_money()`, `pnl_diff()`, `safe_divide()`, `bps()` with proper quantization (2dp for INR)
+
+#### Added (chetak-models)
+- **`MarketCalendar` ABC**: Abstract base class with `is_trading_day()`, `is_market_hours()`, `get_timezone()`, `next_trading_day()`, `prev_trading_day()`
+- **`USMarketCalendar`**: NYSE/NASDAQ hours (09:30-16:00 ET) + 2025-2026 US federal holidays
+- **`CryptoCalendar`**: 24/7/365 calendar with UTC midnight session boundaries
+- `IndianMarketCalendar` now extends `MarketCalendar` ABC (backward-compatible)
+
+#### Added (strategy-engine)
+- **`auto_rectifier.py`**: Position auto-rectification — detects broker-internal discrepancies, sets strategy to SAFE_MODE, injects synthetic fills, logs to `engine:rectification_log` Redis stream
+- **gRPC heartbeat watchdog**: Detects silent feed failures within 5s, triggers automatic reconnect. Exposes `last_tick_age_ms` monitoring property
+
+#### Changed (Integration Wiring — Phase 7)
+- **`engine.py`**: `IdentityService` and `PositionRectifier` instantiated in `__init__`; precision imports wired
+- **`daily_orchestrator.py`**: Accepts `MarketCalendar` param (defaults to `IndianMarketCalendar`), starts/stops `IdentityService` in pre-market/post-market, runs `InstrumentSyncer` daily in pre-market, runs `PositionRectifier` post-market
+- **`kafka_producer.py`**: `KafkaEventProducer` now uses `make_producer_config(EVENTS)` for topic-class-aware settings
+- **`position_manager.py`**: `_to_decimal()` now delegates to `to_money()` from `precision.py`
+- **`chetak_infra_common/__init__.py`**: All new modules exported
+
+### System Audit: Phase 4b — Critical Logic Flaw Fixes (2026-02-21)
+
+#### Fixed (Strategy Engine)
+- **#7 Load Shedding**: `mark_to_market()` now called on last tick per symbol during load shed
+- **#8 Exit + Re-entry**: Exit signals collected first to prevent same-tick re-entry
+- **#10 Emergency Squareoff**: Engine locked via `halt_engine()` on timeout/error
+- **#11 Fill DLQ**: Failed fills persisted to `engine:fill_dlq` Redis stream (never silently discarded)
+- **#13 Drawdown**: Now includes unrealized PnL in drawdown calculation
+- **#19 Config Hot Reload**: Bounds-checking for dangerous parameters before applying
+- **#20 Shutdown Fill Race**: 5-second grace period drains fill queue before strategy shutdown
+
+#### Fixed (Backend OMS)
+- **#9 Idempotency Leak**: Replaced `dict` with TTL-aware `OrderedDict` (24h auto-eviction)
+- **#14 Reconciliation**: Aggregated filled orders by symbol into net positions
+
+#### Fixed (Daily Orchestrator)
+- **#12 Kill Switch**: Only auto-clears `system:shutdown`/`eod` halts; risk-based halts persist
+
+#### Changed (Kill Switch)
+- Added `halt_reason` persistence and `strategy_halt_reason()` property for conditional auto-reset
+
+### Functional Correctness Audit — PnL and Slippage Fixes (2026-02-21)
+
+#### Fixed (Strategy Engine)
+- **PositionManager Kelly Sizing**: Fixed stagnation issue where `_win_count` and `_loss_count` were not being updated upon closing positions.
+
+#### Fixed (Backend)
+- **OMS FillTracker**: Added order side validation to pass `is_buy` parameter when recording fills, ensuring accurate slippage computation.
+
+#### Fixed (Shared/Analytics)
+- **fill_math.py**: `slippage_bps` function now correctly negates execution differences for SELL/SHORT orders (where lower prices signify worse execution) via new `is_buy` parameter. Added comprehensive Pytest suite covering all buy/sell permutations.
+
+### Platform Audit #4 — Doc Hardening (2026-02-21)
+
+#### Fixed
+- **IMPLEMENTATION_STATUS.md**: Added 3 missing package test suites (config-common 51, infra-common 17, analytics-common 51), fixed stale header counts (554→530, 98→218, 921→1040), corrected "10-topic" → "11-topic" reference, fixed strategies How to Run comment (65→66)
+- **README.md**: Updated pod count (10→11), added Pod 11 telegram-bot to pod table, corrected test counts (backend 179, strategy-engine 284, total 1040), removed stale `--ignore=tests/integration`
+- **CLAUDE.md**: Clarified test total (971 unit/package + 69 integration = 1040)
+- **MEMORY.md**: Updated total test count (971→1040), added `start_config_listener()` dead code and `strategy.events` orphaned topic to Known Remaining Gaps, marked README.md deferred fix as complete
+
+#### Findings (deferred)
+- `start_config_listener()` in engine.py:897 — fully implemented but never called (strategy config hot-reload is wired but not activated)
+- `strategy.events` Kafka topic provisioned in docker-compose but no code produces/consumes it
+- QCLAW hook regex matches adapter files (false-positive on legitimate infra imports in `oms/adapters/`)
+
+### DailyOrchestrator Phase Handlers (2026-02-21)
+
+#### Added
+- **`_pre_market()` (06:00 IST)**: Resets all daily state (EOD handler, portfolio, health monitor, performance tracker, kill switch, ML monitors, indicator cache, duplicate tracker), reloads strategies & risk policies from DB with hot-swap (deploy new, undeploy removed), refreshes fundamental data cache
+- **`_pre_open()` (09:10 IST)**: Warms up all deployed strategies with historical candles via `WarmupManager`, updates tick subscriptions for symbol changes, runs position recovery
+- **`_market_open()` (09:15 IST)**: Activates all strategies (sets state to ACTIVE), sends kill switch heartbeat
+- **`_eod()` (15:15 IST)**: Records daily PnL per strategy for Sharpe ratio calculation BEFORE squareoff, then executes position squareoff
+- **`_post_market()` (15:30 IST)**: Deactivates all strategies (PAUSED), stops tick consumer, publishes daily performance report to Redis (7-day TTL)
+- **`_overnight()` (22:00 IST)**: Logs daily summary (total trades, PnL), clears shared indicator buffers for fresh day
+- **`_publish_lifecycle_event()`**: Now publishes phase-change events to Kafka via `KafkaEventProducer` (was logging-only)
+- **`_sync_strategies()` helper**: Hot-swaps strategies by diffing DB configs vs deployed set
+- **`IndicatorEngine.reset()`**: Clears all per-symbol indicator state for fresh trading day
+- **`HealthMonitor.reset_daily()`**: Resets restart counts, error counts, and cooldown timers for all strategies
+- **`engine._kafka_producer`**: Kafka producer stored on engine for orchestrator access; set by `main.py` after creation
+- **24 new tests** in `test_daily_orchestrator.py` covering all phase handlers, DB reload, risk policy refresh, kill switch resume, tick subscription, Kafka publish, error resilience
+
+#### Changed
+- Strategy engine test count: 260 → 284
+
+### First-Run Bootstrap Script (2026-02-21)
+
+#### Added
+- **`scripts/bootstrap.sh`**: Idempotent first-run setup script — sets admin password (bcrypt via forge container), seeds 8 strategies (7 active + 1 ML inactive), 8 instruments (2 index + 6 equity), synthetic OHLCV market data (30 days), and Redis symbol-broker mappings. Supports `--password`, `--skip-market-data`, `--days N` flags. Falls back to `docker exec` when host tools unavailable.
+
+#### Changed
+- **CLAUDE.md**: Added bootstrap command to Key Commands section
+
+### Remaining Audit Fixes — 11 Findings Resolved (2026-02-21)
+
+#### Fixed (Backend — High)
+- **PARTIAL → REJECTED transition**: `_VALID_TRANSITIONS` now allows `PARTIAL → REJECTED` (broker can reject partially-filled orders, e.g. margin call)
+
+#### Fixed (Strategy Engine — High)
+- **Rate limiter silently drops orders**: `_handle_signal()` and `publish_order()` now check `publish_order()` return value; rejected orders increment `SIGNALS_REJECTED` with `reason=publish_failed`
+
+#### Fixed (Strategy Engine — Medium)
+- **PreTradeValidator quantity check**: Added `_check_quantity()` — rejects `quantity <= 0` before round-trip to OMS
+- **Protobuf timestamp edge case**: `grpc_tick_consumer.py` now checks `exchange_ts.nanos > 0` in addition to `seconds > 0`
+- **`_stamp_algo_id` SEBI gap**: When strategy config is None, orders with empty `algo_id` are stamped `LEGACY_MANUAL` (matches OMS convention)
+- **Paper mode zero fill price**: `_simulate_fill()` rejects orders with `price <= 0` (prevents division-by-zero in slippage)
+- **EOD cancel verification**: Cancel request logging now notes verification happens via ack channel
+
+#### Fixed (Strategy Engine — Low)
+- **Fill timestamp validation**: `_process_fills()` warns on fills with timestamps >5s in future or >60s stale
+- **AdaptiveSizer drawdown clamp**: `current_drawdown_pct` clamped to [0, 100] at top of `compute()`
+- **Signal.price comment**: Added clarifying comment that signal.price divergence from tick.price is intentional
+
+#### Improved (Strategy Engine — Startup)
+- **After-hours startup logging**: `main.py` logs detected market phase at startup with clear message for post-market/overnight starts
+- **Phase transition prominence**: `daily_orchestrator.py` logs phase transitions at WARNING level with `===` markers; initializes phase on startup
+
+#### Added (Tests)
+- 5 new backend tests: OrderState PARTIAL→REJECTED/FILLED/CANCELLED transitions, invalid transition, explicit set membership
+- 3 new strategy-engine tests: zero quantity, negative quantity, valid quantity
+- Backend total: 174 → 179, Strategy Engine total: 257 → 260
+
+### Functional Correctness Audit — 9 Critical/High Bug Fixes (2026-02-21)
+
+#### Fixed (Strategy Engine — Critical)
+- **Load shedding**: Was dropping oldest ticks (stale data processed, newest dropped); now drains queue to 10 keeping newest ticks
+- **PnL recording**: Used `fill.quantity` instead of `close_qty` on position flips (overstated PnL); now uses pre-fill `before_qty` and `before_side` for correct close PnL. Also records flipped positions in performance tracker (were silently missed).
+- **ML penalty validation**: `drift_penalty`/`anomaly_penalty` could be NaN or out-of-range; now clamped to [0, 1] with NaN→0.0
+
+#### Fixed (Strategy Engine — High)
+- **EOD squareoff risk bypass**: EOD close orders were rejected by pre-trade risk checks leaving positions open overnight; orders tagged `eod_squareoff` now skip pre-trade validation
+
+#### Fixed (Backend — Critical)
+- **gateway.py fill_price Decimal**: `record_fill()` passed unconverted `fill_price` (float) to FillTracker instead of `d_fill_price` (Decimal); now passes `d_fill_price` and `d_fees`
+- **gateway.py quantity validation**: Guard chain missing `quantity > 0` check; zero/negative quantity orders now rejected before broker routing
+
+#### Fixed (Backend — High)
+- **redis_order_subscriber.py**: Missing required field validation; `KeyError` on malformed messages silently dropped orders. Now validates `strategy_id`, `symbol`, `side`, `quantity`, `price` presence before construction.
+- **risk_layer3.py**: No check for `quantity <= 0`; zero-quantity orders passed all risk checks. Now rejects with `invalid_quantity`.
+
+#### Fixed (Shared — Medium)
+- **Signal.confidence**: Was unbounded (could be >1.0 or negative); now clamped to [0, 1] in constructor
+
+#### Added (Tests)
+- 4 new backend tests: quantity validation (2), RiskLayer3 zero-qty, fill Decimal pass-through
+- 1 new strategies test: Signal confidence clamp
+- Backend total: 170 → 174, Strategies total: 65 → 66
+
+### ML Pipeline Phase 1 — Drift Detection, Adaptive Sizing, Anomaly Guard (2026-02-21)
+
+#### Added (Strategy Engine — ML)
+- **`drift_monitor.py`**: Live PSI-based feature drift detection against training reference distribution. Returns penalty multiplier (1.0=stable, 0.5=warning, 0.1=severe). Emits `engine_ml_feature_drift_psi` Prometheus gauge per feature.
+- **`anomaly_detector.py`**: Mahalanobis-distance outlier detection on feature vectors. Rolling covariance from last 1000 observations, dimensionality-aware threshold (chi-squared 99th percentile). Emits `engine_anomalies_detected_total` counter.
+- **`adaptive_sizer.py`**: Three-component position sizing — half-Kelly fraction, inverse-ATR volatility scaling, drawdown brake (linear 1.0→0.1). Takes most conservative of all three signals.
+
+#### Added (Strategy Engine — Metrics)
+- `ML_FEATURE_DRIFT` gauge (`engine_ml_feature_drift_psi`) — PSI per feature (0=stable, >0.25=critical)
+- `ANOMALIES_DETECTED` counter (`engine_anomalies_detected_total`) — anomalous feature vectors flagged
+
+#### Added (Tests)
+- 36 new tests: `test_drift_monitor.py` (9), `test_adaptive_sizer.py` (18), `test_anomaly_detector.py` (9)
+- Strategy engine total: 221 → 257 tests
+
+### Operations — CQRS Activation, Grafana Dashboards, CI Docker Build (2026-02-20)
+
+#### Fixed (Monitoring)
+- **chetak-overview.json**: Fixed metric name `oms_fill_latency_seconds` → `oms_order_fill_latency_seconds` (panel 6 was broken)
+
+#### Added (Monitoring)
+- **chetak-order-flow.json**: 12-panel dashboard — order submit/fill/reject rates, latency waterfall (p50/p95/p99), phase latency, slippage distribution, risk check failures, daily stats
+- **chetak-strategy-risk.json**: 13-panel dashboard — per-strategy signals, eval latency, P&L, drawdown, exposure, ML inference, rate limits, kill switch events
+- **chetak-feed-pipeline.json**: 11-panel dashboard — tick throughput, processing latency, dispatch paths (gRPC/Kafka/Redis), backpressure, sequence integrity, broker health
+- **chetak-workers.json**: 12-panel dashboard — Celery task rates, TimescaleDB writes, ML training duration, batch sizes, simulation activity, worker resource usage
+
+#### Fixed (Infrastructure)
+- **docker-compose.yml**: Added `forge-init` dependency to scribe service — ensures DB migrations run before projection consumer starts
+- **chetak-projections**: Added missing `projections/__init__.py` — fixes import errors when projection worker loads views
+
+#### Added (CI/CD)
+- **docker-build job**: New CI step that builds deps-base + all 6 service images on master push (runs after all tests pass). Uses Docker Buildx with inline cache.
+
+### Domain Analysis P2/P3 — Bounded Context Hardening (2026-02-19)
+
+#### Added (Shared Packages)
+- **`GlobalHaltProtocol`** (`chetak-models/kill_switch.py`): Runtime-checkable Protocol for kill switch shared contract. Engine KillSwitch gets `is_active` property alias.
+- **`fill_math.py`** (`chetak-analytics-common`): 5 pure Decimal functions extracted from FillTracker + PositionManager — `weighted_avg_price`, `update_avg_price`, `slippage_bps`, `realized_pnl`, `unrealized_pnl`.
+
+#### Changed (Backend)
+- **FillTracker**: Uses shared `weighted_avg_price()` and `slippage_bps()` from chetak-analytics-common (replaces inline Decimal arithmetic).
+
+#### Changed (Strategy Engine)
+- **PositionManager**: Uses shared `update_avg_price()`, `realized_pnl()`, `unrealized_pnl()` from chetak-analytics-common (replaces inline Decimal arithmetic).
+- **KillSwitch**: Added `is_active` property (alias for `is_engine_halted()`) — satisfies `GlobalHaltProtocol`.
+
+#### Removed (chetak-config-common)
+- **Metrics factory functions**: Removed 6 dead `create_*` functions (`create_tick_counter`, `create_tick_latency`, etc.) — never adopted, naming scheme conflicted with established per-service conventions. Kept `TICK_LATENCY_BUCKETS`, `ORDER_LATENCY_BUCKETS`, `API_LATENCY_BUCKETS` constants.
+
+#### Tests
+- chetak-analytics-common: 28 → 51 (+23 fill_math tests)
+- Backend: 170 (no change, zero regressions)
+- Strategy Engine: 221 (no change, zero regressions)
+- All 872+ tests passing, zero regressions
+
+### Deferred Architecture Items — Full Implementation (2026-02-19)
+
+#### Changed (Models — HIGH, foundational)
+- **OrderFill.fill_price**: Migrated `float` → `Decimal` across entire codebase (chetak-models, backend, strategy-engine, simulation)
+- **OrderRequest.price/stop_loss/target**: Migrated `float` → `Decimal` with backward-compatible `float | Decimal` input
+- **SlippageMonitor**: All BPS arithmetic now uses `Decimal`; `float()` only at Prometheus metric boundary
+
+#### Added (Strategy Engine — HIGH)
+- **Position Recovery v2**: Enriched Redis snapshot format with per-position detail (entries, Decimal prices as strings, schema version). `PositionManager.restore_positions()` rebuilds full state from v2 snapshots. Engine `_recover_positions()` handles v1 (metadata-only, logs warning) and v2 (full restore).
+
+#### Added (Backend — MEDIUM)
+- **RiskPipelineGuard**: Adapter wrapping `chetak-risk-common` RiskPipeline into OMS guard chain (runs after RiskLayer3). Excludes duplicate/max-value/daily-limit checks already covered by RiskLayer3. Only `position_concentration` active by default.
+
+#### Added (Cross-Service — MEDIUM)
+- **Kill Switch Sync**: Bidirectional OMS ↔ Engine kill switch synchronization via Redis pub/sub channel `killswitch:state`
+  - `KillSwitchSyncMessage` + `KillSwitchSource` shared model in chetak-models
+  - OMS: `KillSwitchBroadcaster` (sync callback → async publish) + `KillSwitchSubscriber` (listens for ENGINE events)
+  - Engine: `KillSwitchSync` (broadcast ENGINE events + listen for OMS events)
+  - Each side ignores own events to prevent feedback loops
+  - OMS `KillSwitch` now accepts `on_state_change` callback (pure Logic layer, no infra imports)
+
+#### Tests
+- Backend: 162 → 170 (+4 RiskPipelineGuard, +4 KillSwitch callback)
+- Strategy Engine: 214 → 221 (+4 position restore, +3 KillSwitchSyncMessage)
+- chetak-models: 5 (includes KillSwitchSyncMessage tests)
+- All 849+ tests passing, zero regressions
+
+### Platform Audit #3 — Code & Doc Hardening (2026-02-19)
+
+#### Fixed (Strategy Engine — CRITICAL)
+- **engine.py**: Fixed float/Decimal TypeError in PnL calculation — `Position.avg_entry_price` (Decimal) mixed with `OrderFill.fill_price` (float) raised TypeError on every position close; now converts entry_price via `float()`
+- **engine.py**: Wrapped fill processing in try/except — single exception previously killed `_process_fills` task permanently, making engine deaf to all fills
+- **order_publisher.py**: Paper mode fill queue now uses `await asyncio.wait_for(put(), timeout=...)` with FILLS_BACKPRESSURE metric and ERROR logging (was `put_nowait` with silent WARNING)
+
+#### Fixed (Backend — MEDIUM)
+- **redis_order_subscriber.py**: Changed `algo_id` default from `""` to `"LEGACY_MANUAL"` — matches OrderRequest model default and prevents SEBI compliance gaps on legacy orders
+
+#### Fixed (Documentation — CRITICAL)
+- **CLAUDE.md**: CQRS read side status corrected from "INTEGRATED" to "BUILT, NOT LIVE" — projection consumer is wired but not yet actively reading from live Kafka topics
+- **CLAUDE.md**: Kafka Topics table corrected: `trading.events.orders/positions` status changed from "projection consumer reading" to "wired, not yet active"
+- **DATA_FLOWS.md**: `trading.events.dlq` status updated PLANNED → Active (provisioned in herald-init); `strategy.signals` status updated NOT LIVE → Active; added `risk.events` row
+
+#### Fixed (Agent/Skill Config — MEDIUM)
+- **deploy-check/SKILL.md**: Changed `kafka-topics.sh` to `kafka-topics` (Confluent image uses different binary name)
+- **continuous-hardening.md**: Changed "6/6 agents" to "8/8 agents" in output format
+
+### Documentation Sync (2026-02-19)
+
+#### Fixed
+- **README.md**: Complete rewrite — 10-pod → 12-pod with cavalry codenames, removed non-existent `infrastructure/` subdirs (kafka/, kubernetes/, redis/, nginx/), added strategy-engine to service list, replaced deprecated doc links with TECHNICAL_SPEC.md, replaced stale `make` commands with actual commands
+- **IMPLEMENTATION_STATUS.md**: Fixed test counts (843/891 → 828 verified), updated Backend 160 → 162, broke out package test counts, fixed Kafka topic status, replaced stale `make` commands
+
+### Platform Audit #2 — Fill Round-Trip Fixes (2026-02-19)
+
+#### Fixed (OMS — CRITICAL)
+- **gateway.py**: Pass `managed_order` to `fill_tracker.record_fill()` — fill events on Redis were missing `strategy_id`, `symbol`, `side`, `requested_quantity`, causing strategy engine `KeyError` on every live fill
+- **order_publisher.py**: Fix fill field name `data["quantity"]` → `data["fill_qty"]` — key mismatch caused `KeyError` in `_process_fill()`, preventing fill delivery to strategy engine
+
+#### Fixed (Kafka — HIGH)
+- **docker-compose.yml**: Provision `trading.events.dlq` topic in herald-init — projection consumer DLQ was auto-creating with default Kafka settings
+
+#### Fixed (Documentation — MEDIUM)
+- **strategy-engine/README.md**: Correct Kafka topic from `order-events` to `strategy.signals` + `risk.events`
+- **platform-audit/SKILL.md**: Fix stale `infrastructure/kafka/` path → `infrastructure/docker/docker-compose.yml`
+
+### Platform Audit Critical Fixes (2026-02-19)
+
+#### Fixed (OMS — CRITICAL)
+- **gateway.py**: Wired `RiskLayer3` into live `submit_order()` path — daily order limit, max order value, duplicate detection, lot size, and circuit limit checks were instantiated but never called (C1)
+- **fill_tracker.py**: Fixed `is_partial` always-False bug — was comparing `total_filled_qty < fill_qty` (cumulative vs current, always False); now correctly compares against `requested_quantity` from managed order (C4)
+- **risk_layer3.py**: Migrated order value calculation from `float` to `Decimal` arithmetic for money-critical precision (C5)
+
+#### Fixed (OMS — HIGH)
+- **gateway.py**: Fixed lifecycle `from_state` for single-fill orders — was always passing `PARTIAL` even when order went `SUBMITTED→FILLED` directly; now uses actual `prev_status` for correct audit trail
+- **gateway.py**: Replaced inline `OrderAck(...)` in `cancel_order` with `OrderAckFactory.rejected()` (code pattern compliance)
+
+#### Fixed (Kafka — CRITICAL)
+- **docker-compose.yml**: Fixed herald-init topic name `order.events` → `order-events` to match actual code publish targets in fill_tracker.py and order_lifecycle.py (C2)
+- **docker-compose.yml**: Added `audit-events` topic to herald-init — `core/audit.py` publishes to it but topic was never provisioned (C3)
+
+#### Fixed (Documentation — HIGH)
+- **IMPLEMENTATION_STATUS.md**: Downgraded CQRS (read) status from "INTEGRATED" to "BUILT, NOT LIVE" — projection consumer is not yet reading from live Kafka topics (H3)
+
+#### Changed
+- **settings.local.json**: Removed stale session-specific allow entries (git log with dates, /tmp paths) (H8)
+- **test_oms_gateway.py**: Updated tests to use genuinely distinct orders (different symbols) to avoid false-positive collision with RiskLayer3 duplicate detection; added `TestRiskLayer3` class with 2 new tests
+
+### Cross-Domain Audit & Hardening (2026-02-19)
+
+#### Fixed (CI/CD)
+- **ci.yml**: Pinned `ruff==0.8.6` (unpinned version caused 839 lint errors), added `pip install pytest pytest-asyncio` to test jobs, added `test-strategy-engine` and `test-packages` jobs (214+129 tests were not running in CI)
+- **security-scan.yml**: Fixed branch target `main` → `master` (security scans were skipping PRs), pinned `trivy-action@0.28.0`
+
+#### Fixed (Docker)
+- **docker-compose.yml**: Added `BACKEND_KAFKA_BOOTSTRAP_SERVERS` to forge, `herald-init` dep to sentinel/guru/brain, `herald` dep to arena/brain, `WORKER_METRICS_PORT` to guru, `TZ: Asia/Kolkata` to all Python services
+- **docker-compose.yml**: Added healthchecks for watchtower (Prometheus), mirror (Grafana), bugle (AlertManager)
+- **docker-compose.yml**: Added `--web.enable-remote-write-receiver` to watchtower (required for Tempo metrics forwarding)
+- **docker-compose.yml**: Version header corrected v2.0 → v2.2, network topology comments added
+
+#### Fixed (Monitoring)
+- **alert_rules.yml**: Expanded `ChetakServiceDown` regex to include guru, scribe, sentinel (were unmonitored), removed duplicate `ServiceDown` alert
+- **alertmanager.yml**: Fixed SMTP config — AlertManager does NOT expand `${VAR}` shell variables; replaced with safe dev defaults and documented the limitation
+
+#### Fixed (Agent/Skill Configs)
+- **platform-auditor.md**: Updated event sourcing status (write side is INTEGRATED, not "BUILT but NOT INTEGRATED")
+- **trading-systems-reviewer.md**: Fixed Kafka topic reference `chetak-events` → `trading.events.orders`
+- **strategy-scaffold/SKILL.md**: Fixed duplicate import, wrong `SignalType` path, wrong test path (`services/strategy-engine/tests/` → `packages/chetak-strategies/tests/`)
+- **deploy-check/SKILL.md**: Annotated container counts for profile-gated services
+- **create-migration/SKILL.md**: Added note about dual alembic roots
+
+#### Fixed (Documentation)
+- **IMPLEMENTATION_STATUS.md**: Version header corrected v2.0 → v2.2
+- **ADR-006**: Updated CQRS read side status note
+
+## [2.2.0] - 2026-02-19 (Event Sourcing + Strategies + PM Overhaul)
+
+### Feature Implementation — 6-Phase Plan (2026-02-18)
+
+#### Added
+- **Event Sourcing Integration**: Wired `chetak-events` EventPublisher into OMS gateway and fill tracker; orders and fills now publish events to Kafka topics (`trading.events.orders`, `trading.events.positions`) with fire-and-forget pattern and graceful degradation
+- **4 New Trading Strategies**: VWAP Mean Reversion, MACD Momentum, Supertrend Trend Follower, Stochastic RSI Scalper — all registered via `@register_strategy`, with shared indicator state and DI pattern
+- **Supertrend Indicator**: New ATR-based trend indicator in `packages/chetak-strategies/` with band ratcheting and trend flip detection
+- **Worker Metrics**: Prometheus `/metrics` endpoints on scribe (port 9101) and sentinel (port 9102) workers; Prometheus scrape targets configured
+- **Paper Trading E2E**: Session registry, real Redis pub/sub tick consumer, wired API routes (POST /start, POST /stop, GET /status, GET /positions, GET /sessions)
+- **Integration Tests**: 3 new test files (test_order_flow, test_tick_pipeline, test_paper_trading) with Redis, Kafka, and DB fixtures; Kafka added to docker-compose.test.yml; CI job for integration tests
+- **61+ new strategy tests**: 16 Supertrend indicator + 45 new strategy tests, all passing
+
+#### Fixed
+- **Event schema bugs**: Added missing `realized_pnl` to `PositionUpdatedEvent`, `entry_price` to `PositionClosedEvent`; fixed 4 wrong field references in `pnl_view.py`
+- **EventPublisher refactored**: Now supports shared `KafkaProducerManager` (preferred) with standalone fallback; fire-and-forget via manager mode
+- **Paper trading tick field**: Fixed `data.get("ltp")` → `data.get("price")` in PaperTradingEngine
+- **LiveTickConsumer**: Rewritten from Redis Streams (XREAD) to pub/sub pattern matching feed processor
+
+#### Changed
+- **docker-compose.yml**: Added port mappings for scribe (9101) and sentinel (9102)
+- **prometheus.yml**: Added scrape targets for scribe and sentinel workers
+- **docker-compose.test.yml**: Added Kafka test container (KRaft mode, port 19092)
+- **ci.yml**: Added `test-integration` job that runs after backend tests pass
+
+### Documentation Verification Pass (2026-02-18)
+
+#### Fixed (Documentation)
+- **TECHNICAL_SPEC.md**: Notification channels corrected from "4 built-in: TelegramChannel, EmailChannel, SlackChannel, WebhookChannel" to "3 built-in: TelegramChannel, EmailChannel, LogChannel" (matching actual `builtin_channels.py`)
+- **TECHNICAL_SPEC.md**: Backend module count corrected from ~79 to ~87 Python files (audit found orchestrator/, options/, risk/, analytics/, reporting/, notifications/ directories)
+- **TECHNICAL_SPEC.md**: Added `IndianMarketCalendar` to chetak-models key exports (was missing `market_calendar.py` module)
+
+### Platform Audit — Session 4 (2026-02-17)
+
+#### Fixed (Code)
+- **engine.py order field truncation**: Auto-sizing path was dropping `trailing_stop_pct`, `broker_id`, `idempotency_key`, `tag` when re-creating OrderRequest — all 4 fields now preserved
+
+#### Fixed (Documentation)
+- **CLAUDE.md + IMPLEMENTATION_STATUS.md**: Kafka topic corrected from `tick-data` to `market-data.ticks`
+- **strategy-engine/README.md**: Redis DB 2→5 for order pub/sub, channel `orders:submit`→`orders:new`, `registry.py`→`__init__.py`
+- **TECHNICAL_SPEC.md**: Replaced 3 phantom endpoint files with 5 actual files
+- **DATA_FLOWS.md**: `trading.events.dlq` status changed from Active to PLANNED
+- **3 agent configs**: Fixed stale file paths in compliance-reviewer, trading-systems-reviewer, performance-analyzer
+- **strategy-scaffold skill**: Fixed Signal import (lives in `chetak_strategies.base`, not `chetak_models`)
+
+### Agent Knowledge Base & Documentation Overhaul (2026-02-17)
+
+#### Added
+- **`docs/TECHNICAL_SPEC.md`**: Comprehensive module-by-module reference covering all 7 services (87+40+15+25+20+30 modules), 11 shared packages, configuration classes, cross-cutting concerns, and 16 key gotchas. Replaces outdated IMPLEMENTATION_BLUEPRINT.md as the authoritative reference
+- **`docs/DATA_FLOWS.md`**: Complete inter-service data flow reference — Redis DB allocation + pub/sub channels, 8 Kafka topics, 2 gRPC services, HTTP inter-service calls, TimescaleDB schema, 8-step order flow trace, 6-step tick flow trace, serialization formats, network topology
+- **6 service READMEs**: Agent landing pages for backend, strategy-engine, feed-processor, worker, simulation, frontend — each with architecture overview, module map, configuration, external connections, key patterns, testing guide
+- **Reference Documentation sections**: Added to all 8 `.claude/agents/*.md` files linking to relevant service READMEs and TECHNICAL_SPEC
+- **Common Workflow Quick Reference**: Added to CLAUDE.md — 7 common tasks (add endpoint, add strategy, add broker, modify order flow, add Celery task, add risk check, modify indicators) with file lists
+
+#### Fixed (Documentation Anomalies)
+- **IMPLEMENTATION_BLUEPRINT.md**: Added deprecation header with 9 key differences from current code (app/→src/, flat→subdirs, 8→11 packages, PriceLevelTree not implemented)
+- **8 stale design docs**: Added CAUTION correction headers to SYSTEM_ARCHITECTURE, MARKET_DATA_FEED_ARCHITECTURE, DOMAIN_ANALYSIS, DOMAIN_GROUPING, ARCHITECTURE_REVIEW, OMS_ARCHITECTURE, STRATEGY_ENGINE_ARCHITECTURE docs
+- **AGENT_SETUP.md**: Complete rewrite — removed non-existent `.claude/project.json` reference, now points to CLAUDE.md + TECHNICAL_SPEC.md
+- **AGENT_WORKFLOWS.md**: Added 5 service-specific workflows (add endpoint, add strategy, add broker, modify order flow, add Celery task) with file-level guidance
+- **CLAUDE.md**: Added Reference Documentation table, updated Context Loading Priority to include new docs
+
+### Comprehensive Audit & Hardening (2026-02-17)
+
+#### Fixed (CRITICAL — Money-Loss Prevention)
+- **RedisOrderSubscriber field deserialization**: Added `algo_id`, `idempotency_key`, `broker_id`, `stop_loss`, `target`, `trailing_stop_pct` — previously dropped during Redis→OMS deserialization, breaking SEBI compliance chain
+- **Fill delivery guarantees**: Fill queue increased from 1K to 10K, `put_nowait()` replaced with `put()` with 2s timeout, `FILLS_BACKPRESSURE` counter added for monitoring
+- **Redis connection failure handling**: `publish_order()` no longer raises `RuntimeError` — returns `False` with CRITICAL log + `ORDER_PUBLISH_FAILURES` counter
+- **PositionManager Decimal migration**: `avg_entry_price`, `unrealized_pnl`, `realized_pnl` migrated from `float` to `Decimal` to prevent accumulation errors over many trades
+- **Kill switch squareoff**: `halt_engine()` now triggers emergency position squareoff via callback to `EODHandler.execute_squareoff()`
+
+#### Fixed (HIGH — Architecture)
+- **Position recovery on restart**: Engine reads Redis position snapshots on startup and warns if open positions exist from a previous session
+- **Order acknowledgment processing**: Engine now subscribes to `orders:ack` channel and logs rejections at ERROR level
+- **Tick data validation**: Feed processor now validates: price>0, volume>=0, timestamp not in future, bid<=ask, price deviation <20%
+- **Duplicate detection unbounded growth**: Both `DuplicateOrderCheck` (chetak-risk-common) and `RiskLayer3` now use TTL-based dicts instead of ever-growing sets
+- **OMS heartbeat**: Engine publishes/checks heartbeat key in Redis, blocks new orders when OMS is unavailable
+- **Protobuf zero-subscriber optimization**: `broadcast_tick()` short-circuits when no gRPC subscribers exist, avoiding unnecessary protobuf object allocation
+- **Order rate limiting**: Token-bucket rate limiter added (10/s per strategy, 50/s aggregate) with `ORDER_RATE_LIMITED` counter
+
+#### Fixed (Documentation)
+- **Event Sourcing status corrected**: Architecture docs updated from "DONE" to "PACKAGE BUILT — NOT INTEGRATED" for both Event Sourcing and CQRS
+- **Strategy Engine Architecture doc**: Removed aspirational `EventPublisher` claims, clarified current Redis pub/sub write path
+- **OMS Architecture doc**: Removed "no direct DB writes" claim, documented actual write path
+- **HLD/LLD doc**: Corrected CQRS write path description
+- **IMPLEMENTATION_STATUS.md**: Added Kafka Topics reference table, audit hardening section with 12 fixes
+- **README.md**: Removed `cp .env.example .env` (file doesn't exist)
+
+#### Fixed (Agent/Skills/Hooks)
+- **performance-analyzer.md**: Fixed 4 broken Key File paths to match actual codebase structure
+- **compliance-reviewer.md**: Added YAML frontmatter, specific file paths for OTR/audit/kill-switch
+- **trading-systems-reviewer.md**: Fixed `risk_manager.py` → `risk/registry.py` + `guards/kill_switch.py`
+- **docker-reviewer.md**: Fixed package count 9→11
+- **strategy-scaffold SKILL.md**: Fixed `StrategyBase` → `BaseStrategy` (matches actual export)
+- **deploy-check SKILL.md**: Added gRPC health check and Redis connectivity check
+- **QCLAW hook**: Expanded prohibited imports to include `grpc`, `aioredis`, `confluent_kafka`, `requests`, `aiohttp`, `fyers_apiv3`, `kiteconnect`
+- **settings.json deny rules**: Added `rm -rf`, `docker system prune`, `docker compose down -v`, `git clean -f`
+- **settings.local.json**: Cleaned up ~20 session-artifact entries (shell fragments, tmp file paths, hook testing)
+
+### Structural Refactoring Phase 2 (2026-02-17)
+
+#### Added
+- **`chetak-stubs` shared package** (`packages/chetak-stubs/`): Consolidated gRPC/protobuf stubs from 3 service-local `generated/` directories into a single shared package. Services import via `from chetak_stubs.marketdata.v1 import tick_service_pb2`
+- **`chetak-analytics-common` shared package** (`packages/chetak-analytics-common/`): Canonical implementations of `sharpe_ratio()`, `max_drawdown_pct()`, `max_drawdown_abs()`, `profit_factor()`, `win_rate()`, `expectancy()`, `consecutive_streaks()` — parameterized for variance type, risk-free rate, and annualization factor
+- **28 new analytics tests** (`packages/chetak-analytics-common/tests/test_metrics.py`): Sharpe ratio (7 tests), drawdown (7), profit factor (4), win rate (3), expectancy (3), consecutive streaks (4)
+- **OMS `lifecycle/` subdir** (`services/backend/src/oms/lifecycle/`): `OrderRouter`, `OrderLifecycle`, `FillTracker` with re-export `__init__.py`
+- **OMS `guards/` subdir** (`services/backend/src/oms/guards/`): `KillSwitch`, `RiskLayer3`, `SlippageMonitor`, `AlgoRegistryValidator` with re-export `__init__.py`
+- **OMS `monitoring/` subdir** (`services/backend/src/oms/monitoring/`): `BusinessMetrics`, `Reconciliation` with re-export `__init__.py`
+
+#### Refactored
+- **Protobuf stub generation** (`scripts/generate_protos.py`): Rewritten to target single `packages/chetak-stubs/` location instead of 3 service directories
+- **Strategy engine analytics** (`analytics/performance_tracker.py`): `StrategyPerformance.sharpe_ratio` now delegates to `chetak_analytics_common.sharpe_ratio()` (sample variance, rf=0)
+- **Simulation analytics** (`backtesting/performance.py`): `PerformanceCalculator.calculate()` delegates Sharpe, drawdown, streaks to shared functions (population variance, rf=6%)
+- **Backend analytics** (`analytics/performance_attribution.py`): `PerformanceAttributionEngine` delegates Sharpe and drawdown to shared functions (population variance, rf=0)
+- **Risk checks extracted** to `chetak-risk-common`: `RiskCheck` ABC, `RiskContext`, `RiskPipeline`, 4 builtin checks (`DuplicateOrderCheck`, `MaxOrderValueCheck`, `DailyOrderLimitCheck`, `PositionConcentrationCheck`). Backend `oms/risk/registry.py` and `oms/risk/checks/builtin_checks.py` become thin re-exports
+- **Feed-processor restructured**: 4 orphan root files moved into `grpc/`, `processors/`, `config/` subdirs
+- **Worker restructured**: 6 orphan root files moved into `core/`, `projections/`, `compliance/` subdirs
+- **Indicator engine relocated**: `indicator_engine.py` moved from strategy-engine root to `indicators/` subdir
+- **Dockerfile.deps-base**: Updated from 9 to 11 shared packages (added chetak-stubs, chetak-analytics-common)
+
+#### Removed
+- **3 duplicate `generated/` directories**: gRPC stubs removed from `services/feed-processor/src/generated/`, `services/strategy-engine/src/generated/`, `services/backend/src/generated/` (replaced by `chetak-stubs`)
+- **~900 lines of duplicate analytics code**: Inline Sharpe ratio, drawdown, and streak calculations across 3 services replaced by shared function calls
+
+### Fundamentals DI + CI Security Hardening (2026-02-17)
+
+#### Added
+- **`FundamentalDataProvider`** (`services/strategy-engine/src/data/fundamental_provider.py`): Strategy DI dependency for querying fundamental data (PE, PB, sector, 52w range) via backend API with daily in-memory cache
+- **Engine DI registry**: `fundamental_provider` registered alongside `model_server` — strategies declare `required_deps = ("fundamental_provider",)` to receive it
+- **8 new tests** (`test_fundamental_provider.py`): Caching, cache miss, 404 handling, network errors, refresh behavior, close
+- **AgentShield CI job** (`.github/workflows/security-scan.yml`): Automated agent config audit on PRs touching `.claude/**` — fails on critical findings
+- **PreToolUse hooks** (`.claude/settings.json`): Blocks `Edit`/`Write` to `.env`, `credentials.json`, secrets, `.pem`, `.key` files
+
+#### Changed
+- **`fundamental_data` table**: Applied schema to running vault (3 sample symbols: RELIANCE, TCS, INFY)
+- **Strategy engine**: 214 tests passing (206 existing + 8 new)
+
+### Claude Code Agent Tooling + Financial Services Enhancements (2026-02-17)
+
+#### Added
+- **5 specialized Claude Code agents** (`.claude/agents/`): security-reviewer, database-reviewer, trading-systems-reviewer, docker-reviewer, performance-analyzer — each with Chetak-specific review criteria and read-only tool access
+- **Portfolio analysis skill** (`.claude/skills/portfolio-analysis/`): User-invocable `/portfolio-analysis` skill that queries live TimescaleDB data via backend API or direct DB connection
+- **Daily performance narrative** (`services/worker/src/tasks/daily_narrative.py`): Rich strategy-attributed EOD report with P&L attribution, top movers, risk snapshot, open positions — sent via Telegram at 15:50 IST
+- **Compliance report generator** (`services/worker/src/tasks/compliance_report.py`): Automated weekly SEBI compliance reporting with OTR per algo, order quality metrics, risk events, execution quality — scheduled Fridays 16:00 IST
+- **Compliance report API endpoint** (`POST /api/v1/audit/compliance-report`): On-demand compliance report generation via Celery async task
+- **Fundamental data model** (`packages/chetak-models/src/chetak_models/fundamental.py`): `FundamentalData` dataclass for PE, PB, market cap, sector, earnings, dividend yield, 52-week range
+- **Fundamental data DB table** (`infrastructure/timescaledb/init.sql`): `fundamental_data` table with sector index
+- **Fundamental data repository** (`services/backend/src/repositories/`): `FundamentalDataRepository` ABC + `PgFundamentalDataRepository` implementation with upsert
+- **Fundamentals API endpoint** (`GET /api/v1/market-data/fundamentals/{symbol}`): Query fundamental data per symbol
+- **NSE fundamentals ingestion script** (`scripts/ingest_fundamentals.py`): Scrapes NSE India for NIFTY 50 fundamentals, upserts into DB
+- **Portfolio query script** (`scripts/portfolio_query.py`): CLI tool for quick portfolio analysis (summary, positions, pnl, risk, compliance)
+- **AgentShield security scan** (`docs/security/agentshield-report.md`): Baseline security audit of `.claude/` configuration — Grade B (75/100)
+
+#### Changed
+- **Celery beat schedule**: Added `daily-narrative-report` (15:50 IST) and `weekly-compliance-report` (Friday 16:00 IST) task schedules
+- **`.claude/settings.json`**: Added permissions deny rules for destructive operations (chmod 777, git push --force, git reset --hard)
+
+### Shared Infrastructure Consolidation (2026-02-17)
+
+#### Added
+- **`chetak-infra-common` shared package** (`packages/chetak-infra-common/`): Centralized Redis and Kafka client management with production defaults
+- **`RedisManager`**: Multi-DB lazy connection manager keyed by `(db, decode_responses)` tuple, convenience properties for OMS(5)/cache(3)/feed(1)/ML(4), async context manager support
+- **`KafkaProducerManager`**: Managed `AIOKafkaProducer` with production defaults (lz4 compression, `acks="all"`, `linger_ms=5`, orjson value serializer), `publish()` (durable with `send_and_wait`) and `fire_and_forget()` (low-latency)
+- **17 new tests** for `chetak-infra-common`: 8 RedisManager + 9 KafkaProducerManager
+
+#### Fixed
+- **Strategy engine Kafka compression bug**: `KafkaEventProducer` was creating `AIOKafkaProducer` without `compression_type="lz4"` and `acks="all"` — signals and risk events were sent uncompressed without full broker acknowledgement
+- **Feed processor Redis DB mismatch**: Was connecting to DB 0 instead of DB 1 (Feed/Ticks DB)
+- **Projection worker Redis DB mismatch**: Was connecting to DB 0 instead of designated DB
+- **Docker build failure**: Removed `chetak-infra-common` from 5 service `requirements.txt` files — shared packages are pre-installed in `deps-base` `/install` prefix and must not be listed in service requirements (pip tries PyPI resolution and fails). Added to `requirements-dev.txt` as `-e ../../packages/chetak-infra-common` for local development.
+
+#### Refactored
+- **Backend** (`redis_client.py`, `kafka_client.py`): Thin re-exports from `chetak_infra_common` (backward compatible)
+- **Strategy Engine** (5 files): `KafkaEventProducer`, `OrderPublisher`, `PositionReporter`, `StrategyExecutionEngine`, `ModelServer` — all Redis/Kafka via injected managers
+- **Feed Processor** (`processor.py`, `dispatcher.py`): Redis via `RedisManager.get(1)`, Kafka via `KafkaProducerManager` with `enable_idempotence=True`
+- **Worker** (`projection_worker.py`, `maintenance_tasks.py`, `compliance_worker.py`): Redis/Kafka health checks and compliance publisher standardized
+- **Simulation** (`live_tick_consumer.py`, `engine.py`, `backtest_routes.py`): All Redis via `RedisManager.get(db)`
+- **Docker `Dockerfile.deps-base`**: Added 9th shared package to base image
+
+#### Verified
+- **Live market test (2026-02-17 14:50 IST)**: All 15 containers healthy after rebuild. `chetak_infra_common.kafka_producer` confirmed active in feed processor. Tick pipeline: ~34 ticks/s from Fyers, ~12 ticks/s to engine, 0 dropped.
+
+### Strategy Engine Architecture Upgrade (2026-02-17)
+
+#### Fixed (P0)
+- **EOD consolidation**: Merged duplicate `eod_manager.py` into `positions/eod_handler.py`; deleted `eod_manager.py`
+- **EOD pending order cancellation**: Implemented via Redis `orders:cancel` pub/sub channel
+- **ML strategy hardcode removed**: Replaced `if strategy_type == "ml_signal"` with DI pattern using `required_deps` class attribute + `_dep_registry`
+- **Silent data loss**: Added `TICKS_DROPPED`, `FILLS_DROPPED`, `TICK_QUEUE_SIZE`, `FILL_QUEUE_SIZE` Prometheus metrics; log warnings on drop
+
+#### Added (P1 — Autonomous Engine)
+- **Daily Lifecycle Orchestrator** (`lifecycle/daily_orchestrator.py`): Timer-based state machine with 6 market phases (OVERNIGHT → PRE_MARKET → PRE_OPEN → MARKET_OPEN → EOD → POST_MARKET)
+- **Self-Healing Health Monitor** (`lifecycle/health_monitor.py`): 5-level graduated response (HEALTHY → WARNING → THROTTLED → PAUSED → HALTED) with auto-restart
+- **Performance Tracker** (`analytics/performance_tracker.py`): Per-strategy metrics — win rate, Sharpe ratio, max drawdown, expectancy, profit factor, signal accuracy
+- **Strategy Warm-Up** (`lifecycle/warmup.py`): Replays last N candles from TimescaleDB to populate indicator state before live trading
+
+#### Added (P2 — Execution & Analytics)
+- **Shared IndicatorEngine**: Single engine in `StrategyExecutionEngine`, pre-computes indicators once per tick, injects via `_indicator_state`
+- **Advanced Position Sizing** (`position_manager.py`): Kelly, half-Kelly, volatility-adjusted, fixed-fractional methods from `chetak_strategies.position_sizing`
+- **Paper Trading Mode**: `paper_mode` config flag; `OrderPublisher` simulates fills with configurable slippage
+- **Strategy Scheduler** (`lifecycle/strategy_scheduler.py`): DB-driven auto-deploy with time windows, VIX conditions, expiry-day awareness
+- **Trade Journal** (`analytics/trade_journal.py`): Full signal → order → fill → exit lifecycle with R-multiple, MAE, MFE
+
+#### Added (P3 — New Features)
+- **Trailing Stop Engine** (`risk/stop_manager.py`): Fixed, trailing-%, trailing-ATR, time-based, Chandelier stop types
+- **ML Model Auto-Rotation** (`ml/model_server.py`): Champion/challenger pattern with accuracy tracking and auto-promotion
+- **Correlation Monitor** (`analytics/correlation_monitor.py`): Rolling Pearson correlation between strategy signals, diversification score
+- **ChartInk Auto-Scanner** (`external/chartink_scanner.py`): HTTP scanner at 9:20 AM IST, auto-injects results into ChartInk920Strategy
+- **A/B Testing Framework** (`lifecycle/ab_tester.py`): Live vs shadow variant comparison, auto-promote winner after N days
+
+#### Added (P4 — Infrastructure Hardening)
+- **Multi-Timeframe Indicators** (`config.py`, `engine.py`): Configurable `indicator_timeframes` (default `["1m", "5m", "15m"]`), `get_timeframe_indicators()` API
+- **Parameter Optimizer** (`optimization/param_optimizer.py`): Grid search and random search over strategy parameter space with Sharpe/PnL/profit factor fitness metrics
+- **Sandbox Hardening** (`strategies/custom.py`): 30+ forbidden modules, 12 forbidden builtins, AST-level escape pattern detection, 50KB code size limit
+- **Dynamic gRPC Subscription** (`communication/grpc_tick_consumer.py`): `subscribe()`/`unsubscribe()` with soft reconnect instead of full stream restart
+
+### Improvement Roadmap Phase 6 — Performance Benchmarks (2026-02-17)
+
+#### Added
+- **Tick throughput benchmark** (`tests/load/tick_throughput_bench.py`): In-process strategy engine benchmark measuring ticks/sec with configurable strategies, symbols, and tick count. Results: 31K ticks/sec (3 strategies, 10 symbols), 20K ticks/sec (5 strategies, 20 symbols)
+- **Strategy engine k6 scenario** (`tests/load/k6/scenarios/strategy-engine-bench.js`): Health polling and Prometheus metrics scrape load test for the engine's HTTP endpoints
+
+### Improvement Roadmap Phase 5 — Observability (2026-02-17)
+
+#### Added
+- **structlog configuration** (`chetak_config_common/logging.py`): Shared structured logging setup with JSON output (production) or colored console (dev), stdlib backward-compatibility via `ProcessorFormatter`, service-level context binding via contextvars
+- **structlog dependency** added to `chetak-config-common` (`structlog>=24.0`)
+- **OTel trace spans** on strategy engine hot path: `evaluate_tick` (indicator computation), `handle_signal` (signal → risk → order), `process_fill` (fill processing + P&L recording)
+- **15 new tests** for structlog configuration (`test_logging.py`): configure, get_logger, contextvars binding, stdlib compatibility
+
+### Improvement Roadmap Phase 4 — Shared Utilities (2026-02-17)
+
+#### Added
+- **async_retry utility** (`chetak_config_common/retry.py`): Decorator + helper for async retry with exponential backoff, jitter, configurable retryable exceptions — replaces 10+ hand-rolled retry implementations across the codebase
+- **Generic Registry[T]** (`chetak_config_common/registry.py`): Type-safe generic registry base class with `register()/get()/list_all()` — replaces 5 identical dict-based registry implementations
+
+#### Refactored
+- **Strategy registry** migrated to `Registry[BaseStrategy]` (chetak-strategies)
+- **Indicator registry** migrated to `Registry[BaseIndicator]` (chetak-strategies)
+- **Execution adapter registry** migrated to `Registry[BrokerExecutionBase]` (backend OMS)
+- **Order type registry** migrated to `Registry[OrderTypeHandler]` (backend OMS)
+- **Notification channel registry** migrated to `Registry[NotificationChannel]` (worker)
+- All migrations are backward-compatible — existing imports (`STRATEGY_REGISTRY`, `register_strategy`, etc.) continue to work unchanged
+
+### Improvement Roadmap Phases 1-3 (2026-02-16)
+
+#### Refactored
+- **DI factories** (`deps.py`): Return ABC types (`OrderRepository`, etc.), lazy-import concrete `Pg*` inside function body
+- **OrderAckFactory** (`oms/models.py`): Static factory with `.accepted()/.rejected()/.cancelled()/.duplicate()` replacing inline `OrderAck(...)` across gateway
+- **Guard methods** (`gateway.py`): Extracted kill-switch, algo_id, and idempotency checks into private methods; `submit_order` reduced from ~120 to ~40 lines
+- **Protocol types** (`order_lifecycle.py`): `DBPool`, `EventBus`, `PubSubChannel` replace `Any | None` for infrastructure deps
+- **json_col utility** (`repositories/mapper.py`): Replaced ~30 inline `json.loads(row["x"]) if isinstance(...)` patterns
+- **OrderRouter public API**: Added `get_broker_positions()` and `get_broker_order_status()` methods
+- **Prometheus metrics dedup** (`oms/metrics.py`): Re-exports from `business_metrics.py` instead of defining duplicate metrics
+
+#### Added
+- **GitHub Actions CI** (`.github/workflows/ci.yml`): 3-job pipeline (lint-python, test-backend, test-frontend)
+- **5 new test files**: test_deps_return_types, test_order_ack_factory, test_order_router_api, test_lifecycle_protocols, test_repo_mapper
+
+#### Improved
+- **CLAUDE.md**: Trimmed from 369 to 229 lines; added OMS Code Patterns and Gotchas; removed stale machine-local links, redundant model selection, and unregistered skills table
+
+### Context7 Recommendations: 6 Infrastructure Enhancements (2026-02-16)
+
+#### Added
+- **Backtest Redis Persistence** (Task #1): Replaced in-memory `_results` dict with Redis DB 3 persistence using `orjson` serialization, pipeline writes, 24h TTL, and hash-based index for listing
+- **ML Model Auto-Expiry** (Task #2): Added `__keyevent@4__:expired` keyspace notification listener to `ModelServer` -- automatically removes stale models from inference cache when Redis TTL expires
+- **XGBoost JSON Serialization** (Task #3): `ModelPublisher` now uses XGBoost native `save_raw(raw_format="json")` instead of pickle for XGBoost models (versionable, secure, human-readable). Pickle fallback for LightGBM/sklearn. `ModelServer` auto-detects format via metadata
+- **Multi-Symbol ML Training** (Task #5): Added `train_models_batch` Celery task using `group()` fan-out for parallel training across 10 default symbols. Updated beat schedule from single-symbol to batch
+- **Shared OTel Tracing** (Task #6): Created `chetak_config_common.tracing` module with `configure_tracing()`, `trace_span()`, `instrument_fastapi()`, `instrument_redis()`. Wired into strategy-engine, simulation, and worker services. OTel deps added to 3 service requirements
+
+## [2.1.0] - 2026-02-17 (Cavalry Edition)
+
+### Project Rename + Cavalry Theme
+- **Docker Compose `name: chetak`**: Project now produces `chetak-*` image/container names (was `docker-*`).
+- **Cavalry-themed service codenames**: vault (TimescaleDB), pulse (Redis), herald (Kafka), scout (feed-processor), forge (backend), brain (strategy-engine), rider (worker), guru (worker-ml), scribe (worker-projection), sentinel (worker-compliance), arena (simulation), visor (frontend), watchtower (prometheus), mirror (grafana), bugle (alertmanager), chronicle (loki), tracker (promtail), tracer (tempo), messenger (telegram-bot).
+- **All hostname references updated**: Python config defaults, monitoring configs (Prometheus, AlertManager, Grafana datasources, Promtail, dashboards), `.env.example`, test assertions.
+- **Volume names updated**: vault-data, pulse-data, herald-data, watchtower-data, mirror-data, chronicle-data, tracer-data.
+
+### Build Optimization
+- **Shared base image `chetak/deps-base:dev`**: All 11 shared packages installed once; service Dockerfiles inherit via `FROM chetak/deps-base:dev`. Eliminates ~6 min redundant installs across 8 services.
+- **BuildKit pip cache mounts**: All Dockerfiles use `--mount=type=cache,target=/root/.cache/pip` for 30-60% faster rebuilds.
+- **CPU-only PyTorch**: `worker-ml` (guru) uses `--extra-index-url https://download.pytorch.org/whl/cpu` — image drops from ~6 GB to ~1.5 GB.
+- **Build script**: `scripts/build.sh` builds deps-base first, then all services in parallel.
+- **Named images**: All custom services now have explicit `image:` tags (e.g., `chetak/forge:dev`, `chetak/brain:dev`).
+
 ## [2.0.0] - 2026-02-16 (QCLAW Architecture)
 
 ### Major Architecture Upgrade
@@ -21,7 +884,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added `worker-projection` and `worker-compliance` services.
 - Configured Kafka in KRaft mode with 4 core topics (`orders`, `positions`, `signals`, `risk`).
 
-## [Unreleased]
+### Agentic Infrastructure
+- **Unified Config**: Established `.claude/project.json` as Single Source of Truth for all AI agents.
+- **Workflow Standardization**: Published `docs/AGENT_WORKFLOWS.md` for consistent Architect/Implementer/Debugger agent behavior.
+- **Container Audit**: Verified Docker implementation against QCLAW specs (score 9/10).
+
+### Container Enhancements
+- **Frontend Runtime Config**: Wired `lib/api.ts` to read `API_BASE_URL` from `window.__ENV__` runtime config (was hardcoded `/api/v1`). Build-once, deploy-anywhere pattern fully operational.
+- **Auto-Migrations**: Added `backend-migrator` init service to `docker-compose.yml`. Runs `alembic upgrade head` before backend starts. Backend now depends on migration completion.
+
+### Docker Runtime Fixes (2026-02-16)
+
+#### Fixed
+- **worker-ml build**: Added cmake to Dockerfile.ml, bumped ML deps (xgboost 2.1.3, lightgbm 4.5.0, scikit-learn 1.5.2, onnx 1.17.0, onnxruntime 1.20.1, torch 2.4.1) for Python 3.12 prebuilt wheels
+- **strategy-engine build**: Unpinned grpcio from 1.60.0 to >=1.63.2 (OTel exporter compatibility)
+- **strategy-engine protobuf**: Downgraded pb2 gencode version check from 6.31.1 to 5.29.0 (OTel requires protobuf <6)
+- **Loki config**: Removed unsupported `overrides` field (Loki 2.9.0 doesn't support it, 3.x only)
+- **worker-projection crash**: Made `BaseEvent.event_type` `kw_only=True` to fix dataclass field ordering with subclass non-default fields
+- **worker-compliance crash**: Added `lz4==4.3.3` to worker requirements for Kafka compression
+- **Frontend entrypoint**: Added `sed -i 's/\r$//'` to Dockerfile to strip Windows CRLF from docker-entrypoint.sh
+- **Backend validation handler**: Stringify non-serializable `ValueError` objects in `exc.errors()` before `JSONResponse` (fixes `test_place_order_requires_price`)
+- **DB migrations**: Applied `003_algo_registry` and `004_add_algo_id_to_orders` to running TimescaleDB instance
+
+#### Changed
+- `docker-compose.yml`: Redis now starts with `--notify-keyspace-events Ex` for keyspace expiry notifications
+- `celery_app.py`: Beat schedule `train-ml-models-daily` now uses `worker.train_models_batch` (was `worker.train_model` for single symbol)
+- `model_publisher.py`: Tracks `serialization_format` in model metadata (always written, even when metadata is None)
+- `model_server.py`: `_deserialize()` now accepts `serialization_format` parameter for format-aware deserialization
+
+### Strategy Engine Audit & Bug Fixes (2026-02-16)
+
+#### Fixed
+- **SEBI Compliance**: `order_publisher.py` now serializes `algo_id`, `broker_id`, `idempotency_key`, `trailing_stop_pct` — previously dropped during Redis publish
+- **Code Duplication**: Extracted `_stamp_algo_id()` helper in `engine.py`, replacing 30 lines of duplicate OrderRequest reconstruction
+- **EOD Handler**: Added warning log for unimplemented pending order cancellation (`eod_handler.py`)
+- **Config Consistency**: Migrated `EngineConfig` from raw `BaseSettings` to `ChetakBaseSettings` (aligned with backend/worker/simulation)
+- **Main.py Cleanup**: Replaced unnecessary `getattr()` calls with direct field access
+
+#### Added
+- Risk policy loading from DB at startup — `PreTradeValidator` now applies global risk policies from `risk_policies` table
 
 ### Startup Wiring: Broker Initialization & Config Loading (2026-02-16)
 

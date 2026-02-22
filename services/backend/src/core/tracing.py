@@ -18,16 +18,17 @@ logger = logging.getLogger(__name__)
 # Lazy imports -- only when tracing is configured
 _tracer = None
 _meter = None
+_provider = None
 _configured = False
 
 
 def configure_tracing(
     service_name: str = "chetak-backend",
-    otlp_endpoint: str = "http://tempo:4317",
+    otlp_endpoint: str = "http://tracer:4317",
     environment: str = "development",
 ) -> None:
     """Initialize OpenTelemetry tracing with OTLP exporter."""
-    global _tracer, _meter, _configured
+    global _tracer, _meter, _provider, _configured
 
     try:
         from opentelemetry import trace, metrics
@@ -48,8 +49,14 @@ def configure_tracing(
         # Tracing
         exporter = OTLPSpanExporter(endpoint=otlp_endpoint, insecure=True)
         provider = TracerProvider(resource=resource)
-        provider.add_span_processor(BatchSpanProcessor(exporter))
+        provider.add_span_processor(BatchSpanProcessor(
+            exporter,
+            max_queue_size=2048,
+            schedule_delay_millis=5000,
+            max_export_batch_size=512,
+        ))
         trace.set_tracer_provider(provider)
+        _provider = provider
         _tracer = trace.get_tracer(service_name)
 
         # Metrics
@@ -194,6 +201,18 @@ def inject_trace_headers(headers: dict[str, str] | None = None) -> dict[str, str
     except (ImportError, Exception):
         pass
     return headers
+
+
+def shutdown_tracing() -> None:
+    """Flush remaining spans and shut down the tracer provider."""
+    global _provider  # noqa: PLW0603
+
+    if _provider is not None:
+        try:
+            _provider.shutdown()
+        except Exception:
+            logger.exception("Failed to shut down tracer provider")
+        _provider = None
 
 
 class TracingMiddleware:

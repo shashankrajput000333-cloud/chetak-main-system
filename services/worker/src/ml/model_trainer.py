@@ -65,7 +65,7 @@ def _generate_labels(closes: np.ndarray, forward_bars: int = _FORWARD_BARS) -> n
 class ModelTrainer:
     """Offline ML model training pipeline."""
 
-    def __init__(self, database_url: str = "", redis_url: str = "redis://redis:6379/4") -> None:
+    def __init__(self, database_url: str = "", redis_url: str = "redis://pulse:6379/4") -> None:
         self._database_url = database_url
         self._redis_url = redis_url
         self._feature_engineer = OfflineFeatureEngineer()

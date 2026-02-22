@@ -20,6 +20,9 @@ An Architecture Decision Record captures an important architectural decision alo
 | [ADR-003](ADR-003-redis-db-allocation.md) | Redis Database Allocation | Accepted | 2026-02-14 |
 | [ADR-004](ADR-004-timescaledb-time-series.md) | TimescaleDB for Time-Series Data | Accepted | 2026-02-14 |
 | [ADR-005](ADR-005-price-as-bigint.md) | Store Prices as BIGINT (Paisa) | Accepted | 2026-02-14 |
+| [ADR-006](ADR-006-event-sourcing-kafka.md) | Event Sourcing with Kafka | Accepted | 2026-02-17 |
+| [ADR-007](ADR-007-shared-deps-base-image.md) | Shared deps-base Docker Image | Accepted | 2026-02-17 |
+| [ADR-008](ADR-008-cavalry-service-naming.md) | Cavalry-Themed Service Naming | Accepted | 2026-02-17 |
 
 ## Creating a New ADR
 

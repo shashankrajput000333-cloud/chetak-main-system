@@ -1,18 +1,11 @@
 # ── Stage 1: Builder ─────────────────────────────────────────────
 # Build context: repo root (set in docker-compose.yml)
-FROM python:3.12-slim AS builder
+FROM chetak/deps-base:dev AS builder
 WORKDIR /build
 
-# Install shared packages from monorepo
-COPY packages/chetak-models /tmp/packages/chetak-models
-COPY packages/chetak-config-common /tmp/packages/chetak-config-common
-RUN pip install --no-cache-dir --prefix=/install \
-    /tmp/packages/chetak-models \
-    /tmp/packages/chetak-config-common
-
-# Install service dependencies
+# Install service dependencies (BuildKit cache mount)
 COPY services/telegram-bot/requirements.txt .
-RUN pip install --no-cache-dir --prefix=/install -r requirements.txt
+RUN --mount=type=cache,target=/root/.cache/pip pip install --prefix=/install -r requirements.txt
 
 # ── Stage 2: Runtime ─────────────────────────────────────────────
 FROM python:3.12-slim

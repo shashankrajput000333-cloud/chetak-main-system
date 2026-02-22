@@ -9,8 +9,9 @@ Starts all components in order:
   6. Start StrategyExecutionEngine
   7. Deploy strategies loaded from DB
   8. Start gRPC tick consumer (Pod 4)
-  9. Enter main tick loop
- 10. On SIGINT/SIGTERM -> graceful shutdown
+  9. Start config hot reload listener (Redis pub/sub)
+ 10. Enter main tick loop
+ 11. On SIGINT/SIGTERM -> graceful shutdown
 """
 from __future__ import annotations
 
@@ -22,13 +23,18 @@ import threading
 
 import uvicorn
 
+from chetak_config_common.tracing import configure_tracing, instrument_redis, shutdown_tracing
+
 from .communication.control_plane import ControlPlaneServer
 from .communication.db_reader import DatabaseReader
 from .communication.kafka_producer import KafkaEventProducer
+from .communication.kill_switch_sync import KillSwitchSync
 from .config import EngineConfig
 from .engine import StrategyExecutionEngine
 from .health import app as health_app
 from .health import configure as configure_health
+from .lifecycle.daily_orchestrator import DailyOrchestrator
+from .lifecycle.warmup import WarmupManager
 from .models import StrategyConfig
 
 logger = logging.getLogger(__name__)
@@ -57,10 +63,10 @@ def _start_health_server(port: int) -> None:
 
 async def _load_strategies_from_db(config: EngineConfig) -> list[StrategyConfig]:
     """Connect to TimescaleDB and load enabled strategy configs."""
-    dsn = getattr(config, "database_url", "")
+    dsn = config.database_url
     if not dsn:
         # Fallback: construct from environment convention
-        dsn = "postgresql://chetak:chetak@timescaledb:5432/trading_db"
+        dsn = "postgresql://chetak:change-me-local@vault:5432/trading_db"
 
     db_reader = DatabaseReader(dsn=dsn)
     try:
@@ -74,6 +80,11 @@ async def _load_strategies_from_db(config: EngineConfig) -> list[StrategyConfig]
 
 
 async def _run(config: EngineConfig) -> None:
+    # OpenTelemetry distributed tracing (sends to Tempo via OTLP)
+    otlp_endpoint = getattr(config, "otlp_endpoint", "") or "http://tracer:4317"
+    configure_tracing(service_name="chetak-strategy-engine", otlp_endpoint=otlp_endpoint)
+    instrument_redis()
+
     engine = StrategyExecutionEngine(config)
     configure_health(engine)
 
@@ -95,15 +106,37 @@ async def _run(config: EngineConfig) -> None:
 
     kafka_producer: KafkaEventProducer | None = None
     control_plane: ControlPlaneServer | None = None
+    orchestrator: DailyOrchestrator | None = None
+    orch_task: asyncio.Task | None = None
+    kill_switch_sync: KillSwitchSync | None = None
 
     try:
         await engine.start()
 
+        # ── Kill Switch Sync (bidirectional OMS ↔ Engine) ────────────
+        try:
+            kill_switch_sync = KillSwitchSync(
+                kill_switch=engine._kill_switch,
+                redis_manager=engine._redis_manager,
+            )
+            await kill_switch_sync.start_listener()
+            logger.info("Kill switch sync listener started (OMS ↔ Engine)")
+        except Exception:
+            logger.warning("Kill switch sync failed to start -- engine won't receive OMS kill switch events")
+            kill_switch_sync = None
+
+        # ── Restore performance data from Redis (E4) ─────────────────
+        try:
+            await engine._performance_store.restore_tracker(engine._performance_tracker)
+        except Exception:
+            logger.warning("Performance restore failed — starting with empty history")
+
         # ── Kafka Event Producer ──────────────────────────────────────
-        kafka_bootstrap = getattr(config, "kafka_bootstrap", "kafka:9092")
+        kafka_bootstrap = config.kafka_bootstrap
         try:
             kafka_producer = KafkaEventProducer(bootstrap_servers=kafka_bootstrap)
             await kafka_producer.start()
+            engine._kafka_producer = kafka_producer
             logger.info("Kafka event producer started: %s", kafka_bootstrap)
         except Exception:
             logger.warning("Kafka producer failed to start -- signals will not be published to Kafka")
@@ -144,6 +177,39 @@ async def _run(config: EngineConfig) -> None:
                 )
             )
 
+        # ── Load risk policies from DB ────────────────────────────────
+        try:
+            dsn = config.database_url
+            db_reader = DatabaseReader(dsn=dsn)
+            await db_reader.connect()
+            policies = await db_reader.load_risk_policies()
+            await db_reader.close()
+            if policies:
+                # Apply first matching global policy to pre-trade validator
+                for policy in policies:
+                    if policy.scope == "global":
+                        engine._pre_trade.max_position_size = policy.engine.max_position_size
+                        engine._pre_trade.max_order_value = policy.max_order_value_inr
+                        engine._pre_trade.max_price_deviation_pct = policy.engine.max_price_deviation_pct
+                        engine._pre_trade.max_exposure = policy.engine.max_exposure_inr
+                        logger.info("Applied global risk policy from DB")
+                        break
+        except Exception:
+            logger.warning("Failed to load risk policies from DB -- using config defaults")
+
+        # ── Warm up strategies with historical data ──────────────────
+        try:
+            warmup_mgr = WarmupManager(db_url=config.database_url)
+            warmup_results = await warmup_mgr.warmup_all(
+                engine._strategies, engine._strategy_configs,
+            )
+            for sid, syms in warmup_results.items():
+                total = sum(syms.values())
+                if total > 0:
+                    logger.info("Warmed up %s: %d candles across %d symbols", sid, total, len(syms))
+        except Exception:
+            logger.warning("Strategy warm-up failed -- starting cold")
+
         # ── Start consuming ticks from Pod 4 ──────────────────────────
         all_symbols: list[str] = []
         for cfg in engine._strategy_configs.values():
@@ -151,6 +217,23 @@ async def _run(config: EngineConfig) -> None:
         all_symbols = list(set(all_symbols))
 
         await engine.start_tick_consumer(all_symbols)
+
+        # ── Config Hot Reload Listener ─────────────────────────────────
+        try:
+            await engine.start_config_listener()
+            logger.info("Config hot reload listener activated")
+        except Exception:
+            logger.warning("Config hot reload listener failed to start -- live param updates disabled")
+
+        # ── Daily Lifecycle Orchestrator ──────────────────────────────
+        orchestrator = DailyOrchestrator(engine)
+        orch_task = asyncio.create_task(orchestrator.run(), name="daily-orchestrator")
+
+        from .lifecycle.daily_orchestrator import MarketPhase, _current_phase
+        phase = _current_phase()
+        logger.info("Market phase at startup: %s", phase.value)
+        if phase in (MarketPhase.POST_MARKET, MarketPhase.OVERNIGHT):
+            logger.info("After-hours startup — engine will wait for next market open")
 
         logger.info(
             "Strategy Engine (Pod 6) ready -- "
@@ -170,7 +253,16 @@ async def _run(config: EngineConfig) -> None:
     except Exception:
         logger.exception("Fatal error in strategy engine")
     finally:
+        # Cancel orchestrator
+        if orchestrator:
+            orchestrator.cancel()
+        if orch_task:
+            orch_task.cancel()
+
         # Graceful shutdown in order
+        if kill_switch_sync:
+            await kill_switch_sync.stop()
+
         await engine.shutdown()
 
         if control_plane:
@@ -178,6 +270,9 @@ async def _run(config: EngineConfig) -> None:
 
         if kafka_producer:
             await kafka_producer.stop()
+
+        # Flush remaining OTel spans
+        shutdown_tracing()
 
         logger.info("Strategy engine fully shut down")
 

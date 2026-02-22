@@ -1,0 +1,6 @@
+# gRPC code generation tools (NOT needed at runtime)
+# Used by: python scripts/generate_protos.py
+#
+# Must stay compatible with protobuf 5.x (pinned by fyers-apiv3, otel-proto)
+# The generated stubs validate grpcio >= version used here at runtime.
+grpcio-tools>=1.68.0,<1.69

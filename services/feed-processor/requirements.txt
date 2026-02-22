@@ -8,10 +8,9 @@ pydantic-settings>=2.6.0
 orjson==3.10.0
 xxhash==3.4.0
 
-# ── gRPC ─────────────────────────────────────────────────────────
-grpcio>=1.60.0
-grpcio-tools>=1.60.0
-protobuf>=4.25.0
+# ── gRPC (runtime only; grpcio-tools for codegen is in scripts/requirements-codegen.txt)
+grpcio>=1.68.0,<1.69
+protobuf>=5.29.0,<6
 
 # ── Data stores ──────────────────────────────────────────────────
 redis[hiredis]==5.2.0
@@ -22,7 +21,7 @@ lz4==4.3.0
 prometheus-client==0.21.0
 
 # ── Broker SDKs ──────────────────────────────────────────────────
-fyers-apiv3==3.1.7
+fyers-apiv3>=3.1.10
 kiteconnect==5.0.1
 upstox-python-sdk>=2.11.0
 pyotp==2.9.0
@@ -32,6 +31,6 @@ websocket-client==1.6.1
 requests>=2.31.0
 
 # ── Utilities ────────────────────────────────────────────────────
-setuptools>=68.0.0,<81.0.0
+setuptools==68.0.0
 structlog==24.4.0
 python-dotenv==1.0.1

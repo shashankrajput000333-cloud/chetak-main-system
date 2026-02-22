@@ -1,0 +1,38 @@
+# ── Chetak Shared Dependencies Base Image ─────────────────────────
+# Installs all 11 shared packages once. Service images inherit via:
+#   FROM chetak/deps-base:dev AS builder
+#
+# Build:
+#   docker build -f infrastructure/docker/Dockerfile.deps-base -t chetak/deps-base:dev .
+FROM python:3.12-slim AS builder
+WORKDIR /build
+
+# Build tools needed for C extensions (grpcio, numpy, etc.)
+RUN apt-get update && apt-get install -y --no-install-recommends gcc g++ && rm -rf /var/lib/apt/lists/*
+
+# Copy all 11 shared packages
+COPY packages/chetak-models          /tmp/packages/chetak-models
+COPY packages/chetak-config-common   /tmp/packages/chetak-config-common
+COPY packages/chetak-features        /tmp/packages/chetak-features
+COPY packages/chetak-strategies      /tmp/packages/chetak-strategies
+COPY packages/chetak-risk-common     /tmp/packages/chetak-risk-common
+COPY packages/chetak-broker-common   /tmp/packages/chetak-broker-common
+COPY packages/chetak-events          /tmp/packages/chetak-events
+COPY packages/chetak-projections     /tmp/packages/chetak-projections
+COPY packages/chetak-infra-common    /tmp/packages/chetak-infra-common
+COPY packages/chetak-stubs              /tmp/packages/chetak-stubs
+COPY packages/chetak-analytics-common   /tmp/packages/chetak-analytics-common
+
+# Install all shared packages into /install prefix (BuildKit cache mount)
+RUN --mount=type=cache,target=/root/.cache/pip pip install --prefix=/install \
+    /tmp/packages/chetak-models \
+    /tmp/packages/chetak-config-common \
+    /tmp/packages/chetak-features \
+    /tmp/packages/chetak-strategies \
+    /tmp/packages/chetak-risk-common \
+    /tmp/packages/chetak-broker-common \
+    /tmp/packages/chetak-events \
+    /tmp/packages/chetak-projections \
+    /tmp/packages/chetak-infra-common \
+    /tmp/packages/chetak-stubs \
+    /tmp/packages/chetak-analytics-common

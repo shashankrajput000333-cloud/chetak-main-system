@@ -1,11 +1,13 @@
 # Chetak Strategy Engine -- Detailed Architecture Document
 
-> **Implementation Status (2026-02-16):** Pod 6 (Strategy Engine) is **DONE**. 42 tests passing. All types migrated to chetak-* packages. gRPC stubs generated. Gap-fill complete (kafka_producer, db_reader, control_plane, eod_manager, custom strategy loader). **QCLAW v2.0:** Order publishing now uses `EventPublisher` → Kafka; position queries read from Redis DB 5 CQRS projections.
+> **Implementation Status (2026-02-17):** Pod 6 (Strategy Engine) is **DONE**. 214 tests passing. All types migrated to chetak-* packages. gRPC stubs generated. Comprehensive hardening complete (Phases 1-6 + audit fixes).
 
-> **Version 3.2 (QCLAW)** | Pod 6 | Strategy Execution + Risk Management + ML Inference | 2026-02-16
+> **Version 3.3 (QCLAW)** | Pod 6 | Strategy Execution + Risk Management + ML Inference | 2026-02-17
 
 > [!NOTE]
-> **QCLAW v2.0**: `OrderPublisher` now wraps `EventPublisher` from `chetak-events`, publishing `OrderPlacedEvent` to Kafka instead of direct Redis pub/sub for state changes. All `OrderRequest` objects must include `algo_id` per SEBI mandate. See `OMS_ARCHITECTURE.md` and `CLAUDE.md` for full mandate.
+> **Current Write Path**: `OrderPublisher` publishes orders to OMS via Redis pub/sub (`orders:new` channel). The OMS processes orders and writes directly to TimescaleDB. All `OrderRequest` objects must include `algo_id` per SEBI mandate.
+>
+> **Future Architecture**: `chetak-events` and `chetak-projections` packages are built but NOT YET INTEGRATED into the live order path. When integrated, `OrderPublisher` will wrap `EventPublisher` to publish events to Kafka, and reads will come from CQRS projections.
 
 ---
 

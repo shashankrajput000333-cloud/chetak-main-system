@@ -10,10 +10,12 @@ Provides multi-dimensional trade analytics:
 from __future__ import annotations
 
 import logging
-import math
 from collections import defaultdict
 from dataclasses import dataclass, field
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timedelta, timezone
+
+from chetak_analytics_common import max_drawdown_pct as _max_drawdown_pct
+from chetak_analytics_common import sharpe_ratio as _sharpe_ratio
 
 logger = logging.getLogger(__name__)
 
@@ -159,12 +161,11 @@ class PerformanceAttributionEngine:
             lambda t: f"{t.entry_time.year}-W{t.entry_time.isocalendar()[1]:02d}"
         )
 
-        # Overall Sharpe
+        # Overall Sharpe (population variance, rf=0, per-trade PnLs)
         pnls = [t.pnl for t in self._trades]
-        if len(pnls) > 1:
-            mean_pnl = sum(pnls) / len(pnls)
-            std_pnl = math.sqrt(sum((p - mean_pnl) ** 2 for p in pnls) / len(pnls))
-            report.overall_sharpe = round(mean_pnl / std_pnl * math.sqrt(252) if std_pnl > 0 else 0, 3)
+        report.overall_sharpe = round(
+            _sharpe_ratio(pnls, risk_free_rate=0.0, periods_per_year=252, sample_variance=False), 3
+        )
 
         return report
 
@@ -188,13 +189,11 @@ class PerformanceAttributionEngine:
             win_rate = len(wins) / len(pnls) * 100 if pnls else 0
             expectancy = sum(pnls) / len(pnls) if pnls else 0
 
-            # Sharpe (annualized from per-trade)
-            if len(pnls) > 1:
-                mean_p = sum(pnls) / len(pnls)
-                std_p = math.sqrt(sum((p - mean_p) ** 2 for p in pnls) / len(pnls))
-                sharpe = mean_p / std_p * math.sqrt(min(252, len(pnls))) if std_p > 0 else 0
-            else:
-                sharpe = 0
+            sharpe = _sharpe_ratio(
+                pnls, risk_free_rate=0.0,
+                periods_per_year=min(252, len(pnls)),
+                sample_variance=False,
+            )
 
             results.append(DimensionMetrics(
                 dimension=dim,
@@ -226,25 +225,17 @@ class PerformanceAttributionEngine:
             wins = [p for p in pnls if p > 0]
             win_rate = len(wins) / len(pnls) * 100 if pnls else 0
 
-            # Running P&L for drawdown
+            # Running P&L → equity curve for drawdown
             equity = [0.0]
             for p in pnls:
                 equity.append(equity[-1] + p)
-            peak = equity[0]
-            max_dd = 0.0
-            for val in equity:
-                if val > peak:
-                    peak = val
-                dd = (peak - val) / max(abs(peak), 1) * 100
-                max_dd = max(max_dd, dd)
+            max_dd = _max_drawdown_pct(equity)
 
-            # Sharpe
-            if len(pnls) > 1:
-                mean_p = sum(pnls) / len(pnls)
-                std_p = math.sqrt(sum((p - mean_p) ** 2 for p in pnls) / len(pnls))
-                sharpe = mean_p / std_p * math.sqrt(min(252, len(pnls))) if std_p > 0 else 0
-            else:
-                sharpe = 0
+            sharpe = _sharpe_ratio(
+                pnls, risk_free_rate=0.0,
+                periods_per_year=min(252, len(pnls)),
+                sample_variance=False,
+            )
 
             results.append(PeriodPerformance(
                 period=period,

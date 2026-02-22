@@ -1,0 +1,290 @@
+"""Track order fills, compute average price, measure slippage.
+
+Publishes fill events to:
+- Redis pub/sub ``orders:fill`` for Strategy Engine (Pod 6) real-time updates
+- Kafka ``order-events`` topic for audit trail / analytics
+- DB ``fills`` table for persistence
+"""
+from __future__ import annotations
+
+import logging
+import time
+from decimal import Decimal
+from typing import Any
+
+import orjson
+from chetak_analytics_common.fill_math import slippage_bps, weighted_avg_price
+from chetak_events import EventPublisher, OrderFilledEvent
+
+from ..models import FillRecord, ManagedOrder, OrderStatus
+from ..monitoring.fill_quality import FillQualityScorer
+
+logger = logging.getLogger(__name__)
+
+
+class FillTracker:
+    """Records fills, computes execution metrics, and publishes events.
+
+    Dependencies (db_pool, kafka, redis) are injected via ``configure()``.
+    Works without infrastructure for unit tests and paper mode.
+    """
+
+    def __init__(self) -> None:
+        self._db_pool: Any | None = None  # asyncpg pool
+        self._kafka: Any | None = None  # KafkaClient
+        self._redis: Any | None = None  # Redis (async, DB 5 = OMS)
+        self._event_publisher: EventPublisher | None = None
+
+        # In-memory fill storage (keyed by order_id)
+        self._fills: dict[str, list[FillRecord]] = {}
+
+        # Fill quality scoring (E2)
+        self._fill_quality_scorer = FillQualityScorer()
+
+    def configure(
+        self,
+        db_pool: Any | None = None,
+        kafka_client: Any | None = None,
+        redis_client: Any | None = None,
+        event_publisher: EventPublisher | None = None,
+    ) -> None:
+        """Inject infrastructure dependencies."""
+        self._db_pool = db_pool
+        self._kafka = kafka_client
+        self._redis = redis_client
+        self._event_publisher = event_publisher
+
+    # ── Core fill recording ───────────────────────────────────────────
+
+    async def record_fill(
+        self,
+        order_id: str,
+        fill_qty: int,
+        fill_price: float | Decimal,
+        broker_fill_id: str = "",
+        fees: float | Decimal = 0.0,
+        managed_order: ManagedOrder | None = None,
+    ) -> FillRecord:
+        """Record a fill event for an order.
+
+        1. Create FillRecord
+        2. Update order state (partial → filled)
+        3. Compute avg fill price + slippage
+        4. Persist to DB
+        5. Publish to Redis ``orders:fill``
+        6. Publish to Kafka ``order-events``
+        """
+        # Ensure Decimal at system boundary (accepts both float and Decimal)
+        d_fill_price = fill_price if isinstance(fill_price, Decimal) else Decimal(str(fill_price))
+        d_fees = fees if isinstance(fees, Decimal) else Decimal(str(fees))
+
+        ts = int(time.time() * 1000)
+        record = FillRecord(
+            order_id=order_id,
+            fill_price=d_fill_price,
+            fill_qty=fill_qty,
+            timestamp=ts,
+            broker_fill_id=broker_fill_id,
+            fees=d_fees,
+        )
+
+        # Store in memory
+        self._fills.setdefault(order_id, []).append(record)
+
+        # Compute aggregates using shared fill math (Decimal arithmetic)
+        fills = self._fills[order_id]
+        avg_price = weighted_avg_price(
+            [(f.fill_price, f.fill_qty) for f in fills]
+        )
+        total_qty = sum(f.fill_qty for f in fills)
+        total_fees = sum(f.fees for f in fills)
+
+        # Compute slippage if we have the managed order (request.price is already Decimal)
+        expected_price = managed_order.request.price if managed_order else Decimal("0")
+        is_buy = True
+        if managed_order and hasattr(managed_order.request, "side"):
+            side_val = getattr(managed_order.request.side, "value", str(managed_order.request.side))
+            is_buy = str(side_val).lower() == "buy"
+        
+        slip_bps = slippage_bps(avg_price, expected_price, is_buy=is_buy)
+
+        logger.info(
+            "Fill recorded: order=%s qty=%d price=%s avg=%s total_qty=%d slippage=%sbps fees=%s",
+            order_id,
+            fill_qty,
+            d_fill_price,
+            avg_price,
+            total_qty,
+            slip_bps,
+            total_fees,
+        )
+
+        # Record fill quality (E2: Fill Quality Scorer)
+        broker_id = getattr(managed_order, "broker_id", "") if managed_order else ""
+        if not broker_id and managed_order:
+            broker_id = getattr(managed_order.request, "broker_id", "") or ""
+        symbol = managed_order.request.symbol if managed_order else ""
+        fill_latency_ms = 0.0
+        if managed_order and managed_order.latency_waterfall:
+            t_submit = managed_order.latency_waterfall.get("oms_received", 0)
+            if t_submit > 0:
+                fill_latency_ms = float(ts - t_submit)
+        self._fill_quality_scorer.record_fill(
+            broker_id=broker_id,
+            symbol=symbol,
+            slippage_bps=slip_bps,
+            latency_ms=fill_latency_ms,
+            was_filled=True,
+        )
+
+        # ── DB persistence ────────────────────────────────────────────
+        await self._persist_fill(record, avg_price, total_qty, slip_bps)
+
+        # ── Event payload (convert Decimal to float at output boundary) ──
+        event = {
+            "event": "order_fill",
+            "order_id": order_id,
+            "fill_qty": fill_qty,
+            "fill_price": float(d_fill_price),
+            "avg_fill_price": float(round(avg_price, 4)),
+            "total_filled_qty": total_qty,
+            "slippage_bps": float(round(slip_bps, 2)),
+            "fees": float(d_fees),
+            "broker_fill_id": broker_fill_id,
+            "timestamp": ts,
+        }
+
+        # Strategy ID for routing (if we have the order)
+        if managed_order:
+            event["strategy_id"] = managed_order.request.strategy_id
+            event["symbol"] = managed_order.request.symbol
+            event["side"] = managed_order.request.side.value
+            event["requested_quantity"] = managed_order.request.quantity
+
+        # ── Redis pub/sub ─────────────────────────────────────────────
+        await self._publish_redis(event)
+
+        # ── Kafka ─────────────────────────────────────────────────────
+        await self._publish_kafka(event, order_id)
+
+        # ── Event Sourcing (fire-and-forget) ─────────────────────────
+        await self._publish_fill_event(event, order_id)
+
+        return record
+
+    # ── DB persistence ────────────────────────────────────────────────
+
+    async def _persist_fill(
+        self,
+        record: FillRecord,
+        avg_price: Decimal,
+        total_qty: int,
+        slippage_bps: Decimal,
+    ) -> None:
+        if self._db_pool is None:
+            return
+        try:
+            async with self._db_pool.acquire() as conn:
+                # Wrap both operations in a single transaction to guarantee
+                # atomicity -- either the fill AND the order update succeed
+                # together, or neither is committed.
+                async with conn.transaction():
+                    # Lock the order row to prevent concurrent fill races
+                    await conn.fetchrow(
+                        "SELECT id FROM orders WHERE id = $1::uuid FOR UPDATE",
+                        record.order_id,
+                    )
+
+                    # Insert fill record
+                    await conn.execute(
+                        """
+                        INSERT INTO fills (
+                            order_id, fill_price_paisa, quantity,
+                            fees_paisa, broker_fill_id, executed_at
+                        ) VALUES (
+                            $1::uuid, $2, $3, $4, $5, NOW()
+                        )
+                        """,
+                        record.order_id,
+                        int(record.fill_price * Decimal("100")),  # convert to paisa
+                        record.fill_qty,
+                        int(record.fees * Decimal("100")),
+                        record.broker_fill_id,
+                    )
+
+                    # Update order: avg_fill_price, filled_qty
+                    await conn.execute(
+                        """
+                        UPDATE orders
+                        SET filled_qty = $1,
+                            avg_fill_price_paisa = $2,
+                            slippage_bps = $3,
+                            updated_at = NOW()
+                        WHERE id = $4::uuid
+                        """,
+                        total_qty,
+                        int(avg_price * Decimal("100")),
+                        float(slippage_bps),
+                        record.order_id,
+                    )
+        except Exception:
+            logger.exception("DB error persisting fill for order %s", record.order_id)
+
+    # ── Redis publishing ──────────────────────────────────────────────
+
+    async def _publish_redis(self, event: dict) -> None:
+        if self._redis is None:
+            return
+        try:
+            await self._redis.publish("orders:fill", orjson.dumps(event))
+        except Exception:
+            logger.exception("Redis publish error for fill")
+
+    # ── Kafka publishing ──────────────────────────────────────────────
+
+    async def _publish_kafka(self, event: dict, key: str) -> None:
+        if self._kafka is None:
+            return
+        try:
+            await self._kafka.publish("order-events", event, key=key)
+        except Exception:
+            logger.exception("Kafka publish error for fill")
+
+    # ── Event Sourcing ─────────────────────────────────────────────────
+
+    async def _publish_fill_event(self, event_data: dict, order_id: str) -> None:
+        """Fire-and-forget OrderFilledEvent to Kafka. Never blocks the fill path."""
+        if self._event_publisher is None:
+            return
+        try:
+            total_filled = event_data.get("total_filled_qty", 0)
+            requested_qty = event_data.get("requested_quantity", total_filled)
+            fill_event = OrderFilledEvent(
+                event_id="",
+                timestamp=0,
+                order_id=order_id,
+                symbol=event_data.get("symbol", ""),
+                user_id="",
+                side=event_data.get("side", ""),
+                fill_quantity=float(event_data.get("fill_qty", 0)),
+                fill_price=float(event_data.get("fill_price", 0)),
+                fill_id=event_data.get("broker_fill_id", ""),
+                is_partial=total_filled < requested_qty,
+                remaining_quantity=float(max(0, requested_qty - total_filled)),
+            )
+            await self._event_publisher.publish(fill_event)
+        except Exception:
+            logger.warning("Fill event publish failed (graceful degradation)", exc_info=True)
+
+    # ── Queries ───────────────────────────────────────────────────────
+
+    @property
+    def fill_quality_scorer(self) -> FillQualityScorer:
+        """Access the fill quality scorer for degradation checks."""
+        return self._fill_quality_scorer
+
+    def get_fills(self, order_id: str) -> list[FillRecord]:
+        return self._fills.get(order_id, [])
+
+    def total_fill_count(self) -> int:
+        return sum(len(f) for f in self._fills.values())

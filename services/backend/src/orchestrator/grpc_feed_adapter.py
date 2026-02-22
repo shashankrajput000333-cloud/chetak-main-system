@@ -19,11 +19,11 @@ class GrpcFeedAdapter(FeedAdapter):
 
     Usage::
 
-        adapter = GrpcFeedAdapter("feed-processor:50051")
+        adapter = GrpcFeedAdapter("scout:50051")
         coordinator = SubscriptionCoordinator(feed_adapter=adapter)
     """
 
-    def __init__(self, channel_address: str = "feed-processor:50051") -> None:
+    def __init__(self, channel_address: str = "scout:50051") -> None:
         self._address = channel_address
         self._channel: grpc.aio.Channel | None = None
         self._stub = None
@@ -43,7 +43,7 @@ class GrpcFeedAdapter(FeedAdapter):
             )
             # Try to import generated stubs
             try:
-                from ..generated.marketdata.v1 import (  # type: ignore[import-not-found]
+                from chetak_stubs.marketdata.v1 import (
                     tick_service_pb2_grpc,
                 )
                 self._stub = tick_service_pb2_grpc.TickServiceStub(self._channel)
@@ -58,7 +58,7 @@ class GrpcFeedAdapter(FeedAdapter):
             logger.warning("Failed to create gRPC channel to %s", self._address)
             return False
 
-    async def subscribe(self, symbols: list[str]) -> None:
+    async def subscribe(self, symbols: list[str], mode: str = "MODE_L2_FULL") -> None:
         """Subscribe to market data for the given symbols via gRPC."""
         if not symbols:
             return
@@ -69,11 +69,15 @@ class GrpcFeedAdapter(FeedAdapter):
             return
 
         try:
-            from ..generated.marketdata.v1 import tick_service_pb2  # type: ignore[import-not-found]
+            from chetak_stubs.marketdata.v1 import tick_service_pb2
 
-            request = tick_service_pb2.SubscribeRequest(symbols=symbols)
+            proto_mode = tick_service_pb2.MODE_L2_FULL
+            if mode == "MODE_L1_QUOTE":
+                proto_mode = tick_service_pb2.MODE_L1_QUOTE
+
+            request = tick_service_pb2.SubscribeRequest(symbols=symbols, mode=proto_mode)
             await self._stub.Subscribe(request, timeout=10.0)
-            logger.info("gRPC subscribe succeeded for %d symbols", len(symbols))
+            logger.info("gRPC subscribe succeeded for %d symbols in %s mode", len(symbols), mode)
         except grpc.aio.AioRpcError as e:
             logger.warning("gRPC subscribe failed (%s): %s", e.code(), e.details())
         except Exception:
@@ -90,7 +94,7 @@ class GrpcFeedAdapter(FeedAdapter):
             return
 
         try:
-            from ..generated.marketdata.v1 import tick_service_pb2  # type: ignore[import-not-found]
+            from chetak_stubs.marketdata.v1 import tick_service_pb2
 
             request = tick_service_pb2.UnsubscribeRequest(symbols=symbols)
             await self._stub.Unsubscribe(request, timeout=10.0)

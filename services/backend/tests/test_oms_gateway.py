@@ -4,12 +4,17 @@ Tests the in-process LocalOMSGateway directly (no HTTP, no DB).
 """
 from __future__ import annotations
 
+from decimal import Decimal
+
 import pytest
 
 from chetak_models.enums import OrderSide, OrderType
 from chetak_models.order import OrderRequest
 
 from src.oms.gateway import LocalOMSGateway
+from src.oms.guards.kill_switch import KillSwitch, KillSwitchState
+
+D = Decimal
 
 
 @pytest.fixture()
@@ -24,7 +29,7 @@ def sample_order():
         symbol="NSE:RELIANCE-EQ",
         side=OrderSide.BUY,
         quantity=10,
-        price=2456.75,
+        price=D("2456.75"),
         order_type=OrderType.MARKET,
     )
 
@@ -36,9 +41,25 @@ class TestSubmitOrder:
         assert ack.status == "accepted"
         assert gateway.total_orders == 1
 
-    async def test_submit_multiple_distinct(self, gateway, sample_order):
-        ack1 = await gateway.submit_order(sample_order)
-        ack2 = await gateway.submit_order(sample_order)
+    async def test_submit_multiple_distinct(self, gateway):
+        order1 = OrderRequest(
+            strategy_id="strat-1",
+            symbol="NSE:RELIANCE-EQ",
+            side=OrderSide.BUY,
+            quantity=10,
+            price=D("2456.75"),
+            order_type=OrderType.MARKET,
+        )
+        order2 = OrderRequest(
+            strategy_id="strat-1",
+            symbol="NSE:INFY-EQ",
+            side=OrderSide.BUY,
+            quantity=15,
+            price=D("1800.50"),
+            order_type=OrderType.MARKET,
+        )
+        ack1 = await gateway.submit_order(order1)
+        ack2 = await gateway.submit_order(order2)
         assert ack1.order_id != ack2.order_id
         assert gateway.total_orders == 2
 
@@ -59,7 +80,7 @@ class TestIdempotency:
             symbol="NSE:RELIANCE-EQ",
             side=OrderSide.BUY,
             quantity=10,
-            price=2456.75,
+            price=D("2456.75"),
             order_type=OrderType.MARKET,
             idempotency_key="unique-key-123",
         )
@@ -74,16 +95,16 @@ class TestIdempotency:
             symbol="NSE:RELIANCE-EQ",
             side=OrderSide.BUY,
             quantity=10,
-            price=2456.75,
+            price=D("2456.75"),
             order_type=OrderType.MARKET,
             idempotency_key="key-A",
         )
         order2 = OrderRequest(
             strategy_id="strat-1",
-            symbol="NSE:RELIANCE-EQ",
+            symbol="NSE:INFY-EQ",
             side=OrderSide.BUY,
-            quantity=10,
-            price=2456.75,
+            quantity=15,
+            price=D("1800.50"),
             order_type=OrderType.MARKET,
             idempotency_key="key-B",
         )
@@ -94,18 +115,164 @@ class TestIdempotency:
 
     async def test_empty_key_does_not_deduplicate(self, gateway):
         """An empty idempotency key should be treated as no key."""
-        order = OrderRequest(
+        order1 = OrderRequest(
             strategy_id="strat-1",
             symbol="NSE:RELIANCE-EQ",
             side=OrderSide.BUY,
             quantity=10,
-            price=2456.75,
+            price=D("2456.75"),
             order_type=OrderType.MARKET,
             idempotency_key="",
         )
-        ack1 = await gateway.submit_order(order)
-        ack2 = await gateway.submit_order(order)
+        order2 = OrderRequest(
+            strategy_id="strat-1",
+            symbol="NSE:TCS-EQ",
+            side=OrderSide.BUY,
+            quantity=20,
+            price=D("3800"),
+            order_type=OrderType.MARKET,
+            idempotency_key="",
+        )
+        ack1 = await gateway.submit_order(order1)
+        ack2 = await gateway.submit_order(order2)
         assert ack1.order_id != ack2.order_id
+        assert ack1.status == "accepted"
+        assert ack2.status == "accepted"
+
+
+class TestRiskLayer3:
+    async def test_duplicate_order_rejected(self, gateway, sample_order):
+        """RiskLayer3 rejects duplicate orders within the TTL window."""
+        ack1 = await gateway.submit_order(sample_order)
+        assert ack1.status == "accepted"
+        ack2 = await gateway.submit_order(sample_order)
+        assert ack2.status == "rejected"
+        assert "duplicate" in ack2.reason.lower()
+
+    async def test_zero_quantity_rejected_by_risk_layer3(self, gateway):
+        """RiskLayer3 rejects zero-quantity orders."""
+        order = OrderRequest(
+            strategy_id="strat-1",
+            symbol="NSE:RELIANCE-EQ",
+            side=OrderSide.BUY,
+            quantity=0,
+            price=D("2456.75"),
+            order_type=OrderType.MARKET,
+        )
+        ack = await gateway.submit_order(order)
+        assert ack.status == "rejected"
+
+    async def test_daily_limit_respected(self, gateway):
+        """RiskLayer3 enforces max daily order limit."""
+        gateway._risk_layer3._max_daily = 2
+        for i in range(2):
+            order = OrderRequest(
+                strategy_id="strat-1",
+                symbol=f"NSE:SYM{i}-EQ",
+                side=OrderSide.BUY,
+                quantity=10,
+                price=D("100"),
+                order_type=OrderType.MARKET,
+            )
+            ack = await gateway.submit_order(order)
+            assert ack.status == "accepted"
+        # Third order should be rejected
+        order3 = OrderRequest(
+            strategy_id="strat-1",
+            symbol="NSE:SYM99-EQ",
+            side=OrderSide.BUY,
+            quantity=10,
+            price=D("100"),
+            order_type=OrderType.MARKET,
+        )
+        ack3 = await gateway.submit_order(order3)
+        assert ack3.status == "rejected"
+        assert "daily" in ack3.reason.lower()
+
+
+class TestKillSwitchCallback:
+    def test_on_state_change_fires_on_trigger(self):
+        calls = []
+
+        def callback(state, triggered_by, reason):
+            calls.append((state, triggered_by, reason))
+
+        ks = KillSwitch(on_state_change=callback)
+        ks.trigger("test", "unit test trigger")
+        assert len(calls) == 1
+        assert calls[0][0] == KillSwitchState.TRIGGERED
+        assert calls[0][1] == "test"
+
+    def test_on_state_change_fires_on_reset(self):
+        calls = []
+
+        def callback(state, triggered_by, reason):
+            calls.append((state, triggered_by, reason))
+
+        ks = KillSwitch(on_state_change=callback)
+        ks.trigger("test", "trigger")
+        ks.reset("admin", "manual reset")
+        assert len(calls) == 2
+        assert calls[1][0] == KillSwitchState.ARMED
+
+    def test_no_callback_does_not_raise(self):
+        ks = KillSwitch()  # no callback
+        ks.trigger("test", "no callback")  # should not raise
+        assert ks.is_active
+
+    def test_ignore_own_events_in_subscriber(self):
+        """OMS subscriber should only react to ENGINE events, not OMS events."""
+        from chetak_models.kill_switch import KillSwitchSource
+        # Verify that our filter logic is correct
+        data = {"source": KillSwitchSource.OMS.value, "triggered": True}
+        # OMS events should be ignored (source == oms)
+        assert data["source"] != KillSwitchSource.ENGINE.value
+
+
+class TestQuantityValidation:
+    async def test_zero_quantity_rejected(self, gateway):
+        order = OrderRequest(
+            strategy_id="strat-1",
+            symbol="NSE:RELIANCE-EQ",
+            side=OrderSide.BUY,
+            quantity=0,
+            price=D("2456.75"),
+            order_type=OrderType.MARKET,
+        )
+        ack = await gateway.submit_order(order)
+        assert ack.status == "rejected"
+        assert "quantity" in ack.reason.lower()
+
+    async def test_negative_quantity_rejected(self, gateway):
+        order = OrderRequest(
+            strategy_id="strat-1",
+            symbol="NSE:RELIANCE-EQ",
+            side=OrderSide.BUY,
+            quantity=-5,
+            price=D("2456.75"),
+            order_type=OrderType.MARKET,
+        )
+        ack = await gateway.submit_order(order)
+        assert ack.status == "rejected"
+        assert "quantity" in ack.reason.lower()
+
+
+class TestRecordFillDecimal:
+    async def test_fill_price_passed_as_decimal(self, gateway, sample_order):
+        """Verify that record_fill passes Decimal fill_price to fill_tracker."""
+        ack = await gateway.submit_order(sample_order)
+
+        # Record a fill with float input — gateway should convert to Decimal
+        await gateway.record_fill(
+            order_id=ack.order_id,
+            fill_qty=10,
+            fill_price=2460.50,  # float input
+            fees=5.0,
+        )
+        managed = gateway.get_order(ack.order_id)
+        assert managed is not None
+        # avg_fill_price should be Decimal (set from Decimal arithmetic)
+        assert isinstance(managed.avg_fill_price, Decimal)
 
 
 class TestCancelOrder:

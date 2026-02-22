@@ -24,6 +24,7 @@ PENDING_NEW -> VALIDATED -> SUBMITTED -> OPEN -> PARTIALLY_FILLED -> FILLED
 
 ### Pre-Trade Validation (Layer 1 -- Synchronous)
 Run before order submission. Reject immediately if any check fails.
+- Wash trade prevention (cross-strategy Open Limit order crossing).
 - Duplicate order detection (same symbol + side + qty within 2 seconds).
 - Max single order value (configurable, default ₹5,00,000).
 - Price deviation check (vs LTP, max 5% drift).

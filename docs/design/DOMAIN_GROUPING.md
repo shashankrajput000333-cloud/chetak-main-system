@@ -1,5 +1,8 @@
 # Chetak Trading Platform -- Domain Identification & Component Grouping
 
+> [!CAUTION]
+> **Path Corrections (2026-02-17):** All `app/` paths in this document should read `src/`. The codebase was restructured into subdirectories. See [`docs/TECHNICAL_SPEC.md`](../TECHNICAL_SPEC.md) for accurate module paths.
+
 > **Version 1.0** | Service-Based Architecture | Component-to-Domain Mapping | 2026-02-10
 
 ---

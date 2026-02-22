@@ -28,7 +28,7 @@ def _get_database_url() -> str:
         import os
         url = os.environ.get(
             "BACKEND_DATABASE_URL",
-            "postgresql://chetak:chetak@timescaledb:5432/trading_db",
+            "postgresql+asyncpg://chetak:change-me-local@vault:5432/trading_db",
         )
 
     # Convert postgresql:// to postgresql+asyncpg:// for async driver

@@ -1,5 +1,7 @@
 # Contributing to Chetak Trading Platform
 
+![CI](https://github.com/shashankrajput000333-cloud/chetak-main-system/actions/workflows/ci.yml/badge.svg)
+
 Thank you for your interest in contributing to Chetak. This guide covers
 everything you need to add strategies, brokers, indicators, order types, and
 other extensions without modifying core code.
@@ -26,25 +28,59 @@ other extensions without modifying core code.
 ## Architecture Overview
 
 Chetak follows a **10-pod microservice architecture** with shared packages.
-As of **QCLAW v2.0**, all order/position state changes flow through Event Sourcing
-(Kafka) and CQRS projections (Redis DB 5).
+As of **QCLAW v2.2 "Cavalry Edition"**, all order/position state changes flow through
+Event Sourcing (Kafka) and CQRS projections (Redis DB 5). Docker services use
+cavalry-themed codenames (see [`docs/README.md`](docs/README.md) for the full mapping).
+
+### First-Time Setup
+
+```bash
+# Clone
+git clone https://github.com/shashankrajput000333-cloud/chetak-main-system.git
+cd chetak-main-system
+
+# Backend (any service)
+cd services/backend
+python -m venv .venv
+source .venv/bin/activate  # or .venv\Scripts\activate on Windows
+pip install -r requirements/base.txt
+pip install -r requirements-dev.txt
+pytest tests/ -v
+
+# Frontend
+cd services/frontend
+npm install && npm run dev
+
+# Full Docker stack
+./scripts/build.sh
+docker compose -f infrastructure/docker/docker-compose.yml up -d
+```
+
+### Key Documentation
+
+| Doc | Purpose |
+|-----|---------|
+| [`CLAUDE.md`](CLAUDE.md) | Master context -- architecture, patterns, gotchas |
+| [`docs/TECHNICAL_SPEC.md`](docs/TECHNICAL_SPEC.md) | Module-by-module reference |
+| [`docs/DATA_FLOWS.md`](docs/DATA_FLOWS.md) | Inter-service communication |
+| [`docs/ROADMAP.md`](docs/ROADMAP.md) | What's planned next |
+| [`docs/adr/`](docs/adr/) | 8 Architecture Decision Records |
+| `services/*/README.md` | Per-service agent landing pages |
 
 ```
-packages/              Shared libraries
+packages/              Shared libraries (pre-installed in chetak/deps-base:dev)
   chetak-models/       Domain models, DTOs
-  chetak-strategies/   Strategy base classes
+  chetak-strategies/   Strategy base classes + indicators
   chetak-events/       Event Sourcing (EventPublisher, Protobuf schemas)
   chetak-projections/  CQRS read-model projections
 services/
-  backend/             Pod 5 -- REST API, OMS, EventPublisher, orchestrator
-  strategy-engine/     Pod 6 -- Tick evaluation, signal generation
-  feed-processor/      Pod 4 -- Broker WebSocket adapters, tick normalization
-  worker/              Pod 7 -- Celery async tasks (EOD, ML, notifications)
-  worker-projection/   Pod 7 -- CQRS projection consumer
-  worker-compliance/   Pod 7 -- SEBI OTR monitor
-  simulation/          Pod 8 -- Backtesting, paper trading, scanner
-  frontend/            Pod 9 -- React + TypeScript SPA
-  monitoring/          Pod 10 -- Prometheus, Grafana, Loki, AlertManager
+  backend/             Pod 5  "forge"    -- REST API, OMS, EventPublisher
+  strategy-engine/     Pod 6  "brain"    -- Tick evaluation, signal generation
+  feed-processor/      Pod 4  "scout"    -- Broker WebSocket, tick normalization
+  worker/              Pod 7  "rider"    -- Celery async tasks (EOD, ML)
+  simulation/          Pod 8  "arena"    -- Backtesting, paper trading, scanner
+  frontend/            Pod 9  "visor"    -- React + TypeScript SPA
+  telegram-bot/              "messenger" -- Telegram notifications
 ```
 
 Every pod follows the **CLAW layering pattern** (see below).
@@ -88,6 +124,8 @@ packages/chetak-strategies/src/chetak_strategies/builtin/my_strategy.py
 ### Step 2: Implement the ABC
 
 ```python
+from __future__ import annotations
+
 from chetak_strategies.base import BaseStrategy, Signal
 from chetak_strategies.registry import register_strategy
 from chetak_models import NormalizedTick, StrategyConfig
@@ -297,11 +335,10 @@ class TelegramChannel(NotificationChannel):
 
 ### Python (Backend / Services)
 
-- **Formatter:** `black` (line length 100)
-- **Linter:** `ruff` with default rules
+- **Formatter/Linter:** `ruff` (format + check, default rules)
 - **Type hints:** Required on all function signatures
 - **Docstrings:** Google style, required on all public classes and functions
-- **Imports:** `isort` with black-compatible profile
+- **Imports:** Sorted by `ruff` (isort-compatible)
 
 ### TypeScript (Frontend)
 
@@ -348,10 +385,10 @@ npm run build  # must pass with zero errors
 
 ## Pull Request Process
 
-1. **Branch** from `main`: `feat/<short-description>` or `fix/<short-description>`
+1. **Branch** from `master`: `feat/<short-description>` or `fix/<short-description>`
 2. **Write code** following CLAW layering and Open/Closed principles
 3. **Add tests** meeting the coverage thresholds above
-4. **Run linters:** `black .`, `ruff check .`, `npm run lint`
+4. **Run linters:** `ruff check services/ packages/`, `npm run lint`
 5. **Write a clear PR description** referencing any related issues
 6. **Self-review** the diff before requesting review
 7. **Respond to feedback** promptly

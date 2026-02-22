@@ -10,12 +10,9 @@ Indicators are pure computation -- stateless functions over candle arrays.
 
 from __future__ import annotations
 
-import logging
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import Any
-
-logger = logging.getLogger(__name__)
 
 __all__ = [
     "BaseIndicator",
@@ -82,58 +79,15 @@ class BaseIndicator(ABC):
 
 
 # ---------------------------------------------------------------------------
-# Registry
+# Registry (backed by chetak_config_common.Registry[T])
 # ---------------------------------------------------------------------------
 
-INDICATOR_REGISTRY: dict[str, type[BaseIndicator]] = {}
+from chetak_config_common.registry import Registry as _Registry
 
+_registry: _Registry[BaseIndicator] = _Registry("indicator", base_class=BaseIndicator)
 
-def register_indicator(name: str):
-    """Decorator to register a technical indicator.
-
-    Usage::
-
-        @register_indicator("rsi")
-        class RSIIndicator(BaseIndicator):
-            min_candles = 15
-            def compute(self, candles, **kwargs):
-                ...
-    """
-
-    def decorator(cls: type[BaseIndicator]) -> type[BaseIndicator]:
-        if not issubclass(cls, BaseIndicator):
-            raise TypeError(
-                f"{cls.__name__} must extend BaseIndicator to be registered"
-            )
-        if name in INDICATOR_REGISTRY:
-            logger.warning(
-                "Overwriting indicator '%s' (%s -> %s)",
-                name,
-                INDICATOR_REGISTRY[name].__name__,
-                cls.__name__,
-            )
-        INDICATOR_REGISTRY[name] = cls
-        cls.name = name
-        logger.debug("Registered indicator: %s -> %s", name, cls.__name__)
-        return cls
-
-    return decorator
-
-
-def get_indicator(name: str) -> type[BaseIndicator]:
-    """Retrieve a registered indicator class by name.
-
-    Raises:
-        KeyError: If the indicator is not registered.
-    """
-    if name not in INDICATOR_REGISTRY:
-        available = ", ".join(sorted(INDICATOR_REGISTRY.keys())) or "(none)"
-        raise KeyError(
-            f"Indicator '{name}' not registered. Available: {available}"
-        )
-    return INDICATOR_REGISTRY[name]
-
-
-def list_indicators() -> dict[str, type[BaseIndicator]]:
-    """Return a copy of the full indicator registry."""
-    return dict(INDICATOR_REGISTRY)
+# Backward-compat aliases
+INDICATOR_REGISTRY = _registry.entries
+register_indicator = _registry.register
+get_indicator = _registry.get
+list_indicators = _registry.list_all

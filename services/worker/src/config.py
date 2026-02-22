@@ -4,9 +4,9 @@ from chetak_config_common.base import ChetakBaseSettings
 
 
 class WorkerConfig(ChetakBaseSettings):
-    database_url: str = "postgresql://chetak:chetak@timescaledb:5432/trading_db"
-    redis_url: str = "redis://redis:6379"
-    kafka_bootstrap: str = "kafka:9092"
+    database_url: str = "postgresql+asyncpg://chetak:change-me-local@vault:5432/trading_db"
+    redis_url: str = "redis://pulse:6379"
+    kafka_bootstrap: str = "herald:9092"
     kafka_group_id: str = "chetak-worker"
     kafka_tick_topic: str = "market-data.ticks"
     batch_size: int = 5000

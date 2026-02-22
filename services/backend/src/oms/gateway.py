@@ -9,21 +9,28 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time as _time
 import uuid
 from collections import OrderedDict
 from decimal import Decimal
 from typing import Any
 
+from chetak_events import EventPublisher, OrderPlacedEvent
+from chetak_models.enums import OrderSide, OrderType
 from chetak_models.order import OrderAck, OrderRequest
 
-from .algo_registry_validator import AlgoRegistryValidator
-from .fill_tracker import FillTracker
 from .gateway_abc import OMSGateway
-from .kill_switch import KillSwitch
-from .models import ManagedOrder, OrderStatus
-from .order_lifecycle import OrderLifecycle, OrderState
-from .order_router import OrderRouter
-from .reconciliation import ReconciliationEngine, ReconciliationReport
+from .guards.algo_registry_validator import AlgoRegistryValidator
+from .guards.broker_rate_limiter import BrokerRateLimiter
+from .guards.kill_switch import KillSwitch
+from .guards.risk_layer3 import RiskLayer3
+from .guards.risk_pipeline_guard import RiskPipelineGuard
+from .lifecycle.fill_tracker import FillTracker
+from .lifecycle.order_lifecycle import OrderLifecycle
+from .lifecycle.order_router import OrderRouter
+from .models import ManagedOrder, OrderAckFactory, OrderStatus
+from .monitoring.business_metrics import record_waterfall_phase
+from .monitoring.reconciliation import ReconciliationEngine, ReconciliationReport
 
 logger = logging.getLogger(__name__)
 
@@ -54,18 +61,32 @@ class LocalOMSGateway(OMSGateway):
         self._symbol_orders: dict[str, list[str]] = {}  # symbol -> [order_ids]
         self._broker_map: dict[str, str] = {}  # order_id -> broker_name
 
-        # Idempotency: map idempotency_key -> order_id for duplicate prevention.
-        # Entries auto-expire after the trading session.
-        self._idempotency_map: dict[str, str] = {}
+        # Idempotency: map idempotency_key -> (order_id, timestamp) with TTL eviction.
+        # Keys older than 24h are auto-evicted to prevent memory leaks and
+        # cross-session collisions (audit fix #9).
+        self._idempotency_map: OrderedDict[str, tuple[str, float]] = OrderedDict()
 
         # Components (wired in configure)
         self._router: OrderRouter | None = None
         self._lifecycle: OrderLifecycle | None = None
         self._fill_tracker: FillTracker | None = None
         self._algo_validator: AlgoRegistryValidator | None = None
+        self._event_publisher: EventPublisher | None = None
+        self._risk_layer3: RiskLayer3 = RiskLayer3()
+        self._risk_pipeline: RiskPipelineGuard = RiskPipelineGuard()
         self._kill_switch: KillSwitch = KillSwitch()
         self._reconciliation: ReconciliationEngine = ReconciliationEngine()
+        self._broker_rate_limiter: BrokerRateLimiter = BrokerRateLimiter()
         self._kill_switch_lock = asyncio.Lock()
+        self._update_listener_task: asyncio.Task | None = None
+
+        # Phase 12: Margin Simulator (lazy import to avoid crash if scipy missing)
+        self._margin_simulator: Any = None
+        try:
+            from .risk.margin_simulator import MarginSimulator
+            self._margin_simulator = MarginSimulator()
+        except ImportError:
+            logger.warning("MarginSimulator unavailable — scipy/numpy not installed")
 
     @property
     def reconciliation(self) -> ReconciliationEngine:
@@ -83,15 +104,26 @@ class LocalOMSGateway(OMSGateway):
         lifecycle: OrderLifecycle,
         fill_tracker: FillTracker,
         algo_validator: AlgoRegistryValidator | None = None,
+        event_publisher: EventPublisher | None = None,
+        risk_layer3: RiskLayer3 | None = None,
+        risk_pipeline: RiskPipelineGuard | None = None,
     ) -> None:
         """Wire internal components. Call once during app startup."""
         self._router = router
         self._lifecycle = lifecycle
         self._fill_tracker = fill_tracker
         self._algo_validator = algo_validator
+        self._event_publisher = event_publisher
+        if risk_layer3 is not None:
+            self._risk_layer3 = risk_layer3
+        if risk_pipeline is not None:
+            self._risk_pipeline = risk_pipeline
         logger.info(
             "LocalOMSGateway configured with router + lifecycle + fill_tracker"
-            + (" + algo_validator" if algo_validator else ""),
+            + (" + algo_validator" if algo_validator else "")
+            + (" + event_publisher" if event_publisher else "")
+            + (" + risk_layer3" if risk_layer3 else "")
+            + (" + risk_pipeline" if risk_pipeline else ""),
         )
 
     def _evict_completed_orders(self) -> None:
@@ -107,61 +139,157 @@ class LocalOMSGateway(OMSGateway):
             if not evicted:
                 break  # all remaining orders are open, stop evicting
 
-    # ── Order submission ──────────────────────────────────────────────
+    def _evict_stale_idempotency_keys(self, max_age_s: float = 86400.0) -> None:
+        """Evict idempotency keys older than max_age_s (default 24h)."""
+        import time as _time
+        now = _time.time()
+        while self._idempotency_map:
+            key, (oid, ts) = next(iter(self._idempotency_map.items()))
+            if now - ts > max_age_s:
+                del self._idempotency_map[key]
+            else:
+                break  # Ordered by insertion time, rest are newer
+
+    # ── Guard methods ─────────────────────────────────────────────
+
+    def _check_kill_switch(self, request: OrderRequest) -> OrderAck | None:
+        """Return rejection OrderAck if kill switch is active, else None."""
+        allowed, reason = self._kill_switch.check_order_allowed()
+        if not allowed:
+            return OrderAckFactory.rejected(request, reason)
+        return None
+
+    async def _check_algo_id(self, request: OrderRequest) -> OrderAck | None:
+        """Return rejection OrderAck if algo_id fails SEBI validation, else None."""
+        if self._algo_validator is None:
+            return None
+        algo_ok, algo_reason = await self._algo_validator.validate(request.algo_id)
+        if not algo_ok:
+            logger.warning(
+                "Order rejected -- %s (strategy=%s symbol=%s)",
+                algo_reason, request.strategy_id, request.symbol,
+            )
+            return OrderAckFactory.rejected(request, algo_reason)
+        return None
+
+    def _check_idempotency(self, request: OrderRequest) -> OrderAck | None:
+        """Return duplicate OrderAck if idempotency key already processed, else None."""
+        import time as _time
+        # Auto-evict stale keys (24h TTL)
+        self._evict_stale_idempotency_keys()
+
+        idem_key = getattr(request, "idempotency_key", None) or ""
+        if not idem_key or idem_key not in self._idempotency_map:
+            return None
+        existing_id, _ts = self._idempotency_map[idem_key]
+        existing = self._orders.get(existing_id)
+        logger.info("Idempotent duplicate detected: key=%s -> order=%s", idem_key, existing_id)
+        return OrderAckFactory.duplicate(
+            existing_id, request, existing.status.value if existing else "accepted"
+        )
+
+    def _check_risk_layer3(self, request: OrderRequest) -> OrderAck | None:
+        """Return rejection OrderAck if Layer 3 risk checks fail, else None."""
+        result = self._risk_layer3.check(request)
+        if not result.approved:
+            logger.warning(
+                "Order rejected by RiskLayer3 -- %s (strategy=%s symbol=%s)",
+                result.reason, request.strategy_id, request.symbol,
+            )
+            return OrderAckFactory.rejected(request, f"risk_layer3: {result.reason}")
+        return None
+
+    def _check_risk_pipeline(self, request: OrderRequest) -> OrderAck | None:
+        """Return rejection OrderAck if RiskPipeline checks fail, else None."""
+        return self._risk_pipeline.check(request)
+
+    def _check_broker_rate_limit(self, request: OrderRequest) -> OrderAck | None:
+        """Return rejection OrderAck if broker rate limit exceeded, else None."""
+        return self._broker_rate_limiter.check(request)
+
+    def _check_wash_trade(self, request: OrderRequest) -> OrderAck | None:
+        """Return rejection OrderAck if this order creates a wash trade with another strategy."""
+        from chetak_models.order import OrderType, OrderSide
+        from .models import OrderStatus
+        if request.order_type != OrderType.LIMIT:
+            return None
+            
+        # Get all recent orders for this symbol
+        order_ids = self._symbol_orders.get(request.symbol, [])
+        for oid in order_ids:
+            managed = self._orders.get(oid)
+            if not managed:
+                continue
+                
+            # Only consider active orders from a DIFFERENT strategy executing on the SAME broker terminal
+            if managed.status in (OrderStatus.FILLED, OrderStatus.CANCELLED, OrderStatus.REJECTED):
+                continue
+            if managed.request.strategy_id == request.strategy_id:
+                continue
+            if managed.request.order_type != OrderType.LIMIT:
+                continue
+                
+            # Check price crossings
+            opp_price = managed.request.price
+            if request.side == OrderSide.BUY and managed.request.side == OrderSide.SELL:
+                if request.price >= opp_price:
+                    logger.warning("Wash trade prevented! %s BUY @ %s crosses %s SELL @ %s", 
+                                   request.strategy_id, request.price, managed.request.strategy_id, opp_price)
+                    return OrderAckFactory.rejected(request, f"Wash trade threshold crossed with {managed.request.strategy_id}")
+            elif request.side == OrderSide.SELL and managed.request.side == OrderSide.BUY:
+                if request.price <= opp_price:
+                    logger.warning("Wash trade prevented! %s SELL @ %s crosses %s BUY @ %s", 
+                                   request.strategy_id, request.price, managed.request.strategy_id, opp_price)
+                    return OrderAckFactory.rejected(request, f"Wash trade threshold crossed with {managed.request.strategy_id}")
+                    
+        return None
+
+    # ── Order submission ──────────────────────────────────────────
 
     async def submit_order(self, request: OrderRequest) -> OrderAck:
-        """Accept an order request, validate, route to broker, and return ack.
+        """Accept an order request, validate, route to broker, and return ack."""
+        if ack := self._check_kill_switch(request):
+            return ack
+        if ack := await self._check_algo_id(request):
+            return ack
+        if ack := self._check_idempotency(request):
+            return ack
+        if ack := self._check_risk_layer3(request):
+            return ack
+        if ack := self._check_risk_pipeline(request):
+            return ack
+        if request.quantity <= 0:
+            return OrderAckFactory.rejected(request, "quantity must be positive")
+        if ack := self._check_wash_trade(request):
+            return ack
+        if ack := self._check_broker_rate_limit(request):
+            return ack
 
-        Idempotency: if the request carries an ``idempotency_key`` that has
-        already been processed, the original OrderAck is returned immediately
-        without creating a duplicate order.
-        """
-        # ── Kill switch guard ──────────────────────────────────────────
-        allowed, ks_reason = self._kill_switch.check_order_allowed()
-        if not allowed:
-            return OrderAck(
-                order_id="",
-                strategy_id=request.strategy_id,
-                symbol=request.symbol,
-                idempotency_key=getattr(request, "idempotency_key", "") or "",
-                status="rejected",
-                reason=ks_reason,
-            )
+        # Phase 12: Pre-Trade Margin & Greek Portfolio Simulation Check
+        if self._margin_simulator and (request.symbol.endswith("CE") or request.symbol.endswith("PE")):
+            # Only run advanced Greek simulations on derivatives
+            try:
+                # Synchronous wrapper for simulation due to async nature of original method
+                # We could await it, but we need to ensure the event loop exists
+                # Actually, submit_order is async, so we can await it directly.
+                simulated_impact = await self._margin_simulator.simulate_trade(request)
+                
+                # Mock global constraints
+                MAX_PORTFOLIO_DELTA = 10000.0
+                MAX_GLOBAL_MARGIN = 2_500_000.0  # ₹25 Lakhs
+                
+                if abs(simulated_impact.net_delta) > MAX_PORTFOLIO_DELTA:
+                    logger.warning("Rejected by MarginSimulator: Max Delta %.2f > %.2f", 
+                                   simulated_impact.net_delta, MAX_PORTFOLIO_DELTA)
+                    return OrderAckFactory.rejected(request, f"Excessive Portfolio Delta: {simulated_impact.net_delta:.2f}")
+                    
+                if simulated_impact.margin_span > MAX_GLOBAL_MARGIN:
+                    logger.warning("Rejected by MarginSimulator: Margin %.2f > %.2f",
+                                   simulated_impact.margin_span, MAX_GLOBAL_MARGIN)
+                    return OrderAckFactory.rejected(request, f"Insufficient Simulated Portfolio Margin: {simulated_impact.margin_span:.2f}")
+            except Exception as e:
+                logger.error("MarginSimulator failed: %s", e)
 
-        # ── SEBI algo_id validation (Gap A + J) ──────────────────────
-        if self._algo_validator is not None:
-            algo_ok, algo_reason = await self._algo_validator.validate(
-                request.algo_id,
-            )
-            if not algo_ok:
-                logger.warning(
-                    "Order rejected -- %s (strategy=%s symbol=%s)",
-                    algo_reason, request.strategy_id, request.symbol,
-                )
-                return OrderAck(
-                    order_id="",
-                    strategy_id=request.strategy_id,
-                    symbol=request.symbol,
-                    idempotency_key=getattr(request, "idempotency_key", "") or "",
-                    status="rejected",
-                    reason=algo_reason,
-                )
-
-        # ── Idempotency guard ─────────────────────────────────────────
-        idem_key = getattr(request, "idempotency_key", None) or ""
-        if idem_key and idem_key in self._idempotency_map:
-            existing_id = self._idempotency_map[idem_key]
-            existing = self._orders.get(existing_id)
-            logger.info("Idempotent duplicate detected: key=%s -> order=%s", idem_key, existing_id)
-            return OrderAck(
-                order_id=existing_id,
-                strategy_id=request.strategy_id,
-                symbol=request.symbol,
-                idempotency_key=idem_key,
-                status=existing.status.value if existing else "accepted",
-            )
-
-        import time as _time
         order_id = str(uuid.uuid4())
         managed = ManagedOrder(order_id=order_id, request=request)
         managed.latency_waterfall["oms_received"] = int(_time.time() * 1000)
@@ -169,11 +297,14 @@ class LocalOMSGateway(OMSGateway):
         self._symbol_orders.setdefault(request.symbol, []).append(order_id)
         self._evict_completed_orders()
 
-        # Register idempotency key for this order
+        # Register idempotency key for this order (with timestamp for TTL eviction)
+        idem_key = getattr(request, "idempotency_key", None) or ""
         if idem_key:
-            self._idempotency_map[idem_key] = order_id
+            self._idempotency_map[idem_key] = (order_id, _time.time())
 
         managed.latency_waterfall["risk_checks_done"] = int(_time.time() * 1000)
+        # Increment daily count AFTER all guards pass (not inside RiskLayer3)
+        self._risk_layer3._daily_count += 1
 
         logger.info(
             "Order submitted: %s %s %s qty=%d algo=%s",
@@ -187,61 +318,46 @@ class LocalOMSGateway(OMSGateway):
         # Route to broker if router is wired
         if self._router and self._router.connected_brokers:
             managed.latency_waterfall["sent_to_broker"] = int(_time.time() * 1000)
-            ack = await self._route_with_retry(managed)
-            if ack.status == "accepted":
+            broker_ack = await self._route_with_retry(managed)
+            if broker_ack.status == "accepted":
                 managed.latency_waterfall["broker_ack"] = int(_time.time() * 1000)
-                from .business_metrics import record_waterfall_phase
                 record_waterfall_phase(managed.latency_waterfall)
                 self._broker_map[order_id] = self._select_broker_name(request)
-                # Transition lifecycle
                 if self._lifecycle:
                     await self._lifecycle.transition(
-                        order_id, OrderState.NEW, OrderState.SUBMITTED
+                        order_id, OrderStatus.NEW, OrderStatus.SUBMITTED,
+                        symbol=request.symbol,
                     )
-                return OrderAck(
-                    order_id=order_id,
-                    strategy_id=request.strategy_id,
-                    symbol=request.symbol,
-                    idempotency_key=request.idempotency_key,
-                    status="accepted",
-                )
+                self._fire_order_placed_event(order_id, request)
+                return OrderAckFactory.accepted(order_id, request)
             else:
                 managed.status = OrderStatus.REJECTED
-                managed.rejection_reason = ack.message
+                managed.rejection_reason = broker_ack.message
                 if self._lifecycle:
                     await self._lifecycle.transition(
-                        order_id, OrderState.NEW, OrderState.REJECTED
+                        order_id, OrderStatus.NEW, OrderStatus.REJECTED,
+                        reason=broker_ack.message,
+                        symbol=request.symbol,
                     )
-                return OrderAck(
-                    order_id=order_id,
-                    strategy_id=request.strategy_id,
-                    symbol=request.symbol,
-                    idempotency_key=request.idempotency_key,
-                    status="rejected",
-                    reason=ack.message,
-                )
+                return OrderAckFactory.rejected(request, broker_ack.message, order_id=order_id)
 
         # No broker configured -- accept locally (paper/sim mode)
-        return OrderAck(
-            order_id=order_id,
-            strategy_id=request.strategy_id,
-            symbol=request.symbol,
-            idempotency_key=request.idempotency_key,
-            status="accepted",
-        )
+        ack = OrderAckFactory.accepted(order_id, request)
+        self._fire_order_placed_event(order_id, request)
+        return ack
 
-    # ── Cancellation ──────────────────────────────────────────────────
+    # ── Cancellation ──────────────────────────────────────────────
 
     async def cancel_order(self, order_id: str, reason: str = "user_cancel") -> OrderAck:
         managed = self._orders.get(order_id)
         if not managed:
-            return OrderAck(
-                order_id=order_id,
-                strategy_id="",
-                symbol="",
-                idempotency_key="",
-                status="rejected",
-                reason="order not found",
+            # Construct a minimal request for the factory (order not in cache)
+            not_found_request = OrderRequest(
+                strategy_id="", symbol="", side=OrderSide.BUY,
+                quantity=0, price=Decimal("0"), order_type=OrderType.MARKET,
+            )
+            return OrderAckFactory.rejected(
+                not_found_request, "order not found", order_id=order_id,
             )
 
         # Cancel on broker
@@ -251,75 +367,83 @@ class LocalOMSGateway(OMSGateway):
                 broker_name, managed.broker_order_id
             )
             if not cancelled:
-                return OrderAck(
-                    order_id=order_id,
-                    strategy_id=managed.request.strategy_id,
-                    symbol=managed.request.symbol,
-                    idempotency_key=managed.request.idempotency_key,
-                    status="rejected",
-                    reason="broker cancel failed",
+                return OrderAckFactory.rejected(
+                    managed.request, "broker cancel failed", order_id=order_id
                 )
 
+        prev_status = managed.status
         managed.status = OrderStatus.CANCELLED
         if self._lifecycle:
             await self._lifecycle.transition(
-                order_id, OrderState.SUBMITTED, OrderState.CANCELLED
+                order_id, prev_status, OrderStatus.CANCELLED,
+                reason=reason,
+                symbol=managed.request.symbol,
             )
 
-        return OrderAck(
-            order_id=order_id,
-            strategy_id=managed.request.strategy_id,
-            symbol=managed.request.symbol,
-            idempotency_key=managed.request.idempotency_key,
-            status="cancelled",
-            reason=reason,
-        )
+        return OrderAckFactory.cancelled(order_id, managed.request, reason)
 
-    # ── Fills ─────────────────────────────────────────────────────────
+    # ── Fills ─────────────────────────────────────────────────────
 
     async def record_fill(
-        self, order_id: str, fill_qty: int, fill_price: float,
-        broker_fill_id: str = "", fees: float = 0.0,
+        self, order_id: str, fill_qty: int, fill_price: float | Decimal,
+        broker_fill_id: str = "", fees: float | Decimal = 0.0,
     ) -> None:
         """Record a fill event and delegate to FillTracker."""
-        # Convert float inputs to Decimal at system boundary
-        d_fill_price = Decimal(str(fill_price))
-        d_fees = Decimal(str(fees))
+        # Ensure Decimal at system boundary (accepts both float and Decimal)
+        d_fill_price = fill_price if isinstance(fill_price, Decimal) else Decimal(str(fill_price))
+        d_fees = fees if isinstance(fees, Decimal) else Decimal(str(fees))
 
         if self._fill_tracker:
             await self._fill_tracker.record_fill(
                 order_id=order_id,
                 fill_qty=fill_qty,
-                fill_price=fill_price,
+                fill_price=d_fill_price,
                 broker_fill_id=broker_fill_id,
-                fees=fees,
+                fees=d_fees,
+                managed_order=self._orders.get(order_id),
             )
 
         # Update local order state using Decimal arithmetic
         managed = self._orders.get(order_id)
         if managed:
-            import time as _time
             managed.latency_waterfall["fill_received"] = int(_time.time() * 1000)
-            from .business_metrics import record_waterfall_phase
             record_waterfall_phase(managed.latency_waterfall)
+            prev_status = managed.status
             managed.filled_qty += fill_qty
             prev_qty = managed.filled_qty - fill_qty
             total_cost = managed.avg_fill_price * Decimal(str(prev_qty)) + d_fill_price * Decimal(str(fill_qty))
             managed.avg_fill_price = total_cost / Decimal(str(managed.filled_qty)) if managed.filled_qty else Decimal("0")
+            
+            # Phase 12: Update Shadow Portfolio Margin Simulator
+            if self._margin_simulator is not None:
+                qty_multiplier = 1 if managed.request.side.value.lower() == "buy" else -1
+                self._margin_simulator.update_position(
+                    managed.request.symbol,
+                    managed.filled_qty * qty_multiplier,
+                    float(managed.avg_fill_price)
+                )
+                
             if managed.filled_qty >= managed.request.quantity:
+                # Use actual previous state for correct audit trail
+                from_state = (
+                    OrderStatus.PARTIAL if prev_status == OrderStatus.PARTIAL
+                    else OrderStatus.SUBMITTED
+                )
                 managed.status = OrderStatus.FILLED
                 if self._lifecycle:
                     await self._lifecycle.transition(
-                        order_id, OrderState.PARTIAL, OrderState.FILLED
+                        order_id, from_state, OrderStatus.FILLED,
+                        symbol=managed.request.symbol,
                     )
             elif managed.status != OrderStatus.PARTIAL:
                 managed.status = OrderStatus.PARTIAL
                 if self._lifecycle:
                     await self._lifecycle.transition(
-                        order_id, OrderState.SUBMITTED, OrderState.PARTIAL
+                        order_id, OrderStatus.SUBMITTED, OrderStatus.PARTIAL,
+                        symbol=managed.request.symbol,
                     )
 
-    # ── Queries ───────────────────────────────────────────────────────
+    # ── Queries ───────────────────────────────────────────────────
 
     def get_order(self, order_id: str) -> ManagedOrder | None:
         return self._orders.get(order_id)
@@ -365,18 +489,15 @@ class LocalOMSGateway(OMSGateway):
         """Run a reconciliation cycle using connected brokers.
 
         Fetches positions and orders from all connected brokers via the
-        order router's adapters, then compares with internal OMS state.
+        order router's public API, then compares with internal OMS state.
         """
         broker_positions: dict[str, list[dict[str, Any]]] = {}
         broker_orders: dict[str, list[dict[str, Any]]] = {}
 
         if self._router:
             for broker_name in self._router.connected_brokers:
-                adapter = self._router._adapters.get(broker_name)
-                if not adapter:
-                    continue
                 try:
-                    positions = await adapter.get_positions()
+                    positions = await self._router.get_broker_positions(broker_name)
                     broker_positions[broker_name] = [
                         {"symbol": p.symbol, "quantity": p.quantity,
                          "avg_price": p.avg_price, "pnl": p.pnl}
@@ -386,7 +507,6 @@ class LocalOMSGateway(OMSGateway):
                     logger.exception("Failed to fetch positions from %s", broker_name)
 
                 try:
-                    # Collect status for all OMS orders routed to this broker
                     orders_for_broker = [
                         (oid, self._orders[oid])
                         for oid, bn in self._broker_map.items()
@@ -395,7 +515,9 @@ class LocalOMSGateway(OMSGateway):
                     broker_order_list = []
                     for oid, managed in orders_for_broker:
                         if managed.broker_order_id:
-                            status = await adapter.get_order_status(managed.broker_order_id)
+                            status = await self._router.get_broker_order_status(
+                                broker_name, managed.broker_order_id
+                            )
                             broker_order_list.append({
                                 "broker_order_id": managed.broker_order_id,
                                 "status": status,
@@ -405,8 +527,19 @@ class LocalOMSGateway(OMSGateway):
                 except Exception:
                     logger.exception("Failed to fetch orders from %s", broker_name)
 
-        # Build OMS positions (aggregated from fills)
+        # Build OMS positions (aggregated from fills — audit fix #14)
         oms_positions: dict[str, dict[str, Any]] = {}
+        for managed in self._orders.values():
+            if managed.status == OrderStatus.FILLED:
+                sym = managed.request.symbol
+                entry = oms_positions.setdefault(
+                    sym, {"symbol": sym, "quantity": 0, "avg_price": 0.0, "fill_count": 0}
+                )
+                qty = managed.request.quantity
+                if managed.request.side == OrderSide.SELL:
+                    qty = -qty
+                entry["quantity"] += qty
+                entry["fill_count"] += 1
         # Build OMS open orders
         oms_open_orders = [
             {
@@ -418,12 +551,188 @@ class LocalOMSGateway(OMSGateway):
             for o in self.get_open_orders()
         ]
 
-        return await self._reconciliation.run_full_reconciliation(
+        report = await self._reconciliation.run_full_reconciliation(
             broker_positions=broker_positions,
             oms_positions=oms_positions,
             broker_orders=broker_orders,
             oms_open_orders=oms_open_orders,
         )
+        for broker_name in report.brokers_checked:
+            logger.debug("Reconciliation checked broker: %s", broker_name)
+        return report
+
+    # ── Tier 1 & 2 Ingestion (WebSocket / Webhook Updates) ────────────────
+    
+    async def start_update_listener(self, redis_manager) -> None:
+        """Background task to listen for real-time order updates from Redis."""
+        self._update_listener_task = asyncio.create_task(
+            self._listen_for_order_updates(redis_manager)
+        )
+
+    async def stop_update_listener(self) -> None:
+        """Stop the background listener."""
+        if self._update_listener_task:
+            self._update_listener_task.cancel()
+            try:
+                await self._update_listener_task
+            except asyncio.CancelledError:
+                pass
+
+    async def _listen_for_order_updates(self, redis_manager) -> None:
+        import orjson
+
+        pubsub = redis_manager.pubsub()
+        await pubsub.subscribe("orders:updates")
+        logger.info("OMS Gateway listening for Tier 1 & 2 order updates on 'orders:updates'")
+
+        try:
+            async for message in pubsub.listen():
+                if message["type"] != "message":
+                    continue
+                try:
+                    payload = orjson.loads(message["data"])
+                    broker = payload.get("broker")
+                    source = payload.get("event_type")
+                    raw = payload.get("raw_data", {})
+                    
+                    broker_order_id = ""
+                    status_str = ""
+                    filled_qty = 0
+                    average_price = Decimal("0")
+
+                    # Very cheap normalization based on broker keys
+                    if broker == "zerodha":
+                        broker_order_id = str(raw.get("order_id", ""))
+                        status_str = raw.get("status", "").lower()
+                        filled_qty = int(raw.get("filled_quantity", 0))
+                        average_price = Decimal(str(raw.get("average_price", 0)))
+                    elif broker == "shoonya":
+                        broker_order_id = str(raw.get("norenordno", ""))
+                        status_str = raw.get("status", "").lower()
+                        filled_qty = int(raw.get("flqty", 0))
+                        average_price = Decimal(str(raw.get("avgprc", 0)))
+                    # Fyers and Upstox parsing would go here if routed via webhook
+                    elif broker == "fyers":
+                        broker_order_id = str(raw.get("id", ""))
+                        status_str = raw.get("status", "open")
+                        filled_qty = int(raw.get("filledQty", 0))
+                        average_price = Decimal(str(raw.get("tradedPrice", 0)))
+                    elif broker == "upstox":
+                        broker_order_id = str(raw.get("order_id", ""))
+                        status_str = raw.get("status", "open")
+                        filled_qty = int(raw.get("filled_quantity", 0))
+                        average_price = Decimal(str(raw.get("average_price", 0)))
+
+                    if not broker_order_id:
+                        continue
+
+                    # Local idempotency and routing
+                    # Find the local order_id tied to this broker_order_id
+                    local_order = None
+                    for oid, order in self._orders.items():
+                        if order.broker_order_id == broker_order_id:
+                            local_order = order
+                            break
+                    
+                    if not local_order:
+                        continue  # We don't track this order
+
+                    # Prevent duplicate fill processing
+                    if status_str in ("complete", "filled"):
+                        if local_order.status == OrderStatus.FILLED:
+                            continue  # Idempotent return, already processed
+                        
+                        logger.info("OMS Gateway Processing Fill from %s (%s) for %s", source, broker, local_order.order_id)
+                        if not self._fill_tracker:
+                            logger.warning("Fill tracker not configured, skipping fill for %s", local_order.order_id)
+                            continue
+                        delta_qty = filled_qty - local_order.filled_qty
+                        if delta_qty <= 0:
+                            continue  # Stale or duplicate message
+                        await self._fill_tracker.record_fill(
+                            order_id=local_order.order_id,
+                            broker_fill_id=broker_order_id,
+                            fill_qty=delta_qty,
+                            fill_price=average_price,
+                            managed_order=local_order,
+                        )
+                        # Update local order state (fill_tracker doesn't mutate ManagedOrder)
+                        prev_status = local_order.status
+                        local_order.filled_qty = filled_qty
+                        local_order.avg_fill_price = average_price
+                        is_fully_filled = local_order.filled_qty >= local_order.request.quantity
+                        to_state = OrderStatus.FILLED if is_fully_filled else OrderStatus.PARTIAL
+                        local_order.status = to_state
+                        if self._lifecycle:
+                            await self._lifecycle.transition(
+                                local_order.order_id,
+                                from_state=prev_status,
+                                to_state=to_state,
+                                reason=f"broker_{source}",
+                                symbol=local_order.request.symbol,
+                            )
+                    elif status_str in ("cancelled", "rejected", "canceled"):
+                        to_state = OrderStatus.CANCELLED if "cancel" in status_str else OrderStatus.REJECTED
+                        if local_order.status != to_state:
+                            prev_status = local_order.status
+                            local_order.status = to_state
+                            if self._lifecycle:
+                                await self._lifecycle.transition(
+                                    local_order.order_id,
+                                    from_state=prev_status,
+                                    to_state=to_state,
+                                    reason=raw.get("status_message", f"broker_{source}"),
+                                    symbol=local_order.request.symbol,
+                                )
+
+                except Exception:
+                    logger.exception("Error processing order update payload")
+        except asyncio.CancelledError:
+            pass
+        finally:
+            await pubsub.unsubscribe("orders:updates")
+            await pubsub.close()
+
+    # ── Event sourcing helpers ───────────────────────────────────────
+
+    def _fire_order_placed_event(self, order_id: str, request: OrderRequest) -> None:
+        """Fire-and-forget OrderPlacedEvent to Kafka. Never blocks the order path."""
+        if self._event_publisher is None:
+            return
+        event = OrderPlacedEvent(
+            event_id="",
+            timestamp=0,
+            order_id=order_id,
+            symbol=request.symbol,
+            user_id=str(getattr(request, "user_id", "")),
+            algo_id=getattr(request, "algo_id", ""),
+            side=request.side.value,
+            quantity=float(request.quantity),
+            price=float(request.price),
+            order_type=request.order_type.value if hasattr(request.order_type, "value") else str(request.order_type),
+            strategy_id=request.strategy_id,
+            broker=getattr(request, "broker_id", None),
+        )
+        asyncio.create_task(
+            self._safe_publish_event(event),
+            name=f"event-publish-{order_id}",
+        )
+
+    async def _safe_publish_event(self, event: Any) -> None:
+        """Publish event to Kafka, swallowing exceptions (graceful degradation)."""
+        try:
+            assert self._event_publisher is not None
+            await self._event_publisher.publish(event)
+        except Exception as e:
+            # Re-raise critical system errors that should crash the pod
+            if isinstance(e, (MemoryError, SystemError)):
+                raise
+            
+            logger.warning(
+                "Event publish failed (graceful degradation)",
+                extra={"event_type": type(event).__name__},
+                exc_info=True,
+            )
 
     # ── Retry helper ─────────────────────────────────────────────────
 
@@ -450,13 +759,10 @@ class LocalOMSGateway(OMSGateway):
                 raise  # non-transient errors propagate immediately
         # All retries exhausted
         logger.error("Broker route failed after %d retries", _BROKER_MAX_RETRIES)
-        return OrderAck(
+        return OrderAckFactory.rejected(
+            managed.request,
+            f"broker unreachable after {_BROKER_MAX_RETRIES} retries: {last_exc}",
             order_id=managed.order_id,
-            strategy_id=managed.request.strategy_id,
-            symbol=managed.request.symbol,
-            idempotency_key=managed.request.idempotency_key,
-            status="rejected",
-            reason=f"broker unreachable after {_BROKER_MAX_RETRIES} retries: {last_exc}",
         )
 
     # ── Internal ──────────────────────────────────────────────────────

@@ -132,10 +132,60 @@ ML_MODEL_LOADED = Gauge(
     ["model_name"],
 )
 
+ML_FEATURE_DRIFT = Gauge(
+    "engine_ml_feature_drift_psi",
+    "PSI drift score per feature (0=stable, >0.25=critical)",
+    ["feature"],
+)
+
+ANOMALIES_DETECTED = Counter(
+    "engine_anomalies_detected_total",
+    "Feature vectors flagged as anomalous (Mahalanobis > threshold)",
+)
+
 # ── Positions ──────────────────────────────────────────────────────────────
 
 OPEN_POSITIONS = Gauge(
     "engine_open_positions",
     "Number of open positions",
     ["strategy_id"],
+)
+
+# ── Queue backpressure ────────────────────────────────────────────────────
+
+TICKS_DROPPED = Counter(
+    "engine_ticks_dropped_total",
+    "Ticks dropped due to full tick queue (backpressure)",
+)
+
+FILLS_DROPPED = Counter(
+    "engine_fills_dropped_total",
+    "Fills dropped due to full fill queue (backpressure)",
+)
+
+FILLS_BACKPRESSURE = Counter(
+    "engine_fills_backpressure_total",
+    "Fill queue near capacity (backpressure events)",
+)
+
+ORDER_PUBLISH_FAILURES = Counter(
+    "engine_order_publish_failures_total",
+    "Orders that failed to publish (Redis down, etc.)",
+    ["strategy_id", "reason"],
+)
+
+ORDER_RATE_LIMITED = Counter(
+    "engine_orders_rate_limited_total",
+    "Orders rejected by rate limiter",
+    ["strategy_id"],
+)
+
+TICK_QUEUE_SIZE = Gauge(
+    "engine_tick_queue_size",
+    "Current tick queue depth",
+)
+
+FILL_QUEUE_SIZE = Gauge(
+    "engine_fill_queue_size",
+    "Current fill queue depth",
 )

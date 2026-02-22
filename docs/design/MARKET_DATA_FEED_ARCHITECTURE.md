@@ -2,6 +2,13 @@
 
 > **Implementation Status (2026-02-10):** Pod 4 (Feed Processor) is **DONE**. 42 tests passing. Shared package migration complete. Kafka keying fixed. Health router wired to chetak-config-common.
 
+> [!CAUTION]
+> **Directory Corrections (2026-02-17):** The feed processor has been restructured into subdirectories:
+> - `processing/`: processor.py, dispatcher.py, codec.py (replaces flat normalizer.py, tiered_dispatcher.py, binary_codec.py, etc.)
+> - `grpc/`: grpc_service.py (replaces flat grpc_server.py)
+> - `broker_adapters/`: base.py, connection_manager.py, fyers_adapter.py, zerodha_adapter.py, upstox_adapter.py, shoonya_adapter.py
+> See [`docs/TECHNICAL_SPEC.md`](../TECHNICAL_SPEC.md) for accurate module paths.
+
 > **Version 1.7** | Single-Pod Consolidation + Broker SDK Integration | Updated: 2026-02-10
 
 ---

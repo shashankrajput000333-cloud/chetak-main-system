@@ -9,6 +9,8 @@ from __future__ import annotations
 import logging
 import uvicorn
 
+from chetak_config_common.tracing import configure_tracing, instrument_fastapi, instrument_redis
+
 from .api.backtest_routes import router as backtest_router
 from .api.paper_trading_routes import router as paper_router
 from .api.scanner_routes import router as scanner_router
@@ -23,6 +25,10 @@ def create_app():
     """Create FastAPI application for simulation service."""
     config = SimulationConfig()
 
+    # OpenTelemetry distributed tracing (sends to Tempo via OTLP)
+    configure_tracing(service_name="chetak-simulation", otlp_endpoint="http://tracer:4317")
+    instrument_redis()
+
     # Use health app as base (provides /health, /ready, /metrics)
     app = health_app
     app.title = "Chetak Simulation Service"
@@ -32,6 +38,9 @@ def create_app():
     app.include_router(backtest_router)
     app.include_router(paper_router)
     app.include_router(scanner_router)
+
+    # Auto-instrument FastAPI with OTel
+    instrument_fastapi(app)
 
     return app
 

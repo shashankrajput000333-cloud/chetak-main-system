@@ -5,14 +5,30 @@ Includes:
 - Beat schedule for periodic tasks
 - Worker lifecycle hooks for metrics
 - BaseTaskWithRetry for exponential backoff on transient failures
+- OpenTelemetry auto-instrumentation for Celery tasks
+- Prometheus multiprocess mode for prefork worker pool
 """
+from __future__ import annotations
+
+import os
+import tempfile
+
 from celery import Celery, Task
 from celery.schedules import crontab
-from celery.signals import worker_ready, worker_shutdown
+from celery.signals import worker_process_shutdown, worker_ready, worker_shutdown
+
+from chetak_config_common.tracing import configure_tracing, instrument_redis, shutdown_tracing
 
 from . import metrics as _metrics  # noqa: F401 - register Prometheus collectors
 from .config import WorkerConfig
 from .metrics_server import start_metrics_server, stop_metrics_server
+
+# Prometheus multiprocess mode: each Celery prefork worker writes metrics to
+# shared mmap files in this directory.  The metrics HTTP server aggregates them.
+if not os.environ.get("PROMETHEUS_MULTIPROC_DIR"):
+    _prom_dir = os.path.join(tempfile.gettempdir(), "prometheus_multiproc")
+    os.makedirs(_prom_dir, exist_ok=True)
+    os.environ["PROMETHEUS_MULTIPROC_DIR"] = _prom_dir
 
 
 class BaseTaskWithRetry(Task):
@@ -31,8 +47,8 @@ class BaseTaskWithRetry(Task):
 
 app = Celery(
     "chetak-worker",
-    broker="redis://redis:6379/0",
-    backend="redis://redis:6379/0",
+    broker="redis://pulse:6379/0",
+    backend="redis://pulse:6379/0",
     task_cls=BaseTaskWithRetry,
 )
 
@@ -145,12 +161,30 @@ app.conf.update(
         },
 
         # ── ML Training Pipeline ──────────────────────────────────────────
-        # ML model training: 16:00 IST daily (after market close + 30min buffer)
+        # ML batch training: 16:00 IST daily (after market close + 30min buffer)
+        # Fan-out across all configured symbols in parallel via Celery group()
         "train-ml-models-daily": {
-            "task": "worker.train_model",
+            "task": "worker.train_models_batch",
             "schedule": crontab(hour=16, minute=0),
-            "kwargs": {"symbol": "NIFTY", "lookback_days": 90},
+            "kwargs": {"lookback_days": 90},
             "options": {"queue": "ml"},
+        },
+
+        # ── Daily Narrative Report ─────────────────────────────────────────
+        # Rich performance report: 15:50 IST (after EOD summary at 15:45)
+        "daily-narrative-report": {
+            "task": "worker.send_daily_narrative",
+            "schedule": crontab(hour=15, minute=50),
+            "options": {"queue": "notifications"},
+        },
+
+        # ── Weekly Compliance Report ───────────────────────────────────────
+        # SEBI compliance report: Friday 16:00 IST
+        "weekly-compliance-report": {
+            "task": "worker.generate_compliance_report",
+            "schedule": crontab(day_of_week=5, hour=16, minute=0),
+            "args": [7],
+            "options": {"queue": "notifications"},
         },
     },
 
@@ -167,6 +201,7 @@ app.conf.update(
         "worker.detect_data_gaps": {"queue": "data"},
         "worker.apply_corporate_actions": {"queue": "data"},
         "worker.train_model": {"queue": "ml"},
+        "worker.train_models_batch": {"queue": "ml"},
         "worker.run_walk_forward": {"queue": "data"},
         "worker.send_telegram": {"queue": "notifications"},
         "worker.send_email": {"queue": "notifications"},
@@ -175,6 +210,8 @@ app.conf.update(
         "worker.notify_signal": {"queue": "notifications"},
         "worker.sync_positions": {"queue": "orders"},
         "worker.send_eod_summary": {"queue": "notifications"},
+        "worker.send_daily_narrative": {"queue": "notifications"},
+        "worker.generate_compliance_report": {"queue": "notifications"},
     },
 )
 
@@ -186,7 +223,31 @@ def _on_worker_ready(**_kwargs) -> None:
     config = WorkerConfig()
     start_metrics_server(config.metrics_port)
 
+    # OpenTelemetry distributed tracing
+    configure_tracing(service_name="chetak-worker", otlp_endpoint="http://tracer:4317")
+    instrument_redis()
+
+    # Auto-instrument Celery tasks
+    try:
+        from opentelemetry.instrumentation.celery import CeleryInstrumentor
+
+        CeleryInstrumentor().instrument()
+    except ImportError:
+        pass
+
+
+@worker_process_shutdown.connect
+def _on_worker_process_shutdown(pid: int, **_kwargs) -> None:
+    """Mark dead worker process so Prometheus can clean up its metrics."""
+    try:
+        from prometheus_client import multiprocess
+
+        multiprocess.mark_process_dead(pid)
+    except Exception:
+        pass
+
 
 @worker_shutdown.connect
 def _on_worker_shutdown(**_kwargs) -> None:
     stop_metrics_server()
+    shutdown_tracing()

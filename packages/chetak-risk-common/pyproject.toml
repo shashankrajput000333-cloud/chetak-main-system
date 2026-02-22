@@ -5,9 +5,9 @@ build-backend = "hatchling.build"
 [project]
 name = "chetak-risk-common"
 version = "1.0.0"
-description = "Shared RiskPolicy configuration for Pod 5 (OMS) and Pod 6 (Engine)"
+description = "Shared risk policy, check framework, and built-in checks for Pod 5 (OMS) and Pod 6 (Engine)"
 requires-python = ">=3.12"
-dependencies = []
+dependencies = ["chetak-models"]
 
 [project.optional-dependencies]
 dev = ["pytest>=7.0"]

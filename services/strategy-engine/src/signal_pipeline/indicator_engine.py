@@ -6,7 +6,7 @@ within the strategy-engine service.
 """
 from __future__ import annotations
 
-from chetak_strategies.indicator_engine import (
+from chetak_strategies.indicators.engine import (
     Candle,
     IndicatorEngine,
     SymbolState,

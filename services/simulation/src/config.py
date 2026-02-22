@@ -9,10 +9,10 @@ class SimulationConfig(ChetakBaseSettings):
     """Backtester + Paper Trading + Scanner configuration."""
 
     # Database (Pod 1) -- for historical data
-    database_url: str = "postgresql+asyncpg://postgres:postgres@timescaledb:5432/trading_db"
+    database_url: str = "postgresql+asyncpg://postgres:postgres@vault:5432/trading_db"
 
     # Redis (Pod 2) -- for live tick streams (paper trading)
-    redis_url: str = "redis://redis:6379"
+    redis_url: str = "redis://pulse:6379"
     redis_tick_db: int = 1
 
     # API server

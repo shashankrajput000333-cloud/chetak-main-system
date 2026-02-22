@@ -209,8 +209,13 @@ api_router.include_router(things_router)
 
 ## Step 7: Add Database Migration (if needed)
 
+```bash
+cd services/backend
+alembic revision -m "add_things_table"
+```
+
 ```sql
--- In infrastructure/db/migrations/NNNN_add_things_table.sql
+-- In services/backend/alembic/versions/NNNN_add_things_table.py (upgrade function)
 CREATE TABLE IF NOT EXISTS things (
     id SERIAL PRIMARY KEY,
     user_id INTEGER NOT NULL REFERENCES users(id),
@@ -256,7 +261,7 @@ async def test_get_thing_not_found(authenticated_client: AsyncClient):
 
 ## Step 9: Update Documentation
 
-Add the new endpoint to `docs/API_REFERENCE.md`:
+Document the endpoint in your service's `README.md` or inline docstrings (FastAPI auto-generates OpenAPI at `/docs`):
 
 ```markdown
 ### Things
@@ -278,8 +283,8 @@ Add the new endpoint to `docs/API_REFERENCE.md`:
 ## Step 10: Test End-to-End
 
 ```bash
-# Start backend
-docker compose up -d backend
+# Start backend (forge)
+docker compose -f infrastructure/docker/docker-compose.yml up -d forge
 
 # Create
 curl -X POST http://localhost:8000/api/v1/things \
@@ -307,5 +312,5 @@ curl http://localhost:8000/api/v1/things/1 \
 - [ ] Router registered in `api/v1/router.py`
 - [ ] Database table/migration created (if needed)
 - [ ] Unit tests written and passing
-- [ ] `API_REFERENCE.md` updated
+- [ ] Endpoint documented (service README or OpenAPI docstrings)
 - [ ] CLAW rules followed (< 15 lines logic in handler, no infra imports in Logic)

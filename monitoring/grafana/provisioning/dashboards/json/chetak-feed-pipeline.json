@@ -1,0 +1,169 @@
+{
+  "annotations": { "list": [] },
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 1,
+  "id": null,
+  "links": [],
+  "liveNow": false,
+  "panels": [
+    {
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "fieldConfig": { "defaults": { "unit": "ops" }, "overrides": [] },
+      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 0 },
+      "id": 1,
+      "options": { "legend": { "displayMode": "table", "placement": "bottom", "showLegend": true }, "tooltip": { "mode": "multi" } },
+      "targets": [
+        { "expr": "sum(rate(feed_ticks_received_total[1m])) by (broker)", "legendFormat": "received {{broker}}", "refId": "A" },
+        { "expr": "sum(rate(feed_ticks_processed_total[1m])) by (broker)", "legendFormat": "processed {{broker}}", "refId": "B" }
+      ],
+      "title": "Ticks Received vs Processed/sec",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] },
+      "gridPos": { "h": 8, "w": 8, "x": 8, "y": 0 },
+      "id": 2,
+      "options": { "legend": { "displayMode": "table", "placement": "bottom", "showLegend": true }, "tooltip": { "mode": "multi" } },
+      "targets": [
+        { "expr": "histogram_quantile(0.50, sum(rate(feed_tick_processing_seconds_bucket[5m])) by (le))", "legendFormat": "p50", "refId": "A" },
+        { "expr": "histogram_quantile(0.95, sum(rate(feed_tick_processing_seconds_bucket[5m])) by (le))", "legendFormat": "p95", "refId": "B" },
+        { "expr": "histogram_quantile(0.99, sum(rate(feed_tick_processing_seconds_bucket[5m])) by (le))", "legendFormat": "p99", "refId": "C" }
+      ],
+      "title": "Tick Processing Latency",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "fieldConfig": { "defaults": { "unit": "ops" }, "overrides": [] },
+      "gridPos": { "h": 8, "w": 8, "x": 16, "y": 0 },
+      "id": 3,
+      "options": { "legend": { "displayMode": "table", "placement": "bottom", "showLegend": true }, "tooltip": { "mode": "multi" } },
+      "targets": [
+        { "expr": "sum(rate(feed_ticks_dropped_total[5m])) by (reason)", "legendFormat": "dropped: {{reason}}", "refId": "A" },
+        { "expr": "sum(rate(feed_ticks_rejected_total[5m])) by (reason)", "legendFormat": "rejected: {{reason}}", "refId": "B" }
+      ],
+      "title": "Ticks Dropped & Rejected",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "fieldConfig": { "defaults": {}, "overrides": [] },
+      "gridPos": { "h": 4, "w": 6, "x": 0, "y": 8 },
+      "id": 4,
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "orientation": "auto", "textMode": "auto", "colorMode": "value" },
+      "targets": [
+        { "expr": "feed_grpc_subscribers", "legendFormat": "", "refId": "A" }
+      ],
+      "title": "gRPC Subscribers",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "fieldConfig": { "defaults": {}, "overrides": [] },
+      "gridPos": { "h": 4, "w": 6, "x": 6, "y": 8 },
+      "id": 5,
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "orientation": "auto", "textMode": "auto", "colorMode": "value" },
+      "targets": [
+        { "expr": "feed_broker_connected", "legendFormat": "{{broker}}", "refId": "A" }
+      ],
+      "title": "Broker Connected",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "fieldConfig": { "defaults": {}, "overrides": [] },
+      "gridPos": { "h": 4, "w": 6, "x": 12, "y": 8 },
+      "id": 6,
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "orientation": "auto", "textMode": "auto", "colorMode": "value" },
+      "targets": [
+        { "expr": "feed_redis_queue_size", "legendFormat": "", "refId": "A" }
+      ],
+      "title": "Redis Queue Depth",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "fieldConfig": { "defaults": {}, "overrides": [] },
+      "gridPos": { "h": 4, "w": 6, "x": 18, "y": 8 },
+      "id": 7,
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "orientation": "auto", "textMode": "auto", "colorMode": "value" },
+      "targets": [
+        { "expr": "feed_kafka_queue_size", "legendFormat": "", "refId": "A" }
+      ],
+      "title": "Kafka Queue Depth",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "fieldConfig": { "defaults": { "unit": "ops" }, "overrides": [] },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 12 },
+      "id": 8,
+      "options": { "legend": { "displayMode": "table", "placement": "bottom", "showLegend": true }, "tooltip": { "mode": "multi" } },
+      "targets": [
+        { "expr": "sum(rate(feed_grpc_ticks_sent_total[1m]))", "legendFormat": "gRPC sent/sec", "refId": "A" },
+        { "expr": "sum(rate(feed_kafka_sends_total[1m]))", "legendFormat": "Kafka sent/sec", "refId": "B" },
+        { "expr": "sum(rate(feed_redis_writes_total[1m]))", "legendFormat": "Redis writes/sec", "refId": "C" }
+      ],
+      "title": "Dispatch Paths (gRPC / Kafka / Redis)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "fieldConfig": { "defaults": { "unit": "ops" }, "overrides": [] },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 12 },
+      "id": 9,
+      "options": { "legend": { "displayMode": "table", "placement": "bottom", "showLegend": true }, "tooltip": { "mode": "multi" } },
+      "targets": [
+        { "expr": "sum(rate(feed_grpc_backpressure_total[5m]))", "legendFormat": "gRPC backpressure", "refId": "A" },
+        { "expr": "sum(rate(feed_kafka_backpressure_total[5m]))", "legendFormat": "Kafka backpressure", "refId": "B" },
+        { "expr": "sum(rate(feed_redis_backpressure_total[5m]))", "legendFormat": "Redis backpressure", "refId": "C" },
+        { "expr": "sum(rate(feed_kafka_send_errors_total[5m]))", "legendFormat": "Kafka errors", "refId": "D" },
+        { "expr": "sum(rate(feed_redis_write_errors_total[5m]))", "legendFormat": "Redis errors", "refId": "E" }
+      ],
+      "title": "Backpressure & Errors",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "fieldConfig": { "defaults": { "unit": "ops" }, "overrides": [] },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 20 },
+      "id": 10,
+      "options": { "legend": { "displayMode": "table", "placement": "bottom", "showLegend": true }, "tooltip": { "mode": "multi" } },
+      "targets": [
+        { "expr": "sum(rate(feed_sequence_gaps_detected_total[5m]))", "legendFormat": "gaps", "refId": "A" },
+        { "expr": "sum(rate(feed_sequence_large_gaps_total[5m]))", "legendFormat": "large gaps (>10)", "refId": "B" },
+        { "expr": "sum(rate(feed_sequence_out_of_order_total[5m]))", "legendFormat": "out-of-order", "refId": "C" },
+        { "expr": "sum(rate(feed_sequence_duplicate_total[5m]))", "legendFormat": "duplicates", "refId": "D" }
+      ],
+      "title": "Sequence Integrity",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "fieldConfig": { "defaults": { "unit": "ops" }, "overrides": [] },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 20 },
+      "id": 11,
+      "options": { "legend": { "displayMode": "table", "placement": "bottom", "showLegend": true }, "tooltip": { "mode": "multi" } },
+      "targets": [
+        { "expr": "sum(rate(feed_broker_reconnects_total[5m])) by (broker)", "legendFormat": "reconnects {{broker}}", "refId": "A" },
+        { "expr": "sum(rate(feed_broker_errors_total[5m])) by (broker, error_type)", "legendFormat": "{{broker}}: {{error_type}}", "refId": "B" },
+        { "expr": "sum(rate(feed_dlq_writes_total[5m]))", "legendFormat": "DLQ writes", "refId": "C" }
+      ],
+      "title": "Broker Health & DLQ",
+      "type": "timeseries"
+    }
+  ],
+  "refresh": "10s",
+  "schemaVersion": 39,
+  "style": "dark",
+  "tags": ["chetak", "trading", "feed", "pipeline"],
+  "templating": { "list": [] },
+  "time": { "from": "now-6h", "to": "now" },
+  "timepicker": {},
+  "timezone": "Asia/Kolkata",
+  "title": "Chetak Feed Pipeline",
+  "uid": "chetak-feed-pipeline",
+  "version": 1
+}
