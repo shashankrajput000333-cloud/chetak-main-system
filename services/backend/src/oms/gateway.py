@@ -76,6 +76,11 @@ class LocalOMSGateway(OMSGateway):
         self._kill_switch: KillSwitch = KillSwitch()
         self._reconciliation: ReconciliationEngine = ReconciliationEngine()
         self._kill_switch_lock = asyncio.Lock()
+        self._update_listener_task: asyncio.Task | None = None
+        
+        # Phase 12: Margin Simulator
+        from .risk.margin_simulator import MarginSimulator
+        self._margin_simulator = MarginSimulator()
 
     @property
     def reconciliation(self) -> ReconciliationEngine:
@@ -247,6 +252,31 @@ class LocalOMSGateway(OMSGateway):
         if request.quantity <= 0:
             return OrderAckFactory.rejected(request, "quantity must be positive")
 
+        # Phase 12: Pre-Trade Margin & Greek Portfolio Simulation Check
+        if hasattr(request, "symbol") and ("CE" in request.symbol or "PE" in request.symbol or "24" in request.symbol):
+            # Only run advanced Greek simulations on derivatives
+            try:
+                # Synchronous wrapper for simulation due to async nature of original method
+                # We could await it, but we need to ensure the event loop exists
+                # Actually, submit_order is async, so we can await it directly.
+                simulated_impact = await self._margin_simulator.simulate_trade(request)
+                
+                # Mock global constraints
+                MAX_PORTFOLIO_DELTA = 10000.0
+                MAX_GLOBAL_MARGIN = 2_500_000.0  # ₹25 Lakhs
+                
+                if abs(simulated_impact.net_delta) > MAX_PORTFOLIO_DELTA:
+                    logger.warning("Rejected by MarginSimulator: Max Delta %.2f > %.2f", 
+                                   simulated_impact.net_delta, MAX_PORTFOLIO_DELTA)
+                    return OrderAckFactory.rejected(request, f"Excessive Portfolio Delta: {simulated_impact.net_delta:.2f}")
+                    
+                if simulated_impact.margin_span > MAX_GLOBAL_MARGIN:
+                    logger.warning("Rejected by MarginSimulator: Margin %.2f > %.2f",
+                                   simulated_impact.margin_span, MAX_GLOBAL_MARGIN)
+                    return OrderAckFactory.rejected(request, f"Insufficient Simulated Portfolio Margin: {simulated_impact.margin_span:.2f}")
+            except Exception as e:
+                logger.error("MarginSimulator failed: %s", e)
+
         order_id = str(uuid.uuid4())
         managed = ManagedOrder(order_id=order_id, request=request)
         managed.latency_waterfall["oms_received"] = int(_time.time() * 1000)
@@ -367,6 +397,16 @@ class LocalOMSGateway(OMSGateway):
             prev_qty = managed.filled_qty - fill_qty
             total_cost = managed.avg_fill_price * Decimal(str(prev_qty)) + d_fill_price * Decimal(str(fill_qty))
             managed.avg_fill_price = total_cost / Decimal(str(managed.filled_qty)) if managed.filled_qty else Decimal("0")
+            
+            # Phase 12: Update Shadow Portfolio Margin Simulator
+            if hasattr(self, "_margin_simulator"):
+                qty_multiplier = 1 if managed.request.side.value.lower() == "buy" else -1
+                self._margin_simulator.update_position(
+                    managed.request.symbol,
+                    managed.filled_qty * qty_multiplier,
+                    float(managed.avg_fill_price)
+                )
+                
             if managed.filled_qty >= managed.request.quantity:
                 # Use actual previous state for correct audit trail
                 from_state = (
@@ -495,12 +535,131 @@ class LocalOMSGateway(OMSGateway):
             for o in self.get_open_orders()
         ]
 
-        return await self._reconciliation.run_full_reconciliation(
+        report = await self._reconciliation.run_full_reconciliation(
             broker_positions=broker_positions,
             oms_positions=oms_positions,
             broker_orders=broker_orders,
             oms_open_orders=oms_open_orders,
         )
+        for broker, positions in report.broker_positions.items():
+            for p in positions:
+                logger.debug("Broker position %s: %s", broker, p)
+        return report
+
+    # ── Tier 1 & 2 Ingestion (WebSocket / Webhook Updates) ────────────────
+    
+    async def start_update_listener(self, redis_manager) -> None:
+        """Background task to listen for real-time order updates from Redis."""
+        self._update_listener_task = asyncio.create_task(
+            self._listen_for_order_updates(redis_manager)
+        )
+
+    async def stop_update_listener(self) -> None:
+        """Stop the background listener."""
+        if self._update_listener_task:
+            self._update_listener_task.cancel()
+            try:
+                await self._update_listener_task
+            except asyncio.CancelledError:
+                pass
+
+    async def _listen_for_order_updates(self, redis_manager) -> None:
+        import orjson
+        from .lifecycle.order_lifecycle import OrderState
+        from .models import OrderStatus
+
+        pubsub = redis_manager.pubsub()
+        await pubsub.subscribe("orders:updates")
+        logger.info("OMS Gateway listening for Tier 1 & 2 order updates on 'orders:updates'")
+
+        try:
+            async for message in pubsub.listen():
+                if message["type"] != "message":
+                    continue
+                try:
+                    payload = orjson.loads(message["data"])
+                    broker = payload.get("broker")
+                    source = payload.get("event_type")
+                    raw = payload.get("raw_data", {})
+                    
+                    broker_order_id = ""
+                    status_str = ""
+                    filled_qty = 0
+                    average_price = 0.0
+
+                    # Very cheap normalization based on broker keys
+                    if broker == "zerodha":
+                        broker_order_id = str(raw.get("order_id", ""))
+                        status_str = raw.get("status", "").lower()
+                        filled_qty = int(raw.get("filled_quantity", 0))
+                        average_price = float(raw.get("average_price", 0.0))
+                    elif broker == "shoonya":
+                        broker_order_id = str(raw.get("norenordno", ""))
+                        status_str = raw.get("status", "").lower()
+                        filled_qty = int(raw.get("flqty", 0))
+                        average_price = float(raw.get("avgprc", 0.0))
+                    # Fyers and Upstox parsing would go here if routed via webhook
+                    elif broker == "fyers":
+                        broker_order_id = str(raw.get("id", ""))
+                        status_str = raw.get("status", "open")
+                        filled_qty = int(raw.get("filledQty", 0))
+                        average_price = float(raw.get("tradedPrice", 0.0))
+                    elif broker == "upstox":
+                        broker_order_id = str(raw.get("order_id", ""))
+                        status_str = raw.get("status", "open")
+                        filled_qty = int(raw.get("filled_quantity", 0))
+                        average_price = float(raw.get("average_price", 0.0))
+
+                    if not broker_order_id:
+                        continue
+
+                    # Local idempotency and routing
+                    # Find the local order_id tied to this broker_order_id
+                    local_order = None
+                    for oid, order in self._orders.items():
+                        if order.broker_order_id == broker_order_id:
+                            local_order = order
+                            break
+                    
+                    if not local_order:
+                        continue  # We don't track this order
+
+                    # Prevent duplicate fill processing
+                    if status_str in ("complete", "filled"):
+                        if local_order.status == OrderStatus.FILLED:
+                            continue  # Idempotent return, already processed
+                        
+                        logger.info("OMS Gateway Processing Fill from %s (%s) for %s", source, broker, local_order.order_id)
+                        await self._fill_tracker.record_fill(
+                            order_id=local_order.order_id,
+                            broker_fill_id=broker_order_id,
+                            fill_qty=filled_qty - local_order.filled_qty, # Delta
+                            fill_price=average_price,
+                            managed_order=local_order,
+                        )
+                        await self._lifecycle.transition(
+                            local_order.order_id,
+                            from_state=OrderState(local_order.status.value),
+                            to_state=OrderState.FILLED if local_order.filled_qty >= local_order.request.quantity else OrderState.PARTIAL,
+                            reason=f"broker_{source}"
+                        )
+                    elif status_str in ("cancelled", "rejected", "canceled"):
+                        to_state = OrderState.CANCELLED if "cancel" in status_str else OrderState.REJECTED
+                        if local_order.status.value != to_state.value:
+                            await self._lifecycle.transition(
+                                local_order.order_id,
+                                from_state=OrderState(local_order.status.value),
+                                to_state=to_state,
+                                reason=raw.get("status_message", f"broker_{source}")
+                            )
+
+                except Exception:
+                    logger.exception("Error processing order update payload")
+        except asyncio.CancelledError:
+            pass
+        finally:
+            await pubsub.unsubscribe("orders:updates")
+            await pubsub.close()
 
     # ── Event sourcing helpers ───────────────────────────────────────
 

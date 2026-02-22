@@ -100,6 +100,7 @@ class DailyOrchestrator:
         self._cancel_event = asyncio.Event()
         self._callbacks: dict[MarketPhase, list] = {p: [] for p in MarketPhase}
         self._calendar: MarketCalendar = calendar or IndianMarketCalendar()
+        self._intraday_sync_task: asyncio.Task | None = None
 
     def on_phase(self, phase: MarketPhase, callback) -> None:
         """Register a callback for a specific market phase transition."""
@@ -341,10 +342,34 @@ class DailyOrchestrator:
         # 2. Fresh heartbeat for dead man switch
         engine.kill_switch.heartbeat()
 
+        # 3. Start Tier 3 Intraday Position Sync (15 min polling loop)
+        if self._intraday_sync_task is None or self._intraday_sync_task.done():
+            self._intraday_sync_task = asyncio.create_task(
+                self._intraday_rectifier_loop(), name="intraday-sync-loop"
+            )
+
         logger.info(
             "MARKET OPEN: %d strategies active, tick processing live",
             engine.active_strategy_count,
         )
+
+    async def _intraday_rectifier_loop(self) -> None:
+        """Runs every 15 minutes during MARKET_OPEN. Acts as the Tier 3 Sync."""
+        logger.info("Intraday rectifier loop started (15m interval)")
+        interval_seconds = 15 * 60  # 15 minutes
+        try:
+            while self._phase in (MarketPhase.MARKET_OPEN, MarketPhase.EOD):
+                await asyncio.sleep(interval_seconds)
+                logger.info("Running scheduled intraday position sync...")
+                try:
+                    # Run auto-rectification checking in-memory state vs broker state
+                    await self._engine._rectifier.run_all_strategies()
+                except Exception:
+                    logger.exception("Error during scheduled intraday sync")
+        except asyncio.CancelledError:
+            logger.info("Intraday rectifier loop cancelled")
+        finally:
+            self._intraday_sync_task = None
 
     async def _eod(self) -> None:
         """15:15 IST: Record daily PnL, square off all positions."""
@@ -370,6 +395,10 @@ class DailyOrchestrator:
         from ..models import StrategyState
         for sid in list(engine._strategies):
             engine._strategy_states[sid] = StrategyState.PAUSED
+
+        # 1b. Stop Intraday Sync loop
+        if self._intraday_sync_task and not self._intraday_sync_task.done():
+            self._intraday_sync_task.cancel()
 
         # 2. Stop tick consumer (no ticks after market close)
         if engine._grpc_consumer:

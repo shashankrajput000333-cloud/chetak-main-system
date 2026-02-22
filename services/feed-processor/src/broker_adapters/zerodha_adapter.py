@@ -39,6 +39,7 @@ class ZerodhaAdapter(BrokerAdapterBase):
 
         self._kws = KiteTicker(api_key, access_token)
         self._kws.on_ticks = self._on_ticks
+        self._kws.on_order_update = self._on_order_update
         self._kws.on_connect = self._on_ws_connect
         self._kws.on_close = self._on_close
         self._kws.on_error = self._on_error
@@ -110,6 +111,26 @@ class ZerodhaAdapter(BrokerAdapterBase):
 
     def _on_ws_connect(self, ws, response) -> None:  # noqa: ARG002
         self._on_connect()
+
+    def _on_order_update(self, ws, data: dict) -> None:
+        """Called by KiteTicker when an order is updated."""
+        try:
+            # We must publish this to Redis pub/sub for the OMS Gateway to intercept
+            if self._redis:
+                import orjson
+                # Transform to standard internal webhook schema or forward as-is.
+                # Here we forward as is, wrapped with a broker stamp.
+                payload = {
+                    "broker": "zerodha",
+                    "event_type": "order_update_ws",
+                    "raw_data": data,
+                }
+                asyncio.run_coroutine_threadsafe(
+                    self._redis.publish("orders:updates", orjson.dumps(payload)),
+                    self._loop
+                )
+        except Exception:
+            logger.exception("[zerodha] Error handling order update push")
 
     # ── Instrument token resolution ────────────────────────────────────
 

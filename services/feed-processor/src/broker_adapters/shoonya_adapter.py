@@ -120,8 +120,21 @@ class ShoonyaAdapter(BrokerAdapterBase):
             logger.exception("[shoonya] Error normalising tick")
 
     def _on_order_update(self, message: dict) -> None:
-        """Order updates are ignored by the feed processor."""
-        logger.debug("[shoonya] Order update: %s", message)
+        """Route Shoonya order updates to OMS Gateway."""
+        try:
+            if self._redis:
+                import orjson
+                payload = {
+                    "broker": "shoonya",
+                    "event_type": "order_update_ws",
+                    "raw_data": message,
+                }
+                asyncio.run_coroutine_threadsafe(
+                    self._redis.publish("orders:updates", orjson.dumps(payload)),
+                    self._loop
+                )
+        except Exception:
+            logger.exception("[shoonya] Error handling order update push")
 
     def _on_ws_open(self) -> None:
         self._on_connect()

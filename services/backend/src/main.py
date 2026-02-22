@@ -311,6 +311,8 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
             listen_for_session_revocations(),
             name="session-revoke-listener",
         )
+        if oms_gateway is not None:
+            await oms_gateway.start_update_listener(redis)
 
     logger.info("Backend API ready on :%d", config.api_port)
     yield
@@ -335,10 +337,11 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         except Exception:
             logger.warning("Order router shutdown failed")
 
-    # 3. Stop reconciliation periodic task
+    # 3. Stop reconciliation periodic task + update listener
     if oms_gateway is not None:
         try:
             await oms_gateway.reconciliation.stop_periodic()
+            await oms_gateway.stop_update_listener()
         except Exception:
             logger.warning("Reconciliation stop failed")
 
