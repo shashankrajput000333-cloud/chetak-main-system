@@ -1,6 +1,9 @@
-# System Initialization Flow & Critical Architecture Analysis
+# System Flows & Architecture Analysis
 
-This document traces the complete end-to-end startup sequence of the Chetak Trading Platform from container boot to live market readiness. It also includes an architectural review of the design, functional correctness, and potential runtime flaws specific to a retail algorithmic quant system.
+> **Updated: 2026-02-23** | Covers startup, runtime flows, and audit findings.
+> Many findings below have been **RESOLVED** — see status markers.
+
+This document traces the complete end-to-end flows of the Chetak Trading Platform: startup sequence, order flow, tick flow, daily lifecycle, position snapshot/recovery, and kill switch synchronization. It also includes an architectural review of design and functional correctness.
 
 ---
 
@@ -48,7 +51,232 @@ When the system starts (e.g., `docker compose up`), the orchestration layer brin
 
 ---
 
-## ⚠️ Critical Flaws & Runtime Risks (Quant / Retail Algo Context)
+## Phase 3: End-to-End Runtime Flows (2026-02-23)
+
+These flows reflect the current state after E2E Deep Review (10C+8H fixes), DDD Refactoring, Power Enhancements E1-E6, Antigravity Audit, and Inter-Component Wiring Round 2 (7C fixes).
+
+### A. Order Flow (Signal to Fill)
+
+```
+Strategy.on_tick(tick) → Signal(strategy_id, symbol, side, confidence)
+  │
+  ├─→ TickEvaluationService._evaluate_tick()
+  │     └─→ SignalService.handle_signal(signal, strategy_id, ml_penalty)
+  │           ├─ ml_penalty < 0.5 → REJECT (DriftMonitor/AnomalyDetector)
+  │           ├─ regime sizing: crisis → 50%, high_vol → 75% position reduction
+  │           ├─ correlation penalty: 0.3–1.0 multiplier (CorrelationRiskMonitor)
+  │           ├─ algo_id stamping (_stamp_algo_id → LEGACY_MANUAL fallback)
+  │           └─ quantity = AdaptiveSizer.compute() × regime × correlation × ml_penalty
+  │
+  ├─→ OrderPublisher.publish_order(order_request) → bool
+  │     ├─ rate limiter: 10/s per strategy, 50/s aggregate → False if exceeded
+  │     └─ Redis pub/sub `orders:new` (DB 5) → JSON(OrderRequest)
+  │
+  ├─→ RedisOrderSubscriber (forge) deserializes all fields
+  │     └─→ LocalOMSGateway.submit_order(request)
+  │           Guard chain (returns OrderAck on any rejection):
+  │           ├─ 1. kill_switch (global + per-strategy halt check)
+  │           ├─ 2. algo_id (AlgoRegistryValidator FK check)
+  │           ├─ 3. idempotency (idempotency_key dedup, daily-cleared)
+  │           ├─ 4. risk_layer3 (daily limit, max value, DuplicateOrderCheck 1s TTL)
+  │           ├─ 5. risk_pipeline (position_concentration via chetak-risk-common)
+  │           ├─ 6. quantity > 0 (reject zero/negative)
+  │           ├─ 7. wash_trade (cross-strategy opposite-side price crossing)
+  │           ├─ 8. broker_rate_limit (token-bucket: fyers 8/s, zerodha 3/s)
+  │           └─ 9. margin_simulator (derivatives only, fail-open if scipy missing)
+  │           │
+  │           └─→ OrderRouter.route() → BrokerAdapter.place_order()
+  │                 └─→ OrderLifecycle: NEW → ACKNOWLEDGED → ...
+  │                       └─→ Redis pub/sub `orders:ack` → brain
+  │
+  ├─→ Broker fill webhook → Redis `orders:updates` (DB 5)
+  │     └─→ FillTracker.record_fill(managed_order, fill)
+  │           ├─ FillQualityScorer.record(broker, symbol, fill_rate, slippage, latency)
+  │           ├─ EventPublisher → Kafka `trading.events.orders` (fire-and-forget)
+  │           ├─ OrderLifecycle: ACK → PARTIAL / FILLED
+  │           └─→ Redis pub/sub `orders:fill` → brain
+  │
+  └─→ FillProcessingService._process_fills() (brain)
+        ├─ Captures pre-fill state: before_qty, before_side, entry_price
+        ├─ PositionManager.on_fill() (Decimal-based)
+        ├─ PnL recording (realized if qty decreased or flipped)
+        ├─ TradeJournal.record(fill_data)
+        └─ On error: DLQ + alert (never silently discard fills)
+```
+
+### B. Tick Flow (Feed to Strategy)
+
+```
+Broker WebSocket → BrokerFeedAdapter.on_tick(raw_data)
+  │
+  ├─→ normalize(raw_data) → NormalizedTick(symbol, price, volume, timestamp, ...)
+  │     └─→ _validate_tick(): price>0, volume>=0, timestamp fresh, bid<=ask, deviation<20%
+  │
+  ├─→ OptimizedFeedProcessor.process_tick(tick)
+  │     └─→ Dispatcher (parallel fanout):
+  │           ├─ gRPC StreamTicks → brain:50051 (short-circuits if no subscribers)
+  │           ├─ Kafka `market-data.ticks` → rider (historical writer)
+  │           └─ Redis DB 1 `tick:{symbol}` (latest tick cache, MAXLEN streams)
+  │
+  ├─→ GrpcTickConsumer (brain) → tick_queue (asyncio.Queue)
+  │
+  └─→ TickEvaluationService.run(tick_queue, shutdown_event)
+        │
+        ├─ Load shedding: if queue > 100, drain to 10 (keep newest)
+        │   └─ MTM update on shed ticks (last tick per symbol → mark_to_market)
+        │
+        ├─ tick = await tick_queue.get(timeout=1.0)
+        │   └─ On timeout: kill_switch.heartbeat(), continue
+        │
+        ├─ kill_switch.heartbeat()
+        ├─ realtime_monitor.check_portfolio() → skip if breached
+        │
+        ├─→ _evaluate_tick(tick):
+        │     ├─ SharedIndicators.on_tick(tick) → {} on error [isolated try/except]
+        │     ├─ RegimeDetector.on_tick(symbol, price, volume) → MarketRegime [isolated]
+        │     ├─ CorrelationMonitor.update(symbol, price) [isolated]
+        │     ├─ ML safety: DriftMonitor.observe() + AnomalyDetector.check() [isolated]
+        │     │   └─ ml_penalty = min(drift_penalty, anomaly_penalty), default 1.0 on error
+        │     │
+        │     └─ Per strategy (O(1) symbol_index lookup):
+        │           ├─ skip if state != ACTIVE or kill_switch.is_strategy_halted(sid)
+        │           ├─ PositionManager.mark_to_market(tick)
+        │           ├─ RealTimeMonitor.check_strategy(sid, pm) → skip if breached
+        │           ├─ TrailingStopManager.update(pos, tick) → pending_exits
+        │           ├─ ExitManager.check_exits(pos, tick) → pending_exits
+        │           ├─ strategy._indicator_state = shared_indicators
+        │           ├─ strategy._current_regime = current_regime
+        │           ├─ If no pending exits: strategy.on_tick(tick) → signal
+        │           │   └─ signal → SignalService.handle_signal()
+        │           └─ Process pending_exits [per-signal try/except isolation]
+        │
+        └─ TICK_EVAL_LATENCY.observe(elapsed)
+```
+
+### C. Daily Lifecycle Flow (DailyOrchestrator)
+
+```
+DailyOrchestrator — 6 IST market phases (runs 24/7, no restart between days)
+
+PRE_MARKET (08:30 IST):
+  ├─ Each step individually wrapped in try/except (error isolation):
+  │   ├─ reset daily counters: eod_handler, portfolio_state
+  │   ├─ DB strategy/risk reload (DatabaseReader: connect → query → disconnect)
+  │   ├─ regime_detector.reset()
+  │   ├─ correlation_monitor.reset()
+  │   ├─ trade_journal.reset_daily()
+  │   ├─ performance_store.save_daily_return() (previous day)
+  │   ├─ pre_trade._dup_check._recent_keys.clear()
+  │   └─ hot-swap deploy new/updated strategies
+  └─ Publish lifecycle event to Kafka
+
+PRE_OPEN (09:00 IST):
+  ├─ warmup indicators (WarmupManager: last N candles from TimescaleDB)
+  ├─ tick subscription update (gRPC: Subscribe with active strategy symbols)
+  └─ position recovery from Redis (PositionRecoveryService)
+
+MARKET_OPEN (09:15 IST):
+  ├─ activate all strategies (state → ACTIVE)
+  ├─ health_monitor.heartbeat(sid) for each strategy
+  └─ publish lifecycle event to Kafka
+
+EOD (15:30 IST):
+  ├─ record daily PnL BEFORE squareoff (position state changes after)
+  ├─ emergency squareoff (30s timeout, bypasses pre_trade.validate())
+  │   └─ orders tagged `eod_squareoff` skip risk validation
+  ├─ trade_journal.flush_to_redis()
+  └─ performance_store.save_daily_return()
+
+POST_MARKET (16:00 IST):
+  ├─ deactivate all strategies (state → PAUSED)
+  ├─ stop tick consumer (_grpc_consumer = None)
+  ├─ daily report to Redis (strategy summaries)
+  └─ position snapshot v2 → Redis `engine:positions:snapshot`
+       └─ Includes last_price + daily_realized_pnl per strategy
+
+OVERNIGHT (16:30 IST):
+  ├─ summary logging (daily performance, error counts)
+  └─ indicator buffer cleanup (reset warm-up state)
+```
+
+### D. Position Snapshot & Recovery Flow
+
+```
+SAVE (PositionReporter — called at EOD/post-market):
+  │
+  ├─ Per strategy (strategy_id in position_managers):
+  │   ├─ Per open position:
+  │   │   ├─ symbol, side (BUY/SELL), current_qty
+  │   │   ├─ avg_entry_price (Decimal → str)
+  │   │   ├─ realized_pnl (Decimal → str)
+  │   │   ├─ unrealized_pnl (Decimal → str)
+  │   │   ├─ last_price (float — drives total_exposure after recovery)
+  │   │   └─ entries: [{price, qty, timestamp}, ...]
+  │   │
+  │   └─ Strategy-level metadata:
+  │       ├─ exposure (float)
+  │       ├─ pnl (realized + unrealized, float)
+  │       └─ daily_realized_pnl (Decimal → str — drives daily loss limits)
+  │
+  └─→ Redis key: `engine:positions:snapshot` (DB 5)
+       └─ JSON: {"version": 2, "timestamp": ..., "strategies": [...]}
+
+RECOVER (PositionRecoveryService — called at pre-open):
+  │
+  ├─ Read Redis `engine:positions:snapshot` (DB 5, decode_responses=False)
+  │
+  ├─ v1 snapshot (metadata only):
+  │   └─ Log WARNING "cannot restore positions", recommend broker reconciliation
+  │
+  └─ v2 snapshot (full detail):
+      ├─ Per strategy in snapshot:
+      │   ├─ PositionManager.restore_positions(positions_list) → count
+      │   ├─ Restore last_price on each position (if present)
+      │   └─ Restore daily_realized_pnl → pm._daily_realized_pnl = Decimal(str(...))
+      │
+      └─ Log "POSITION RECOVERY: N positions restored. Reconciliation recommended."
+```
+
+### E. Kill Switch Sync Flow (Bidirectional OMS ↔ Engine)
+
+```
+OMS → Engine direction:
+  ├─ KillSwitch state change in gateway.py (e.g., daily loss limit breached)
+  ├─ on_state_change callback (injected by adapter layer)
+  │   └─ Redis pub/sub `killswitch:state` (DB 5)
+  │       └─ JSON: {state, reason, source: "oms", strategy_id, timestamp}
+  ├─ Engine: KillSwitchSync._listen()
+  │   ├─ Filter: ignores messages where source == "engine" (prevent feedback loop)
+  │   └─ Applies: engine.kill_switch.update_state(state, reason)
+  └─ Result: both OMS and engine halt trading consistently
+
+Engine → OMS direction:
+  ├─ RealTimeMonitor breach in TickEvaluationService (e.g., portfolio drawdown)
+  ├─ Engine kill_switch triggered → emergency_squareoff callback
+  │   └─ Redis pub/sub `killswitch:state` (DB 5)
+  │       └─ JSON: {state, reason, source: "engine", strategy_id, timestamp}
+  ├─ OMS: KillSwitchSubscriber._listen()
+  │   ├─ Filter: ignores messages where source == "oms" (prevent feedback loop)
+  │   └─ Applies: oms.kill_switch.update_state(state, reason)
+  └─ Result: OMS rejects new orders for halted strategies
+
+Feedback Loop Prevention:
+  ├─ OMS ignores source="oms" → only reacts to engine events
+  ├─ Engine ignores source="engine" → only reacts to OMS events
+  └─ NEVER remove these source filters (documented in CLAUDE.md gotchas)
+```
+
+---
+
+## Audit Findings (Original Analysis)
+
+> **Status**: Many of the findings below have been **RESOLVED** through 5 audit waves
+> (Feb 17-23, 2026). See IMPLEMENTATION_STATUS.md for the complete fix log.
+> Items marked ~~strikethrough~~ are fully resolved.
+
+---
+
+## Critical Flaws & Runtime Risks (Quant / Retail Algo Context)
 
 As a quantitative retail algorithmic platform, a system breakdown during live market hours has direct financial impact. Here is a review of architectural flaws, bugs, and design risks in the current startup configuration.
 
@@ -185,38 +413,38 @@ The following flaws were identified through a line-by-line review of all major s
 
 ## 📋 Summary Table
 
-| # | Flaw | Severity | Component | Effort |
+| # | Flaw | Severity | Component | Status |
 |---|------|----------|-----------|--------|
-| 1 | Default Strategy Fallback | 🔴 Critical | Strategy Engine | Low |
-| 2 | Warmup Data Skew | 🔴 Critical | Strategy Engine | Medium |
-| 3 | Broker Token Staleness | 🟠 High | Backend OMS | Medium |
-| 4 | Double Subscription | 🟡 Medium | Feed Processor | Low |
-| 5 | Silent Kafka CQRS | 🔴 Critical | Backend OMS | Medium |
-| 6 | Hardcoded IST CRON | 🟡 Medium | Worker | Medium |
-| 7 | Load Shedding Skips MTM | 🔴 Critical | Strategy Engine | Low |
-| 8 | Exit + Re-entry Same Tick | 🔴 Critical | Strategy Engine | Medium |
-| 9 | Idempotency Map Leak | 🟡 Medium | Backend OMS | Low |
-| 10 | Emergency Squareoff Timeout | 🔴 Critical | Strategy Engine | Medium |
-| 11 | Fill Discard Without DLQ | 🔴 Critical | Strategy Engine | Low |
-| 12 | Auto Kill Switch Reset | 🟠 High | Daily Orchestrator | Low |
-| 13 | Drawdown Ignores Unrealized | 🟠 High | Strategy Engine | Low |
-| 14 | Empty OMS Reconciliation | 🟠 High | Backend OMS | Medium |
-| 15 | No Per-Symbol PnL | 🟠 High | Position Manager | Medium |
-| 16 | Gap-Up/Down Rejection | 🟡 Medium | Feed Processor | Low |
-| 17 | gRPC Consumer Leak | 🟡 Medium | Daily Orchestrator | Low |
-| 18 | No Holiday Calendar | 🟡 Medium | Daily Orchestrator | Medium |
-| 19 | Config Hot Reload No Validation | 🟡 Medium | Strategy Engine | Medium |
-| 20 | Shutdown Fill Race | 🟠 High | Strategy Engine | Low |
-| 21 | Broker Timestamp Inconsistency | 🔴 Critical | Feed Processor | High |
-| 22 | Projection Atomicity Conflict | 🔴 Critical | Projections | High |
-| 23 | Zerodha Sequence Breakdown | 🔴 Critical | Feed Processor | Low |
-| 24 | Upstox Volume Blind Spot | 🟠 High | Feed Processor | Low |
-| 25 | Blocking Auth Refresher | 🟠 High | Feed Processor | Medium |
-| 26 | Sizer Numerical Instability | 🟠 High | Strategy Engine | Low |
-| 27 | Indicator Cold Start Error | 🟡 Medium | Strategy Engine | Medium |
-| 28 | UTC VWAP Reset | 🟡 Medium | Strategy Engine | Low |
-| 29 | OBV Volatility / State Loss | 🟡 Medium | Strategy Engine | Low |
-| 30 | Slippage Precision Outliers | 🔵 Low | Analytics | Low |
+| 7 | Load Shedding Skips MTM | 🔴 Critical | Strategy Engine | **RESOLVED** (MTM on shed ticks) |
+| 8 | Exit + Re-entry Same Tick | 🔴 Critical | Strategy Engine | **RESOLVED** (pending_exits queue) |
+| 9 | Idempotency Map Leak | 🟡 Medium | Backend OMS | **RESOLVED** (TTL-based DuplicateOrderCheck) |
+| 10 | Emergency Squareoff Timeout | 🔴 Critical | Strategy Engine | **RESOLVED** (30s asyncio.wait_for) |
+| 11 | Fill Discard Without DLQ | 🔴 Critical | Strategy Engine | **RESOLVED** (DLQ + outer try/except) |
+| 12 | Auto Kill Switch Reset | 🟠 High | Daily Orchestrator | **RESOLVED** (conditional reset) |
+| 13 | Drawdown Ignores Unrealized | 🟠 High | Strategy Engine | **RESOLVED** (realized+unrealized) |
+| 19 | Config Hot Reload No Validation | 🟡 Medium | Strategy Engine | **RESOLVED** (bounds validation) |
+| 20 | Shutdown Fill Race | 🟠 High | Strategy Engine | **RESOLVED** (fill drain before cancel) |
+| 22 | Projection Atomicity Conflict | 🔴 Critical | Projections | **RESOLVED** (idempotent handlers) |
+| 26 | Sizer Numerical Instability | 🟠 High | Strategy Engine | **RESOLVED** (clamp + guards) |
+| 1 | Default Strategy Fallback | 🔴 Critical | Strategy Engine | Open |
+| 2 | Warmup Data Skew | 🔴 Critical | Strategy Engine | Open (mitigated by WarmupManager) |
+| 3 | Broker Token Staleness | 🟠 High | Backend OMS | Open (IdentityService defined) |
+| 4 | Double Subscription | 🟡 Medium | Feed Processor | Open |
+| 5 | Silent Kafka CQRS | 🔴 Critical | Backend OMS | Open (CQRS not yet live) |
+| 6 | Hardcoded IST CRON | 🟡 Medium | Worker | Open (MarketCalendar defined) |
+| 14 | Empty OMS Reconciliation | 🟠 High | Backend OMS | Open |
+| 15 | No Per-Symbol PnL | 🟠 High | Position Manager | Open |
+| 16 | Gap-Up/Down Rejection | 🟡 Medium | Feed Processor | Open |
+| 17 | gRPC Consumer Leak | 🟡 Medium | Daily Orchestrator | Open |
+| 18 | No Holiday Calendar | 🟡 Medium | Daily Orchestrator | Open (MarketCalendar defined) |
+| 21 | Broker Timestamp Inconsistency | 🔴 Critical | Feed Processor | Open |
+| 23 | Zerodha Sequence Breakdown | 🔴 Critical | Feed Processor | Open |
+| 24 | Upstox Volume Blind Spot | 🟠 High | Feed Processor | Open |
+| 25 | Blocking Auth Refresher | 🟠 High | Feed Processor | Open |
+| 27 | Indicator Cold Start Error | 🟡 Medium | Strategy Engine | Open |
+| 28 | UTC VWAP Reset | 🟡 Medium | Strategy Engine | Open |
+| 29 | OBV Volatility / State Loss | 🟡 Medium | Strategy Engine | Open |
+| 30 | Slippage Precision Outliers | 🔵 Low | Analytics | Open |
 
 ---
 

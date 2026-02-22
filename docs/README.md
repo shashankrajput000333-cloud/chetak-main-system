@@ -2,7 +2,7 @@
 
 ![CI](https://github.com/shashankrajput000333-cloud/chetak-main-system/actions/workflows/ci.yml/badge.svg)
 
-**QCLAW v2.2 "Cavalry Edition"** | Updated: 2026-02-22
+**QCLAW v2.2 "Cavalry Edition"** | Updated: 2026-02-23
 
 ## Documentation Map
 
@@ -12,11 +12,12 @@
 | [`adr/`](adr/) | Architecture Decision Records | ADR-001 through ADR-008 (CLAW, Registry, Redis, TimescaleDB, Price, Events, Deps-base, Naming) |
 | [`workflows/`](workflows/) | How-to guides | Add endpoint, add strategy, add broker, run backtest, go-live |
 | [`user-guides/`](user-guides/) | End-user guides | Quick start |
-| [`enhancements/`](enhancements/) | Enhancement proposals | Template only (deprecated -- use CHANGELOG instead) |
+| [`enhancements/`](enhancements/) | Enhancement proposals | ENH-001 (Power E1-E6), ENH-002 (DDD Refactoring) |
 | [`progress/`](progress/) | Session progress logs | Daily development logs |
 | [`learnings/`](learnings/) | Research & learnings | HFT repos, orderbook, strategy learnings |
 | [`tdd/`](tdd/) | Technical Design Docs | OMS TDD |
 | [`broker-documentation/`](broker-documentation/) | Broker API reference | Fyers, Zerodha, Upstox, Shoonya endpoints & summaries |
+| [`architecture/`](architecture/) | Phase 8-12 architecture + system flows | Startup flow, order/tick/lifecycle flows, audit findings, 19 architecture docs |
 | [`archive/`](archive/) | Historical/stale docs | AI-generated status dumps, old completion reports |
 
 ## Service Naming (Cavalry Edition)
@@ -62,6 +63,7 @@ Container names follow the pattern `chetak-<codename>` (e.g., `chetak-forge`).
 | [`design/MARKET_DATA_FEED_ARCHITECTURE.md`](design/MARKET_DATA_FEED_ARCHITECTURE.md) | Feed processor, gRPC, Redis streams |
 | [`design/FRONTEND_ARCHITECTURE.md`](design/FRONTEND_ARCHITECTURE.md) | React components, stores, WebSocket |
 | [`design/AI_ML_ARCHITECTURE.md`](design/AI_ML_ARCHITECTURE.md) | ML pipeline, feature store, model serving |
+| [`architecture/system_startup_flow.md`](architecture/system_startup_flow.md) | **System flows**: order, tick, daily lifecycle, position snapshot, kill switch sync |
 | [`design/IMPLEMENTATION_STATUS.md`](design/IMPLEMENTATION_STATUS.md) | What's done, what's pending |
 
 ## How-To Workflows

@@ -174,49 +174,75 @@ class DailyOrchestrator:
         logger.info("PRE-MARKET: Initialising for trading day")
         engine = self._engine
 
+        # Each step is individually wrapped so one failure doesn't cascade.
+
         # 1. Reset daily counters
-        engine._eod_handler.reset_daily()
-        engine.portfolio.reset_daily()
+        try:
+            engine._eod_handler.reset_daily()
+            engine.portfolio.reset_daily()
+        except Exception:
+            logger.exception("PRE-MARKET: Failed to reset daily counters")
 
         # 2. Reset health monitor (allow fresh restarts/day)
-        engine.health_monitor.reset_daily()
+        try:
+            engine.health_monitor.reset_daily()
+        except Exception:
+            logger.exception("PRE-MARKET: Failed to reset health monitor")
 
         # 3. Reset performance tracker daily counters
-        for sid in list(engine._strategies):
-            engine.performance_tracker.reset_daily(sid)
+        try:
+            for sid in list(engine._strategies):
+                engine.performance_tracker.reset_daily(sid)
+        except Exception:
+            logger.exception("PRE-MARKET: Failed to reset performance tracker")
 
         # 4. Resume kill switch — only auto-clear system-issued halts.
         #    Risk-based halts (daily_loss_limit, max_drawdown) require manual
         #    operator override to prevent cascading day-over-day losses.
-        _SAFE_HALT_REASONS = {"system:shutdown", "eod", "system:post_market", ""}
-        if engine.kill_switch.is_engine_halted():
-            reason = engine.kill_switch.halt_reason
-            if reason in _SAFE_HALT_REASONS:
-                engine.kill_switch.resume_engine()
-                logger.info("Kill switch auto-cleared (reason=%s)", reason)
-            else:
-                logger.warning(
-                    "Kill switch NOT auto-cleared — requires manual override (reason=%s)",
-                    reason,
-                )
-        for sid in list(engine.kill_switch.halted_strategies):
-            strat_reason = engine.kill_switch.strategy_halt_reason(sid)
-            if strat_reason in _SAFE_HALT_REASONS:
-                engine.kill_switch.resume_strategy(sid)
+        try:
+            _SAFE_HALT_REASONS = {"system:shutdown", "eod", "system:post_market", ""}
+            if engine.kill_switch.is_engine_halted():
+                reason = engine.kill_switch.halt_reason
+                if reason in _SAFE_HALT_REASONS:
+                    engine.kill_switch.resume_engine()
+                    logger.info("Kill switch auto-cleared (reason=%s)", reason)
+                else:
+                    logger.warning(
+                        "Kill switch NOT auto-cleared — requires manual override (reason=%s)",
+                        reason,
+                    )
+            for sid in list(engine.kill_switch.halted_strategies):
+                strat_reason = engine.kill_switch.strategy_halt_reason(sid)
+                if strat_reason in _SAFE_HALT_REASONS:
+                    engine.kill_switch.resume_strategy(sid)
+        except Exception:
+            logger.exception("PRE-MARKET: Failed to reset kill switch")
 
         # 5. Reset ML monitors
-        engine._drift_monitor.reset()
-        engine._anomaly_detector.reset()
+        try:
+            engine._drift_monitor.reset()
+            engine._anomaly_detector.reset()
+        except Exception:
+            logger.exception("PRE-MARKET: Failed to reset ML monitors")
 
         # 5b. Reset regime detector and correlation monitor (E3, E6)
-        engine._regime_detector.reset()
-        engine._correlation_monitor.reset()
+        try:
+            engine._regime_detector.reset()
+            engine._correlation_monitor.reset()
+        except Exception:
+            logger.exception("PRE-MARKET: Failed to reset regime/correlation monitors")
 
         # 6. Clear stale indicator cache
-        engine._indicator_cache.clear()
+        try:
+            engine._indicator_cache.clear()
+        except Exception:
+            logger.exception("PRE-MARKET: Failed to clear indicator cache")
 
         # 7. Clear pre-trade duplicate tracker
-        engine._pre_trade._recent_orders.clear()
+        try:
+            engine._pre_trade._dup_check._recent_keys.clear()
+        except Exception:
+            logger.exception("PRE-MARKET: Failed to clear duplicate tracker")
 
         # 8. Reload strategies from DB (hot-swap: deploy new, undeploy removed)
         try:

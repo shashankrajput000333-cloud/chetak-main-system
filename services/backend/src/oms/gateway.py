@@ -536,7 +536,7 @@ class LocalOMSGateway(OMSGateway):
                     sym, {"symbol": sym, "quantity": 0, "avg_price": 0.0, "fill_count": 0}
                 )
                 qty = managed.request.quantity
-                if managed.request.side.value == "SELL":
+                if managed.request.side == OrderSide.SELL:
                     qty = -qty
                 entry["quantity"] += qty
                 entry["fill_count"] += 1

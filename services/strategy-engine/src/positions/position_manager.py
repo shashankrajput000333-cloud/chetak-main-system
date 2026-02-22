@@ -307,6 +307,9 @@ class PositionManager:
                 realized_pnl=Decimal(pos_data.get("realized_pnl", "0")),
                 unrealized_pnl=Decimal(pos_data.get("unrealized_pnl", "0")),
             )
+            # Restore last_price so exposure calculations work after recovery
+            if "last_price" in pos_data:
+                position.last_price = float(pos_data["last_price"])
             self._positions[pos_data["symbol"]] = position
             restored += 1
         OPEN_POSITIONS.labels(strategy_id=self.strategy_id).set(

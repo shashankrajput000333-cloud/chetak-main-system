@@ -135,23 +135,42 @@ class TickEvaluationService:
         start = time.monotonic()
 
         with trace_span("evaluate_tick", {"symbol": tick.symbol, "price": tick.price}):
-            shared_indicators = self._shared_indicators.on_tick(tick) or {}
+            # Shared indicators — isolated so a crash doesn't kill all strategies
+            try:
+                shared_indicators = self._shared_indicators.on_tick(tick) or {}
+            except Exception:
+                logger.exception("Shared indicator error for %s — using empty", tick.symbol)
+                shared_indicators = {}
             self._indicator_cache[tick.symbol] = shared_indicators
 
-            current_regime = self._regime_detector.on_tick(
-                tick.symbol, tick.price, tick.volume,
-            )
+            # Regime detection — isolated
+            try:
+                current_regime = self._regime_detector.on_tick(
+                    tick.symbol, tick.price, tick.volume,
+                )
+            except Exception:
+                logger.exception("Regime detector error for %s", tick.symbol)
+                from chetak_strategies.regime import MarketRegime
+                current_regime = MarketRegime.NORMAL
 
-            self._correlation_monitor.update(tick.symbol, tick.price)
+            try:
+                self._correlation_monitor.update(tick.symbol, tick.price)
+            except Exception:
+                logger.exception("Correlation monitor error for %s", tick.symbol)
 
-            features = self._extract_features(tick, shared_indicators)
-            drift_penalty = self._drift_monitor.observe(features.astype(np.float32))
-            anomaly_penalty = self._anomaly_detector.check(features)
-            if not (0.0 <= drift_penalty <= 1.0):
-                drift_penalty = 0.0
-            if not (0.0 <= anomaly_penalty <= 1.0):
-                anomaly_penalty = 0.0
-            ml_penalty = min(drift_penalty, anomaly_penalty)
+            # ML safety checks — isolated
+            ml_penalty = 1.0
+            try:
+                features = self._extract_features(tick, shared_indicators)
+                drift_penalty = self._drift_monitor.observe(features.astype(np.float32))
+                anomaly_penalty = self._anomaly_detector.check(features)
+                if not (0.0 <= drift_penalty <= 1.0):
+                    drift_penalty = 0.0
+                if not (0.0 <= anomaly_penalty <= 1.0):
+                    anomaly_penalty = 0.0
+                ml_penalty = min(drift_penalty, anomaly_penalty)
+            except Exception:
+                logger.exception("ML safety check error for %s — defaulting ml_penalty=1.0", tick.symbol)
 
             candidate_sids = self._symbol_index.get(tick.symbol, [])
 
@@ -206,7 +225,10 @@ class TickEvaluationService:
                 self._health_monitor.heartbeat(sid)
 
             for exit_sig, exit_sid in pending_exits:
-                await self._signal_service.handle_signal(exit_sig, exit_sid)
+                try:
+                    await self._signal_service.handle_signal(exit_sig, exit_sid)
+                except Exception:
+                    logger.exception("Exit signal handling error: strategy=%s symbol=%s", exit_sid, exit_sig.symbol)
 
             STRATEGY_EVAL_LATENCY.labels(strategy_id=sid).observe(
                 time.monotonic() - strat_start

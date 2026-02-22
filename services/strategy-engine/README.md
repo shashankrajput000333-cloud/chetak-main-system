@@ -72,7 +72,7 @@ Codename: **brain** | Ports: **8002** (health), **50061** (gRPC control plane) |
 
 ```bash
 cd services/strategy-engine && pytest tests/ -v
-# 221 tests passing
+# 300 tests passing
 ```
 
 ## Common Changes

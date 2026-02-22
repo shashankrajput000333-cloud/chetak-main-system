@@ -74,6 +74,11 @@ class PositionRecoveryService:
                     continue
                 count = pm.restore_positions(positions)
                 total_restored += count
+                # Restore daily realized PnL so daily loss limits survive restarts
+                daily_rpnl = strategy_data.get("daily_realized_pnl")
+                if daily_rpnl is not None:
+                    from decimal import Decimal
+                    pm._daily_realized_pnl = Decimal(str(daily_rpnl))
                 logger.info("Positions restored: strategy=%s count=%d", sid, count)
 
             if total_restored > 0:

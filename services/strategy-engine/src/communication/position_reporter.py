@@ -101,6 +101,7 @@ class PositionReporter:
                     "avg_entry_price": str(pos.avg_entry_price),
                     "realized_pnl": str(pos.realized_pnl),
                     "unrealized_pnl": str(pos.unrealized_pnl),
+                    "last_price": pos.last_price,
                     "opened_at": pos.entries[0].timestamp if pos.entries else 0,
                     "entries": [
                         {
@@ -117,5 +118,6 @@ class PositionReporter:
                 "positions": positions,
                 "exposure": mgr.total_exposure,
                 "pnl": mgr.daily_realized_pnl + mgr.total_unrealized_pnl,
+                "daily_realized_pnl": str(mgr._daily_realized_pnl),
             })
         return result

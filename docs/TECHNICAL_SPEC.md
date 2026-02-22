@@ -1,6 +1,6 @@
 # Chetak Trading Platform — Technical Specification
 
-> **Authoritative module-by-module reference. Updated 2026-02-22.**
+> **Authoritative module-by-module reference. Updated 2026-02-23.**
 > Replaces the outdated `IMPLEMENTATION_BLUEPRINT.md` for accurate file paths and structures.
 > Architecture: QCLAW v2.2 "Cavalry Edition" — Quantitative Command-Logic-Adapter-Worker.
 
@@ -21,7 +21,7 @@
 | 7c | Projection | **scribe** | 9101 (metrics) | `services/worker/src/projections/projection_worker.py` | asyncio | `WORKER_` |
 | 7d | Compliance | **sentinel** | 9102 (metrics) | `services/worker/src/compliance/compliance_worker.py` | asyncio | `WORKER_` |
 | 8 | Simulation | **arena** | 8003 | `services/simulation/src/main.py` | FastAPI | `SIM_` |
-| 9 | Frontend | **visor** | 3000 (dev), 80 (prod) | `services/frontend/src/main.tsx` | React 18 + Vite | _(runtime)_ |
+| 9 | Frontend | **visor** | 3000 (dev), 80 (prod) | `services/frontend/src/main.tsx` | React 19 + Vite 6 | _(runtime)_ |
 | 10a | Prometheus | **watchtower** | 9090 | `monitoring/prometheus/` | Prometheus | - |
 | 10b | Grafana | **mirror** | 3001 | `monitoring/grafana/` | Grafana | - |
 | 10c | Alertmanager | **bugle** | 9094 | `monitoring/alertmanager/` | Alertmanager | - |
@@ -224,11 +224,21 @@
 | Path | Description | QCLAW | Key Classes |
 |------|-------------|-------|-------------|
 | `src/main.py` | Application entry, daily orchestrator integration | Command | `main()` |
-| `src/engine.py` | Core execution engine | Logic | `StrategyExecutionEngine` — `_recover_positions()` from Redis v2 snapshot (full state rebuild), OTel trace spans on `evaluate_tick`, `handle_signal`, `process_fill` |
+| `src/engine.py` | Thin facade (~480 lines), delegates to 5 services | Logic | `StrategyExecutionEngine` — facade for TickEvaluationService, SignalService, FillProcessingService, StrategyLifecycleService, PositionRecoveryService |
 | `src/config.py` | Engine configuration | Config | `EngineConfig` (paper_mode, indicator_timeframes=["1m","5m","15m"]) |
 | `src/models.py` | Re-exports from chetak-models | Logic | `NormalizedTick`, `Signal`, `OrderRequest` |
 | `src/metrics.py` | Prometheus metrics | Worker | Strategy latency, signal counts |
 | `src/health.py` | Health endpoint (HTTP:8002) | Command | `health_router` |
+
+### 4.1b Application Services — `src/services/` (DDD decomposition from engine.py)
+
+| Path | Description | QCLAW | Key Classes |
+|------|-------------|-------|-------------|
+| `tick_evaluation.py` | Main tick loop + strategy evaluation | Logic | `TickEvaluationService` — load shedding, shared indicators, regime detection, ML safety (drift/anomaly), per-strategy eval with error isolation |
+| `signal_service.py` | Signal → order pipeline | Logic | `SignalService` — ml_penalty gating, regime sizing, correlation penalty, algo_id stamping, quantity calculation |
+| `fill_processing.py` | Fill loop + PnL recording | Logic | `FillProcessingService` — captures pre-fill state, handles flipped positions, DLQ on errors |
+| `strategy_lifecycle.py` | Deploy/undeploy strategies | Logic | `StrategyLifecycleService` — hot-swap via control plane |
+| `position_recovery.py` | Redis v2 snapshot recovery | Logic | `PositionRecoveryService` — restores positions, last_price, daily_realized_pnl |
 
 ### 4.2 Communication — `src/communication/`
 

@@ -7,6 +7,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Documentation Sync & System Flows (2026-02-23)
+
+Comprehensive documentation audit and sync after 2 days of intensive changes (60+ files modified).
+
+#### Updated
+- **IMPLEMENTATION_STATUS.md**: Fixed 5 stale test counts (179→202, 284→300, 66→92, 6→23, 1042→1124), added Inter-Component Wiring Round 2 section
+- **TECHNICAL_SPEC.md**: React 18→19, added 5-service DDD decomposition (TickEvaluationService, SignalService, FillProcessingService, StrategyLifecycleService, PositionRecoveryService)
+- **DATA_FLOWS.md**: Updated date
+- **system_startup_flow.md**: Added 5 comprehensive flow docs — order flow (signal→fill), tick flow (feed→strategy), daily lifecycle (6 IST phases), position snapshot/recovery (v2 format), kill switch sync (bidirectional). Marked 11 audit findings as RESOLVED.
+- **docs/README.md**: Added architecture/ directory, system flows doc reference, updated enhancements entry
+- **services/backend/README.md**: Test count 170→202
+- **services/strategy-engine/README.md**: Test count 221→300
+
+### Inter-Component Wiring Fixes — Round 2 (2026-02-23)
+
+Targeted 5-agent deep review of inter-component boundaries found critical wiring bugs across order flow, position state, daily lifecycle, type boundaries, and error handling.
+
+#### Fixed (CRITICAL)
+- **C1 (orchestrator)**: `daily_orchestrator.py:219` accessed non-existent `engine._pre_trade._recent_orders` — crashes entire pre-market sequence (DB reload, risk refresh, instrument sync all skipped). Fixed to `_dup_check._recent_keys`
+- **C2 (orchestrator)**: Pre-market phase had no error isolation — one failure cascaded and skipped all subsequent steps. Wrapped each step in individual try/except
+- **C3 (gateway)**: `gateway.py:539` reconciliation compared `side.value == "SELL"` but OrderSide values are lowercase `"sell"` — all sell positions counted as 0 qty, reconciliation always showed wrong positions. Fixed to `side == OrderSide.SELL`
+- **C4 (tick eval)**: Shared indicator/ML crash in `tick_evaluation.py` killed ALL strategies for that tick — single exception in indicator engine, regime detector, drift monitor, or anomaly detector was unrecoverable. Wrapped each component in isolated try/except
+- **C5 (tick eval)**: Exit signal handling had no try/except — crash in any exit signal processing lost all pending exits for that tick. Added per-signal error isolation
+- **C6 (position)**: Position snapshot missing `last_price` field — after engine restart, `total_exposure` = 0 (qty * last_price where last_price = 0). Added to snapshot serialization and recovery
+- **C7 (position)**: Position snapshot missing `daily_realized_pnl` — daily loss limit bypassed after restart (counter reset to 0). Added to strategy-level snapshot and recovery
+
+#### Files Modified (8)
+- `services/strategy-engine/src/lifecycle/daily_orchestrator.py` (C1, C2)
+- `services/strategy-engine/tests/test_daily_orchestrator.py` (C1 test update)
+- `services/backend/src/oms/gateway.py` (C3)
+- `services/strategy-engine/src/services/tick_evaluation.py` (C4, C5)
+- `services/strategy-engine/src/communication/position_reporter.py` (C6, C7)
+- `services/strategy-engine/src/positions/position_manager.py` (C6)
+- `services/strategy-engine/src/services/position_recovery.py` (C7)
+
 ### End-to-End Deep Review & Wiring Fixes (2026-02-22)
 
 10 CRITICAL + 8 HIGH findings from comprehensive 5-agent deep review across OMS, engine, shared packages, worker, and infrastructure.

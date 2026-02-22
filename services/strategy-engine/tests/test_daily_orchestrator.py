@@ -77,7 +77,8 @@ def _make_engine_mock() -> MagicMock:
 
     # Pre-trade validator
     engine._pre_trade = MagicMock()
-    engine._pre_trade._recent_orders = {"key1": 123.0}
+    engine._pre_trade._dup_check = MagicMock()
+    engine._pre_trade._dup_check._recent_keys = {"key1": 123.0}
     engine._pre_trade.max_position_size = 1000
     engine._pre_trade.max_order_value = 500_000.0
     engine._pre_trade.max_price_deviation_pct = 5.0
@@ -151,7 +152,7 @@ class TestPreMarket:
         engine._drift_monitor.reset.assert_called_once()
         engine._anomaly_detector.reset.assert_called_once()
         assert engine._indicator_cache == {}
-        assert engine._pre_trade._recent_orders == {}
+        assert engine._pre_trade._dup_check._recent_keys == {}
 
     @pytest.mark.asyncio
     async def test_resumes_kill_switch(self) -> None:

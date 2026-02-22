@@ -64,7 +64,7 @@ Codename: **forge** | Port: **8000** | ~109 Python files
 
 ```bash
 cd services/backend && pytest tests/ -v --ignore=tests/integration
-# 170 tests passing
+# 202 tests passing
 ```
 
 ## Common Changes

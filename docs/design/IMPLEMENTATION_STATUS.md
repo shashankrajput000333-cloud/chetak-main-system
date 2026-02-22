@@ -1,6 +1,6 @@
 # Chetak Trading Platform -- Implementation Status
 
-> **Last Updated:** 2026-02-22 | **Version:** QCLAW v2.2 Cavalry Edition | **All Phases Complete**
+> **Last Updated:** 2026-02-23 | **Version:** QCLAW v2.2 Cavalry Edition | **All Phases Complete**
 
 ---
 
@@ -48,6 +48,18 @@ See [CLAUDE.md Kafka Topics Reference](../../CLAUDE.md) for the full 11-topic ta
 - Strategies: 8/8 now use shared indicator cache (was 4/8), RSI switched to Wilder's smoothing
 - Risk: daily_count moved to gateway (avoids inflating on downstream rejections), derivative detection fixed
 - **All 594 tests passing** (202 backend + 300 strategy-engine + 92 strategies)
+
+### Inter-Component Wiring Fixes — Round 2 (2026-02-23)
+
+- **7 CRITICAL fixes** across 8 files
+- C1: DailyOrchestrator wrong attribute path (`_recent_orders` → `_dup_check._recent_keys`)
+- C2: Pre-market error isolation (each reset step wrapped in individual try/except)
+- C3: Gateway OrderSide comparison bug (string `"SELL"` → `OrderSide.SELL` enum)
+- C4: Tick evaluation error isolation (shared indicators, regime, correlation, ML each isolated)
+- C5: Exit signal per-signal error isolation in tick loop
+- C6: Position snapshot missing `last_price` (drives total_exposure after recovery)
+- C7: Position snapshot missing `daily_realized_pnl` (drives daily loss limits after recovery)
+- **All 1124 tests passing** (unchanged count, fixed wiring)
 
 ### Context7 Library Audit (2026-02-22)
 
@@ -230,7 +242,7 @@ Production infrastructure modules following the antigravity pattern: standalone 
                      │                   │                   │
               ┌──────▼──────┐    ┌───────▼──────┐    ┌──────▼──────┐
               │  Pod 4: MDF │    │ Pod 6: Engine│    │ Pod 5: OMS  │
-              │  42 tests   │───>│  284 tests   │───>│  179 tests  │
+              │  42 tests   │───>│  300 tests   │───>│  202 tests  │
               │  gRPC/Redis │    │  Strategies  │    │  API/Orch   │
               │  Kafka      │    │  Risk/ML     │    │  DI/Cache   │
               └─────────────┘    └──────────────┘    └──────┬──────┘
@@ -256,11 +268,11 @@ Production infrastructure modules following the antigravity pattern: standalone 
 
               ┌────────────────────────────────────────────────┐
               │  Testing Infrastructure                        │
-              │  Backend Unit: 179  |  Strategy Engine: 284    │
-              │  Strategies: 66     |  Simulation: 25          │
+              │  Backend Unit: 202  |  Strategy Engine: 300    │
+              │  Strategies: 92     |  Simulation: 25          │
               │  Frontend: 223      |  Feed Processor: 42      │
-              │  Integration: 69    |  Packages: 220           │
-              │  Total: 1042 tests (verified 2026-02-22)       │
+              │  Integration: 69    |  Packages: 263           │
+              │  Total: 1124 tests (verified 2026-02-23)       │
               └────────────────────────────────────────────────┘
 ```
 
@@ -270,17 +282,17 @@ Production infrastructure modules following the antigravity pattern: standalone 
 
 ```bash
 # Service tests
-cd services/backend && pytest tests/ -v --ignore=tests/integration   # 179 tests
-cd services/strategy-engine && pytest tests/ -v                       # 284 tests
+cd services/backend && pytest tests/ -v --ignore=tests/integration   # 202 tests
+cd services/strategy-engine && pytest tests/ -v                       # 300 tests
 cd services/feed-processor && pytest tests/ -v                        # 42 tests
 cd services/simulation && pytest tests/ -v                            # 25 tests
 cd services/frontend && npm test                                      # 223 tests
 
 # Package tests
-cd packages/chetak-strategies && pytest tests/ -v                     # 66 tests
+cd packages/chetak-strategies && pytest tests/ -v                     # 92 tests
 cd packages/chetak-projections && pytest tests/ -v                    # 15 tests
 cd packages/chetak-events && pytest tests/ -v                         # 7 tests
-cd packages/chetak-risk-common && pytest tests/ -v                    # 6 tests
+cd packages/chetak-risk-common && pytest tests/ -v                    # 23 tests
 cd packages/chetak-config-common && pytest tests/ -v                  # 51 tests
 cd packages/chetak-infra-common && pytest tests/ -v                   # 17 tests
 cd packages/chetak-analytics-common && pytest tests/ -v               # 53 tests

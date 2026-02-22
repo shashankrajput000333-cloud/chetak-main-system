@@ -1,6 +1,6 @@
 # Chetak Trading Platform — Data Flows Reference
 
-> Authoritative reference for all inter-service communication. Updated 2026-02-22.
+> Authoritative reference for all inter-service communication. Updated 2026-02-23.
 
 ---
 
