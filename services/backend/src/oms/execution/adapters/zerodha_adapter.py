@@ -76,7 +76,7 @@ class ZerodhaExecution(BrokerExecutionBase):
         side_val = req.side.value if hasattr(req.side, "value") else str(req.side)
         otype_val = req.order_type.value if hasattr(req.order_type, "value") else str(req.order_type)
         payload = {
-            "tradingsymbol": req.symbol.split(":")[-1] if ":" in req.symbol else req.symbol,
+            "tradingsymbol": order.broker_symbol or (req.symbol.split(":")[-1] if ":" in req.symbol else req.symbol),
             "exchange": "NSE",
             "transaction_type": _map_side(side_val),
             "order_type": _map_order_type(otype_val),

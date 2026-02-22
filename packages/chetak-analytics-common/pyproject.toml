@@ -7,7 +7,11 @@ name = "chetak-analytics-common"
 version = "1.0.0"
 description = "Shared analytics calculations: Sharpe ratio, drawdown, profit factor, win rate"
 requires-python = ">=3.12"
-dependencies = []
+dependencies = [
+    "numpy>=2.4.2",
+    "pandas>=3.0.1",
+    "py-vollib-vectorized>=0.1.1",
+]
 
 [project.optional-dependencies]
 dev = ["pytest>=7.0"]

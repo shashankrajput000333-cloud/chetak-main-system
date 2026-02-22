@@ -71,7 +71,7 @@ class UpstoxExecution(BrokerExecutionBase):
         side_val = req.side.value if hasattr(req.side, "value") else str(req.side)
         otype_val = req.order_type.value if hasattr(req.order_type, "value") else str(req.order_type)
         # Upstox uses instrument_token format like NSE_EQ|INE009A01021
-        symbol = req.symbol.split(":")[-1] if ":" in req.symbol else req.symbol
+        symbol = order.broker_symbol or (req.symbol.split(":")[-1] if ":" in req.symbol else req.symbol)
         payload = {
             "quantity": req.quantity,
             "product": "I",  # I=Intraday, D=Delivery

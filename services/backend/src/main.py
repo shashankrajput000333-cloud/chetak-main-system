@@ -43,6 +43,7 @@ from .oms.gateway import LocalOMSGateway
 from .oms.lifecycle.fill_tracker import FillTracker
 from .oms.lifecycle.order_lifecycle import OrderLifecycle
 from .oms.lifecycle.order_router import OrderRouter
+from .oms.symbols.mapper import CanonicalSymbolMapper
 
 logger = logging.getLogger(__name__)
 
@@ -206,8 +207,13 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     application.state.oms_gateway = oms_gateway
     application.state.broker_tokens = {}  # broker_name -> BrokerTokenSet
 
-    # 6a. Wire OMS components: router, lifecycle, fill tracker
-    order_router = OrderRouter()
+    # 6a. Wire OMS components: symbol mapper, router, lifecycle, fill tracker
+    symbol_mapper = None
+    if redis is not None:
+        symbol_mapper = CanonicalSymbolMapper(redis_manager=redis)
+        await symbol_mapper.start()
+        
+    order_router = OrderRouter(symbol_mapper=symbol_mapper)
     order_lifecycle = OrderLifecycle()
     fill_tracker = FillTracker()
 

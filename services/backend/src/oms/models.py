@@ -31,6 +31,7 @@ class ManagedOrder:
     request: OrderRequest
     status: OrderStatus = OrderStatus.NEW
     broker_order_id: str = ""
+    broker_symbol: str = ""
     submitted_at: int = 0
     filled_qty: int = 0
     avg_fill_price: Decimal = Decimal("0")

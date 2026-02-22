@@ -20,6 +20,10 @@ from chetak_analytics_common.metrics import (
     sharpe_ratio,
     win_rate,
 )
+from chetak_analytics_common.options.greeks import (
+    GreeksResult,
+    VectorizedGreeksCalculator,
+)
 
 __all__ = [
     # Portfolio metrics
@@ -36,4 +40,7 @@ __all__ = [
     "slippage_bps",
     "realized_pnl",
     "unrealized_pnl",
+    # Options
+    "VectorizedGreeksCalculator",
+    "GreeksResult",
 ]

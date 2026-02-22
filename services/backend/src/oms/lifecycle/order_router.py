@@ -25,6 +25,7 @@ from ..execution.base import (
     get_execution_adapter,
 )
 from ..models import ManagedOrder, OrderStatus
+from ..symbols.mapper import CanonicalSymbolMapper
 
 logger = logging.getLogger(__name__)
 
@@ -94,9 +95,10 @@ _RETRY_BASE_DELAY = 0.5  # seconds
 class OrderRouter:
     """Routes orders to the optimal broker API with retry and fallback."""
 
-    def __init__(self) -> None:
+    def __init__(self, symbol_mapper: CanonicalSymbolMapper | None = None) -> None:
         self._adapters: dict[str, BrokerExecutionBase] = {}
         self._health: dict[str, BrokerHealth] = {}
+        self._symbol_mapper = symbol_mapper
 
     # -- Lifecycle -----------------------------------------------------------
 
@@ -180,6 +182,14 @@ class OrderRouter:
             adapter = self._adapters[broker_name]
             health = self._health[broker_name]
             start = time.monotonic()
+            
+            # Map symbol to broker token via zero-latency L1 Cache
+            if self._symbol_mapper:
+                order.broker_symbol = self._symbol_mapper.get_broker_symbol(
+                    order.request.symbol, broker_name
+                )
+            else:
+                order.broker_symbol = order.request.symbol
 
             try:
                 ack = await adapter.place_order(order)
