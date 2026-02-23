@@ -1,8 +1,10 @@
-"""Fyers broker adapter -- wraps ``fyers-apiv3`` FyersDataSocket.
+"""Fyers broker adapter -- wraps ``fyers-apiv3`` FyersDataSocket + FyersOrderSocket.
 
-The Fyers SDK runs its WebSocket in a **background thread** with callbacks.
-This adapter normalises the callback payloads and bridges them into the
-asyncio tick queue via ``_bridge_tick()``.
+Two separate WebSocket connections:
+  * ``FyersDataSocket``  → market data ticks (``wss://socket.fyers.in/data/v3``)
+  * ``FyersOrderSocket`` → order/trade/position updates (``wss://socket.fyers.in/trade/v3``)
+
+Both are singletons -- only ONE instance per process.
 
 SDK docs: https://myapi.fyers.in/docs/
 """
@@ -37,6 +39,9 @@ class FyersAdapter(BrokerAdapterBase):
         super().__init__(loop)
         self._ws = None
         self._ws_thread: threading.Thread | None = None
+        self._order_ws = None
+        self._order_ws_thread: threading.Thread | None = None
+        self._fyers_model = None  # REST client for quotes/history
 
     # ── Lifecycle ──────────────────────────────────────────────────────
 
@@ -47,16 +52,27 @@ class FyersAdapter(BrokerAdapterBase):
         client_id = credentials.get("client_id", "")
 
         # Fyers expects token in format "CLIENT_ID:ACCESS_TOKEN"
-        if client_id and ":" not in access_token:
-            token = f"{client_id}:{access_token}"
-        else:
-            token = access_token
+        token = f"{client_id}:{access_token}" if client_id and ":" not in access_token else access_token
+
+        # Initialise Fyers REST client for quotes + historical data
+        try:
+            from fyers_apiv3 import fyersModel
+
+            self._fyers_model = fyersModel.FyersModel(
+                client_id=client_id,
+                token=token,
+                is_async=False,
+                log_path="",
+            )
+            logger.info("[fyers] REST client (FyersModel) initialised")
+        except ImportError:
+            logger.warning("[fyers] fyers_apiv3.fyersModel not available -- REST APIs disabled")
 
         self._ws = data_ws.FyersDataSocket(
             access_token=token,
             write_to_file=False,
             reconnect=True,          # SDK-managed reconnection
-            litemode=False,          # full tick (not just LTP)
+            litemode=credentials.get("litemode", False),
             on_connect=self._on_connect,
             on_close=self._on_close,
             on_error=self._on_error,
@@ -71,6 +87,9 @@ class FyersAdapter(BrokerAdapterBase):
             name="fyers-ws",
         )
         self._ws_thread.start()
+
+        # ── Order/Trade/Position WebSocket ──
+        self._start_order_ws(token)
 
     def subscribe(self, symbols: list[str], mode: str = "MODE_L2_FULL") -> None:
         if self._ws is None:
@@ -88,7 +107,49 @@ class FyersAdapter(BrokerAdapterBase):
         logger.info("[fyers] Subscribed to %d symbols as %s (requested %s)",
                     len(symbols), data_type, mode)
 
+    def _start_order_ws(self, token: str) -> None:
+        """Start FyersOrderSocket for order/trade/position updates.
+
+        Separate WebSocket at ``wss://socket.fyers.in/trade/v3``.
+        Publishes updates to Redis ``orders:updates`` channel.
+        """
+        try:
+            from fyers_apiv3.FyersWebsocket import order_ws
+
+            self._order_ws = order_ws.FyersOrderSocket(
+                access_token=token,
+                write_to_file=False,
+                on_connect=self._on_order_ws_connect,
+                on_close=self._on_order_ws_close,
+                on_error=self._on_order_ws_error,
+                on_orders=self._on_order_update,
+                on_trades=self._on_trade_update,
+                on_positions=self._on_position_update,
+                on_general=self._on_general_update,
+                log_path="",
+            )
+            self._order_ws.connect()
+            self._order_ws_thread = threading.Thread(
+                target=self._order_ws.keep_running,
+                daemon=True,
+                name="fyers-order-ws",
+            )
+            self._order_ws_thread.start()
+            logger.info("[fyers] Order WebSocket started")
+        except ImportError:
+            logger.warning(
+                "[fyers] FyersOrderSocket not available in this SDK version -- "
+                "order updates will not be received via WebSocket"
+            )
+        except Exception:
+            logger.exception("[fyers] Failed to start order WebSocket")
+
     def disconnect(self) -> None:
+        if self._order_ws is not None:
+            try:
+                self._order_ws.close_connection()
+            except Exception:
+                logger.exception("Error closing Fyers order WS")
         if self._ws is not None:
             try:
                 self._ws.close_connection()
@@ -103,6 +164,76 @@ class FyersAdapter(BrokerAdapterBase):
         self._ws.unsubscribe(symbols=symbols, data_type="SymbolUpdate")
         self._subscribed_symbols -= set(symbols)
         logger.info("[fyers] Unsubscribed from %d symbols", len(symbols))
+
+    # ── REST API methods ───────────────────────────────────────────────
+
+    def get_quote(self, symbols: list[str]) -> dict[str, dict]:
+        """Get point-in-time quote snapshots via Fyers REST API."""
+        if self._fyers_model is None:
+            raise NotImplementedError("Fyers REST client not initialised")
+        try:
+            data = {"symbols": ",".join(symbols)}
+            resp = self._fyers_model.quotes(data)
+            if resp.get("s") != "ok":
+                logger.warning("[fyers] quotes() failed: %s", resp.get("message"))
+                return {}
+            result: dict[str, dict] = {}
+            for q in resp.get("d", []):
+                v = q.get("v", {})
+                result[q.get("n", "")] = {
+                    "ltp": v.get("lp", 0.0),
+                    "open": v.get("open_price", 0.0),
+                    "high": v.get("high_price", 0.0),
+                    "low": v.get("low_price", 0.0),
+                    "close": v.get("prev_close_price", 0.0),
+                    "volume": v.get("volume", 0),
+                    "bid": v.get("bid", 0.0),
+                    "ask": v.get("ask", 0.0),
+                    "change_pct": v.get("ch", 0.0),
+                }
+            return result
+        except Exception:
+            logger.exception("[fyers] get_quote error")
+            return {}
+
+    def get_historical(
+        self, symbol: str, interval: str, from_date: str, to_date: str,
+    ) -> list[dict]:
+        """Fetch historical OHLCV candles via Fyers REST API."""
+        if self._fyers_model is None:
+            raise NotImplementedError("Fyers REST client not initialised")
+        # Map interval to Fyers resolution string
+        resolution_map = {"1m": "1", "5m": "5", "15m": "15", "1h": "60", "1d": "D"}
+        resolution = resolution_map.get(interval, "D")
+        try:
+            data = {
+                "symbol": symbol,
+                "resolution": resolution,
+                "date_format": "1",  # epoch format
+                "range_from": from_date,
+                "range_to": to_date,
+                "cont_flag": "1",
+            }
+            resp = self._fyers_model.history(data)
+            if resp.get("s") != "ok":
+                logger.warning("[fyers] history() failed: %s", resp.get("message"))
+                return []
+            candles = resp.get("candles", [])
+            return [
+                {
+                    "date": c[0],
+                    "open": c[1],
+                    "high": c[2],
+                    "low": c[3],
+                    "close": c[4],
+                    "volume": c[5],
+                }
+                for c in candles
+                if len(c) >= 6
+            ]
+        except Exception:
+            logger.exception("[fyers] get_historical error")
+            return []
 
     # ── Normalisation ──────────────────────────────────────────────────
 
@@ -135,4 +266,49 @@ class FyersAdapter(BrokerAdapterBase):
             self._bridge_tick(tick)
         except Exception:
             logger.exception("[fyers] Error normalising tick")
+
+    # ── Order WebSocket callbacks (run in order-ws thread) ────────────
+
+    def _on_order_ws_connect(self) -> None:
+        logger.info("[fyers] Order WebSocket connected")
+
+    def _on_order_ws_close(self) -> None:
+        logger.warning("[fyers] Order WebSocket closed")
+
+    def _on_order_ws_error(self, error) -> None:
+        logger.error("[fyers] Order WebSocket error: %s", error)
+
+    def _on_order_update(self, message: dict) -> None:
+        """Route Fyers order updates to OMS Gateway via Redis."""
+        self._publish_order_event("order_update_ws", message)
+
+    def _on_trade_update(self, message: dict) -> None:
+        """Route Fyers trade updates to OMS Gateway via Redis."""
+        self._publish_order_event("trade_update_ws", message)
+
+    def _on_position_update(self, message: dict) -> None:
+        """Route Fyers position updates to OMS Gateway via Redis."""
+        self._publish_order_event("position_update_ws", message)
+
+    def _on_general_update(self, message: dict) -> None:
+        """Log general updates (exchange messages, alerts)."""
+        logger.info("[fyers] General update: %s", message)
+
+    def _publish_order_event(self, event_type: str, data: dict) -> None:
+        """Publish order/trade/position event to Redis orders:updates channel."""
+        try:
+            if self._redis:
+                import orjson
+
+                payload = {
+                    "broker": "fyers",
+                    "event_type": event_type,
+                    "raw_data": data,
+                }
+                asyncio.run_coroutine_threadsafe(
+                    self._redis.publish("orders:updates", orjson.dumps(payload)),
+                    self._loop,
+                )
+        except Exception:
+            logger.exception("[fyers] Error publishing %s", event_type)
 

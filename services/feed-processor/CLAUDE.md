@@ -93,6 +93,38 @@ Canonical symbol format:
 
 Without this, `subscribe()` would fail silently (no tokens to subscribe).
 
+## REST API Methods (Added 2026-02-23)
+
+All adapters extend `BrokerAdapterBase` with optional REST methods:
+
+| Method | Fyers | Zerodha | Upstox | Shoonya |
+|--------|-------|---------|--------|---------|
+| `get_quote(symbols)` | `FyersModel.quotes()` | `kite.quote()` | `/market-quote/quotes` | NotImplementedError |
+| `get_historical(symbol, interval, from_date, to_date)` | `FyersModel.history()` | `kite.historical_data()` | `/historical-candle/` | `get_time_price_series()` |
+
+- **Fyers REST client**: `_fyers_model` (FyersModel) initialized in `connect()`. Import failure degrades gracefully (WS still works).
+- **Upstox REST client**: `_rest_client` (httpx.Client) initialized in `connect()`. Also used for instrument sync.
+- **Zerodha REST client**: `_kite` (KiteConnect) already existed for instrument fetch. Now also used for quotes/history.
+- **Fyers litemode**: `FYERS_LITEMODE` env var → `FyersCredentials.litemode` → passed to `FyersDataSocket(litemode=...)`. LTP-only mode (~50% less bandwidth).
+
+### Instrument Sync
+
+| Broker | Method | Timing |
+|--------|--------|--------|
+| Zerodha | `_fetch_instruments()` → `kite.instruments(NSE/NFO)` | On `connect()` |
+| Upstox | `_fetch_instruments()` → `GET /instruments?exchange=NSE_EQ` | On `connect()` |
+| Fyers | Uses symbol strings directly (no token resolution) | N/A |
+| Shoonya | Uses `exchange\|token` format directly | N/A |
+
+### Shoonya Reconnection (Fixed 2026-02-23)
+
+Previously `start_websocket()` blocked in the connect thread — when the WS died, the thread exited permanently. Now:
+- `connect()` starts `_run_ws()` in a daemon thread
+- `_run_ws()` runs a `while _auto_reconnect` retry loop with exponential backoff
+- On disconnect, `_login()` re-authenticates with stored TOTP credentials
+- After re-login, all previously subscribed symbols are re-subscribed
+- Backoff resets to 0 on successful reconnection
+
 ## Broker Auth Summary
 
 | Broker | Auth Type | Auto-Login | Token Validity | OAuth Backend Endpoints |
@@ -133,7 +165,7 @@ Without this, `subscribe()` would fail silently (no tokens to subscribe).
 - **Fyers credential refresher**: Reconnections re-run auto-login for fresh tokens via `_credential_refresher` callback.
 - **Subscription deduplication**: Duplicate symbol subscriptions are filtered to prevent redundant WebSocket messages. Unsubscribe removes from both adapter and manager tracking.
 - **Cross-component wiring**: `processor.start()` wires `broker_mgr` into `TickServicer` and injects Redis into adapters. gRPC Subscribe/Unsubscribe RPCs route through to `BrokerConnectionManager`.
-- **Order update forwarding**: Zerodha and Shoonya adapters publish order updates to Redis `orders:updates` channel. Redis client is injected via `connection_manager.inject_redis()` during startup.
+- **Order update forwarding**: All 4 adapters publish order updates to Redis `orders:updates` channel. Fyers uses `FyersOrderSocket` (separate WS at `wss://socket.fyers.in/trade/v3`) with `on_orders`, `on_trades`, `on_positions` callbacks. Upstox uses `WebsocketApi.get_order_update_feed_authorize()` for a separate order update WS. Zerodha uses `KiteTicker.on_order_update`. Shoonya uses `NorenApi.start_websocket(order_update_callback=...)`. Redis client is injected via `connection_manager.inject_redis()` during startup.
 - **Fyers SymbolUpdate vs DepthUpdate**: Adapter always subscribes as `SymbolUpdate` regardless of requested mode. Do NOT switch back to `DepthUpdate` without adding separate depth handling -- DepthUpdate has no ltp/volume.
 - **Fyers field names in normalize()**: Fyers sends `bid_price`/`ask_price` (NOT `bid`/`ask`), `vol_traded_today` (NOT `volume`), `exch_feed_time` (epoch seconds). Index ticks (`type="if"`) have fewer fields (no volume, no bid/ask).
 - **Fyers timestamp normalization**: Timestamps are normalized to epoch milliseconds (Fyers sends epoch seconds).

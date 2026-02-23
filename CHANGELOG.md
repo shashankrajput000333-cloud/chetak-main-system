@@ -7,6 +7,63 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Complete Broker SDK Feature Integration (2026-02-23)
+
+Full broker API surface implementation across feed processor (scout) and backend OMS (forge). All 4 brokers now support order modification, holdings, funds, order book, position conversion, and option chains (where available). Feed processor gains REST quote/historical APIs and reconnection fixes.
+
+#### Added (Backend OMS — forge)
+- **`BrokerFunds` dataclass**: `available_cash`, `used_margin`, `total_balance`, `broker_data` — in `oms/execution/base.py`
+- **`modify_order()`**: All 4 adapters — modify pending order (quantity, price, trigger_price, order_type) without cancel+replace
+- **`get_holdings()`**: All 4 adapters — delivery holdings (CNC equity), separate from intraday positions
+- **`get_funds()`**: All 4 adapters — account funds/margin from broker (Fyers `fund_limit`, Zerodha `margins`, Upstox `fund-margin`, Shoonya `Limits`)
+- **`get_order_book()`**: All 4 adapters — all orders for current trading day
+- **`position_convert()`**: All 4 adapters — convert MIS↔CNC↔NRML product types
+- **`get_option_chain()`**: Fyers (`/data/options`) + Upstox (`/option/chain`); Zerodha/Shoonya return `[]`
+
+#### Added (Feed Processor — scout)
+- **`get_quote()`**: REST-based quote snapshots — Fyers (FyersModel.quotes), Zerodha (kite.quote), Upstox (market-quote/quotes); Shoonya raises NotImplementedError
+- **`get_historical()`**: Historical OHLCV candles — Fyers (FyersModel.history), Zerodha (kite.historical_data), Upstox (historical-candle API), Shoonya (get_time_price_series)
+- **Fyers REST client**: `_fyers_model` (FyersModel) initialized in `connect()` for quotes/history
+- **Upstox REST client**: `_rest_client` (httpx.Client) initialized in `connect()` for REST APIs
+- **Upstox instrument sync**: `_fetch_instruments()` fetches CSV from `/instruments?exchange=NSE_EQ` on connect
+- **Fyers litemode**: `FYERS_LITEMODE` env var + `FyersCredentials.litemode` config — LTP-only mode (~50% less bandwidth)
+
+#### Fixed (Feed Processor — scout)
+- **Shoonya reconnection**: `start_websocket()` now runs in a daemon thread with retry loop + exponential backoff. On disconnect, re-logs in with stored TOTP credentials and re-subscribes all symbols. Previously, WS death caused permanent disconnection.
+
+#### Files Modified (16)
+- `services/backend/src/oms/execution/base.py` (BrokerFunds + 6 optional methods)
+- `services/backend/src/oms/execution/adapters/fyers_adapter.py` (+6 methods)
+- `services/backend/src/oms/execution/adapters/zerodha_adapter.py` (+5 methods)
+- `services/backend/src/oms/execution/adapters/upstox_adapter.py` (+6 methods)
+- `services/backend/src/oms/execution/adapters/shoonya_adapter.py` (+5 methods)
+- `services/feed-processor/src/broker_adapters/base.py` (+get_quote, +get_historical)
+- `services/feed-processor/src/broker_adapters/fyers_adapter.py` (REST client, quotes, history, litemode)
+- `services/feed-processor/src/broker_adapters/zerodha_adapter.py` (+get_quote, +get_historical)
+- `services/feed-processor/src/broker_adapters/upstox_adapter.py` (REST client, instruments, quotes, history)
+- `services/feed-processor/src/broker_adapters/shoonya_adapter.py` (reconnection fix, get_historical)
+- `services/feed-processor/src/config.py` (+litemode field)
+- `infrastructure/docker/docker-compose.yml` (+FYERS_LITEMODE env var)
+
+### Order Update WebSocket for All Brokers + Enable Upstox (2026-02-23)
+
+All 4 broker adapters now have order/trade/position update WebSocket support, publishing to Redis `orders:updates` channel for OMS Gateway interception.
+
+#### Added (Order Update WebSocket)
+- **Fyers**: `FyersOrderSocket` (separate WS at `wss://socket.fyers.in/trade/v3`) with `on_orders`, `on_trades`, `on_positions`, `on_general` callbacks. Graceful fallback if SDK version lacks `order_ws` module.
+- **Upstox**: Separate order update WebSocket via `WebsocketApi.get_order_update_feed_authorize()`. JSON messages (not protobuf like market data).
+- Both publish to Redis `orders:updates` channel matching Zerodha/Shoonya pattern.
+
+#### Changed
+- **Upstox enabled in Docker**: `FEED_UPSTOX_ENABLED` set to `"true"` in `docker-compose.yml`.
+- **Fyers `disconnect()`**: Now also closes the order WebSocket.
+- **Upstox `disconnect()`**: Now also closes the order WebSocket.
+
+#### Files Modified (3)
+- `services/feed-processor/src/broker_adapters/fyers_adapter.py` (FyersOrderSocket + order callbacks)
+- `services/feed-processor/src/broker_adapters/upstox_adapter.py` (order update WS + callbacks)
+- `infrastructure/docker/docker-compose.yml` (Upstox enabled)
+
 ### Complete Broker Adapter Implementations & Wiring (2026-02-23)
 
 All 4 broker adapters now have complete credential loading, auto-login where possible, token validation guards, and full Docker env var wiring.

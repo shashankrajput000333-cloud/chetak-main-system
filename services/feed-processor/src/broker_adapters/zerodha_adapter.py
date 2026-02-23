@@ -140,6 +140,71 @@ class ZerodhaAdapter(BrokerAdapterBase):
         self._subscribed_symbols -= set(symbols)
         logger.info("[zerodha] Unsubscribed from %d instruments", len(symbols))
 
+    # ── REST API methods ───────────────────────────────────────────────
+
+    def get_quote(self, symbols: list[str]) -> dict[str, dict]:
+        """Get point-in-time quote snapshots via Kite REST API."""
+        if self._kite is None:
+            raise NotImplementedError("Kite REST client not initialised")
+        try:
+            # Resolve canonical symbols to instrument tokens
+            tokens = self._resolve_tokens(symbols)
+            if not tokens:
+                return {}
+            raw = self._kite.quote(tokens)
+            result: dict[str, dict] = {}
+            for key, q in raw.items():
+                result[key] = {
+                    "ltp": q.get("last_price", 0.0),
+                    "open": q.get("ohlc", {}).get("open", 0.0),
+                    "high": q.get("ohlc", {}).get("high", 0.0),
+                    "low": q.get("ohlc", {}).get("low", 0.0),
+                    "close": q.get("ohlc", {}).get("close", 0.0),
+                    "volume": q.get("volume", 0),
+                    "bid": q.get("depth", {}).get("buy", [{}])[0].get("price", 0.0) if q.get("depth") else 0.0,
+                    "ask": q.get("depth", {}).get("sell", [{}])[0].get("price", 0.0) if q.get("depth") else 0.0,
+                }
+            return result
+        except Exception:
+            logger.exception("[zerodha] get_quote error")
+            return {}
+
+    def get_historical(
+        self, symbol: str, interval: str, from_date: str, to_date: str,
+    ) -> list[dict]:
+        """Fetch historical OHLCV candles via Kite REST API."""
+        if self._kite is None:
+            raise NotImplementedError("Kite REST client not initialised")
+        # Map interval to Kite format
+        interval_map = {"1m": "minute", "5m": "5minute", "15m": "15minute", "1h": "60minute", "1d": "day"}
+        kite_interval = interval_map.get(interval, "day")
+        # Resolve symbol to token
+        token = self._instrument_cache.get(symbol)
+        if token is None:
+            logger.warning("[zerodha] No instrument token for %s", symbol)
+            return []
+        try:
+            data = self._kite.historical_data(
+                instrument_token=token,
+                from_date=from_date,
+                to_date=to_date,
+                interval=kite_interval,
+            )
+            return [
+                {
+                    "date": str(c.get("date", "")),
+                    "open": float(c.get("open", 0)),
+                    "high": float(c.get("high", 0)),
+                    "low": float(c.get("low", 0)),
+                    "close": float(c.get("close", 0)),
+                    "volume": int(c.get("volume", 0)),
+                }
+                for c in data
+            ]
+        except Exception:
+            logger.exception("[zerodha] get_historical error")
+            return []
+
     # ── Normalisation ──────────────────────────────────────────────────
 
     def normalize(self, raw: dict) -> NormalizedTick:

@@ -32,8 +32,23 @@ ruff check src/ tests/
 - **BrokerRateLimiter** (`oms/guards/broker_rate_limiter.py`): Token-bucket per-broker rate limiter. Default limits loaded in `__init__`. Unknown brokers use fallback (5/s, 150/min). Wired after wash trade in guard chain.
 - **FillQualityScorer** (`oms/monitoring/fill_quality.py`): Rolling window fill quality per broker+symbol. When fill_rate=0, slippage/latency scores are 0 (not 100). Wired in `fill_tracker.record_fill()`.
 
-## Fyers Broker Integration
+## Broker Execution Adapters
 
+All 4 adapters in `oms/execution/adapters/` implement the `BrokerExecutionBase` ABC.
+
+### Core methods (abstract, all 4 adapters):
+- `initialize()`, `place_order()`, `cancel_order()`, `get_order_status()`, `get_positions()`, `get_fills()`
+
+### Extended methods (optional, added 2026-02-23):
+- **`modify_order(broker_order_id, changes)`**: All 4 adapters — modify pending order without cancel+replace
+- **`get_holdings()`**: All 4 adapters — delivery holdings (CNC equity)
+- **`get_funds()`**: All 4 adapters → `BrokerFunds(available_cash, used_margin, total_balance, broker_data)`
+- **`get_order_book()`**: All 4 adapters — all orders for current trading day
+- **`position_convert(symbol, qty, from_product, to_product)`**: All 4 adapters — MIS↔CNC↔NRML
+- **`get_option_chain(symbol, expiry)`**: Fyers + Upstox only (Zerodha/Shoonya return `[]`)
+- **`shutdown()`**: All 4 adapters — closes httpx client
+
+### Fyers Integration
 - **Order execution**: `oms/execution/adapters/fyers_adapter.py:FyersExecution` -- takes `access_token` + `app_id` parameters
 - **Auth flow**: `core/broker_auth.py:FyersAuthFlow` -- manual OAuth code exchange only. `refresh_token()` is `NotImplementedError`
 - **NO auto-login in backend** -- unlike feed processor (scout), forge does NOT have TOTP auto-login. The backend requires a pre-generated `FYERS_ACCESS_TOKEN` in `.env` OR relies on scout's auto-generated token being shared

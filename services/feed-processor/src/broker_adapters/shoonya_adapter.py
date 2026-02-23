@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import threading
+import time
 
 from ..models import ConnectionState, NormalizedTick
 from .base import BrokerAdapterBase
@@ -26,10 +28,23 @@ class ShoonyaAdapter(BrokerAdapterBase):
     def __init__(self, loop: asyncio.AbstractEventLoop) -> None:
         super().__init__(loop)
         self._api = None
+        self._ws_thread: threading.Thread | None = None
+        self._stored_credentials: dict | None = None
 
     # ── Lifecycle ──────────────────────────────────────────────────────
 
     def connect(self, credentials: dict) -> None:
+        self._stored_credentials = credentials
+        self._login(credentials)
+
+        # Start WebSocket in a daemon thread with reconnection
+        self._ws_thread = threading.Thread(
+            target=self._run_ws, daemon=True, name="shoonya-ws",
+        )
+        self._ws_thread.start()
+
+    def _login(self, credentials: dict) -> None:
+        """Perform Shoonya login with TOTP 2FA."""
         import pyotp
         from NorenRestApiPy.NorenApi import NorenApi  # type: ignore[import-untyped]
 
@@ -62,14 +77,43 @@ class ShoonyaAdapter(BrokerAdapterBase):
 
         logger.info("[shoonya] Login successful")
 
-        # Start WebSocket (blocking -- called from executor thread)
-        self._api.start_websocket(
-            order_update_callback=self._on_order_update,
-            subscribe_callback=self._on_message,
-            socket_open_callback=self._on_ws_open,
-            socket_close_callback=self._on_ws_close,
-            socket_error_callback=self._on_ws_error,
-        )
+    def _run_ws(self) -> None:
+        """Blocking WS loop with reconnection on disconnect."""
+        while self._auto_reconnect:
+            try:
+                self._api.start_websocket(
+                    order_update_callback=self._on_order_update,
+                    subscribe_callback=self._on_message,
+                    socket_open_callback=self._on_ws_open,
+                    socket_close_callback=self._on_ws_close,
+                    socket_error_callback=self._on_ws_error,
+                )
+            except Exception:
+                logger.exception("[shoonya] WS died")
+
+            if not self._auto_reconnect:
+                break
+
+            delay = min(
+                self.RECONNECT_BASE_DELAY * (2 ** self._reconnect_attempts),
+                self.RECONNECT_MAX_DELAY,
+            )
+            self._reconnect_attempts += 1
+            logger.info(
+                "[shoonya] Reconnecting in %.1fs (attempt %d)",
+                delay, self._reconnect_attempts,
+            )
+            time.sleep(delay)
+
+            # Re-login (Shoonya sessions expire on disconnect)
+            try:
+                self._login(self._stored_credentials)
+                # Re-subscribe to previously subscribed symbols
+                for sym in list(self._subscribed_symbols):
+                    self._api.subscribe(sym)
+                self._reconnect_attempts = 0
+            except Exception:
+                logger.exception("[shoonya] Re-login failed")
 
     def subscribe(self, symbols: list[str], mode: str = "MODE_L2_FULL") -> None:
         """Subscribe to instruments.
@@ -83,7 +127,7 @@ class ShoonyaAdapter(BrokerAdapterBase):
         for sym in symbols:
             self._api.subscribe(sym)
         self._subscribed_symbols.update(symbols)
-        
+
         # Shoonya API does not have a native L1/L2 parameter in the subscribe string,
         # but we must accept `mode` to comply with BrokerAdapterBase.
         logger.info("[shoonya] Subscribed to %d instruments in %s mode", len(symbols), mode)
@@ -103,6 +147,38 @@ class ShoonyaAdapter(BrokerAdapterBase):
             self._api.unsubscribe(sym)
         self._subscribed_symbols -= set(symbols)
         logger.info("[shoonya] Unsubscribed from %d instruments", len(symbols))
+
+    def get_historical(  # noqa: ARG002
+        self, symbol: str, interval: str, from_date: str, to_date: str,
+    ) -> list[dict]:
+        """Fetch historical candles via Shoonya get_time_price_series."""
+        if self._api is None:
+            raise RuntimeError("Shoonya API not initialised")
+        # Parse exchange|token format
+        parts = symbol.split("|")
+        exchange = parts[0] if len(parts) > 1 else "NSE"
+        token = parts[1] if len(parts) > 1 else symbol
+        try:
+            data = self._api.get_time_price_series(
+                exchange=exchange, token=token,
+                starttime=from_date, endtime=to_date,
+            )
+            if not isinstance(data, list):
+                return []
+            return [
+                {
+                    "date": c.get("time", ""),
+                    "open": float(c.get("into", 0)),
+                    "high": float(c.get("inth", 0)),
+                    "low": float(c.get("intl", 0)),
+                    "close": float(c.get("intc", 0)),
+                    "volume": int(c.get("intv", 0)),
+                }
+                for c in data
+            ]
+        except Exception:
+            logger.exception("[shoonya] get_historical error")
+            return []
 
     # ── Normalisation ──────────────────────────────────────────────────
 

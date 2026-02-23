@@ -10,13 +10,14 @@ import time
 
 import httpx
 
+from ...models import FillRecord, ManagedOrder
 from ..base import (
     BrokerExecutionBase,
+    BrokerFunds,
     BrokerOrderAck,
     BrokerPosition,
     register_execution_adapter,
 )
-from ...models import FillRecord, ManagedOrder
 
 logger = logging.getLogger(__name__)
 
@@ -102,7 +103,7 @@ class UpstoxExecution(BrokerExecutionBase):
     async def cancel_order(self, broker_order_id: str) -> bool:
         assert self._client is not None
         try:
-            resp = await self._client.delete(f"/order/cancel", params={"order_id": broker_order_id})
+            resp = await self._client.delete("/order/cancel", params={"order_id": broker_order_id})
             data = resp.json()
             return data.get("status") == "success"
         except httpx.HTTPError:
@@ -112,7 +113,7 @@ class UpstoxExecution(BrokerExecutionBase):
     async def get_order_status(self, broker_order_id: str) -> str:
         assert self._client is not None
         try:
-            resp = await self._client.get(f"/order/details", params={"order_id": broker_order_id})
+            resp = await self._client.get("/order/details", params={"order_id": broker_order_id})
             data = resp.json()
             order_info = data.get("data", {})
             return _map_status(order_info.get("status", "open"))
@@ -156,6 +157,107 @@ class UpstoxExecution(BrokerExecutionBase):
             return fills
         except httpx.HTTPError:
             logger.exception("Upstox get_fills error")
+            return []
+
+    async def modify_order(self, broker_order_id: str, changes: dict) -> BrokerOrderAck:
+        assert self._client is not None
+        payload: dict = {"order_id": broker_order_id, "validity": "DAY"}
+        if "quantity" in changes:
+            payload["quantity"] = changes["quantity"]
+        if "price" in changes:
+            payload["price"] = changes["price"]
+        if "trigger_price" in changes:
+            payload["trigger_price"] = changes["trigger_price"]
+        if "order_type" in changes:
+            payload["order_type"] = _map_order_type(changes["order_type"])
+        try:
+            resp = await self._client.put("/order/modify", json=payload)
+            data = resp.json()
+            if data.get("status") == "success":
+                return BrokerOrderAck(broker_order_id=broker_order_id, status="accepted", raw=data)
+            return BrokerOrderAck(
+                broker_order_id=broker_order_id, status="rejected",
+                message=str(data.get("errors", [{}])[0].get("message", "Unknown")), raw=data,
+            )
+        except httpx.HTTPError as exc:
+            logger.exception("Upstox modify_order error")
+            return BrokerOrderAck(broker_order_id=broker_order_id, status="rejected", message=str(exc))
+
+    async def get_holdings(self) -> list[BrokerPosition]:
+        assert self._client is not None
+        try:
+            resp = await self._client.get("/portfolio/long-term-holdings")
+            data = resp.json()
+            holdings = []
+            for h in data.get("data", []):
+                holdings.append(BrokerPosition(
+                    symbol=h.get("instrument_token", ""),
+                    quantity=int(h.get("quantity", 0)),
+                    avg_price=float(h.get("average_price", 0)),
+                    pnl=float(h.get("pnl", 0)),
+                    broker_data=h,
+                ))
+            return holdings
+        except httpx.HTTPError:
+            logger.exception("Upstox get_holdings error")
+            return []
+
+    async def get_funds(self) -> BrokerFunds:
+        assert self._client is not None
+        try:
+            resp = await self._client.get("/user/fund-margin")
+            data = resp.json()
+            equity = data.get("data", {}).get("equity", {})
+            available = float(equity.get("available_margin", 0))
+            used = float(equity.get("used_margin", 0))
+            total = available + used
+            return BrokerFunds(
+                available_cash=available, used_margin=used,
+                total_balance=total, broker_data=data,
+            )
+        except httpx.HTTPError as exc:
+            logger.exception("Upstox get_funds error")
+            raise RuntimeError("Failed to fetch Upstox funds") from exc
+
+    async def get_order_book(self) -> list[dict]:
+        assert self._client is not None
+        try:
+            resp = await self._client.get("/order/retrieve-all")
+            data = resp.json()
+            return data.get("data", [])
+        except httpx.HTTPError:
+            logger.exception("Upstox get_order_book error")
+            return []
+
+    async def position_convert(self, symbol: str, qty: int, from_product: str, to_product: str) -> bool:
+        assert self._client is not None
+        product_map = {"MIS": "I", "CNC": "D", "NRML": "M"}
+        payload = {
+            "instrument_token": f"NSE_EQ|{symbol}",
+            "new_product": product_map.get(to_product.upper(), "I"),
+            "old_product": product_map.get(from_product.upper(), "I"),
+            "transaction_type": "BUY" if qty > 0 else "SELL",
+            "quantity": abs(qty),
+        }
+        try:
+            resp = await self._client.put("/portfolio/positions-convert", json=payload)
+            data = resp.json()
+            return data.get("status") == "success"
+        except httpx.HTTPError:
+            logger.exception("Upstox position_convert error")
+            return False
+
+    async def get_option_chain(self, symbol: str, expiry: str) -> list[dict]:
+        assert self._client is not None
+        try:
+            resp = await self._client.get(
+                "/option/chain",
+                params={"instrument_key": symbol, "expiry_date": expiry},
+            )
+            data = resp.json()
+            return data.get("data", [])
+        except httpx.HTTPError:
+            logger.exception("Upstox get_option_chain error")
             return []
 
     async def shutdown(self) -> None:

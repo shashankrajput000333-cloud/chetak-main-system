@@ -7,17 +7,17 @@ from __future__ import annotations
 
 import logging
 import time
-from typing import Any
 
 import httpx
 
+from ...models import FillRecord, ManagedOrder
 from ..base import (
     BrokerExecutionBase,
+    BrokerFunds,
     BrokerOrderAck,
     BrokerPosition,
     register_execution_adapter,
 )
-from ...models import FillRecord, ManagedOrder
 
 logger = logging.getLogger(__name__)
 
@@ -156,6 +156,114 @@ class FyersExecution(BrokerExecutionBase):
             return fills
         except httpx.HTTPError:
             logger.exception("Fyers get_fills error")
+            return []
+
+    async def modify_order(self, broker_order_id: str, changes: dict) -> BrokerOrderAck:
+        assert self._client is not None
+        payload: dict = {"id": broker_order_id}
+        if "quantity" in changes:
+            payload["qty"] = changes["quantity"]
+        if "price" in changes:
+            payload["limitPrice"] = changes["price"]
+        if "trigger_price" in changes:
+            payload["stopPrice"] = changes["trigger_price"]
+        if "order_type" in changes:
+            payload["type"] = _map_order_type(changes["order_type"])
+        try:
+            resp = await self._client.put("/orders", json=payload)
+            data = resp.json()
+            if data.get("s") == "ok":
+                return BrokerOrderAck(broker_order_id=broker_order_id, status="accepted", raw=data)
+            return BrokerOrderAck(
+                broker_order_id=broker_order_id, status="rejected",
+                message=data.get("message", "Unknown error"), raw=data,
+            )
+        except httpx.HTTPError as exc:
+            logger.exception("Fyers modify_order error")
+            return BrokerOrderAck(broker_order_id=broker_order_id, status="rejected", message=str(exc))
+
+    async def get_holdings(self) -> list[BrokerPosition]:
+        assert self._client is not None
+        try:
+            resp = await self._client.get("/holdings")
+            data = resp.json()
+            holdings = []
+            for h in data.get("holdings", []):
+                holdings.append(BrokerPosition(
+                    symbol=h.get("symbol", ""),
+                    quantity=int(h.get("quantity", 0)),
+                    avg_price=float(h.get("costPrice", 0)),
+                    pnl=float(h.get("pl", 0)),
+                    broker_data=h,
+                ))
+            return holdings
+        except httpx.HTTPError:
+            logger.exception("Fyers get_holdings error")
+            return []
+
+    async def get_funds(self) -> BrokerFunds:
+        assert self._client is not None
+        try:
+            resp = await self._client.get("/funds")
+            data = resp.json()
+            limits = data.get("fund_limit", [])
+            available = 0.0
+            used = 0.0
+            total = 0.0
+            for entry in limits:
+                title = entry.get("title", "")
+                if title == "Total Balance":
+                    total = float(entry.get("equityAmount", 0))
+                elif title == "Available Balance":
+                    available = float(entry.get("equityAmount", 0))
+                elif title == "Used Margin":
+                    used = float(entry.get("equityAmount", 0))
+            return BrokerFunds(
+                available_cash=available, used_margin=used,
+                total_balance=total, broker_data=data,
+            )
+        except httpx.HTTPError as exc:
+            logger.exception("Fyers get_funds error")
+            raise RuntimeError("Failed to fetch Fyers funds") from exc
+
+    async def get_order_book(self) -> list[dict]:
+        assert self._client is not None
+        try:
+            resp = await self._client.get("/orders")
+            data = resp.json()
+            return data.get("orderBook", [])
+        except httpx.HTTPError:
+            logger.exception("Fyers get_order_book error")
+            return []
+
+    async def position_convert(self, symbol: str, qty: int, from_product: str, to_product: str) -> bool:
+        assert self._client is not None
+        payload = {
+            "symbol": symbol,
+            "positionSide": 1 if qty > 0 else -1,
+            "convertQty": abs(qty),
+            "convertFrom": _map_product(from_product),
+            "convertTo": _map_product(to_product),
+        }
+        try:
+            resp = await self._client.put("/positions", json=payload)
+            data = resp.json()
+            return data.get("s") == "ok"
+        except httpx.HTTPError:
+            logger.exception("Fyers position_convert error")
+            return False
+
+    async def get_option_chain(self, symbol: str, expiry: str) -> list[dict]:
+        assert self._client is not None
+        try:
+            resp = await self._client.get(
+                "/data/options",
+                params={"symbol": symbol, "strikecount": 10, "timestamp": expiry},
+            )
+            data = resp.json()
+            return data.get("data", {}).get("optionsChain", [])
+        except httpx.HTTPError:
+            logger.exception("Fyers get_option_chain error")
             return []
 
     async def shutdown(self) -> None:

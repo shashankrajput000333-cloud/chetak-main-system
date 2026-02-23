@@ -10,13 +10,14 @@ import time
 
 import httpx
 
+from ...models import FillRecord, ManagedOrder
 from ..base import (
     BrokerExecutionBase,
+    BrokerFunds,
     BrokerOrderAck,
     BrokerPosition,
     register_execution_adapter,
 )
-from ...models import FillRecord, ManagedOrder
 
 logger = logging.getLogger(__name__)
 
@@ -170,6 +171,99 @@ class ShoonyaExecution(BrokerExecutionBase):
         except httpx.HTTPError:
             logger.exception("Shoonya get_fills error")
             return []
+
+    async def modify_order(self, broker_order_id: str, changes: dict) -> BrokerOrderAck:
+        assert self._client is not None
+        payload: dict = {"norenordno": broker_order_id, "exch": "NSE"}
+        if "quantity" in changes:
+            payload["qty"] = str(changes["quantity"])
+        if "price" in changes:
+            payload["prc"] = str(changes["price"])
+        if "trigger_price" in changes:
+            payload["trgprc"] = str(changes["trigger_price"])
+        if "order_type" in changes:
+            payload["prctyp"] = _map_order_type(changes["order_type"])
+        try:
+            resp = await self._client.post("/ModifyOrder", data=self._jdata(payload))
+            data = resp.json()
+            if data.get("stat") == "Ok":
+                return BrokerOrderAck(broker_order_id=broker_order_id, status="accepted", raw=data)
+            return BrokerOrderAck(
+                broker_order_id=broker_order_id, status="rejected",
+                message=data.get("emsg", "Unknown error"), raw=data,
+            )
+        except httpx.HTTPError as exc:
+            logger.exception("Shoonya modify_order error")
+            return BrokerOrderAck(broker_order_id=broker_order_id, status="rejected", message=str(exc))
+
+    async def get_holdings(self) -> list[BrokerPosition]:
+        assert self._client is not None
+        try:
+            resp = await self._client.post("/Holdings", data=self._jdata({"prd": "C"}))
+            data = resp.json()
+            if not isinstance(data, list):
+                return []
+            holdings = []
+            for h in data:
+                holdings.append(BrokerPosition(
+                    symbol=h.get("exch_tsym", ""),
+                    quantity=int(h.get("holdqty", 0)),
+                    avg_price=float(h.get("upldprc", 0)),
+                    pnl=float(h.get("rpnl", 0)),
+                    broker_data=h,
+                ))
+            return holdings
+        except httpx.HTTPError:
+            logger.exception("Shoonya get_holdings error")
+            return []
+
+    async def get_funds(self) -> BrokerFunds:
+        assert self._client is not None
+        try:
+            resp = await self._client.post("/Limits", data=self._jdata({}))
+            data = resp.json()
+            cash = float(data.get("cash", 0))
+            used = float(data.get("marginused", 0))
+            total = float(data.get("marginlimit", cash + used))
+            return BrokerFunds(
+                available_cash=cash, used_margin=used,
+                total_balance=total, broker_data=data,
+            )
+        except httpx.HTTPError as exc:
+            logger.exception("Shoonya get_funds error")
+            raise RuntimeError("Failed to fetch Shoonya funds") from exc
+
+    async def get_order_book(self) -> list[dict]:
+        assert self._client is not None
+        try:
+            resp = await self._client.post("/OrderBook", data=self._jdata({}))
+            data = resp.json()
+            if isinstance(data, list):
+                return data
+            return []
+        except httpx.HTTPError:
+            logger.exception("Shoonya get_order_book error")
+            return []
+
+    async def position_convert(self, symbol: str, qty: int, from_product: str, to_product: str) -> bool:
+        assert self._client is not None
+        payload = {
+            "exch": "NSE",
+            "tsym": symbol,
+            "qty": str(abs(qty)),
+            "prd": _map_product(from_product),
+            "prevprd": _map_product(from_product),
+            "newprd": _map_product(to_product),
+            "trantype": "B" if qty > 0 else "S",
+            "postype": "Day",
+        }
+        try:
+            resp = await self._client.post("/ProductConversion", data=self._jdata(payload))
+            data = resp.json()
+            return data.get("stat") == "Ok"
+        except httpx.HTTPError:
+            logger.exception("Shoonya position_convert error")
+            return False
 
     async def shutdown(self) -> None:
         if self._client:

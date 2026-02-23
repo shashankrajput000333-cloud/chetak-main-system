@@ -1,5 +1,9 @@
 """Upstox broker adapter -- wraps ``upstox-python-sdk``.
 
+Two separate WebSocket connections:
+  * Market data WebSocket → protobuf-encoded ticks (``MarketDataFeed``)
+  * Order update WebSocket → JSON order/trade status updates
+
 **Important**: Upstox sends market data as **protobuf-encoded** messages
 over WebSocket, NOT JSON.  ``orjson.loads()`` will fail on these payloads.
 The adapter must decode the protobuf ``MarketDataFeed`` message before
@@ -30,6 +34,10 @@ class UpstoxAdapter(BrokerAdapterBase):
         self._ws = None
         self._ws_thread: threading.Thread | None = None
         self._ws_url: str = ""
+        self._order_ws = None
+        self._order_ws_thread: threading.Thread | None = None
+        self._rest_client = None  # httpx client for REST quotes/history
+        self._instrument_cache: dict[str, str] = {}  # canonical -> instrument_key
 
     # ── Lifecycle ──────────────────────────────────────────────────────
 
@@ -45,6 +53,20 @@ class UpstoxAdapter(BrokerAdapterBase):
             )
 
         self._api_key = credentials.get("api_key", "")
+
+        # Initialise REST client for quotes + historical
+        import httpx
+        self._rest_client = httpx.Client(
+            base_url="https://api.upstox.com/v2",
+            headers={
+                "Authorization": f"Bearer {access_token}",
+                "Accept": "application/json",
+            },
+            timeout=15.0,
+        )
+
+        # Fetch instruments for symbol resolution
+        self._fetch_instruments()
 
         config = upstox_client.Configuration()
         config.access_token = access_token
@@ -67,6 +89,34 @@ class UpstoxAdapter(BrokerAdapterBase):
         )
         self._ws_thread.start()
 
+        # ── Order update WebSocket ──
+        self._start_order_ws(api_client, api_version)
+
+    def _fetch_instruments(self) -> None:
+        """Fetch instrument list from Upstox for symbol resolution."""
+        if self._rest_client is None:
+            return
+        try:
+            resp = self._rest_client.get("/instruments", params={"exchange": "NSE_EQ"})
+            if resp.status_code == 200:
+                # CSV response: exchange,token,parent_token,symbol,name,...
+                lines = resp.text.strip().split("\n")
+                count = 0
+                for line in lines[1:]:  # skip header
+                    parts = line.split(",")
+                    if len(parts) >= 4:
+                        exchange = parts[0]
+                        inst_key = parts[1]  # instrument_key
+                        symbol = parts[3]
+                        canonical = f"{exchange}:{symbol}"
+                        self._instrument_cache[canonical] = inst_key
+                        count += 1
+                logger.info("[upstox] Loaded %d instrument mappings", count)
+            else:
+                logger.warning("[upstox] Instrument fetch failed: HTTP %d", resp.status_code)
+        except Exception:
+            logger.exception("[upstox] Failed to fetch instruments")
+
     def _run_ws(self) -> None:
         """Run the Upstox WebSocket connection (blocking, runs in thread)."""
         import websocket  # websocket-client library
@@ -79,6 +129,48 @@ class UpstoxAdapter(BrokerAdapterBase):
             on_close=self._on_ws_close,
         )
         self._ws.run_forever(ping_interval=30, ping_timeout=10)
+
+    def _start_order_ws(self, api_client, api_version: str) -> None:
+        """Start a separate WebSocket for order/trade updates.
+
+        Uses ``WebsocketApi.get_order_update_feed_authorize()`` to get
+        an authorised URL for the order update stream.
+        """
+        try:
+            import upstox_client
+
+            ws_api = upstox_client.WebsocketApi(api_client)
+            order_auth = ws_api.get_order_update_feed_authorize(
+                api_version=api_version,
+            )
+            order_ws_url = order_auth.data.authorized_redirect_uri
+            logger.info("[upstox] Order update WS URL obtained")
+
+            self._order_ws_thread = threading.Thread(
+                target=self._run_order_ws,
+                args=(order_ws_url,),
+                daemon=True,
+                name="upstox-order-ws",
+            )
+            self._order_ws_thread.start()
+        except Exception:
+            logger.exception(
+                "[upstox] Failed to start order update WebSocket -- "
+                "order updates will not be received"
+            )
+
+    def _run_order_ws(self, url: str) -> None:
+        """Run the Upstox order update WebSocket (blocking, runs in thread)."""
+        import websocket
+
+        self._order_ws = websocket.WebSocketApp(
+            url,
+            on_open=self._on_order_ws_open,
+            on_message=self._on_order_ws_message,
+            on_error=self._on_order_ws_error,
+            on_close=self._on_order_ws_close,
+        )
+        self._order_ws.run_forever(ping_interval=30, ping_timeout=10)
 
     def subscribe(self, symbols: list[str], mode: str = "MODE_L2_FULL") -> None:
         """Subscribe to instruments.
@@ -107,11 +199,21 @@ class UpstoxAdapter(BrokerAdapterBase):
         logger.info("[upstox] Subscribed to %d instruments in %s mode", len(symbols), mode)
 
     def disconnect(self) -> None:
+        if self._order_ws is not None:
+            try:
+                self._order_ws.close()
+            except Exception:
+                logger.exception("Error closing Upstox order WS")
         if self._ws is not None:
             try:
                 self._ws.close()
             except Exception:
                 logger.exception("Error closing Upstox WS")
+        if self._rest_client is not None:
+            try:
+                self._rest_client.close()
+            except Exception:
+                logger.exception("Error closing Upstox REST client")
         self._state = ConnectionState.DISCONNECTED
 
     def unsubscribe(self, symbols: list[str]) -> None:
@@ -129,6 +231,69 @@ class UpstoxAdapter(BrokerAdapterBase):
         self._ws.send(json.dumps(payload))
         self._subscribed_symbols -= set(symbols)
         logger.info("[upstox] Unsubscribed from %d instruments", len(symbols))
+
+    # ── REST API methods ───────────────────────────────────────────────
+
+    def get_quote(self, symbols: list[str]) -> dict[str, dict]:
+        """Get point-in-time quote snapshots via Upstox REST API."""
+        if self._rest_client is None:
+            raise NotImplementedError("Upstox REST client not initialised")
+        try:
+            keys = ",".join(symbols)
+            resp = self._rest_client.get(
+                "/market-quote/quotes", params={"instrument_key": keys},
+            )
+            data = resp.json()
+            result: dict[str, dict] = {}
+            for key, q in data.get("data", {}).items():
+                result[key] = {
+                    "ltp": q.get("last_price", 0.0),
+                    "open": q.get("ohlc", {}).get("open", 0.0),
+                    "high": q.get("ohlc", {}).get("high", 0.0),
+                    "low": q.get("ohlc", {}).get("low", 0.0),
+                    "close": q.get("ohlc", {}).get("close", 0.0),
+                    "volume": q.get("volume", 0),
+                    "bid": q.get("depth", {}).get("buy", [{}])[0].get("price", 0.0) if q.get("depth") else 0.0,
+                    "ask": q.get("depth", {}).get("sell", [{}])[0].get("price", 0.0) if q.get("depth") else 0.0,
+                }
+            return result
+        except Exception:
+            logger.exception("[upstox] get_quote error")
+            return {}
+
+    def get_historical(  # noqa: ARG002
+        self, symbol: str, interval: str, from_date: str, to_date: str,
+    ) -> list[dict]:
+        """Fetch historical OHLCV candles via Upstox REST API.
+
+        Note: ``from_date`` is accepted for ABC compatibility but Upstox
+        historical candle endpoint only uses ``to_date`` in the URL path.
+        """
+        if self._rest_client is None:
+            raise NotImplementedError("Upstox REST client not initialised")
+        interval_map = {"1m": "1minute", "5m": "5minute", "15m": "15minute", "1h": "1hour", "1d": "day"}
+        upstox_interval = interval_map.get(interval, "day")
+        try:
+            resp = self._rest_client.get(
+                f"/market-quote/historical-candle/{symbol}/{upstox_interval}/{to_date}",
+            )
+            data = resp.json()
+            candles = data.get("data", {}).get("candles", [])
+            return [
+                {
+                    "date": c[0],
+                    "open": c[1],
+                    "high": c[2],
+                    "low": c[3],
+                    "close": c[4],
+                    "volume": c[5],
+                }
+                for c in candles
+                if len(c) >= 6
+            ]
+        except Exception:
+            logger.exception("[upstox] get_historical error")
+            return []
 
     # ── Normalisation ──────────────────────────────────────────────────
 
@@ -184,6 +349,40 @@ class UpstoxAdapter(BrokerAdapterBase):
             "[upstox] WS closed: %s %s", close_status_code, close_msg
         )
         self._on_close()
+
+    # ── Order WebSocket callbacks (run in order-ws thread) ────────────
+
+    def _on_order_ws_open(self, _ws) -> None:
+        logger.info("[upstox] Order WebSocket connected")
+
+    def _on_order_ws_message(self, _ws, message) -> None:
+        """Route Upstox order updates to OMS Gateway via Redis."""
+        try:
+            import json
+
+            data = json.loads(message) if isinstance(message, (str, bytes)) else message
+            if self._redis:
+                import orjson
+
+                payload = {
+                    "broker": "upstox",
+                    "event_type": "order_update_ws",
+                    "raw_data": data,
+                }
+                asyncio.run_coroutine_threadsafe(
+                    self._redis.publish("orders:updates", orjson.dumps(payload)),
+                    self._loop,
+                )
+        except Exception:
+            logger.exception("[upstox] Error handling order update")
+
+    def _on_order_ws_error(self, _ws, error) -> None:
+        logger.error("[upstox] Order WebSocket error: %s", error)
+
+    def _on_order_ws_close(self, _ws, close_status_code, close_msg) -> None:
+        logger.warning(
+            "[upstox] Order WS closed: %s %s", close_status_code, close_msg
+        )
 
     # ── Protobuf decoding ──────────────────────────────────────────────
 

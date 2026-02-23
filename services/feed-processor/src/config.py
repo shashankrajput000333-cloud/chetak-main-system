@@ -68,6 +68,7 @@ class FyersCredentials(BaseSettings):
     pin: str = ""
     redirect_uri: str = "https://www.google.com"
     app_type: str = "100"
+    litemode: bool = False  # True = LTP-only updates (~50% less bandwidth)
 
     model_config = {"env_prefix": "FYERS_"}
 

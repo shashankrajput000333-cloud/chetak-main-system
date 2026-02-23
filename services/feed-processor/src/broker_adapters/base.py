@@ -95,6 +95,33 @@ class BrokerAdapterBase(ABC):
         self._subscribed_symbols -= set(symbols)
         logger.info("[%s] Unsubscribed from %d symbols", self.broker_name, len(symbols))
 
+    def get_quote(self, symbols: list[str]) -> dict[str, dict]:
+        """REST-based point-in-time quote snapshot.
+
+        Returns ``{symbol: {ltp, bid, ask, volume, ...}}``.
+        Override in adapters that support REST quotes.
+        Default: raises ``NotImplementedError``.
+        """
+        raise NotImplementedError(f"{type(self).__name__} does not support get_quote")
+
+    def get_historical(
+        self, symbol: str, interval: str, from_date: str, to_date: str
+    ) -> list[dict]:
+        """Fetch historical OHLCV candles.
+
+        Args:
+            symbol: Canonical symbol (e.g. ``NSE:RELIANCE-EQ``).
+            interval: One of ``1m``, ``5m``, ``15m``, ``1h``, ``1d``.
+            from_date: Start date ``YYYY-MM-DD``.
+            to_date: End date ``YYYY-MM-DD``.
+
+        Returns list of dicts with keys: ``date``, ``open``, ``high``,
+        ``low``, ``close``, ``volume``.
+        Override in adapters that support historical data.
+        Default: raises ``NotImplementedError``.
+        """
+        raise NotImplementedError(f"{type(self).__name__} does not support get_historical")
+
     # ── Thread-to-async bridge ─────────────────────────────────────────
 
     def set_tick_queue(self, queue: asyncio.Queue[NormalizedTick]) -> None:
