@@ -476,19 +476,19 @@ echo "=== Done ==="
 | 6 | Fix absolute Windows paths | Multiple docs/architecture/ files | 20 min |
 | 7 | Mark v1/v2 diagrams as archived | `docs/design/ARCHITECTURE_DIAGRAMS.md` | 10 min |
 
-### Phase 2: Add Automation (30 min, do this week)
+### Phase 2: Add Automation — DONE (2026-02-24)
 
-| # | Task | Files | Effort |
+| # | Task | Files | Status |
 |---|------|-------|--------|
-| 8 | Create `scripts/doc-lint.sh` | New file | 15 min |
-| 9 | Create PR template | `.github/pull_request_template.md` | 10 min |
+| 8 | ~~Create `scripts/doc-lint.sh`~~ | `scripts/doc-lint.sh` | DONE |
+| 9 | ~~Create PR template~~ | `.github/pull_request_template.md` | DONE |
 
-### Phase 3: Create Agent Templates (30 min, do this week)
+### Phase 3: Create Agent Templates — DONE (2026-02-24)
 
-| # | Task | Where | Effort |
+| # | Task | Where | Status |
 |---|------|-------|--------|
-| 10 | Add 5 agent task templates to MEMORY.md | Agent memory | 15 min |
-| 11 | Add "doc update" reminder to continuous-hardening agent | `.claude/agents/continuous-hardening.md` | 15 min |
+| 10 | Agent task templates | Section 5 of this doc (Templates A-E) | DONE |
+| 11 | ~~Add doc drift check to continuous-hardening agent~~ | `.claude/agents/continuous-hardening.md` (Check #9) | DONE |
 
 ---
 

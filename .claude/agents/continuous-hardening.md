@@ -91,6 +91,20 @@ Verify that actions done at boot time in `main.py:_run()` are also available at 
 
 Flag any boot-only action that has no runtime equivalent but should.
 
+### 9. Documentation Drift
+
+Quick check for doc consistency:
+
+```
+1. Grep docs/ for "arena" used as frontend (should be "visor")
+2. Grep docs/architecture/ for "file:///C:" absolute paths
+3. Verify CLAUDE.md Kafka Topics Reference count matches
+   actual topics created by herald-init in docker-compose.yml
+4. Check that all services/ have CLAUDE.md files
+```
+
+Only flag if inconsistency found. Skip if no docs/ changes in the PR.
+
 ## Output Format
 
 ```
@@ -104,8 +118,9 @@ PASS: Agent paths valid (8/8 agents)
 PASS: Kill switch wired with squareoff
 PASS: Implementation substance (0 hollow methods)
 PASS: Boot/runtime parity OK
+PASS: Documentation consistency (no drift)
 
-Result: X/8 PASS, Y WARN, Z FAIL
+Result: X/9 PASS, Y WARN, Z FAIL
 ```
 
 Only report issues — don't report passing checks in detail unless all pass.
