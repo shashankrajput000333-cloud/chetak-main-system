@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### P1 Forensic Audit Fixes (2026-02-24)
+
+Hardening fixes for production reliability — all 8 items improve M2 paper trading safety.
+
+#### Fixed
+- **H-11**: Increased ack queue from 1K to 100K capacity + added `ACKS_DROPPED` Prometheus metric for overflow visibility
+- **M-05**: Added fill qty validation (reject <=0), broker_fill_id dedup (reject duplicate fills), overfill guard (log when fills exceed ordered qty) in FillTracker
+- **C-04**: Idempotency key cleared on broker rejection — engine retries no longer permanently blocked by "order already submitted" responses
+- **M-06**: Kill switch sync now handles BOTH trigger and reset events bidirectionally (OMS↔Engine). Engine gains `broadcast_reset()` method. Previously reset from either side was invisible to the other.
+- **C-10**: EventPublisher shared mode switched from `fire_and_forget()` to `publish()` (durable with Kafka-internal retries) — prevents SEBI audit trail gaps during Kafka transient failures
+- **H-05**: Kill switch activation now triggers FIRST (blocks new orders immediately), then cancels with per-cancel error isolation and a second sweep for orders that received fills during first pass
+- **H-06**: Heartbeat intervals tightened from 5s write/10s TTL to 3s write/8s TTL — reduces trading halt blind spot from 5-15s to 3-8s during transient Redis hangs
+
 ### P0 Forensic Audit Fixes (2026-02-24)
 
 Critical fixes identified by forensic flow audit — all 5 block M2 paper trading.

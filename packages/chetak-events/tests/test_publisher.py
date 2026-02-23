@@ -102,9 +102,9 @@ async def test_publisher_with_kafka_manager(mock_kafka_manager):
     event = _make_order_event()
     await publisher.publish(event)
 
-    mock_kafka_manager.fire_and_forget.assert_called_once()
-    call_args = mock_kafka_manager.fire_and_forget.call_args
-    # fire_and_forget(topic, value=..., key=...) -- topic is first positional arg
+    mock_kafka_manager.publish.assert_called_once()
+    call_args = mock_kafka_manager.publish.call_args
+    # publish(topic, value=..., key=...) -- topic is first positional arg
     assert call_args.args[0] == "trading.events.orders"
 
     await publisher.stop()
@@ -123,11 +123,11 @@ async def test_publisher_manager_mode_no_standalone_producer(mock_kafka_manager)
 @pytest.mark.asyncio
 async def test_publisher_manager_graceful_on_failure(mock_kafka_manager):
     """Manager mode logs warning but does not raise on publish failure."""
-    mock_kafka_manager.fire_and_forget.side_effect = Exception("Kafka down")
+    mock_kafka_manager.publish.side_effect = Exception("Kafka down")
     publisher = EventPublisher(kafka_manager=mock_kafka_manager)
     await publisher.start()
 
     event = _make_order_event()
-    # Should not raise -- fire-and-forget is best-effort
+    # Should not raise -- graceful degradation on failure
     await publisher.publish(event)
     await publisher.stop()

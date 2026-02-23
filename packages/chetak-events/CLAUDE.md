@@ -43,14 +43,14 @@ BaseEvent (abstract)
 ## EventPublisher
 
 Two modes:
-- **Shared** (production): `EventPublisher(kafka_manager=mgr)` — uses `fire_and_forget()`, no retries, graceful failure logging
+- **Shared** (production): `EventPublisher(kafka_manager=mgr)` — uses `publish()` (durable, with Kafka-internal retries), graceful failure logging
 - **Standalone** (tests): `EventPublisher(bootstrap_servers="...")` — creates own `AIOKafkaProducer`, 3 retries with exponential backoff
 
 ## Gotchas
 
 - **Auto-population**: Pass `event_id=""` and `timestamp=0` — `BaseEvent.__post_init__` fills UUID + epoch ms. This is intentional.
 - **EVENT_TYPE_REGISTRY**: Auto-populated via `__init_subclass__`. Never manually add entries.
-- **Fire-and-forget in production**: Shared manager mode has NO retries. Kafka batching handles durability. Never blocks order path.
+- **Durable publish in production**: Shared manager mode uses `publish()` (durable, Kafka acks + retries). Changed from `fire_and_forget()` to prevent SEBI audit trail gaps (C-10 audit fix). Callers still wrapped in try/except for graceful degradation.
 - **Timestamp precision**: Milliseconds since epoch (`int`), not seconds.
 - **No event versioning**: Adding fields is safe (optional in dataclass). Removing/renaming breaks deserialization.
 - **Protobuf provisioned but NOT compiled**: `proto/` dir has 4 `.proto` files, no generated stubs. JSON path is active.

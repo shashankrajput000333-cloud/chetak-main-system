@@ -124,11 +124,11 @@ class EventPublisher:
     async def _publish_via_manager(
         self, event: BaseEvent, topic: str, key_bytes: bytes | None
     ) -> None:
-        """Publish using shared KafkaProducerManager."""
+        """Publish using shared KafkaProducerManager (durable with retries)."""
         assert self._kafka_manager is not None
         event_dict = event.to_dict()
         try:
-            await self._kafka_manager.fire_and_forget(
+            await self._kafka_manager.publish(
                 topic, value=event_dict, key=key_bytes.decode() if key_bytes else None
             )
             logger.debug(

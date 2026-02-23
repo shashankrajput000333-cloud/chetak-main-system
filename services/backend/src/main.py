@@ -357,19 +357,21 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
             await oms_gateway.start_update_listener(redis)
 
         # OMS heartbeat: strategy engine checks oms:heartbeat on Redis DB 5
-        # every 5s. If missing for 10s, engine sets _oms_available=False and
+        # every 3s. If missing for 8s, engine sets _oms_available=False and
         # blocks ALL order submissions. This task keeps it alive.
+        # Tighter intervals (3s write, 8s TTL) reduce the blind spot from
+        # 5-15s to 3-8s during transient Redis hangs (H-06 audit fix).
         async def _write_oms_heartbeat() -> None:
             assert redis is not None
             oms_redis = await redis.get(5)
             while True:
                 try:
                     await oms_redis.setex(
-                        "oms:heartbeat", 10, str(int(time.time() * 1000)),
+                        "oms:heartbeat", 8, str(int(time.time() * 1000)),
                     )
                 except Exception:
                     logger.warning("OMS heartbeat write failed", exc_info=True)
-                await asyncio.sleep(5)
+                await asyncio.sleep(3)
 
         oms_heartbeat_task = asyncio.create_task(
             _write_oms_heartbeat(), name="oms-heartbeat-writer",

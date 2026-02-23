@@ -38,18 +38,26 @@ class KillSwitchSync:
         self._listen_task: asyncio.Task | None = None
 
     async def broadcast(self, reason: str, triggered_by: str = "engine") -> None:
-        """Broadcast engine kill switch event to OMS."""
+        """Broadcast engine kill switch trigger event to OMS."""
+        await self._broadcast_state(triggered=True, reason=reason, triggered_by=triggered_by)
+
+    async def broadcast_reset(self, reason: str = "manual reset", reset_by: str = "engine") -> None:
+        """Broadcast engine kill switch reset event to OMS."""
+        await self._broadcast_state(triggered=False, reason=reason, triggered_by=reset_by)
+
+    async def _broadcast_state(self, *, triggered: bool, reason: str, triggered_by: str) -> None:
+        """Broadcast kill switch state change to OMS via Redis pub/sub."""
         try:
             redis = await self._redis_manager.get(self._redis_db, decode_responses=False)
             payload = orjson.dumps({
                 "source": KillSwitchSource.ENGINE.value,
-                "triggered": True,
+                "triggered": triggered,
                 "reason": reason,
                 "timestamp": time.time(),
                 "triggered_by": triggered_by,
             })
             await redis.publish(_CHANNEL, payload)
-            logger.info("Engine kill switch broadcast: reason=%s", reason)
+            logger.info("Engine kill switch broadcast: triggered=%s reason=%s", triggered, reason)
         except Exception:
             logger.exception("Failed to broadcast engine kill switch")
 
@@ -77,7 +85,9 @@ class KillSwitchSync:
                 try:
                     data = orjson.loads(message["data"])
                     # Only react to OMS events (prevent feedback loop)
-                    if data.get("source") == KillSwitchSource.OMS.value and data.get("triggered"):
+                    if data.get("source") != KillSwitchSource.OMS.value:
+                        continue
+                    if data.get("triggered"):
                         logger.critical(
                             "OMS kill switch received: reason=%s",
                             data.get("reason"),
@@ -85,6 +95,13 @@ class KillSwitchSync:
                         self._kill_switch.halt_engine(
                             reason=f"OMS kill switch: {data.get('reason', 'unknown')}",
                         )
+                    else:
+                        logger.info(
+                            "OMS kill switch RESET received: reason=%s",
+                            data.get("reason"),
+                        )
+                        if hasattr(self._kill_switch, "resume_engine"):
+                            self._kill_switch.resume_engine()
                 except Exception:
                     logger.exception("Error processing kill switch sync event")
         except asyncio.CancelledError:

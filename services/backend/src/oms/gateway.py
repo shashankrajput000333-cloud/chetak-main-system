@@ -339,6 +339,10 @@ class LocalOMSGateway(OMSGateway):
             else:
                 managed.status = OrderStatus.REJECTED
                 managed.rejection_reason = broker_ack.message
+                # Clear idempotency key so engine retries are not permanently blocked
+                idem_key = getattr(request, "idempotency_key", None) or ""
+                if idem_key:
+                    self._idempotency_map.pop(idem_key, None)
                 if self._lifecycle:
                     await self._lifecycle.transition(
                         order_id, OrderStatus.NEW, OrderStatus.REJECTED,
@@ -470,18 +474,44 @@ class LocalOMSGateway(OMSGateway):
     async def activate_kill_switch(self, triggered_by: str, reason: str) -> int:
         """Activate the kill switch and cancel all open orders.
 
+        Triggers the switch first (blocks new orders), then cancels existing.
+        Each cancel is individually try/except'd so one failure doesn't skip
+        the rest. A second sweep catches orders that received fills during
+        the first pass.
+
         Returns:
             Number of orders cancelled.
         """
         async with self._kill_switch_lock:
-            open_orders = self.get_open_orders()
-            cancelled = 0
-            for order in open_orders:
-                ack = await self.cancel_order(order.order_id, reason=f"kill_switch: {reason}")
-                if ack.status == "cancelled":
-                    cancelled += 1
+            # Trigger first — blocks new submissions immediately
+            self._kill_switch.trigger(triggered_by, reason, cancelled_orders=0)
 
-            self._kill_switch.trigger(triggered_by, reason, cancelled_orders=cancelled)
+            cancelled = 0
+            # First pass: cancel all open orders
+            for order in self.get_open_orders():
+                try:
+                    ack = await self.cancel_order(order.order_id, reason=f"kill_switch: {reason}")
+                    if ack.status == "cancelled":
+                        cancelled += 1
+                except Exception:
+                    logger.exception("Kill switch cancel failed for order %s", order.order_id)
+
+            # Second pass: catch orders that received fills during first pass
+            remaining = self.get_open_orders()
+            for order in remaining:
+                try:
+                    ack = await self.cancel_order(order.order_id, reason=f"kill_switch_sweep: {reason}")
+                    if ack.status == "cancelled":
+                        cancelled += 1
+                except Exception:
+                    logger.exception("Kill switch sweep cancel failed for order %s", order.order_id)
+
+            if remaining:
+                logger.warning(
+                    "Kill switch sweep found %d additional open orders", len(remaining),
+                )
+
+            logger.info("Kill switch activated: %d orders cancelled", cancelled)
             return cancelled
 
     async def deactivate_kill_switch(self, reset_by: str, reason: str = "manual reset") -> None:

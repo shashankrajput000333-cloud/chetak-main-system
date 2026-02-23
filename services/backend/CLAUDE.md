@@ -26,7 +26,11 @@ ruff check src/ tests/
 - **submit_order serialization**: Guard chain + order creation protected by `_submit_lock` (asyncio.Lock). Lock is released BEFORE broker routing so parallel broker calls remain possible.
 - **RiskPipelineGuard** (`oms/guards/risk_pipeline_guard.py`): Adapter wrapping `chetak-risk-common` RiskPipeline. Excludes checks already in RiskLayer3 via `_DEFAULT_EXCLUDED` frozenset. Only `position_concentration` active by default.
 - **KillSwitch callback** (`oms/guards/kill_switch.py`): `on_state_change: Callable[[KillSwitchState, str, str], None]` -- injected by adapter layer for Redis pub/sub broadcast. Pure Logic, no infra imports.
-- **KillSwitchSync** (`communication/kill_switch_sync.py`): Subscribes to `killswitch:state` Redis channel. Filters by `source=oms` to prevent feedback loops. Must be shut down before engine shutdown.
+- **KillSwitchSync** (`communication/kill_switch_sync.py`): Subscribes to `killswitch:state` Redis channel. Handles BOTH trigger (`triggered=True`) and reset (`triggered=False`) from engine. Filters by `source` to prevent feedback loops.
+- **Kill switch activation order**: `activate_kill_switch()` triggers the switch FIRST (blocks new orders), THEN cancels existing orders with per-cancel error isolation, THEN does a second sweep for orders that received fills during the first pass.
+- **Idempotency key cleanup**: On broker rejection, the idempotency key is cleared from `_idempotency_map` so engine retries are not permanently blocked.
+- **FillTracker guards**: `record_fill()` validates `fill_qty > 0`, deduplicates by `broker_fill_id`, and logs OVERFILL warnings when total fills exceed ordered quantity.
+- **OMS heartbeat**: 3s write, 8s TTL (reduced from 5s/10s to minimize blind spot during transient Redis hangs).
 
 ## Module Notes
 
@@ -78,7 +82,7 @@ All 4 adapters in `oms/execution/adapters/` implement the `BrokerExecutionBase` 
 
 | Background Task | Channel | Direction | Purpose |
 |----------------|---------|-----------|---------|
-| `oms-heartbeat-writer` | `oms:heartbeat` (Redis DB 5) | OMS → Engine | Engine blocks ALL orders if missing 10s |
+| `oms-heartbeat-writer` | `oms:heartbeat` (Redis DB 5) | OMS → Engine | Engine blocks ALL orders if missing 8s |
 | `redis-order-subscriber` | `orders:new` → `orders:ack` | Engine → OMS → Engine | Order submission + ack feedback loop |
 | `orders:updates` listener | `orders:updates` (Redis DB 5) | Broker webhooks → OMS | Tier 1/2 fill + status updates |
 | `orders:cancel` listener | `orders:cancel` (Redis DB 5) | Engine EOD → OMS | Cancel all orders for a strategy |
@@ -86,6 +90,6 @@ All 4 adapters in `oms/execution/adapters/` implement the `BrokerExecutionBase` 
 | `orders:fill` publisher | `orders:fill` (Redis DB 5) | OMS → Engine | Fill notifications |
 | `config:strategy_updated` | Redis DB 2 | Backend PATCH → Engine | Live strategy param hot-reload |
 
-- **OMS heartbeat interval**: 5s write, 10s TTL. Engine reads `oms:heartbeat` key; if missing, `_oms_available=False`.
+- **OMS heartbeat interval**: 3s write, 8s TTL. Engine reads `oms:heartbeat` every 3s; if missing, `_oms_available=False`.
 - **Fill event precision**: `fill_tracker.py` sends `str(Decimal)` for `fill_price`, `avg_fill_price`, `fees` — preserves paisa precision for SEBI audit trail. Consumer uses `Decimal(str(value))` or `float(value)`.
 - **OrderLifecycle Redis**: Wired with OMS Redis (DB 5) in lifespan. Publishes to `orders:state` on every transition. Previously `_redis=None` (silently skipped).

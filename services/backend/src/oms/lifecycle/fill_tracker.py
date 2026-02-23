@@ -38,6 +38,9 @@ class FillTracker:
         # In-memory fill storage (keyed by order_id)
         self._fills: dict[str, list[FillRecord]] = {}
 
+        # Broker fill ID dedup (prevents processing duplicate fill messages)
+        self._seen_broker_fill_ids: set[str] = set()
+
         # Fill quality scoring (E2)
         self._fill_quality_scorer = FillQualityScorer()
 
@@ -74,6 +77,40 @@ class FillTracker:
         5. Publish to Redis ``orders:fill``
         6. Publish to Kafka ``order-events``
         """
+        # Validate fill quantity
+        if fill_qty <= 0:
+            logger.error(
+                "Fill rejected: non-positive qty=%d for order=%s",
+                fill_qty, order_id,
+            )
+            return FillRecord(
+                order_id=order_id, fill_price=Decimal("0"),
+                fill_qty=0, timestamp=int(time.time() * 1000),
+            )
+
+        # Broker fill ID dedup — reject duplicate fill messages
+        if broker_fill_id and broker_fill_id in self._seen_broker_fill_ids:
+            logger.warning(
+                "Duplicate broker_fill_id=%s for order=%s — ignoring",
+                broker_fill_id, order_id,
+            )
+            return FillRecord(
+                order_id=order_id, fill_price=Decimal("0"),
+                fill_qty=0, timestamp=int(time.time() * 1000),
+            )
+        if broker_fill_id:
+            self._seen_broker_fill_ids.add(broker_fill_id)
+
+        # Overfill guard — warn if total fills exceed ordered quantity
+        if managed_order:
+            existing_filled = sum(f.fill_qty for f in self._fills.get(order_id, []))
+            if existing_filled + fill_qty > managed_order.request.quantity:
+                logger.error(
+                    "OVERFILL: order=%s existing=%d + new=%d > ordered=%d",
+                    order_id, existing_filled, fill_qty,
+                    managed_order.request.quantity,
+                )
+
         # Ensure Decimal at system boundary (accepts both float and Decimal)
         d_fill_price = fill_price if isinstance(fill_price, Decimal) else Decimal(str(fill_price))
         d_fees = fees if isinstance(fees, Decimal) else Decimal(str(fees))

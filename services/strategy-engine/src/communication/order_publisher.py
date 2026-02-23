@@ -19,6 +19,7 @@ from chetak_infra_common import RedisManager
 from redis.asyncio import Redis
 
 from ..metrics import (
+    ACKS_DROPPED,
     FILLS_BACKPRESSURE,
     FILLS_DROPPED,
     FILLS_RECEIVED,
@@ -33,9 +34,9 @@ logger = logging.getLogger(__name__)
 # Fill queue put timeout -- block briefly rather than drop immediately
 _FILL_PUT_TIMEOUT: float = 2.0
 
-# Heartbeat interval for OMS health check
-_HEARTBEAT_INTERVAL: float = 5.0
-_HEARTBEAT_TIMEOUT: float = 10.0
+# Heartbeat interval for OMS health check (tighter to reduce blind spot)
+_HEARTBEAT_INTERVAL: float = 3.0
+_HEARTBEAT_TIMEOUT: float = 8.0
 
 
 class _RateLimiter:
@@ -118,7 +119,7 @@ class OrderPublisher:
         self._heartbeat_task: asyncio.Task | None = None
         self._paper_order_counter: int = 0
         self.fill_queue: asyncio.Queue[OrderFill] = asyncio.Queue(maxsize=10_000)
-        self.ack_queue: asyncio.Queue[dict] = asyncio.Queue(maxsize=1_000)
+        self.ack_queue: asyncio.Queue[dict] = asyncio.Queue(maxsize=100_000)
         self._rate_limiter = _RateLimiter(
             per_strategy_limit=rate_limit_per_strategy,
             aggregate_limit=rate_limit_aggregate,
@@ -363,6 +364,7 @@ class OrderPublisher:
             try:
                 self.ack_queue.put_nowait(data)
             except asyncio.QueueFull:
+                ACKS_DROPPED.inc()
                 logger.warning(
                     "Ack queue full -- ack dropped: order=%s status=%s",
                     data.get("order_id", "?"),

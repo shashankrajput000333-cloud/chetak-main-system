@@ -105,7 +105,9 @@ class KillSwitchSubscriber:
                 try:
                     data = orjson.loads(message["data"])
                     # Only react to Engine events (prevent feedback loop)
-                    if data.get("source") == KillSwitchSource.ENGINE.value and data.get("triggered"):
+                    if data.get("source") != KillSwitchSource.ENGINE.value:
+                        continue
+                    if data.get("triggered"):
                         logger.critical(
                             "Engine kill switch received: reason=%s triggered_by=%s",
                             data.get("reason"), data.get("triggered_by"),
@@ -113,6 +115,15 @@ class KillSwitchSubscriber:
                         self._kill_switch.trigger(
                             triggered_by=f"engine:{data.get('triggered_by', 'unknown')}",
                             reason=f"Engine kill switch: {data.get('reason', 'unknown')}",
+                        )
+                    else:
+                        logger.info(
+                            "Engine kill switch RESET received: reason=%s triggered_by=%s",
+                            data.get("reason"), data.get("triggered_by"),
+                        )
+                        self._kill_switch.reset(
+                            reset_by=f"engine:{data.get('triggered_by', 'unknown')}",
+                            reason=f"Engine reset: {data.get('reason', 'manual reset')}",
                         )
                 except Exception:
                     logger.exception("Error processing kill switch event")

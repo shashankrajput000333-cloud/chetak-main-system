@@ -163,6 +163,11 @@ FILLS_DROPPED = Counter(
     "Fills dropped due to full fill queue (backpressure)",
 )
 
+ACKS_DROPPED = Counter(
+    "engine_acks_dropped_total",
+    "Order acks dropped due to full ack queue (backpressure)",
+)
+
 FILLS_BACKPRESSURE = Counter(
     "engine_fills_backpressure_total",
     "Fill queue near capacity (backpressure events)",
