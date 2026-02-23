@@ -68,9 +68,25 @@ class ZerodhaAdapter(BrokerAdapterBase):
                 logger.exception("Error closing Zerodha WS")
         self._state = ConnectionState.DISCONNECTED
 
+    def unsubscribe(self, symbols: list[str]) -> None:
+        if self._kws is None:
+            return
+        tokens = self._resolve_tokens(symbols)
+        if tokens:
+            self._kws.unsubscribe(tokens)
+        self._subscribed_symbols -= set(symbols)
+        logger.info("[zerodha] Unsubscribed from %d instruments", len(symbols))
+
     # ── Normalisation ──────────────────────────────────────────────────
 
     def normalize(self, raw: dict) -> NormalizedTick:
+        # Zerodha KiteTicker field names (from SDK docs):
+        #   MODE_FULL: instrument_token, last_price, volume, last_trade_time,
+        #     average_price, buy_quantity, sell_quantity, ohlc{open,high,low,close},
+        #     depth{buy[]{price,quantity,orders}, sell[]{price,quantity,orders}},
+        #     oi, change, tradable
+        #   MODE_QUOTE: Same as FULL but without depth
+        #   MODE_LTP: instrument_token, last_price only
         token = raw.get("instrument_token", 0)
         symbol = self._token_to_symbol.get(token, str(token))
 
@@ -84,18 +100,18 @@ class ZerodhaAdapter(BrokerAdapterBase):
             ts = int(ltt.timestamp() * 1_000)
 
         depth = raw.get("depth", {})
-        buy_depth = depth.get("buy", [{}])
-        sell_depth = depth.get("sell", [{}])
+        buy_depth = depth.get("buy", [])
+        sell_depth = depth.get("sell", [])
 
         return NormalizedTick(
             symbol=symbol,
             timestamp=ts,
             price=raw.get("last_price", 0.0),
-            volume=int(raw.get("volume_traded", 0)),
+            volume=int(raw.get("volume", 0)),
             bid=buy_depth[0].get("price", 0.0) if buy_depth else 0.0,
             ask=sell_depth[0].get("price", 0.0) if sell_depth else 0.0,
             broker="zerodha",
-            sequence=int(raw.get("exchange_timestamp", 0)),
+            sequence=0,  # KiteTicker has no per-tick sequence number
         )
 
     # ── SDK callbacks (run in SDK thread) ──────────────────────────────

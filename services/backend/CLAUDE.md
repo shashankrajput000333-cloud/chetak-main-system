@@ -32,6 +32,13 @@ ruff check src/ tests/
 - **BrokerRateLimiter** (`oms/guards/broker_rate_limiter.py`): Token-bucket per-broker rate limiter. Default limits loaded in `__init__`. Unknown brokers use fallback (5/s, 150/min). Wired after wash trade in guard chain.
 - **FillQualityScorer** (`oms/monitoring/fill_quality.py`): Rolling window fill quality per broker+symbol. When fill_rate=0, slippage/latency scores are 0 (not 100). Wired in `fill_tracker.record_fill()`.
 
+## Fyers Broker Integration
+
+- **Order execution**: `oms/execution/adapters/fyers_adapter.py:FyersExecution` -- takes `access_token` + `app_id` parameters
+- **Auth flow**: `core/broker_auth.py:FyersAuthFlow` -- manual OAuth code exchange only. `refresh_token()` is `NotImplementedError`
+- **NO auto-login in backend** -- unlike feed processor (scout), forge does NOT have TOTP auto-login. The backend requires a pre-generated `FYERS_ACCESS_TOKEN` in `.env` OR relies on scout's auto-generated token being shared
+- **Known gap**: If token expires mid-session, OMS order execution will fail silently. M2 should address token sharing between scout and forge.
+
 ## Gotchas
 
 - **RiskLayer3 duplicate detection**: 1-second TTL window. Tests submitting identical orders within 1s will be rejected. Use distinct orders in tests.

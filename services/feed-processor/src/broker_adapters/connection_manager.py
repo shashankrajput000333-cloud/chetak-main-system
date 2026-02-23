@@ -159,6 +159,28 @@ class BrokerConnectionManager:
             self._subscribed_symbols.update(syms)
             logger.info("[%s] Subscribed to %d symbols in %s mode", broker_name, len(syms), mode)
 
+    async def unsubscribe(self, symbols: list[str]) -> None:
+        """Unsubscribe from symbols, routing to the correct broker adapters."""
+        per_broker: dict[str, list[str]] = {}
+        for sym in symbols:
+            broker = self._symbol_broker_map.get(sym)
+            if broker and broker in self._adapters:
+                per_broker.setdefault(broker, []).append(sym)
+
+        for broker_name, syms in per_broker.items():
+            adapter = self._adapters[broker_name]
+            await self._loop.run_in_executor(None, adapter.unsubscribe, syms)
+            logger.info("[%s] Unsubscribed from %d symbols", broker_name, len(syms))
+
+        self._subscribed_symbols -= set(symbols)
+        for sym in symbols:
+            self._symbol_broker_map.pop(sym, None)
+
+    def inject_redis(self, redis_client) -> None:
+        """Inject Redis client into all adapters for order update forwarding."""
+        for adapter in self._adapters.values():
+            adapter.set_redis(redis_client)
+
     # ── Tick consumption ───────────────────────────────────────────────
 
     async def get_tick(self) -> NormalizedTick:

@@ -76,11 +76,17 @@ class FyersAdapter(BrokerAdapterBase):
         if self._ws is None:
             logger.error("Cannot subscribe: Fyers WS not connected")
             return
-            
-        data_type = "DepthUpdate" if mode == "MODE_L2_FULL" else "SymbolUpdate"
+
+        # Fyers SDK has two data types:
+        #   "SymbolUpdate" → ltp, volume, bid, ask, ohlc, timestamps (what normalize() expects)
+        #   "DepthUpdate"  → bid_price1..5, ask_price1..5, bid_size1..5 (L2 order book only)
+        # DepthUpdate does NOT include ltp/volume, causing price=0.0 in normalize().
+        # Always use SymbolUpdate for the primary tick feed.
+        data_type = "SymbolUpdate"
         self._ws.subscribe(symbols=symbols, data_type=data_type)
         self._subscribed_symbols.update(symbols)
-        logger.info("[fyers] Subscribed to %d symbols in %s mode", len(symbols), mode)
+        logger.info("[fyers] Subscribed to %d symbols as %s (requested %s)",
+                    len(symbols), data_type, mode)
 
     def disconnect(self) -> None:
         if self._ws is not None:
@@ -91,18 +97,30 @@ class FyersAdapter(BrokerAdapterBase):
         self._state = ConnectionState.DISCONNECTED
         BROKER_CONNECTED.labels(broker=self.broker_name).set(0)
 
+    def unsubscribe(self, symbols: list[str]) -> None:
+        if self._ws is None:
+            return
+        self._ws.unsubscribe(symbols=symbols, data_type="SymbolUpdate")
+        self._subscribed_symbols -= set(symbols)
+        logger.info("[fyers] Unsubscribed from %d symbols", len(symbols))
+
     # ── Normalisation ──────────────────────────────────────────────────
 
     def normalize(self, raw: dict) -> NormalizedTick:
+        # Fyers SymbolUpdate field names (confirmed from live ticks 2026-02-23):
+        #   ltp, vol_traded_today, exch_feed_time, bid_price, ask_price, bid_size,
+        #   ask_size, last_traded_time, last_traded_qty, avg_trade_price,
+        #   high_price, low_price, open_price, prev_close_price, ch, chp, type, symbol
+        # Note: Index ticks (type="if") have fewer fields (no volume, no bid/ask).
         return NormalizedTick(
             symbol=raw.get("symbol", ""),
             timestamp=_normalize_ts(raw.get("exch_feed_time", 0)),
             price=raw.get("ltp", 0.0),
             volume=int(raw.get("vol_traded_today", 0)),
-            bid=raw.get("bid", 0.0),
-            ask=raw.get("ask", 0.0),
+            bid=raw.get("bid_price", 0.0),
+            ask=raw.get("ask_price", 0.0),
             broker="fyers",
-            sequence=int(raw.get("seq_number", 0)),
+            sequence=0,  # Fyers SymbolUpdate has no sequence number
         )
 
     # ── SDK callbacks (run in SDK thread) ──────────────────────────────

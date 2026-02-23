@@ -104,6 +104,22 @@ class UpstoxAdapter(BrokerAdapterBase):
                 logger.exception("Error closing Upstox WS")
         self._state = ConnectionState.DISCONNECTED
 
+    def unsubscribe(self, symbols: list[str]) -> None:
+        if self._ws is None:
+            return
+        import json
+
+        payload = {
+            "guid": "feed-processor",
+            "method": "unsub",
+            "data": {
+                "instrumentKeys": symbols,
+            },
+        }
+        self._ws.send(json.dumps(payload))
+        self._subscribed_symbols -= set(symbols)
+        logger.info("[upstox] Unsubscribed from %d instruments", len(symbols))
+
     # ── Normalisation ──────────────────────────────────────────────────
 
     def normalize(self, raw: dict) -> NormalizedTick:
@@ -111,6 +127,12 @@ class UpstoxAdapter(BrokerAdapterBase):
 
         The raw dict is produced by ``_decode_protobuf`` after decoding the
         binary protobuf message from the WebSocket.
+
+        Upstox protobuf MarketDataFeed field names:
+          Full mode (ff): ltp (via ff.ltpc.ltp), v (volume), bp (best bid),
+            ap (best ask), exchange_timestamp
+          LTPC mode: ltp, ltt (last trade time), close
+          instrument_key: exchange|isin format (e.g., "NSE_EQ|INE002A01018")
         """
         ts = raw.get("exchange_timestamp", 0)
         # Ensure millisecond precision (Upstox sometimes sends seconds for LTPC)
@@ -118,14 +140,14 @@ class UpstoxAdapter(BrokerAdapterBase):
             ts *= 1_000
 
         return NormalizedTick(
-            symbol=raw.get("instrument_token", ""),
+            symbol=raw.get("instrument_key", ""),
             timestamp=ts,
             price=raw.get("last_traded_price", 0.0),
             volume=int(raw.get("volume", 0)),
             bid=raw.get("best_bid_price", 0.0),
             ask=raw.get("best_ask_price", 0.0),
             broker="upstox",
-            sequence=int(raw.get("exchange_timestamp", 0)),
+            sequence=0,  # Upstox has no per-tick sequence number
         )
 
     # ── SDK callbacks (run in WS thread) ───────────────────────────────
@@ -192,7 +214,7 @@ class UpstoxAdapter(BrokerAdapterBase):
                     ap = 0.0
                 results.append(
                     {
-                        "instrument_token": key,
+                        "instrument_key": key,
                         "last_traded_price": ltp,
                         "volume": vol,
                         "exchange_timestamp": ts,

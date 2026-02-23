@@ -90,6 +90,11 @@ class BrokerAdapterBase(ABC):
     def is_connected(self) -> bool:
         return self._state == ConnectionState.CONNECTED
 
+    def unsubscribe(self, symbols: list[str]) -> None:
+        """Unsubscribe from instruments. Override in subclass for SDK-specific logic."""
+        self._subscribed_symbols -= set(symbols)
+        logger.info("[%s] Unsubscribed from %d symbols", self.broker_name, len(symbols))
+
     # ── Thread-to-async bridge ─────────────────────────────────────────
 
     def set_tick_queue(self, queue: asyncio.Queue[NormalizedTick]) -> None:

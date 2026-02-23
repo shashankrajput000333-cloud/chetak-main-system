@@ -204,9 +204,9 @@
 | `src/processing/processor.py` | Core tick processing pipeline | Logic | `OptimizedFeedProcessor` — 5 validation checks: price>0, volume>=0, timestamp freshness, bid<=ask, deviation<20% |
 | `src/processing/dispatcher.py` | Tiered multi-channel dispatch | Adapter | `TieredDispatcher` — gRPC (<200us), Redis (<500us), Kafka (<10ms) |
 | `src/processing/codec.py` | Binary tick serialization | Logic | `BinaryTickCodec` (40 bytes/tick, struct-based) |
-| `src/grpc/grpc_service.py` | gRPC TickService implementation | Command | `TickServicer` (StreamTicks, Subscribe, GetHealth). `broadcast_tick()` short-circuits when no subscribers |
-| `src/broker_adapters/base.py` | Broker WebSocket adapter ABC | Adapter | `BrokerAdapterBase` |
-| `src/broker_adapters/connection_manager.py` | Multi-broker connection lifecycle | Adapter | `BrokerConnectionManager` |
+| `src/grpc/grpc_service.py` | gRPC TickService implementation | Command | `TickServicer` (StreamTicks, Subscribe, Unsubscribe, GetHealth). `broadcast_tick()` short-circuits when no subscribers. `broker_mgr` injected by processor for dynamic subscription. |
+| `src/broker_adapters/base.py` | Broker WebSocket adapter ABC | Adapter | `BrokerAdapterBase` — connect, subscribe, unsubscribe, disconnect, normalize + reconnect with credential refresh |
+| `src/broker_adapters/connection_manager.py` | Multi-broker connection lifecycle | Adapter | `BrokerConnectionManager` — subscribe/unsubscribe routing, dedup, round-robin, Redis injection for order update forwarding |
 | `src/broker_adapters/fyers_adapter.py` | Fyers WebSocket feed | Adapter | `FyersAdapter` |
 | `src/broker_adapters/fyers_auth.py` | Fyers auto-login + token refresh | Adapter | `FyersAuth` (`_credential_refresher` callback re-runs auto-login on reconnect) |
 | `src/broker_adapters/zerodha_adapter.py` | Zerodha/Kite WebSocket feed | Adapter | `ZerodhaAdapter` |
@@ -214,6 +214,8 @@
 | `src/broker_adapters/shoonya_adapter.py` | Shoonya WebSocket feed | Adapter | `ShoonyaAdapter` |
 
 **Live Pipeline**: Fyers WS --> Feed Processor --> gRPC --> Strategy Engine (verified end-to-end).
+**Dynamic Subscription**: gRPC Subscribe/Unsubscribe RPCs -> TickServicer -> BrokerConnectionManager -> Adapter -> Broker SDK (verified live 2026-02-23).
+**Order Update Forwarding**: Zerodha/Shoonya adapters publish to Redis `orders:updates` channel for OMS Gateway (Redis injected via `inject_redis()`).
 
 ---
 

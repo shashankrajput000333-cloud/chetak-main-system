@@ -103,6 +103,7 @@ All pub/sub channels operate on **Redis DB 5** (OMS) unless otherwise noted. ML 
 |--------|------|---------|----------|---------|
 | StreamTicks | Server streaming | StreamTicksRequest | stream Tick | Real-time tick streaming |
 | Subscribe | Unary | SubscribeRequest | SubscribeResponse | Symbol subscription management |
+| Unsubscribe | Unary | UnsubscribeRequest | UnsubscribeResponse | Dynamic symbol unsubscription |
 | GetHealth | Unary | Empty | HealthResponse | Health check |
 
 **Performance**: `broadcast_tick()` short-circuits when no subscribers (avoids protobuf allocation). Typical latency < 200us.

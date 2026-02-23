@@ -7,6 +7,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Feed Processor Adapter Fixes & Wiring (2026-02-23)
+
+All 4 broker adapters audited against SDK source code. Fixed field mappings, added missing unsubscribe support, and wired cross-component references for dynamic symbol subscription.
+
+#### Fixed (Broker Adapter Field Mappings)
+- **Zerodha**: `volume_traded`→`volume`, `exchange_timestamp`→`0` for sequence (not a monotonic counter), depth default `[{}]`→`[]` (explicit empty-list guard)
+- **Upstox**: `instrument_token`→`instrument_key` in both `normalize()` and `_decode_protobuf()` (protobuf map key is instrument key string, not numeric token)
+- **Shoonya**: `ft` (feed time)→`0` for sequence (feed time is epoch seconds, not a per-tick sequence number)
+- **Fyers**: Already fixed in prior session (SymbolUpdate + bid_price/ask_price). No further changes.
+
+#### Fixed (Missing Wiring — Dynamic Subscription)
+- **broker_mgr→TickServicer injection**: `processor.py:start()` now wires `self._grpc_servicer._broker_mgr = self._broker_mgr` after broker manager starts — enables gRPC Subscribe/Unsubscribe RPCs to route through to live broker connections
+- **unsubscribe() added everywhere**: `base.py` (default), `fyers_adapter.py`, `zerodha_adapter.py`, `upstox_adapter.py`, `shoonya_adapter.py`, `connection_manager.py` — full dynamic unsubscribe path from gRPC→manager→adapter→SDK
+- **Redis injection for order forwarding**: `connection_manager.inject_redis()` propagates Redis client to all adapters, wired in `processor.py:start()` — enables Zerodha/Shoonya order update forwarding to `orders:updates` pub/sub channel
+
+#### Live Verified
+- Fyers dynamic subscribe/unsubscribe via gRPC (WIPRO ticks received, then cleanly unsubscribed)
+- 42/42 feed processor unit tests passing
+- L1/L2 mode tested (Fyers always sends SymbolUpdate regardless of mode — documented)
+
+#### Files Modified (11)
+- `services/feed-processor/src/broker_adapters/zerodha_adapter.py` (field fixes + unsubscribe)
+- `services/feed-processor/src/broker_adapters/upstox_adapter.py` (field fixes + unsubscribe)
+- `services/feed-processor/src/broker_adapters/shoonya_adapter.py` (field fixes + unsubscribe)
+- `services/feed-processor/src/broker_adapters/fyers_adapter.py` (unsubscribe added)
+- `services/feed-processor/src/broker_adapters/base.py` (default unsubscribe)
+- `services/feed-processor/src/broker_adapters/connection_manager.py` (unsubscribe routing + inject_redis)
+- `services/feed-processor/src/processing/processor.py` (cross-component wiring)
+- `services/feed-processor/CLAUDE.md` (SDK field reference, wiring docs)
+- `docs/TECHNICAL_SPEC.md` (dynamic subscription, unsubscribe, order forwarding)
+- `docs/DATA_FLOWS.md` (Unsubscribe RPC added to gRPC table)
+- `docs/design/IMPLEMENTATION_STATUS.md` (feed processor wiring section)
+
 ### M1 API Endpoint Hardening (2026-02-23)
 
 Comprehensive API endpoint testing across all 70+ registered paths. Found 8 endpoints returning 500 errors from 5 root causes. All issues were invisible to unit tests and only surfaced during Docker integration testing.

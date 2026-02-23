@@ -137,6 +137,11 @@ class OptimizedFeedProcessor:
         self._broker_mgr = BrokerConnectionManager(self._config, self._loop)
         await self._broker_mgr.start()
 
+        # 5. Wire cross-component references
+        self._grpc_servicer._broker_mgr = self._broker_mgr
+        if self._redis is not None:
+            self._broker_mgr.inject_redis(self._redis)
+
         self._started = True
         logger.info("Feed Processor started (all components ready)")
 

@@ -56,6 +56,14 @@ See [CLAUDE.md Kafka Topics Reference](../../CLAUDE.md) for the full 11-topic ta
 - **Bootstrap verified**: 8 strategies (7 active), 8 instruments, 8 Redis symbol mappings, admin user with password
 - **Smoke tests passed**: forge API (login + strategies), scout/brain metrics, visor frontend, Prometheus, Grafana
 
+### Feed Processor Adapter Fixes & Dynamic Subscription Wiring (2026-02-23)
+
+- **All 4 broker adapters fixed**: Field mappings verified against SDK source — Zerodha (`volume_traded`→`volume`), Upstox (`instrument_token`→`instrument_key`), Shoonya (`ft`→`0` for sequence). Fyers was already fixed.
+- **Dynamic subscription fully wired**: gRPC Subscribe/Unsubscribe RPCs → TickServicer → BrokerConnectionManager → Adapter → Broker SDK. Previously, `TickServicer._broker_mgr` was `None` (never injected).
+- **Unsubscribe path added end-to-end**: `base.py` default + all 4 adapters + `connection_manager.py` routing with symbol-to-broker tracking cleanup.
+- **Order update forwarding wired**: `connection_manager.inject_redis()` propagates Redis client to adapters for Zerodha/Shoonya WebSocket order update publishing to `orders:updates` channel.
+- **Live verified**: Fyers dynamic subscribe/unsubscribe via gRPC with WIPRO ticks, 42/42 unit tests passing.
+
 ### M1 API Endpoint Hardening (2026-02-23)
 
 - **27/27 GET endpoints passing** — comprehensive test of all registered API paths

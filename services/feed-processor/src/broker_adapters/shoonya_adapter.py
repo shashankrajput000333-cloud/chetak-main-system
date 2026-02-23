@@ -96,9 +96,23 @@ class ShoonyaAdapter(BrokerAdapterBase):
                 logger.exception("Error closing Shoonya WS")
         self._state = ConnectionState.DISCONNECTED
 
+    def unsubscribe(self, symbols: list[str]) -> None:
+        if self._api is None:
+            return
+        for sym in symbols:
+            self._api.unsubscribe(sym)
+        self._subscribed_symbols -= set(symbols)
+        logger.info("[shoonya] Unsubscribed from %d instruments", len(symbols))
+
     # ── Normalisation ──────────────────────────────────────────────────
 
     def normalize(self, raw: dict) -> NormalizedTick:
+        # Shoonya (NorenApi) touchline field names:
+        #   tk: token (NSE|26000), lp: last price, v: volume,
+        #   bp1-bp5: bid prices, sp1-sp5: ask prices,
+        #   bq1-bq5: bid quantities, sq1-sq5: ask quantities,
+        #   ft: feed time (epoch seconds), oi: open interest,
+        #   op/hp/lp/cp: open/high/low/close (note: lp overloaded with last price)
         return NormalizedTick(
             symbol=raw.get("tk", ""),
             timestamp=int(raw.get("ft", 0)) * 1_000,  # seconds -> ms
@@ -107,7 +121,7 @@ class ShoonyaAdapter(BrokerAdapterBase):
             bid=float(raw.get("bp1", 0)),
             ask=float(raw.get("sp1", 0)),
             broker="shoonya",
-            sequence=int(raw.get("ft", 0)),
+            sequence=0,  # Shoonya has no per-tick sequence number; ft is feed time
         )
 
     # ── SDK callbacks (run in SDK thread) ──────────────────────────────
