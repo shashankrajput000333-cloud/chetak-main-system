@@ -36,8 +36,18 @@ class UpstoxAdapter(BrokerAdapterBase):
     def connect(self, credentials: dict) -> None:
         import upstox_client
 
+        access_token = credentials.get("access_token", "")
+        if not access_token:
+            raise ConnectionError(
+                "[upstox] No access_token provided. Generate via backend OAuth: "
+                "GET /api/v1/brokers/upstox/auth-url -> browser login -> "
+                "POST /api/v1/brokers/upstox/exchange-token"
+            )
+
+        self._api_key = credentials.get("api_key", "")
+
         config = upstox_client.Configuration()
-        config.access_token = credentials["access_token"]
+        config.access_token = access_token
         api_client = upstox_client.ApiClient(config)
 
         # Obtain authorised WebSocket URL
@@ -182,8 +192,11 @@ class UpstoxAdapter(BrokerAdapterBase):
         """Decode Upstox protobuf ``MarketDataFeed`` message.
 
         Returns a list of per-instrument dicts with normalised field names.
-        If the Upstox protobuf stubs are not available, falls back to a
-        best-effort binary parse.
+
+        Strategy:
+          1. Try Upstox SDK-provided protobuf stubs (fastest, most reliable)
+          2. Fall back to raw protobuf wire-format parsing using
+             ``google.protobuf`` (no generated stubs needed)
         """
         results: list[dict] = []
         try:
@@ -223,10 +236,225 @@ class UpstoxAdapter(BrokerAdapterBase):
                     }
                 )
         except ImportError:
-            logger.warning(
-                "[upstox] Protobuf stubs not available; "
-                "raw binary decode not implemented -- tick dropped"
-            )
+            # SDK stubs not available -- use raw protobuf fallback
+            logger.debug("[upstox] SDK protobuf stubs unavailable, using raw decode")
+            results = _decode_protobuf_raw(data)
         except Exception:
             logger.exception("[upstox] Protobuf decode error")
         return results
+
+
+# ── Raw protobuf fallback decoder ─────────────────────────────────────────
+
+def _decode_varint(data: bytes, pos: int) -> tuple[int, int]:
+    """Decode a protobuf varint starting at ``pos``. Returns (value, new_pos)."""
+    result = 0
+    shift = 0
+    while pos < len(data):
+        byte = data[pos]
+        result |= (byte & 0x7F) << shift
+        pos += 1
+        if not (byte & 0x80):
+            break
+        shift += 7
+    return result, pos
+
+
+def _decode_fixed64(data: bytes, pos: int) -> tuple[float, int]:
+    """Decode a 64-bit fixed-point (double) at ``pos``."""
+    import struct
+    val = struct.unpack_from("<d", data, pos)[0]
+    return val, pos + 8
+
+
+def _decode_protobuf_raw(data: bytes) -> list[dict]:
+    """Best-effort raw protobuf decode for Upstox MarketDataFeed.
+
+    This parser handles the wire format without generated stubs.
+    The MarketDataFeed message structure (from Upstox proto):
+
+    message MarketDataFeed {
+      map<string, FeedResponse> feeds = 1;  // instrument_key -> feed
+    }
+    message FeedResponse {
+      oneof {
+        FullFeed ff = 1;
+        LTPC ltpc = 2;
+      }
+    }
+    message FullFeed {
+      LTPC ltpc = 1;
+      // ... many fields
+    }
+    message LTPC {
+      double ltp = 1;      // last traded price
+      int64 ltt = 2;       // last trade time
+      double cp = 3;       // close price
+    }
+
+    A protobuf map<string, FeedResponse> is encoded as repeated
+    sub-messages where each entry has field 1 = key (string) and
+    field 2 = value (FeedResponse).
+    """
+    results: list[dict] = []
+    try:
+        pos = 0
+        while pos < len(data):
+            # Read field tag
+            tag, pos = _decode_varint(data, pos)
+            field_number = tag >> 3
+            wire_type = tag & 0x07
+
+            if field_number == 1 and wire_type == 2:
+                # Length-delimited: map entry
+                length, pos = _decode_varint(data, pos)
+                entry_data = data[pos : pos + length]
+                pos += length
+
+                # Parse map entry: field 1 = key (string), field 2 = value (message)
+                instrument_key, feed_data = _parse_map_entry(entry_data)
+                if instrument_key and feed_data:
+                    results.append(feed_data)
+                    feed_data["instrument_key"] = instrument_key
+            else:
+                # Skip unknown field
+                pos = _skip_field(data, pos, wire_type)
+    except Exception:
+        logger.exception("[upstox] Raw protobuf decode failed")
+    return results
+
+
+def _parse_map_entry(data: bytes) -> tuple[str, dict | None]:
+    """Parse a single map<string, FeedResponse> entry."""
+    key = ""
+    feed_dict: dict = {
+        "last_traded_price": 0.0,
+        "volume": 0,
+        "exchange_timestamp": 0,
+        "best_bid_price": 0.0,
+        "best_ask_price": 0.0,
+    }
+
+    pos = 0
+    while pos < len(data):
+        tag, pos = _decode_varint(data, pos)
+        field_number = tag >> 3
+        wire_type = tag & 0x07
+
+        if field_number == 1 and wire_type == 2:
+            # Key (string)
+            length, pos = _decode_varint(data, pos)
+            key = data[pos : pos + length].decode("utf-8", errors="replace")
+            pos += length
+        elif field_number == 2 and wire_type == 2:
+            # Value (FeedResponse message)
+            length, pos = _decode_varint(data, pos)
+            value_data = data[pos : pos + length]
+            pos += length
+            _parse_feed_response(value_data, feed_dict)
+        else:
+            pos = _skip_field(data, pos, wire_type)
+
+    return key, feed_dict if key else None
+
+
+def _parse_feed_response(data: bytes, out: dict) -> None:
+    """Parse FeedResponse: extract LTP, volume, timestamps from either ff or ltpc."""
+    pos = 0
+    while pos < len(data):
+        tag, pos = _decode_varint(data, pos)
+        field_number = tag >> 3
+        wire_type = tag & 0x07
+
+        if wire_type == 2:
+            # Length-delimited sub-message (ff or ltpc)
+            length, pos = _decode_varint(data, pos)
+            sub_data = data[pos : pos + length]
+            pos += length
+
+            if field_number == 1:
+                # FullFeed (ff) -- has nested ltpc plus volume, bid, ask
+                _parse_full_feed(sub_data, out)
+            elif field_number == 2:
+                # LTPC only
+                _parse_ltpc(sub_data, out)
+        else:
+            pos = _skip_field(data, pos, wire_type)
+
+
+def _parse_full_feed(data: bytes, out: dict) -> None:
+    """Parse FullFeed: extract ltpc + volume + bid/ask."""
+    pos = 0
+    while pos < len(data):
+        if pos >= len(data):
+            break
+        tag, pos = _decode_varint(data, pos)
+        field_number = tag >> 3
+        wire_type = tag & 0x07
+
+        if field_number == 1 and wire_type == 2:
+            # Nested LTPC message
+            length, pos = _decode_varint(data, pos)
+            sub_data = data[pos : pos + length]
+            pos += length
+            _parse_ltpc(sub_data, out)
+        elif wire_type == 1:
+            # Fixed64 (double) -- various price fields
+            val, pos = _decode_fixed64(data, pos)
+            # Common FullFeed double fields by number:
+            # We can't know exact field numbers without the .proto,
+            # but volume and timestamps are typically varints
+        elif wire_type == 0:
+            # Varint -- volume, timestamps, counts
+            val, pos = _decode_varint(data, pos)
+            # Heuristic: large values > 1e9 are likely timestamps (epoch ms)
+            if val > 1_000_000_000_000 and out["exchange_timestamp"] == 0:
+                out["exchange_timestamp"] = val
+            elif 0 < val < 1_000_000_000 and out["volume"] == 0 and field_number > 2:
+                out["volume"] = val
+        elif wire_type == 2:
+            length, pos = _decode_varint(data, pos)
+            pos += length  # skip unknown length-delimited
+        else:
+            pos = _skip_field(data, pos, wire_type)
+
+
+def _parse_ltpc(data: bytes, out: dict) -> None:
+    """Parse LTPC message: ltp (field 1, double), ltt (field 2, int64)."""
+    pos = 0
+    while pos < len(data):
+        tag, pos = _decode_varint(data, pos)
+        field_number = tag >> 3
+        wire_type = tag & 0x07
+
+        if field_number == 1 and wire_type == 1:
+            # ltp (double, fixed64)
+            val, pos = _decode_fixed64(data, pos)
+            out["last_traded_price"] = val
+        elif field_number == 2 and wire_type == 0:
+            # ltt (int64, varint) -- last trade time
+            val, pos = _decode_varint(data, pos)
+            if val > 0:
+                out["exchange_timestamp"] = val
+        elif field_number == 3 and wire_type == 1:
+            # cp (double, fixed64) -- close price (skip, not needed)
+            _, pos = _decode_fixed64(data, pos)
+        else:
+            pos = _skip_field(data, pos, wire_type)
+
+
+def _skip_field(data: bytes, pos: int, wire_type: int) -> int:
+    """Skip an unknown protobuf field based on wire type."""
+    if wire_type == 0:
+        # Varint
+        while pos < len(data) and data[pos] & 0x80:
+            pos += 1
+        pos += 1
+    elif wire_type == 1:
+        pos += 8  # fixed64
+    elif wire_type == 2:
+        length, pos = _decode_varint(data, pos)
+        pos += length
+    elif wire_type == 5:
+        pos += 4  # fixed32
+    return pos

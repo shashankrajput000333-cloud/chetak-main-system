@@ -83,10 +83,25 @@ class ZerodhaCredentials(BaseSettings):
 
 
 class UpstoxCredentials(BaseSettings):
-    """Upstox SDK credentials (env prefix: ``UPSTOX_``)."""
+    """Upstox SDK credentials (env prefix: ``UPSTOX_``).
+
+    ``api_key`` and ``api_secret`` are required for the OAuth token
+    exchange.  ``access_token`` is populated after a successful OAuth flow
+    or automatically via the headless TOTP auto-login when ``mobile_number``,
+    ``password``, ``pin``, and ``totp_secret`` are all set.
+    """
 
     access_token: str = ""
+    api_key: str = ""
+    api_secret: str = ""
     api_version: str = "2.0"
+
+    # Auto-login credentials (headless TOTP flow, like Fyers)
+    mobile_number: str = ""
+    password: str = ""
+    pin: str = ""
+    totp_secret: str = ""
+    redirect_uri: str = "https://www.google.com"
 
     model_config = {"env_prefix": "UPSTOX_"}
 

@@ -24,6 +24,7 @@ Broker WebSocket -> broker_adapters/ -> processor.py -> dispatcher.py -> grpc_se
 | `src/broker_adapters/base.py` | ABC for broker feed adapters (reconnect, credential refresh) |
 | `src/broker_adapters/fyers_adapter.py` | Fyers WebSocket adapter (FyersDataSocket SDK) |
 | `src/broker_adapters/fyers_auth.py` | 6-step TOTP auto-login (pyotp) -- generates access token |
+| `src/broker_adapters/upstox_auth.py` | 5-step TOTP auto-login (curl_cffi + pyotp) -- headless Upstox token |
 | `src/broker_adapters/connection_manager.py` | Broker lifecycle: start, credentials, subscribe/unsubscribe, reconnect |
 | `src/processor.py` | Tick normalization, validation, dispatch |
 | `src/dispatcher.py` | Fan-out to gRPC subscribers + Kafka |
@@ -52,6 +53,54 @@ Broker WebSocket -> broker_adapters/ -> processor.py -> dispatcher.py -> grpc_se
 - `FYERS_TOTP_KEY` -- TOTP secret (Base32, from Fyers 2FA setup)
 - `FYERS_PIN` -- 4-digit trading PIN
 - `FYERS_ACCESS_TOKEN` -- leave EMPTY to trigger auto-login
+
+## Upstox TOTP Auto-Login
+
+**Location**: `src/broker_adapters/upstox_auth.py:generate_upstox_token()`
+
+5-step flow (all automated, uses reverse-engineered internal Upstox endpoints):
+0. GET OAuth dialog → extract `user_id` from redirect
+1. POST `service.upstox.com/login/open/v6/auth/1fa/otp/generate` → `validateOTPToken`
+2. POST `service.upstox.com/login/open/v4/auth/1fa/otp-totp/verify` → TOTP verified
+3. POST `service.upstox.com/login/open/v3/auth/2fa` → PIN verified (base64-encoded)
+4. POST `service.upstox.com/login/v2/oauth/authorize` → auth code from redirect
+5. POST `api.upstox.com/v2/login/authorization/token` → access_token
+
+**Cloudflare bypass**: Upstox uses Cloudflare TLS fingerprinting. Standard `requests`/`httpx` get 403. Uses `curl_cffi` with Chrome impersonation.
+
+**Trigger**: `connection_manager.py:_load_credentials()` auto-runs if `UPSTOX_ACCESS_TOKEN` is empty but `UPSTOX_MOBILE_NUMBER` + `UPSTOX_TOTP_SECRET` + `UPSTOX_PIN` + `UPSTOX_API_KEY` are set.
+
+**Token validity**: Until 3:30 AM IST next day. No refresh tokens — must re-run daily.
+
+**Required env vars** (in `.env`):
+- `UPSTOX_API_KEY` -- App client ID (from developer.upstox.com)
+- `UPSTOX_API_SECRET` -- App client secret
+- `UPSTOX_MOBILE_NUMBER` -- Registered mobile (10 digits)
+- `UPSTOX_PASSWORD` -- Account password
+- `UPSTOX_PIN` -- Trading PIN (4-6 digits)
+- `UPSTOX_TOTP_SECRET` -- TOTP secret (Base32, from Upstox 2FA setup)
+- `UPSTOX_ACCESS_TOKEN` -- leave EMPTY to trigger auto-login
+
+## Zerodha Instrument Token Cache
+
+**Location**: `src/broker_adapters/zerodha_adapter.py:_fetch_instruments()`
+
+On `connect()`, fetches instrument tokens from Kite REST API for both **NSE** (~2000 equities) and **NFO** (~50,000+ F&O instruments). Populates `_instrument_cache` so `_resolve_tokens()` can convert canonical symbols to numeric tokens.
+
+Canonical symbol format:
+- NSE equities: `NSE:RELIANCE-EQ` → token `738561`
+- NFO derivatives: `NFO:NIFTY24FEB18000CE` → token `12345678`
+
+Without this, `subscribe()` would fail silently (no tokens to subscribe).
+
+## Broker Auth Summary
+
+| Broker | Auth Type | Auto-Login | Token Validity | OAuth Backend Endpoints |
+|--------|-----------|------------|----------------|------------------------|
+| **Fyers** | TOTP (headless API) | `fyers_auth.py` | ~24h | Yes (fallback) |
+| **Upstox** | TOTP (headless, curl_cffi) | `upstox_auth.py` | Until 3:30 AM IST | Yes (fallback) |
+| **Zerodha** | Browser OAuth only | No | ~24h | Yes (required) |
+| **Shoonya** | TOTP (headless API) | Built into adapter | Session-based | No |
 
 ## Fyers SDK Internals (fyers-apiv3 v3.1.10)
 
@@ -90,5 +139,11 @@ Broker WebSocket -> broker_adapters/ -> processor.py -> dispatcher.py -> grpc_se
 - **Fyers timestamp normalization**: Timestamps are normalized to epoch milliseconds (Fyers sends epoch seconds).
 - **Fyers reconnect limit**: SDK silently gives up after 50 reconnect attempts. Our `base.py` reconnect loop must also handle this -- check `_state` after SDK reconnect timeout.
 - **Fyers no sequence numbers**: `SymbolUpdate` has no sequence field. Adapter sets `sequence=0`. Cannot detect dropped ticks from Fyers feed.
+- **Upstox protobuf fallback**: If SDK stubs (`upstox_client.feeder.MarketDataFeed`) are unavailable, a raw wire-format decoder (`_decode_protobuf_raw`) extracts LTP and timestamps from the binary protobuf. Less accurate than SDK stubs but prevents tick drops.
+- **Upstox Cloudflare bypass**: `upstox_auth.py` requires `curl_cffi` for TLS fingerprint impersonation. Standard `requests` gets 403 from `service.upstox.com`. Import error is handled gracefully -- falls back to manual OAuth.
+- **Zerodha instrument cache**: `_fetch_instruments()` fetches NSE + NFO from KiteConnect REST API during `connect()`. NFO returns ~50K instruments -- takes ~2-3s. Cache is populated BEFORE WebSocket starts.
+- **Zerodha access_token guard**: `connect()` raises `ConnectionError` with OAuth instructions if token is empty. Same pattern in Upstox adapter.
+- **Gap recovery is unreachable**: `_recover_gap_from_kafka()` is never called because all 4 brokers set `sequence=0`. The `if seq > 0` guard in `_process_tick` skips gap detection. Code is kept for forward compatibility.
+- **SHOONYA_USER vs SHOONYA_USER_ID**: The `ShoonyaCredentials` field is `user_id` with prefix `SHOONYA_`, so the env var MUST be `SHOONYA_USER_ID` (not `SHOONYA_USER`).
 - **gRPC codegen**: `generate_protos.py` post-processes `_pb2_grpc.py` for relative imports. Use `grpcio-tools>=1.68.0,<1.69`. Codegen deps are in `scripts/requirements-codegen.txt`, NOT runtime requirements.
 - **IndicatorEngine location**: `services/strategy-engine/src/signal_pipeline/indicator_engine.py` is a re-export. Actual implementation is `packages/chetak-strategies/src/chetak_strategies/indicators/engine.py` -- edit the package, not the re-export.

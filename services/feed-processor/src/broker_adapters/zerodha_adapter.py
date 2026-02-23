@@ -26,17 +26,33 @@ class ZerodhaAdapter(BrokerAdapterBase):
     def __init__(self, loop: asyncio.AbstractEventLoop) -> None:
         super().__init__(loop)
         self._kws = None
+        self._kite = None  # KiteConnect REST client (for instrument fetch etc.)
         self._instrument_cache: dict[str, int] = {}  # symbol -> token
         self._token_to_symbol: dict[int, str] = {}    # token -> symbol
 
     # ── Lifecycle ──────────────────────────────────────────────────────
 
     def connect(self, credentials: dict) -> None:
-        from kiteconnect import KiteTicker
+        from kiteconnect import KiteConnect, KiteTicker
 
         api_key = credentials["api_key"]
         access_token = credentials["access_token"]
 
+        if not access_token:
+            raise ConnectionError(
+                "[zerodha] No access_token provided. Generate via backend OAuth: "
+                "GET /api/v1/brokers/zerodha/auth-url -> browser login -> "
+                "POST /api/v1/brokers/zerodha/exchange-token"
+            )
+
+        # Initialise REST client for instrument fetch and other API calls
+        self._kite = KiteConnect(api_key=api_key)
+        self._kite.set_access_token(access_token)
+
+        # Fetch instrument tokens from KiteConnect REST API
+        self._fetch_instruments()
+
+        # Start WebSocket
         self._kws = KiteTicker(api_key, access_token)
         self._kws.on_ticks = self._on_ticks
         self._kws.on_order_update = self._on_order_update
@@ -45,6 +61,53 @@ class ZerodhaAdapter(BrokerAdapterBase):
         self._kws.on_error = self._on_error
         self._kws.on_reconnect = self._on_reconnect
         self._kws.connect(threaded=True)  # SDK runs in its own thread
+
+    def _fetch_instruments(self) -> None:
+        """Fetch instrument tokens from Kite REST API (NSE + NFO).
+
+        Populates ``_instrument_cache`` so ``_resolve_tokens()`` can
+        convert canonical symbols to numeric tokens.
+
+        NSE gives ~2000 equity instruments.
+        NFO gives ~50,000+ futures & options (needed for F&O strategies).
+        """
+        if self._kite is None:
+            return
+
+        mapping: dict[str, int] = {}
+        exchanges = ["NSE", "NFO"]
+
+        for exchange in exchanges:
+            try:
+                instruments = self._kite.instruments(exchange)
+                count = 0
+                for inst in instruments:
+                    tsym = inst.get("tradingsymbol", "")
+                    token = inst.get("instrument_token", 0)
+                    if not (token and tsym):
+                        continue
+
+                    # Build canonical symbol: "NSE:RELIANCE-EQ", "NFO:NIFTY24FEB18000CE"
+                    segment = inst.get("segment", exchange)
+                    canonical = f"{segment}:{tsym}-EQ" if exchange == "NSE" else f"{segment}:{tsym}"
+
+                    mapping[canonical] = token
+                    count += 1
+
+                logger.info(
+                    "[zerodha] Loaded %d instrument tokens from %s",
+                    count, exchange,
+                )
+            except Exception:
+                logger.exception(
+                    "[zerodha] Failed to fetch %s instruments", exchange
+                )
+
+        if mapping:
+            self.set_instrument_map(mapping)
+            logger.info(
+                "[zerodha] Total instrument cache: %d symbols", len(mapping)
+            )
 
     def subscribe(self, symbols: list[str], mode: str = "MODE_L2_FULL") -> None:
         if self._kws is None:

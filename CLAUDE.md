@@ -169,10 +169,19 @@ mypy services/backend/src/
 - **Instruments table NULL unique constraint**: PostgreSQL treats NULLs as distinct in UNIQUE. Use `WHERE NOT EXISTS` instead of `ON CONFLICT` for equity rows.
 - **init.sql vs Alembic**: Docker uses `infrastructure/timescaledb/init.sql` on first boot. New Alembic migrations MUST also update init.sql. DB has 25 tables across `public`, `market_data`, `ml_features`, `analytics` schemas.
 
+### Broker Adapters
+- **Broker auto-login**: Fyers + Upstox + Shoonya have headless TOTP auto-login. Zerodha requires browser OAuth only. See `services/feed-processor/CLAUDE.md` for details.
+- **Upstox Cloudflare**: `upstox_auth.py` uses `curl_cffi` for TLS fingerprinting. Standard `requests` gets 403 from `service.upstox.com`.
+- **Zerodha instrument cache**: `zerodha_adapter.py:_fetch_instruments()` fetches NSE + NFO (~52K instruments) on `connect()`. Required for `subscribe()` to work.
+- **SHOONYA_USER_ID env var**: `ShoonyaCredentials.user_id` with `SHOONYA_` prefix → env var is `SHOONYA_USER_ID` (not `SHOONYA_USER`).
+- **Gap recovery unreachable**: All 4 brokers set `sequence=0` → `if seq > 0` guard prevents gap detection. Code kept for forward compat.
+- **Upstox protobuf fallback**: Raw wire-format decoder (`_decode_protobuf_raw`) activates when SDK stubs unavailable. Less accurate but prevents tick drops.
+
 ### Dependencies
 - **pandas version**: Must use `pandas>=2.2.2` with `numpy>=2.0.0`. pandas 2.2.0 requires `numpy<2` — causes Docker build failure.
 - **lucide-react version**: Must use `lucide-react>=0.400` with React 19.
 - **Celery Prometheus multiproc**: `PROMETHEUS_MULTIPROC_DIR` must exist BEFORE any `prometheus_client` imports. Worker Dockerfile pre-creates it.
+- **curl_cffi**: Required by `upstox_auth.py` for Cloudflare bypass. Bundles libcurl — no system deps needed.
 
 ### Docs & History
 - **Historical docs**: `docs/archive/` and `docs/progress/` are point-in-time records -- never update during renames.

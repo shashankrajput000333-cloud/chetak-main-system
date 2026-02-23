@@ -265,6 +265,13 @@ class BrokerConnectionManager:
             }
         if name == "zerodha":
             creds = ZerodhaCredentials()
+            if not creds.access_token:
+                logger.warning(
+                    "[zerodha] No ZERODHA_ACCESS_TOKEN set. "
+                    "Generate via backend OAuth: "
+                    "GET /api/v1/brokers/zerodha/auth-url -> browser login -> "
+                    "POST /api/v1/brokers/zerodha/exchange-token"
+                )
             return {
                 "api_key": creds.api_key,
                 "access_token": creds.access_token,
@@ -272,12 +279,61 @@ class BrokerConnectionManager:
             }
         if name == "upstox":
             creds = UpstoxCredentials()
+            access_token = creds.access_token
+
+            # Auto-login if no pre-configured token and TOTP credentials are set
+            if (
+                not access_token
+                and creds.mobile_number
+                and creds.totp_secret
+                and creds.pin
+                and creds.api_key
+            ):
+                logger.info("[upstox] No access_token -- running auto-login...")
+                try:
+                    from .upstox_auth import generate_upstox_token
+
+                    access_token = generate_upstox_token(
+                        api_key=creds.api_key,
+                        api_secret=creds.api_secret,
+                        mobile_number=creds.mobile_number,
+                        password=creds.password,
+                        pin=creds.pin,
+                        totp_secret=creds.totp_secret,
+                        redirect_uri=creds.redirect_uri,
+                    )
+                    logger.info("[upstox] Auto-login successful -- token obtained")
+                except ImportError:
+                    logger.warning(
+                        "[upstox] curl_cffi not installed -- auto-login unavailable. "
+                        "Install via: pip install curl_cffi"
+                    )
+                except Exception:
+                    logger.exception("[upstox] Auto-login failed")
+            elif not access_token:
+                logger.warning(
+                    "[upstox] No UPSTOX_ACCESS_TOKEN set and auto-login "
+                    "credentials incomplete. Either set the token manually or "
+                    "provide UPSTOX_MOBILE_NUMBER, UPSTOX_PASSWORD, UPSTOX_PIN, "
+                    "UPSTOX_TOTP_SECRET, UPSTOX_API_KEY, UPSTOX_API_SECRET. "
+                    "Alternatively: GET /api/v1/brokers/upstox/auth-url -> "
+                    "browser -> POST /api/v1/brokers/upstox/exchange-token"
+                )
+
             return {
-                "access_token": creds.access_token,
+                "access_token": access_token,
+                "api_key": creds.api_key,
+                "api_secret": creds.api_secret,
                 "api_version": creds.api_version,
             }
         if name == "shoonya":
             creds = ShoonyaCredentials()
+            if not creds.user_id or not creds.totp_secret:
+                logger.warning(
+                    "[shoonya] Missing SHOONYA_USER_ID or SHOONYA_TOTP_SECRET. "
+                    "Shoonya uses headless TOTP auto-login (like Fyers) -- "
+                    "all credential fields must be set in .env"
+                )
             return {
                 "user_id": creds.user_id,
                 "password": creds.password,

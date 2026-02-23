@@ -177,6 +177,25 @@ services:
       FYERS_FY_ID: ${FYERS_FY_ID:-}
       FYERS_TOTP_KEY: ${FYERS_TOTP_KEY:-}
       FYERS_PIN: ${FYERS_PIN:-}
+      # Zerodha (browser OAuth -- daily token)
+      ZERODHA_API_KEY: ${ZERODHA_API_KEY:-}
+      ZERODHA_API_SECRET: ${ZERODHA_API_SECRET:-}
+      ZERODHA_ACCESS_TOKEN: ${ZERODHA_ACCESS_TOKEN:-}
+      # Upstox (headless TOTP auto-login or browser OAuth -- daily token)
+      UPSTOX_API_KEY: ${UPSTOX_API_KEY:-}
+      UPSTOX_API_SECRET: ${UPSTOX_API_SECRET:-}
+      UPSTOX_ACCESS_TOKEN: ${UPSTOX_ACCESS_TOKEN:-}
+      UPSTOX_MOBILE_NUMBER: ${UPSTOX_MOBILE_NUMBER:-}
+      UPSTOX_PASSWORD: ${UPSTOX_PASSWORD:-}
+      UPSTOX_PIN: ${UPSTOX_PIN:-}
+      UPSTOX_TOTP_SECRET: ${UPSTOX_TOTP_SECRET:-}
+      UPSTOX_REDIRECT_URI: ${UPSTOX_REDIRECT_URI:-https://www.google.com}
+      # Shoonya / Finvasia (headless TOTP auto-login)
+      SHOONYA_USER_ID: ${SHOONYA_USER_ID:-}
+      SHOONYA_PASSWORD: ${SHOONYA_PASSWORD:-}
+      SHOONYA_VENDOR_CODE: ${SHOONYA_VENDOR_CODE:-}
+      SHOONYA_API_SECRET: ${SHOONYA_API_SECRET:-}
+      SHOONYA_TOTP_SECRET: ${SHOONYA_TOTP_SECRET:-}
     depends_on:
       pulse:
         condition: service_healthy

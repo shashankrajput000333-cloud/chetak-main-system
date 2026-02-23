@@ -7,6 +7,49 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Complete Broker Adapter Implementations & Wiring (2026-02-23)
+
+All 4 broker adapters now have complete credential loading, auto-login where possible, token validation guards, and full Docker env var wiring.
+
+#### Added (Upstox Auto-Login)
+- **`upstox_auth.py`**: 5-step headless TOTP auto-login via reverse-engineered Upstox internal APIs (`service.upstox.com`). Uses `curl_cffi` for Cloudflare TLS fingerprint bypass. Matches `fyers_auth.py` pattern.
+- **Auto-login trigger**: `connection_manager.py` auto-runs when `UPSTOX_ACCESS_TOKEN` is empty but `UPSTOX_MOBILE_NUMBER` + `UPSTOX_TOTP_SECRET` + `UPSTOX_PIN` + `UPSTOX_API_KEY` are set.
+- **UpstoxCredentials expanded**: Added `api_key`, `api_secret`, `mobile_number`, `password`, `pin`, `totp_secret`, `redirect_uri` fields.
+
+#### Added (Zerodha Instrument Cache)
+- **`_fetch_instruments()`**: Fetches instrument tokens from KiteConnect REST API on `connect()` for both **NSE** (~2000 equities) and **NFO** (~50,000+ F&O instruments). Populates `_instrument_cache` so `_resolve_tokens()` returns real tokens.
+- **KiteConnect REST client**: Added `_kite` attribute to hold REST API client for instrument fetch and future API calls.
+
+#### Added (Upstox Protobuf Fallback)
+- **`_decode_protobuf_raw()`**: Raw wire-format protobuf decoder that works without SDK-generated stubs. Activates when `upstox_client.feeder.MarketDataFeed` import fails. Extracts LTP, timestamps, and instrument keys from binary protobuf.
+
+#### Added (Infrastructure Wiring)
+- **Docker env vars**: All Zerodha, Upstox (including auto-login fields), and Shoonya env vars now flow from `.env` to scout container via `docker-compose.yml`.
+- **`.env.example`**: Fixed `SHOONYA_USER`→`SHOONYA_USER_ID`, added `ZERODHA_ACCESS_TOKEN`, `UPSTOX_ACCESS_TOKEN`, Upstox auto-login fields, `SHOONYA_API_SECRET`, `SHOONYA_TOTP_SECRET`.
+- **`requirements.txt`**: Added `NorenRestApiPy>=0.0.22` (Shoonya SDK) and `curl_cffi>=0.7.0` (Upstox Cloudflare bypass).
+
+#### Fixed (Token Validation Guards)
+- **Upstox adapter**: `connect()` raises `ConnectionError` with actionable OAuth instructions if no `access_token`.
+- **Zerodha adapter**: `connect()` raises `ConnectionError` with actionable OAuth instructions if no `access_token`.
+- **Connection manager**: All 4 brokers emit clear warnings with resolution steps when credentials are missing.
+
+#### Changed (Documentation)
+- **Gap recovery docstring**: Explained why `_recover_gap_from_kafka()` is unreachable (all brokers set `sequence=0`) and Kafka's role as durable replay source for future gap recovery service.
+- **CLAUDE.md**: Added Broker Adapters gotcha section, `curl_cffi` dependency note, broker auth summary table.
+- **Feed processor CLAUDE.md**: Added Upstox auto-login section, Zerodha instrument cache section, broker auth summary table, 6 new gotchas.
+
+#### Files Modified (10)
+- `services/feed-processor/src/config.py` (UpstoxCredentials expanded)
+- `services/feed-processor/src/broker_adapters/connection_manager.py` (credential warnings + Upstox auto-login)
+- `services/feed-processor/src/broker_adapters/upstox_adapter.py` (token guard + protobuf fallback)
+- `services/feed-processor/src/broker_adapters/upstox_auth.py` (**NEW** — headless auto-login)
+- `services/feed-processor/src/broker_adapters/zerodha_adapter.py` (instrument fetch + token guard)
+- `services/feed-processor/src/processing/processor.py` (gap recovery docstring)
+- `services/feed-processor/requirements.txt` (NorenRestApiPy + curl_cffi)
+- `.env.example` (complete broker env vars)
+- `infrastructure/docker/docker-compose.yml` (scout broker env wiring)
+- `CLAUDE.md` + `services/feed-processor/CLAUDE.md` (documentation)
+
 ### Feed Processor Adapter Fixes & Wiring (2026-02-23)
 
 All 4 broker adapters audited against SDK source code. Fixed field mappings, added missing unsubscribe support, and wired cross-component references for dynamic symbol subscription.

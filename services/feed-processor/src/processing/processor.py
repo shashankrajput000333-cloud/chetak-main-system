@@ -331,11 +331,32 @@ class OptimizedFeedProcessor:
     async def _recover_gap_from_kafka(
         self, symbol: str, start_seq: int, end_seq: int
     ) -> None:
-        """Request gap recovery from Kafka durable log.
+        """Record a gap recovery request for the Kafka durable log.
+
+        **Current state (2026-02-23)**: This code path is UNREACHABLE because
+        all four broker adapters set ``sequence=0`` (no Indian broker SDK
+        provides per-tick sequence numbers).  The sequence validation guard
+        ``if seq > 0`` in ``_process_tick()`` prevents gap detection entirely.
+
+        **What this does**: Records a gap recovery request in the Redis stream
+        ``gaps:recovery_needed``.  It does NOT consume from Kafka directly.
+        A future **Gap Recovery Service** would:
+          1. Read these requests from the Redis stream
+          2. Seek to the relevant offset in ``market-data.ticks`` Kafka topic
+          3. Replay the missing ticks into the processing pipeline
+
+        **Why keep it**: The architecture is sound -- when a broker eventually
+        provides per-tick sequence numbers (or we add our own via Kafka offsets),
+        this gap detection + recovery request pipeline will activate.  The Redis
+        stream structure, Prometheus metrics, and large-gap alerting are all
+        wired and ready.
+
+        **Kafka's role in gap recovery**: Kafka is the durable log of ALL ticks
+        (written by the dispatcher).  It serves as the replay source for missed
+        ticks.  Unlike Redis streams (which have bounded retention), Kafka
+        retains data per topic retention policy (default 7 days).
 
         P0 FIX: Prevents strategy execution on incomplete data.
-        Currently logs a recovery request; a dedicated Gap Recovery Service
-        will consume these in Phase 5.
         """
         try:
             logger.info(
