@@ -43,6 +43,7 @@ from .oms.gateway import LocalOMSGateway
 from .oms.lifecycle.fill_tracker import FillTracker
 from .oms.lifecycle.order_lifecycle import OrderLifecycle
 from .oms.lifecycle.order_router import OrderRouter
+from .oms.adapters.redis_order_subscriber import RedisOrderSubscriber
 from .oms.symbols.mapper import CanonicalSymbolMapper
 
 logger = logging.getLogger(__name__)
@@ -53,6 +54,8 @@ db: Database | None = None
 redis: RedisManager | None = None
 session_revoke_listener_task: asyncio.Task[None] | None = None
 oms_heartbeat_task: asyncio.Task[None] | None = None
+order_subscriber_task: asyncio.Task[None] | None = None
+order_subscriber: RedisOrderSubscriber | None = None
 
 
 def ws_envelope(
@@ -74,7 +77,7 @@ def ws_envelope(
 @asynccontextmanager
 async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     """Application startup/shutdown lifecycle."""
-    global config, db, redis, session_revoke_listener_task, oms_heartbeat_task  # noqa: PLW0603
+    global config, db, redis, session_revoke_listener_task, oms_heartbeat_task, order_subscriber_task, order_subscriber  # noqa: PLW0603
 
     config = BackendConfig()
     logger.info("Backend API starting (env=%s)...", config.environment)
@@ -225,6 +228,9 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     order_lifecycle = OrderLifecycle()
     fill_tracker = FillTracker()
 
+    # OMS Redis for lifecycle pub/sub + fill tracker (DB 5)
+    oms_redis = (await redis.get(5)) if redis is not None else None
+
     # 6a-i. Event sourcing: KafkaProducerManager -> EventPublisher
     event_publisher: EventPublisher | None = None
     kafka_manager: KafkaProducerManager | None = None
@@ -238,8 +244,8 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
                 await kafka_manager.start()
                 event_publisher = EventPublisher(kafka_manager=kafka_manager)
                 await event_publisher.start()
-                fill_tracker.configure(event_publisher=event_publisher)
-                order_lifecycle.configure(event_publisher=event_publisher)
+                fill_tracker.configure(event_publisher=event_publisher, redis_client=oms_redis)
+                order_lifecycle.configure(event_publisher=event_publisher, redis_client=oms_redis)
                 logger.info("Event sourcing enabled (Kafka: %s)", config.kafka_bootstrap_servers)
                 break
             except Exception:
@@ -256,6 +262,11 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
                     )
                     kafka_manager = None
                     event_publisher = None
+
+    # Wire Redis for lifecycle/fill pub/sub even if Kafka is disabled
+    if event_publisher is None and oms_redis is not None:
+        order_lifecycle.configure(redis_client=oms_redis)
+        fill_tracker.configure(redis_client=oms_redis)
 
     # Wire AlgoRegistryValidator for SEBI algo_id compliance
     algo_validator = None
@@ -364,6 +375,32 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
             _write_oms_heartbeat(), name="oms-heartbeat-writer",
         )
 
+        # 7. Order subscriber: listen on orders:new, submit to OMS, publish ack
+        # Engine publishes orders to orders:new and waits for acks on orders:ack.
+        # Redis pub/sub is global (cross-DB), so DB 5 works for both channels.
+        assert oms_redis is not None
+        order_subscriber = RedisOrderSubscriber(oms_redis, channel="orders:new")
+
+        async def _order_callback(order_request) -> None:
+            """Submit order to OMS gateway and publish ack to engine."""
+            ack = await oms_gateway.submit_order(order_request)
+            try:
+                import orjson
+                ack_payload = orjson.dumps({
+                    "order_id": ack.order_id,
+                    "strategy_id": order_request.strategy_id,
+                    "status": ack.status,
+                    "reason": getattr(ack, "message", ""),
+                })
+                await oms_redis.publish("orders:ack", ack_payload)
+            except Exception:
+                logger.warning("Failed to publish order ack for %s", ack.order_id)
+
+        order_subscriber_task = asyncio.create_task(
+            order_subscriber.start(_order_callback),
+            name="redis-order-subscriber",
+        )
+
     logger.info("Backend API ready on :%d", config.api_port)
     yield
 
@@ -406,6 +443,13 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         with suppress(asyncio.CancelledError):
             await oms_heartbeat_task
         oms_heartbeat_task = None
+    if order_subscriber is not None:
+        await order_subscriber.stop()
+    if order_subscriber_task is not None:
+        order_subscriber_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await order_subscriber_task
+        order_subscriber_task = None
 
     # 5. Disconnect all WebSocket clients
     await in_app_notifier.disconnect_all()

@@ -562,21 +562,25 @@ class LocalOMSGateway(OMSGateway):
         return report
 
     # ── Tier 1 & 2 Ingestion (WebSocket / Webhook Updates) ────────────────
-    
+
     async def start_update_listener(self, redis_manager) -> None:
         """Background task to listen for real-time order updates from Redis."""
         self._update_listener_task = asyncio.create_task(
             self._listen_for_order_updates(redis_manager)
         )
+        self._cancel_listener_task = asyncio.create_task(
+            self._listen_for_cancel_requests(redis_manager)
+        )
 
     async def stop_update_listener(self) -> None:
-        """Stop the background listener."""
-        if self._update_listener_task:
-            self._update_listener_task.cancel()
-            try:
-                await self._update_listener_task
-            except asyncio.CancelledError:
-                pass
+        """Stop the background listeners."""
+        for task in (self._update_listener_task, getattr(self, "_cancel_listener_task", None)):
+            if task:
+                task.cancel()
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
 
     async def _listen_for_order_updates(self, redis_manager) -> None:
         import orjson
@@ -692,6 +696,51 @@ class LocalOMSGateway(OMSGateway):
             pass
         finally:
             await pubsub.unsubscribe("orders:updates")
+            await pubsub.close()
+
+    # ── Cancel request listener (Engine EOD squareoff) ───────────────
+
+    async def _listen_for_cancel_requests(self, redis_manager) -> None:
+        """Listen for cancel_all requests from strategy engine on orders:cancel.
+
+        Engine's EOD handler publishes: {action, strategy_id, reason, timestamp}
+        """
+        import orjson
+
+        oms_redis = await redis_manager.get(5)
+        pubsub = oms_redis.pubsub()
+        await pubsub.subscribe("orders:cancel")
+        logger.info("OMS Gateway listening for cancel requests on 'orders:cancel'")
+
+        try:
+            async for message in pubsub.listen():
+                if message["type"] != "message":
+                    continue
+                try:
+                    payload = orjson.loads(message["data"])
+                    action = payload.get("action")
+                    strategy_id = payload.get("strategy_id", "")
+                    reason = payload.get("reason", "engine_cancel")
+
+                    if action == "cancel_all" and strategy_id:
+                        cancelled = 0
+                        for order in self.get_open_orders():
+                            if order.request.strategy_id == strategy_id:
+                                ack = await self.cancel_order(
+                                    order.order_id, reason=reason,
+                                )
+                                if ack.status == "cancelled":
+                                    cancelled += 1
+                        logger.info(
+                            "Cancel request processed: strategy=%s reason=%s cancelled=%d",
+                            strategy_id, reason, cancelled,
+                        )
+                except Exception:
+                    logger.exception("Error processing cancel request")
+        except asyncio.CancelledError:
+            pass
+        finally:
+            await pubsub.unsubscribe("orders:cancel")
             await pubsub.close()
 
     # ── Event sourcing helpers ───────────────────────────────────────
