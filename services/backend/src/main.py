@@ -52,6 +52,7 @@ config: BackendConfig | None = None
 db: Database | None = None
 redis: RedisManager | None = None
 session_revoke_listener_task: asyncio.Task[None] | None = None
+oms_heartbeat_task: asyncio.Task[None] | None = None
 
 
 def ws_envelope(
@@ -73,7 +74,7 @@ def ws_envelope(
 @asynccontextmanager
 async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     """Application startup/shutdown lifecycle."""
-    global config, db, redis, session_revoke_listener_task  # noqa: PLW0603
+    global config, db, redis, session_revoke_listener_task, oms_heartbeat_task  # noqa: PLW0603
 
     config = BackendConfig()
     logger.info("Backend API starting (env=%s)...", config.environment)
@@ -344,6 +345,25 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         if oms_gateway is not None:
             await oms_gateway.start_update_listener(redis)
 
+        # OMS heartbeat: strategy engine checks oms:heartbeat on Redis DB 5
+        # every 5s. If missing for 10s, engine sets _oms_available=False and
+        # blocks ALL order submissions. This task keeps it alive.
+        async def _write_oms_heartbeat() -> None:
+            assert redis is not None
+            oms_redis = await redis.get(5)
+            while True:
+                try:
+                    await oms_redis.setex(
+                        "oms:heartbeat", 10, str(int(time.time() * 1000)),
+                    )
+                except Exception:
+                    logger.warning("OMS heartbeat write failed", exc_info=True)
+                await asyncio.sleep(5)
+
+        oms_heartbeat_task = asyncio.create_task(
+            _write_oms_heartbeat(), name="oms-heartbeat-writer",
+        )
+
     logger.info("Backend API ready on :%d", config.api_port)
     yield
 
@@ -375,12 +395,17 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         except Exception:
             logger.warning("Reconciliation stop failed")
 
-    # 4. Cancel session revoke listener
+    # 4. Cancel session revoke listener + OMS heartbeat
     if session_revoke_listener_task is not None:
         session_revoke_listener_task.cancel()
         with suppress(asyncio.CancelledError):
             await session_revoke_listener_task
         session_revoke_listener_task = None
+    if oms_heartbeat_task is not None:
+        oms_heartbeat_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await oms_heartbeat_task
+        oms_heartbeat_task = None
 
     # 5. Disconnect all WebSocket clients
     await in_app_notifier.disconnect_all()

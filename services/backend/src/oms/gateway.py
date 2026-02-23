@@ -581,7 +581,8 @@ class LocalOMSGateway(OMSGateway):
     async def _listen_for_order_updates(self, redis_manager) -> None:
         import orjson
 
-        pubsub = redis_manager.pubsub()
+        oms_redis = await redis_manager.get(5)
+        pubsub = oms_redis.pubsub()
         await pubsub.subscribe("orders:updates")
         logger.info("OMS Gateway listening for Tier 1 & 2 order updates on 'orders:updates'")
 

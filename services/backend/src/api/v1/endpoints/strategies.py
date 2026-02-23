@@ -1,14 +1,17 @@
 """Strategy management endpoints -- CRUD for strategy configs."""
 from __future__ import annotations
+import logging
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel
 from typing import Any
 from ....core.auth import require_roles
 from ...deps import get_strategy_repo
 from ....repositories.base import StrategyRepository
 from ....repositories.base import StrategyRecord
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
@@ -104,12 +107,14 @@ class StrategyVersionResponse(BaseModel):
 async def update_strategy(
     strategy_id: str,
     req: StrategyUpdate,
+    request: Request,
     user: dict = Depends(require_roles("admin", "trader")),
     repo: StrategyRepository = Depends(get_strategy_repo),
 ):
     """Partially update a strategy's configuration.
 
     When params are updated, a new version record is created for audit trail.
+    Publishes to ``config:strategy_updated`` Redis channel for live hot-reload.
     """
     record = await repo.get_by_id(strategy_id)
     if not record:
@@ -126,6 +131,19 @@ async def update_strategy(
                 user_id=None,
             )
         await repo.update(strategy_id, **update_fields)
+
+        # Publish config update for live hot-reload by strategy engine (Redis DB 2)
+        redis_mgr = getattr(request.app.state, "redis_manager", None)
+        if redis_mgr is not None:
+            try:
+                import orjson
+                config_redis = await redis_mgr.get(2)
+                await config_redis.publish(
+                    "config:strategy_updated",
+                    orjson.dumps({"strategy_id": strategy_id, "params": update_fields}),
+                )
+            except Exception:
+                logger.warning("Failed to publish config update for %s", strategy_id)
 
     updated = await repo.get_by_id(strategy_id)
     return _to_response(updated)  # type: ignore[arg-type]

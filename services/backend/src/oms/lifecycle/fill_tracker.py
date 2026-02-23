@@ -140,16 +140,16 @@ class FillTracker:
         # ── DB persistence ────────────────────────────────────────────
         await self._persist_fill(record, avg_price, total_qty, slip_bps)
 
-        # ── Event payload (convert Decimal to float at output boundary) ──
+        # ── Event payload (Decimal→str for exact precision at SEBI audit boundary) ──
         event = {
             "event": "order_fill",
             "order_id": order_id,
             "fill_qty": fill_qty,
-            "fill_price": float(d_fill_price),
-            "avg_fill_price": float(round(avg_price, 4)),
+            "fill_price": str(d_fill_price),
+            "avg_fill_price": str(round(avg_price, 4)),
             "total_filled_qty": total_qty,
             "slippage_bps": float(round(slip_bps, 2)),
-            "fees": float(d_fees),
+            "fees": str(d_fees),
             "broker_fill_id": broker_fill_id,
             "timestamp": ts,
         }
