@@ -160,6 +160,19 @@ Docker API probe revealed 9 issues; 6 fixed, 3 deferred:
 - **6 services** — backend, strategy-engine, feed-processor, worker, simulation, frontend
 - **11 packages** — all shared packages (models, events, infra-common, config-common, strategies, risk-common, analytics-common, projections, stubs, broker-common, features)
 
+### Forensic Flow Audit (2026-02-24)
+
+4-agent parallel deep audit traced every code path across scout, brain, forge, and all persistence layers. **41 unique issues identified** (10 CRITICAL, 12 HIGH, 14 MEDIUM, 5 LOW).
+
+**Three systemic patterns detected**:
+1. **Silent Failure Cascade** — 8/10 CRITICAL issues log errors but continue operating on stale/incomplete state
+2. **Fire-and-Forget Everywhere** — EventPublisher, Redis pub/sub, Kafka writes all non-blocking with no delivery guarantee
+3. **No Two-Phase Commit** — DB writes succeed independently of Kafka/Redis writes; cross-boundary consistency is best-effort
+
+**P0 fixes required for M2**: C-05 (concurrent order race), C-06 (penalty cascading zeros qty), C-07 (fill task crash deafness), H-04 (missing NEW→PARTIAL transition), H-08 (load shedding stale MTM), M-08 (margin simulator bypass), M-09 (ML penalty default)
+
+**Full audit**: [`docs/design/FORENSIC_AUDIT_2026-02-24.md`](FORENSIC_AUDIT_2026-02-24.md)
+
 ### Inter-Component Wiring Fixes — Round 2 (2026-02-23)
 
 - **7 CRITICAL fixes** across 8 files

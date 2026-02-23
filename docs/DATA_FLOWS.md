@@ -439,3 +439,23 @@ All `chetak-app` services can reach `chetak-infra`. Only `chetak-edge` services 
 **Logging**: All services use `structlog` (configured via `chetak-config-common`). JSON format in production, console format in development. Logs collected by tracker (promtail) -> chronicle (loki) -> mirror (grafana).
 
 **Tracing**: OpenTelemetry spans on engine hot path (`evaluate_tick`, `handle_signal`, `process_fill`). Traces exported to tracer (tempo) via OTLP (port 4317).
+
+---
+
+## 15. Cross-Boundary Consistency Model
+
+> **Important**: The platform uses **best-effort eventual consistency** between storage layers. See [`docs/design/FORENSIC_AUDIT_2026-02-24.md`](design/FORENSIC_AUDIT_2026-02-24.md) for the full audit.
+
+**Write pattern**: All services follow DB INSERT first, then Kafka publish (fire-and-forget), then Redis update (fire-and-forget). Failures in downstream writes are logged but do not roll back upstream writes.
+
+**Known consistency gaps** (accepted as architectural tradeoff):
+
+| Scenario | DB | Kafka | Redis | Engine State | Impact |
+|----------|-----|-------|-------|-------------|--------|
+| Normal operation | OK | OK | OK | OK | Consistent |
+| Kafka down during order | OK | LOST | OK | OK | Event stream gap, CQRS projection stale |
+| Redis down during fill | OK | OK | LOST | STALE | Engine position diverges from DB |
+| Projection consumer crash | OK | OK | PARTIAL | STALE | Position view corrupted until manual recovery |
+| Redis pub/sub order loss | N/A | N/A | N/A | DIVERGED | Engine thinks order submitted, OMS never received |
+
+**Mitigation**: Position recovery on engine restart reads from DB (source of truth). Daily reconciliation compares engine positions against DB positions. Kill switch as safety net for divergence.
