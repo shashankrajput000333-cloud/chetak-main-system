@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### P2 Forensic Audit Fixes (2026-02-24)
 
-Sprint-level hardening — 7 fixes across 4 services improving timeout safety, data integrity, and operational visibility.
+Sprint-level hardening — 9 fixes across 5 services improving timeout safety, data integrity, and operational visibility.
 
 #### Fixed
 - **M-01**: Redis pipeline `execute()` now has 5s timeout — prevents indefinite hang during network partition (dispatcher.py)
@@ -19,6 +19,8 @@ Sprint-level hardening — 7 fixes across 4 services improving timeout safety, d
 - **M-13**: All projection write pipelines now use `pipeline(transaction=True)` — prevents partial Redis writes (e.g., hdel succeeds but delete fails)
 - **C-09**: Projection DLQ no longer commits Kafka offset — failed messages will be redelivered on consumer restart instead of creating permanent blind spots
 - **H-12**: EOD squareoff now tracks `close_orders_published` (not `closed_positions`) and reports `positions_still_open` — correctly distinguishes published orders from confirmed fills
+- **C-03**: All 4 broker adapters now check `loop.is_running()` before `run_coroutine_threadsafe()` — prevents silent order update loss during graceful shutdown
+- **M-07**: Cancel requests now have ack channel — OMS publishes result to `orders:cancel_ack`, EOD handler waits 10s for acks with cancelled/failed counts
 
 ### P1 Forensic Audit Fixes (2026-02-24)
 

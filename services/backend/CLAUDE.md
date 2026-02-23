@@ -86,6 +86,7 @@ All 4 adapters in `oms/execution/adapters/` implement the `BrokerExecutionBase` 
 | `redis-order-subscriber` | `orders:new` → `orders:ack` | Engine → OMS → Engine | Order submission + ack feedback loop |
 | `orders:updates` listener | `orders:updates` (Redis DB 5) | Broker webhooks → OMS | Tier 1/2 fill + status updates |
 | `orders:cancel` listener | `orders:cancel` (Redis DB 5) | Engine EOD → OMS | Cancel all orders for a strategy |
+| `orders:cancel_ack` publisher | `orders:cancel_ack` (Redis DB 5) | OMS → Engine | Cancel result ack (cancelled/failed counts) |
 | `orders:state` publisher | `orders:state` (Redis DB 5) | OMS → Engine/Frontend | Order state transitions |
 | `orders:fill` publisher | `orders:fill` (Redis DB 5) | OMS → Engine | Fill notifications |
 | `config:strategy_updated` | Redis DB 2 | Backend PATCH → Engine | Live strategy param hot-reload |

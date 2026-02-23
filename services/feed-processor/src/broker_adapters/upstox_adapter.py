@@ -361,7 +361,7 @@ class UpstoxAdapter(BrokerAdapterBase):
             import json
 
             data = json.loads(message) if isinstance(message, (str, bytes)) else message
-            if self._redis:
+            if self._redis and self._loop and self._loop.is_running():
                 import orjson
 
                 payload = {
@@ -373,6 +373,8 @@ class UpstoxAdapter(BrokerAdapterBase):
                     self._redis.publish("orders:updates", orjson.dumps(payload)),
                     self._loop,
                 )
+            elif self._redis:
+                logger.warning("[upstox] Event loop closed — dropping order update event")
         except Exception:
             logger.exception("[upstox] Error handling order update")
 

@@ -194,16 +194,65 @@ class EODHandler:
                 })
                 await publisher._redis.publish(cancel_channel, payload)
                 cancelled += 1
-                logger.info(
-                    "EOD cancel request sent for %s — verification via ack channel",
-                    sid,
-                )
+                logger.info("EOD cancel request sent for %s", sid)
             except Exception:
                 logger.exception("EOD: failed to cancel orders for %s", sid)
 
         if cancelled > 0:
-            logger.info("EOD: sent cancel_all for %d strategies", cancelled)
+            logger.info("EOD: sent cancel_all for %d strategies — waiting for ack", cancelled)
+            # Listen for cancel acks from OMS (best-effort, 5s timeout)
+            try:
+                await self._wait_for_cancel_acks(publisher._redis, cancelled)
+            except Exception:
+                logger.warning("EOD: cancel ack listener failed — cancels may still be processing")
         return cancelled
+
+    @staticmethod
+    async def _wait_for_cancel_acks(redis_client, expected_count: int) -> None:
+        """Wait for cancel ack messages from OMS on orders:cancel_ack channel.
+
+        Overall 10-second timeout. Best-effort — does not block EOD if OMS is slow.
+        """
+        pubsub = redis_client.pubsub()
+        await pubsub.subscribe("orders:cancel_ack")
+        received = 0
+        total_cancelled = 0
+        total_failed = 0
+
+        async def _listen() -> None:
+            nonlocal received, total_cancelled, total_failed
+            import orjson as _orjson
+            async for message in pubsub.listen():
+                if message["type"] != "message":
+                    continue
+                data = _orjson.loads(message["data"])
+                if data.get("action") == "cancel_ack":
+                    received += 1
+                    total_cancelled += data.get("cancelled", 0)
+                    total_failed += data.get("failed", 0)
+                    logger.info(
+                        "EOD cancel ack: strategy=%s cancelled=%d failed=%d",
+                        data.get("strategy_id", "?"),
+                        data.get("cancelled", 0),
+                        data.get("failed", 0),
+                    )
+                    if received >= expected_count:
+                        break
+
+        try:
+            await asyncio.wait_for(_listen(), timeout=10.0)
+            logger.info(
+                "EOD cancel acks complete: %d/%d received (cancelled=%d failed=%d)",
+                received, expected_count, total_cancelled, total_failed,
+            )
+        except asyncio.TimeoutError:
+            logger.warning(
+                "EOD cancel ack timeout (10s): received %d/%d acks (cancelled=%d failed=%d)",
+                received, expected_count, total_cancelled, total_failed,
+            )
+        finally:
+            await pubsub.unsubscribe("orders:cancel_ack")
+            await pubsub.close()
 
     @staticmethod
     def _cleanup_session(engine) -> None:

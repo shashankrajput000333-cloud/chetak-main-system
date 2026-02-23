@@ -297,7 +297,7 @@ class FyersAdapter(BrokerAdapterBase):
     def _publish_order_event(self, event_type: str, data: dict) -> None:
         """Publish order/trade/position event to Redis orders:updates channel."""
         try:
-            if self._redis:
+            if self._redis and self._loop and self._loop.is_running():
                 import orjson
 
                 payload = {
@@ -309,6 +309,8 @@ class FyersAdapter(BrokerAdapterBase):
                     self._redis.publish("orders:updates", orjson.dumps(payload)),
                     self._loop,
                 )
+            elif self._redis:
+                logger.warning("[fyers] Event loop closed — dropping %s event", event_type)
         except Exception:
             logger.exception("[fyers] Error publishing %s", event_type)
 

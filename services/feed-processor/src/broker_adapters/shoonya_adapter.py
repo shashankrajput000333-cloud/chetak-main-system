@@ -212,7 +212,7 @@ class ShoonyaAdapter(BrokerAdapterBase):
     def _on_order_update(self, message: dict) -> None:
         """Route Shoonya order updates to OMS Gateway."""
         try:
-            if self._redis:
+            if self._redis and self._loop and self._loop.is_running():
                 import orjson
                 payload = {
                     "broker": "shoonya",
@@ -223,6 +223,8 @@ class ShoonyaAdapter(BrokerAdapterBase):
                     self._redis.publish("orders:updates", orjson.dumps(payload)),
                     self._loop
                 )
+            elif self._redis:
+                logger.warning("[shoonya] Event loop closed — dropping order update event")
         except Exception:
             logger.exception("[shoonya] Error handling order update push")
 

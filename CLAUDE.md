@@ -218,6 +218,7 @@ mypy services/backend/src/
 | `orders:ack` | OMS → Strategy Engine | Order acknowledgements/rejections |
 | `orders:fill` | OMS → Strategy Engine | Fill notifications |
 | `orders:cancel` | Strategy Engine → OMS | Cancel requests (EOD) |
+| `orders:cancel_ack` | OMS → Strategy Engine | Cancel result ack (cancelled/failed counts) |
 | `killswitch:state` | OMS ↔ Engine (bidirectional) | Kill switch sync — each side ignores own events |
 | `orders:updates` | Broker webhooks → OMS Gateway | Tier 1 & 2 real-time order status updates |
 | `instruments:updated` | InstrumentSyncer → SymbolMapper | Hot-swap instrument cache after daily sync |

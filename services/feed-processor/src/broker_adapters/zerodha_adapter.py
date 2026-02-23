@@ -260,7 +260,7 @@ class ZerodhaAdapter(BrokerAdapterBase):
         """Called by KiteTicker when an order is updated."""
         try:
             # We must publish this to Redis pub/sub for the OMS Gateway to intercept
-            if self._redis:
+            if self._redis and self._loop and self._loop.is_running():
                 import orjson
                 # Transform to standard internal webhook schema or forward as-is.
                 # Here we forward as is, wrapped with a broker stamp.
@@ -273,6 +273,8 @@ class ZerodhaAdapter(BrokerAdapterBase):
                     self._redis.publish("orders:updates", orjson.dumps(payload)),
                     self._loop
                 )
+            elif self._redis:
+                logger.warning("[zerodha] Event loop closed — dropping order update event")
         except Exception:
             logger.exception("[zerodha] Error handling order update push")
 

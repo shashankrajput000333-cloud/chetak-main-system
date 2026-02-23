@@ -760,6 +760,7 @@ class LocalOMSGateway(OMSGateway):
 
                     if action == "cancel_all" and strategy_id:
                         cancelled = 0
+                        failed = 0
                         for order in self.get_open_orders():
                             if order.request.strategy_id == strategy_id:
                                 ack = await self.cancel_order(
@@ -767,10 +768,24 @@ class LocalOMSGateway(OMSGateway):
                                 )
                                 if ack.status == "cancelled":
                                     cancelled += 1
+                                else:
+                                    failed += 1
                         logger.info(
-                            "Cancel request processed: strategy=%s reason=%s cancelled=%d",
-                            strategy_id, reason, cancelled,
+                            "Cancel request processed: strategy=%s reason=%s cancelled=%d failed=%d",
+                            strategy_id, reason, cancelled, failed,
                         )
+                        # Publish cancel ack so engine knows the result
+                        cancel_ack = orjson.dumps({
+                            "action": "cancel_ack",
+                            "strategy_id": strategy_id,
+                            "cancelled": cancelled,
+                            "failed": failed,
+                            "reason": reason,
+                        })
+                        try:
+                            await oms_redis.publish("orders:cancel_ack", cancel_ack)
+                        except Exception:
+                            logger.exception("Failed to publish cancel ack")
                 except Exception:
                     logger.exception("Error processing cancel request")
         except asyncio.CancelledError:
