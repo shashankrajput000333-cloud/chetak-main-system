@@ -173,21 +173,24 @@ class PgStrategyRepository(StrategyRepository):
         self._pool = pool
 
     async def insert(self, strategy: StrategyRecord) -> None:
+        # Merge well-known fields back into the JSONB blob for storage.
+        parameters = {
+            **strategy.params,
+            "symbols": strategy.symbols,
+            "risk_budget": strategy.risk_budget,
+            "max_position_size": strategy.max_position_size,
+        }
         await self._pool.execute(
             """
             INSERT INTO strategies
-                (strategy_id, name, strategy_type, symbols, params,
-                 enabled, risk_budget, max_position_size, created_at)
-            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+                (strategy_id, name, strategy_type, parameters, is_active, created_at)
+            VALUES ($1,$2,$3,$4,$5,$6)
             """,
             strategy.strategy_id,
             strategy.name,
             strategy.strategy_type,
-            json.dumps(strategy.symbols),
-            json.dumps(strategy.params),
+            json.dumps(parameters),
             strategy.enabled,
-            strategy.risk_budget,
-            strategy.max_position_size,
             strategy.created_at or int(time.time() * 1000),
         )
 
@@ -200,7 +203,7 @@ class PgStrategyRepository(StrategyRepository):
     async def list_strategies(self, *, enabled: bool | None = None) -> list[StrategyRecord]:
         if enabled is not None:
             rows = await self._pool.fetch(
-                "SELECT * FROM strategies WHERE enabled = $1 ORDER BY created_at DESC",
+                "SELECT * FROM strategies WHERE is_active = $1 ORDER BY created_at DESC",
                 enabled,
             )
         else:
@@ -209,26 +212,63 @@ class PgStrategyRepository(StrategyRepository):
             )
         return [self._to_record(r) for r in rows]
 
-    # Allowlist of columns that can be updated dynamically.
+    # Allowlist of DTO fields that callers may pass to update().
     _STRATEGY_UPDATABLE = frozenset({
         "name", "strategy_type", "symbols", "params",
         "enabled", "risk_budget", "max_position_size",
     })
 
+    # Fields stored inside the `parameters` JSONB blob.
+    _JSONB_FIELDS = frozenset({"symbols", "params", "risk_budget", "max_position_size"})
+
     async def update(self, strategy_id: str, **fields: Any) -> None:
         if not fields:
             return
+        for key in fields:
+            if key not in self._STRATEGY_UPDATABLE:
+                raise ValueError(f"Field '{key}' is not updatable on strategies")
+
         sets: list[str] = []
         args: list[Any] = []
         idx = 1
-        for key, val in fields.items():
-            if key not in self._STRATEGY_UPDATABLE:
-                raise ValueError(f"Column '{key}' is not updatable on strategies")
-            if key in ("symbols", "params"):
-                val = json.dumps(val)
-            sets.append(f"{key} = ${idx}")
-            args.append(val)
+
+        # Map `enabled` -> `is_active` (actual DB column)
+        if "enabled" in fields:
+            sets.append(f"is_active = ${idx}")
+            args.append(fields.pop("enabled"))
             idx += 1
+
+        # Map `name` / `strategy_type` directly (real DB columns)
+        for col in ("name", "strategy_type"):
+            if col in fields:
+                sets.append(f"{col} = ${idx}")
+                args.append(fields.pop(col))
+                idx += 1
+
+        # Remaining fields live inside the `parameters` JSONB column.
+        # Merge into existing blob to avoid overwriting unrelated keys.
+        jsonb_updates = {k: v for k, v in fields.items() if k in self._JSONB_FIELDS}
+        if jsonb_updates:
+            # Fetch current parameters to merge
+            row = await self._pool.fetchrow(
+                "SELECT parameters FROM strategies WHERE strategy_id = $1",
+                strategy_id,
+            )
+            current = json_col(row, "parameters", default={}) if row else {}
+
+            # `params` is the generic dict — merge its keys, not nest it
+            if "params" in jsonb_updates:
+                current.update(jsonb_updates.pop("params"))
+            # Remaining well-known keys (symbols, risk_budget, max_position_size)
+            current.update(jsonb_updates)
+
+            sets.append(f"parameters = ${idx}")
+            args.append(json.dumps(current))
+            idx += 1
+
+        if not sets:
+            return
+
         sets.append(f"updated_at = ${idx}")
         args.append(int(time.time() * 1000))
         idx += 1
@@ -285,15 +325,21 @@ class PgStrategyRepository(StrategyRepository):
 
     @staticmethod
     def _to_record(row: asyncpg.Record) -> StrategyRecord:
+        # DB schema stores all config in a single `parameters` JSONB column.
+        # Extract well-known fields, leave the rest as generic params.
+        params = json_col(row, "parameters", default={})
+        symbols = params.pop("symbols", [])
+        risk_budget = float(params.pop("risk_budget", 50_000))
+        max_position_size = int(params.pop("max_position_size", 100))
         return StrategyRecord(
             strategy_id=row["strategy_id"],
             name=row["name"],
             strategy_type=row["strategy_type"],
-            symbols=json_col(row, "symbols", default=[]),
-            params=json_col(row, "params"),
-            enabled=row.get("enabled", True),
-            risk_budget=float(row.get("risk_budget", 50_000)),
-            max_position_size=int(row.get("max_position_size", 100)),
+            symbols=symbols,
+            params=params,
+            enabled=row.get("is_active", True),
+            risk_budget=risk_budget,
+            max_position_size=max_position_size,
             created_at=row.get("created_at", 0),
             updated_at=row.get("updated_at", 0),
         )

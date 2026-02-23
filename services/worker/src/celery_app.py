@@ -218,14 +218,62 @@ app.conf.update(
 
 app.autodiscover_tasks(["src.tasks"])
 
+_historical_writer_thread = None
+
+
+def _start_historical_writer(config: WorkerConfig) -> None:
+    """Start HistoricalWriter in a background thread with its own event loop."""
+    import asyncio
+    import logging
+    import threading
+
+    from .tasks.historical_writer import HistoricalWriter
+
+    log = logging.getLogger("chetak.historical_writer")
+    # asyncpg needs raw postgresql:// DSN, not the SQLAlchemy dialect
+    dsn = config.database_url.replace("+asyncpg", "")
+
+    async def _run() -> None:
+        writer = HistoricalWriter(
+            dsn=dsn,
+            bootstrap_servers=config.kafka_bootstrap,
+            topic=config.kafka_tick_topic,
+            group_id=f"{config.kafka_group_id}-writer",
+            batch_size=config.batch_size,
+            batch_timeout=config.batch_timeout_seconds,
+        )
+        await writer.start()
+        try:
+            await writer.run()
+        finally:
+            await writer.stop()
+
+    def _thread_target() -> None:
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        try:
+            loop.run_until_complete(_run())
+        except Exception:
+            log.exception("HistoricalWriter crashed")
+        finally:
+            loop.close()
+
+    global _historical_writer_thread  # noqa: PLW0603
+    _historical_writer_thread = threading.Thread(
+        target=_thread_target, daemon=True, name="historical-writer",
+    )
+    _historical_writer_thread.start()
+    log.info("HistoricalWriter started in background thread")
+
 
 @worker_ready.connect
 def _on_worker_ready(**_kwargs) -> None:
     config = WorkerConfig()
     start_metrics_server(config.metrics_port)
 
-    # OpenTelemetry distributed tracing
-    configure_tracing(service_name="chetak-worker", otlp_endpoint="http://tracer:4317")
+    # OpenTelemetry distributed tracing (empty endpoint = disabled unless overridden)
+    otlp_ep = os.environ.get("WORKER_OTLP_ENDPOINT", "")
+    configure_tracing(service_name="chetak-worker", otlp_endpoint=otlp_ep)
     instrument_redis()
 
     # Auto-instrument Celery tasks
@@ -235,6 +283,10 @@ def _on_worker_ready(**_kwargs) -> None:
         CeleryInstrumentor().instrument()
     except ImportError:
         pass
+
+    # Start HistoricalWriter (Kafka -> TimescaleDB tick persistence)
+    if os.environ.get("HISTORICAL_WRITER_ENABLED", "").lower() == "true":
+        _start_historical_writer(config)
 
 
 @worker_process_shutdown.connect

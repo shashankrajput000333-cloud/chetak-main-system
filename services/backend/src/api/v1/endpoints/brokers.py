@@ -58,16 +58,18 @@ class BrokerDetailResponse(BaseModel):
 
 @router.get("/", response_model=list[BrokerStatusResponse])
 async def list_brokers(
+    request: Request,
     _: dict = Depends(require_roles("admin")),
     __: None = Depends(broker_list_limiter),
 ):
     """List all registered brokers with their current scoring metrics."""
     selector = get_broker_selector()
     scores = selector.get_scores()
+    token_store: dict = getattr(request.app.state, "broker_tokens", {})
     return [
         BrokerStatusResponse(
             broker=s.broker,
-            connected=s.is_available,
+            connected=s.is_available and s.broker in token_store,
             composite_score=round(s.score, 2),
             latency_p50=s.latency_score,
             fill_rate=s.fill_rate_score,
@@ -80,6 +82,7 @@ async def list_brokers(
 
 @router.get("/{broker_name}", response_model=BrokerDetailResponse)
 async def get_broker(
+    request: Request,
     broker_name: str,
     _: dict = Depends(require_roles("admin")),
     __: None = Depends(broker_get_limiter),
@@ -87,11 +90,12 @@ async def get_broker(
     """Get detailed score breakdown for a specific broker."""
     selector = get_broker_selector()
     scores = selector.get_scores()
+    token_store: dict = getattr(request.app.state, "broker_tokens", {})
     for s in scores:
         if s.broker == broker_name:
             return BrokerDetailResponse(
                 broker=s.broker,
-                connected=s.is_available,
+                connected=s.is_available and broker_name in token_store,
                 composite_score=round(s.score, 2),
                 latency_score=s.latency_score,
                 fill_rate_score=s.fill_rate_score,

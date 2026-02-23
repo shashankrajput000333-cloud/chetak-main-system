@@ -265,8 +265,9 @@ services:
       BACKEND_TRADING_PIN: ${BACKEND_TRADING_PIN:-1234}
       BACKEND_CORS_ORIGINS: http://localhost:3000,http://localhost:5173
       BACKEND_KAFKA_BOOTSTRAP_SERVERS: herald:9092
-      BACKEND_OTLP_ENDPOINT: http://tracer:4317
-      BACKEND_TRACING_ENABLED: "true"
+      # OTLP tracing: only active with --profile monitoring-full (tracer container)
+      BACKEND_OTLP_ENDPOINT: ""
+      BACKEND_TRACING_ENABLED: "false"
       OMS_REDIS_URL: redis://pulse:6379/5
       TZ: Asia/Kolkata
       CHETAK_CONFIG_PATH: /app/config.json
@@ -326,7 +327,7 @@ services:
       ENGINE_DAILY_LOSS_LIMIT: 50000
       ENGINE_MAX_DRAWDOWN_PCT: 10.0
       ENGINE_KILL_SWITCH_HEARTBEAT_TIMEOUT_SEC: 120
-      ENGINE_OTLP_ENDPOINT: http://tracer:4317
+      ENGINE_OTLP_ENDPOINT: ""
       TZ: Asia/Kolkata
     depends_on:
       pulse:
@@ -522,7 +523,7 @@ services:
       SIM_REDIS_URL: redis://pulse:6379/3
       SIM_API_PORT: 8003
       SIM_EXECUTION_MODE: paper
-      SIM_OTLP_ENDPOINT: http://tracer:4317
+      SIM_OTLP_ENDPOINT: ""
       TZ: Asia/Kolkata
     depends_on:
       vault:
