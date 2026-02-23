@@ -34,7 +34,7 @@
 
 | Component | Status | Notes |
 |-----------|--------|-------|
-| **Event Sourcing (write)** | INTEGRATED | `chetak-events` wired into gateway.py, fill_tracker.py, order_lifecycle.py via fire-and-forget EventPublisher |
+| **Event Sourcing (write)** | INTEGRATED | `chetak-events` wired into gateway.py, fill_tracker.py, order_lifecycle.py via durable `publish()` EventPublisher (upgraded from fire-and-forget, P1 fix C-10) |
 | **CQRS (read)** | BUILT, NOT LIVE | `chetak-projections` package built + 15 tests passing. Scribe container wired to consume from `trading.events.orders` + `trading.events.positions` with Prometheus metrics on :9101, but **projection consumer not yet active in production** |
 | **SEBI Compliance** | DONE | Algo Registry, Order Tagging, OTR Monitoring |
 | **Performance** | DONE | `orjson` + LZ4 + 5ms linger; 31K tps benchmark (3 strategies, 10 symbols) |
@@ -48,6 +48,20 @@ See [CLAUDE.md Kafka Topics Reference](../../CLAUDE.md) for the full 11-topic ta
 - `trading.events.positions` -- EventPublisher position events (active write; projection consumer wired, not yet active)
 - `trading.events.dlq` -- Projection consumer dead-letter queue (active)
 - `market-data.ticks` -- Feed processor (active)
+
+### Forensic Flow Audit — P0+P1+P2 Fixes (2026-02-24)
+
+41-issue forensic audit across 4 service boundaries. 22 issues fixed in 3 commits:
+- **P0 (5 fixes)**: State machine, penalty sizing, margin fail-closed, submit lock, fill supervisor
+- **P1 (8 fixes)**: Ack queue, fill guards, idempotency, kill switch sync, EventPublisher durability, kill switch cancel, heartbeat
+- **P2 (9 fixes)**: Timeouts (Redis 5s, Kafka 10s), circuit breaker metrics, position recovery PnL warning, transactional pipelines, DLQ offset fix, EOD published-vs-filled, shutdown safety, cancel ack channel
+
+**Remaining P2** (3 architecture items deferred to M2 load testing):
+- C-02: Kafka secondary overflow buffer (1 hour)
+- H-01: gRPC backpressure queued model (1 hour)
+- H-07: Kafka-first write pattern (2 hours, M3 architecture decision)
+
+**P3**: Tracked for M3 — see `FORENSIC_AUDIT_2026-02-24.md` priority matrix.
 
 ### End-to-End Deep Review (2026-02-22)
 
