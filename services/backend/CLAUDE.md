@@ -71,3 +71,19 @@ All 4 adapters in `oms/execution/adapters/` implement the `BrokerExecutionBase` 
 - **market_data.py pool access**: Uses `_get_pool(request)` helper, not repository DI. Do NOT use `Database.instance()` -- that method does not exist.
 - **Strategy repository JSONB mapping**: `postgres.py:_to_record()` extracts `symbols`, `risk_budget`, `max_position_size` from `parameters` JSONB via `pop()`. `insert()` merges all fields INTO `parameters` JSONB. `update()` fetches current JSONB, merges changes, writes back. The DB has NO `symbols`, `params`, `enabled` columns — only `parameters` (JSONB) and `is_active` (boolean). `list_strategies(enabled=True)` queries `WHERE is_active = $1`.
 - **Broker `connected` = has_token AND available**: `brokers.py:list_brokers()` cross-references `request.app.state.broker_tokens` with `BrokerSelector.is_available`. A broker without a token in the store shows `connected: false` even if scoring metrics look healthy.
+
+## Cross-Service Wiring (main.py lifespan)
+
+| Background Task | Channel | Direction | Purpose |
+|----------------|---------|-----------|---------|
+| `oms-heartbeat-writer` | `oms:heartbeat` (Redis DB 5) | OMS → Engine | Engine blocks ALL orders if missing 10s |
+| `redis-order-subscriber` | `orders:new` → `orders:ack` | Engine → OMS → Engine | Order submission + ack feedback loop |
+| `orders:updates` listener | `orders:updates` (Redis DB 5) | Broker webhooks → OMS | Tier 1/2 fill + status updates |
+| `orders:cancel` listener | `orders:cancel` (Redis DB 5) | Engine EOD → OMS | Cancel all orders for a strategy |
+| `orders:state` publisher | `orders:state` (Redis DB 5) | OMS → Engine/Frontend | Order state transitions |
+| `orders:fill` publisher | `orders:fill` (Redis DB 5) | OMS → Engine | Fill notifications |
+| `config:strategy_updated` | Redis DB 2 | Backend PATCH → Engine | Live strategy param hot-reload |
+
+- **OMS heartbeat interval**: 5s write, 10s TTL. Engine reads `oms:heartbeat` key; if missing, `_oms_available=False`.
+- **Fill event precision**: `fill_tracker.py` sends `str(Decimal)` for `fill_price`, `avg_fill_price`, `fees` — preserves paisa precision for SEBI audit trail. Consumer uses `Decimal(str(value))` or `float(value)`.
+- **OrderLifecycle Redis**: Wired with OMS Redis (DB 5) in lifespan. Publishes to `orders:state` on every transition. Previously `_redis=None` (silently skipped).

@@ -119,6 +119,47 @@ Complete broker SDK feature integration across all 4 brokers (Fyers, Zerodha, Up
 - **Fyers litemode**: `FYERS_LITEMODE` env var → `FyersCredentials.litemode` → `FyersDataSocket(litemode=...)` — LTP-only mode (~50% less bandwidth)
 - **Deferred**: Part C system wiring (funds→MarginSimulator, funds→RiskContext) — planned for next session
 
+### Cross-Service Order Flow Wiring (2026-02-23)
+
+8 critical fixes across 6 files completing the OMS↔Engine communication pathway for M2 paper trading:
+
+| Priority | Fix | File | Impact |
+|----------|-----|------|--------|
+| P0-1 | OMS heartbeat writer (5s/10s TTL on Redis DB 5) | `main.py` | Without this, engine blocks ALL orders after 10s |
+| P0-2 | Gateway pubsub fix (`redis_manager.pubsub()` → `(await redis_manager.get(5)).pubsub()`) | `gateway.py` | Enables Tier 1/2 broker order status updates |
+| P1-1 | RedisOrderSubscriber wiring + orders:ack publish | `main.py` | Completes engine→OMS→engine order feedback loop |
+| P1-2 | Config hot-reload publish to `config:strategy_updated` (Redis DB 2) | `strategies.py` | Enables live strategy param updates without restart |
+| P1-3 | Fill price `float(Decimal)` → `str(Decimal)` for Redis/Kafka boundary | `fill_tracker.py` | Preserves SEBI audit trail paisa precision |
+| P2 | OrderLifecycle Redis wiring (`_redis=None` → `_redis=oms_redis`) | `main.py` | Enables `orders:state` channel publishing |
+| P2 | orders:cancel listener in gateway | `gateway.py` | Enables EOD squareoff cancel flow from engine |
+| P2 | `historical_pnl` + `order_state_log` DDL in init.sql | `init.sql` | Unblocks CQRS scribe projection consumer |
+
+- **All 202 backend tests passing** (unchanged count)
+- **2 commits**: `e44a7bd` (P0+P1, 4 files) + `8a1e1dc` (P1-1+P2, 3 files)
+
+### System Health Audit — 9 Issues Fixed (2026-02-23)
+
+Docker API probe revealed 9 issues; 6 fixed, 3 deferred:
+
+| Issue | Severity | Fix | Status |
+|-------|----------|-----|--------|
+| ISS-1/2: Strategy API phantom data (postgres.py reading nonexistent columns) | CRITICAL | Rewrote `_to_record()`, `insert()`, `update()`, `list_strategies()` to use `parameters` JSONB + `is_active` | FIXED |
+| ISS-3: Broker `connected=true` without tokens | HIGH | Cross-reference `broker_tokens` in `list_brokers()` endpoint | FIXED |
+| ISS-4: OTLP log spam (hardcoded tracer endpoints) | MEDIUM | Removed `*_OTLP_ENDPOINT` from docker-compose default | FIXED |
+| ISS-5: DB pool size=1 | MEDIUM | Expected asyncpg lazy allocation behavior | DEFERRED (monitor in M2) |
+| ISS-6: 326K Kafka ticks not persisted | MEDIUM | Wired HistoricalWriter as background task in rider | FIXED |
+| ISS-7: WIPRO-EQ 9 entries | LOW | Re-run bootstrap resolves | DEFERRED |
+| ISS-8: Undocumented Kafka topics | LOW | Added `order.events`, `strategy.events` to CLAUDE.md | FIXED |
+| ISS-9: Redis DB3 instrument cache empty | LOW | Needs broker tokens first | DEFERRED (M2) |
+
+### CLAUDE.md Complete Coverage (2026-02-23)
+
+18 CLAUDE.md context files across the entire codebase:
+
+- **1 root** (`CLAUDE.md`) — platform architecture, commands, cross-cutting gotchas
+- **6 services** — backend, strategy-engine, feed-processor, worker, simulation, frontend
+- **11 packages** — all shared packages (models, events, infra-common, config-common, strategies, risk-common, analytics-common, projections, stubs, broker-common, features)
+
 ### Inter-Component Wiring Fixes — Round 2 (2026-02-23)
 
 - **7 CRITICAL fixes** across 8 files
