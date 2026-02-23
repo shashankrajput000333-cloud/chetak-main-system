@@ -95,7 +95,7 @@ docker compose -f infrastructure/docker/docker-compose.yml up -d
 bash scripts/bootstrap.sh --password <admin_pw>   # Full setup
 bash scripts/bootstrap.sh --skip-market-data       # Skip synthetic OHLCV
 
-# API smoke test (after bootstrap -- curls all 28 GET endpoints, asserts HTTP 200)
+# API smoke test (after bootstrap -- curls all 27 GET endpoints, asserts HTTP 200)
 bash scripts/smoke-test-api.sh                     # Uses admin123 default
 bash scripts/smoke-test-api.sh --password <pw>     # Custom admin password
 
@@ -151,6 +151,7 @@ mypy services/backend/src/
 - **Docker container names**: All containers are project-prefixed: `chetak-vault`, `chetak-pulse`, etc. Never use bare names in skills or docs.
 - **Confluent Kafka binary**: `confluentinc/cp-kafka` uses `kafka-topics` (no `.sh`). Always use `kafka-topics` in scripts targeting `chetak-herald`.
 - **Scribe depends on forge-init**: `worker-projection` (scribe) has `forge-init: condition: service_completed_successfully`. Do not remove this dependency.
+- **OTLP tracing disabled by default**: All `*_OTLP_ENDPOINT` env vars are blank in docker-compose.yml. `configure_tracing()` defaults to empty string (= disabled). Only enable via `--profile monitoring-full` or explicit env override. Do NOT hardcode `http://tracer:4317` in Python code.
 
 ### Code & Types
 - **Python 3.12 UnionType**: `get_type_hints()` with `X | None` returns `types.UnionType`, not `typing.Union`. Handle both in type-checking tests.
@@ -168,6 +169,8 @@ mypy services/backend/src/
 ### Database
 - **Instruments table NULL unique constraint**: PostgreSQL treats NULLs as distinct in UNIQUE. Use `WHERE NOT EXISTS` instead of `ON CONFLICT` for equity rows.
 - **init.sql vs Alembic**: Docker uses `infrastructure/timescaledb/init.sql` on first boot. New Alembic migrations MUST also update init.sql. DB has 25 tables across `public`, `market_data`, `ml_features`, `analytics` schemas.
+- **Strategies table JSONB mapping**: `strategies` table stores ALL config in `parameters` JSONB column + `is_active` boolean. There are NO separate `symbols`, `params`, `enabled`, `risk_budget`, or `max_position_size` columns. Code extracts via `params.pop("symbols", [])`. See `postgres.py:_to_record()`.
+- **TIMESTAMPTZ columns**: `created_at` and `updated_at` in strategies/orders tables are `TIMESTAMPTZ DEFAULT NOW()`, not epoch integers. Never pass `int` for these — let DB default handle INSERT, use `NOW()` for UPDATE. Read via `_ts_to_epoch_ms()` converter.
 
 ### Broker Adapters
 - **Broker auto-login**: Fyers + Upstox + Shoonya have headless TOTP auto-login. Zerodha requires browser OAuth only. See `services/feed-processor/CLAUDE.md` for details.

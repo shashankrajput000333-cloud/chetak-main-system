@@ -88,6 +88,37 @@ All 12 issues found across M1 Docker sessions (7 build/boot + 5 API endpoint) sh
 
 **Process improvements**: (1) New Alembic migrations must update init.sql (PR checklist). (2) All endpoints need at least one smoke test. (3) CI should run `docker compose up` + curl all endpoints after build.
 
+### Broker SDK Feature Integration (2026-02-23)
+
+Complete broker SDK feature integration across all 4 brokers (Fyers, Zerodha, Upstox, Shoonya) in both services (~16 files, +1149 lines).
+
+**Backend OMS (forge) — 6 new optional ABC methods on `BrokerExecutionBase`:**
+
+| Method | Fyers | Zerodha | Upstox | Shoonya |
+|--------|-------|---------|--------|---------|
+| `modify_order()` | PUT /orders | PUT /orders/regular/{id} | PUT /order/modify | POST /ModifyOrder |
+| `get_holdings()` | GET /holdings | GET /portfolio/holdings | GET /portfolio/long-term-holdings | POST /Holdings |
+| `get_funds()` → `BrokerFunds` | GET /funds | GET /user/margins | GET /user/fund-margin | POST /Limits |
+| `get_order_book()` | GET /orders | GET /orders | GET /order/retrieve-all | POST /OrderBook |
+| `position_convert()` | PUT /positions | PUT /portfolio/positions | PUT /portfolio/positions-convert | POST /ProductConversion |
+| `get_option_chain()` | GET /data/options | `[]` (N/A) | GET /option/chain | `[]` (N/A) |
+
+- New `BrokerFunds` dataclass: `available_cash`, `used_margin`, `total_balance`, `broker_data`
+- All methods follow optional-with-`NotImplementedError` pattern (graceful degradation)
+
+**Feed Processor (scout) — REST APIs + reconnection fix + litemode:**
+
+| Feature | Fyers | Zerodha | Upstox | Shoonya |
+|---------|-------|---------|--------|---------|
+| `get_quote()` | `FyersModel.quotes()` | `kite.quote()` | `/market-quote/quotes` | NotImplementedError |
+| `get_historical()` | `FyersModel.history()` | `kite.historical_data()` | `/historical-candle/` | `get_time_price_series()` |
+| Instrument sync | N/A (uses symbols) | Existing `_fetch_instruments()` | `_fetch_instruments()` (CSV) | N/A |
+| REST client | `_fyers_model` (FyersModel) | `_kite` (existing) | `_rest_client` (httpx) | N/A |
+
+- **Shoonya reconnection fix**: Daemon thread (`_run_ws`) with exponential backoff retry loop + TOTP re-login + re-subscribe on disconnect
+- **Fyers litemode**: `FYERS_LITEMODE` env var → `FyersCredentials.litemode` → `FyersDataSocket(litemode=...)` — LTP-only mode (~50% less bandwidth)
+- **Deferred**: Part C system wiring (funds→MarginSimulator, funds→RiskContext) — planned for next session
+
 ### Inter-Component Wiring Fixes — Round 2 (2026-02-23)
 
 - **7 CRITICAL fixes** across 8 files

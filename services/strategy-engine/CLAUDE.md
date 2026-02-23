@@ -60,3 +60,4 @@ Available DI deps: `model_server` (ML inference), `fundamental_provider` (compan
 - **Tick evaluation error isolation**: Shared indicators, regime detector, correlation monitor, and ML safety are each wrapped in their own try/except. Never collapse into a single try block.
 - **Partial fill PnL**: Records PnL on full close, side flip, AND partial reduction. `close_qty = before_qty - after_qty` for partials.
 - **Position snapshot completeness**: `position_reporter.py` serializes `last_price` and `daily_realized_pnl`. Both critical for recovery: `last_price` drives exposure, `daily_realized_pnl` drives loss limits.
+- **Tracing configured in main.py only**: `configure_tracing()` is called once in `main.py:_run()` with a conditional `if otlp_endpoint`. `engine.py` does NOT call `configure_tracing()`. Do not add duplicate tracing setup.

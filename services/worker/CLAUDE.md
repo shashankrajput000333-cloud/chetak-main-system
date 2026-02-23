@@ -1,0 +1,107 @@
+# Worker Service (Rider/Guru/Scribe/Sentinel) - Claude Code Context
+
+> Auto-loaded when working in `services/worker/`. See root `CLAUDE.md` for platform-wide context.
+
+## Quick Start
+
+```bash
+celery -A src.celery_app worker -l info         # rider (general tasks)
+celery -A src.celery_app beat -l info            # Beat scheduler
+pytest tests/ -v                                  # Tests
+ruff check src/ tests/
+```
+
+## 4-Container Architecture
+
+| Container | Codename | What It Runs | Queue | Port |
+|-----------|----------|-------------|-------|------|
+| `chetak-rider` | rider | Celery worker + Beat scheduler + HistoricalWriter daemon | `default`, `data`, `notifications`, `simulation`, `compliance` | 9100 |
+| `chetak-guru` | guru | Celery worker (ML only) | `ml_training` | - |
+| `chetak-scribe` | scribe | Standalone Kafka consumer (NOT Celery) | n/a | 9101 |
+| `chetak-sentinel` | sentinel | Standalone OTR compliance loop (NOT Celery) | n/a | 9102 |
+
+**Key distinction**: Scribe and sentinel are NOT Celery workers. They run `projection_main.py` and `compliance_main.py` respectively — standalone asyncio processes that consume from Kafka directly.
+
+## Celery Beat Schedule (IST-Timed)
+
+All times are IST (Asia/Kolkata, UTC+5:30, no DST). Rationale for each timing:
+
+| Task | Crontab (IST) | Why This Time |
+|------|---------------|---------------|
+| `data.sync-instruments` | 08:30 daily | Before pre-open (09:00). NSE publishes instrument files ~06:00 IST |
+| `data.warmup-cache` | 08:45 daily | After instruments synced, before market open |
+| `data.download-historical` | 16:30 daily | After post-market close (16:00). Brokers finalize OHLCV by ~16:15 |
+| `maintenance.cleanup-old-data` | 02:00 daily | Low-activity window. T+1 settlement done by then |
+| `maintenance.health-check` | Every 5 min | Continuous monitoring during all sessions |
+| `maintenance.optimize-db` | 03:00 Sunday | Weekly vacuum. No trading activity |
+| `maintenance.archive-logs` | 01:00 daily | Before cleanup at 02:00 |
+| `notifications.daily-summary` | 16:15 daily | After market close, before historical download |
+| `notifications.weekly-report` | 18:00 Saturday | Weekend review before next trading week |
+| `ml.retrain-models` | 22:00 daily | After all market data finalized. GPU-intensive, no contention |
+| `ml.feature-engineering` | 21:00 daily | Before retraining. Feature extraction pipeline |
+| `ml.model-evaluation` | 06:00 daily | Early morning. Eval yesterday's model on overnight data |
+| `simulation.run-scanner` | 08:00 daily | Before market. Scan for opportunities |
+| `compliance.generate-report` | 15:45 daily | After MIS squareoff (15:15-15:20), before post-market |
+| `compliance.otr-check` | Every 15 min (09:15-15:30) | During market hours only. SEBI OTR < 50 mandate |
+| `compliance.audit-reconciliation` | 17:00 daily | After all settlements. Reconcile orders vs fills |
+| `data.eod-settlement` | 15:35 daily | NOT 15:30 — 5min buffer for last trades to settle. T+1 starts here |
+
+## Queue Routing
+
+```
+default      → maintenance.*, notifications.daily-summary
+data         → data.*
+notifications → notifications.weekly-report
+ml_training  → ml.*
+simulation   → simulation.*
+compliance   → compliance.*
+```
+
+Guru container: `celery worker -Q ml_training` — only picks up ML tasks (GPU workloads).
+
+## HistoricalWriter (Daemon Thread)
+
+**Architecture**: NOT a Celery task. Runs as a daemon thread inside the rider worker process with its own asyncio event loop.
+
+```
+rider worker process
+  ├── Celery worker (main thread)
+  └── HistoricalWriter daemon thread
+       └── asyncio.run(writer.run())
+            └── Kafka consumer loop → TimescaleDB COPY bulk insert
+```
+
+**Startup**: `worker_ready` signal handler checks `HISTORICAL_WRITER_ENABLED=true` env var → spawns daemon thread.
+
+**Shutdown**: `worker_process_shutdown` signal → sets `writer._shutdown = True` → thread joins with 10s timeout.
+
+## Gotchas
+
+### Celery & Beat
+- **PROMETHEUS_MULTIPROC_DIR**: Must exist BEFORE any `prometheus_client` import. `celery_app.py` lines 25-28 create it at module load time. If moved to a function, metrics break silently.
+- **BaseTaskWithRetry**: All tasks inherit from it. Provides `autoretry_for=(Exception,)`, exponential backoff (`retry_backoff=True`), max 3 retries. Override per-task via `max_retries` attribute.
+- **`task_reject_on_worker_lost=True`**: Tasks requeue on worker crash (OOM kill, SIGKILL). Without this, killed tasks are silently lost.
+- **Beat timezone**: `timezone = "Asia/Kolkata"` in `celery_app.py`. Crontabs use IST. If you see UTC in logs, the timezone config was overridden.
+- **Worker prefetch**: `worker_prefetch_multiplier = 1` — one task at a time per worker process. Prevents long-running ML tasks from starving short tasks.
+
+### HistoricalWriter
+- **Daemon thread event loop**: Creates its own `asyncio.new_event_loop()`. Cannot share the Celery worker's event loop (Celery uses synchronous workers by default).
+- **COPY bulk insert**: Uses `asyncpg.Connection.copy_records_to_table()` for ~100x faster inserts vs individual INSERTs. Batch size = 5000 rows.
+- **Kafka consumer group**: `historical-writer-group` — separate from scribe's group. Both consume `market-data.ticks` independently.
+- **Idempotency**: Uses `ON CONFLICT (symbol, timestamp) DO NOTHING` — safe to replay Kafka offsets.
+- **7-day Kafka retention**: `market-data.ticks` has 7-day retention. HistoricalWriter must keep up or data is permanently lost. Monitor consumer lag via `kafka-consumer-groups`.
+
+### Scribe & Sentinel
+- **Scribe depends on forge-init**: Docker `depends_on: forge-init: condition: service_completed_successfully`. Do NOT remove — scribe needs DB tables created by forge init.
+- **Sentinel OTR calculation**: Counts orders submitted in rolling 1-second windows. SEBI threshold is OTR < 50 orders/second. Alert fires at 40 (80% threshold).
+- **Neither uses Celery**: Don't add `@app.task` decorators to scribe/sentinel code. They have their own `main()` entry points.
+
+### Indian Market Timing
+- **MIS squareoff**: Brokers force-close MIS positions 15:15-15:20 IST. EOD tasks must account for this.
+- **T+1 settlement**: India uses T+1 equity settlement (since Jan 2023). `eod-settlement` at 15:35 captures day's activity.
+- **No DST**: IST is fixed UTC+5:30 year-round. No daylight saving adjustments needed in Beat schedule.
+- **Market holidays**: Beat runs every day including holidays. Tasks should check `is_trading_day()` before executing market-dependent logic.
+
+### Task Modules
+- **`tasks/__init__.py`**: Imports all 10 task modules for Celery autodiscovery. New task files MUST be added here or they won't be registered.
+- **Modules**: `data_tasks`, `historical_data`, `historical_writer`, `maintenance_tasks`, `notification_tasks`, `order_tasks`, `ml_tasks`, `simulation_tasks`, `daily_narrative`, `compliance_report`.

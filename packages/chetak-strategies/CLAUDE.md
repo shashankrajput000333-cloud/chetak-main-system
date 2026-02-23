@@ -1,0 +1,132 @@
+# Chetak Strategies Package - Claude Code Context
+
+> Auto-loaded when working in `packages/chetak-strategies/`. See root `CLAUDE.md` for platform-wide context.
+
+## Quick Start
+
+```bash
+pytest tests/ -v                     # 92 tests expected
+ruff check src/ tests/
+```
+
+## Architecture
+
+This is a **Q-Logic** package — pure Python, ZERO infra imports. No asyncpg, redis, kafka, grpc, or httpx allowed.
+
+```
+src/chetak_strategies/
+├── base.py              # BaseStrategy ABC + Signal dataclass
+├── registry.py          # @register_strategy decorator + STRATEGY_REGISTRY
+├── options.py           # OptionsStrategy base (no concrete impls yet)
+├── indicators/
+│   └── engine.py        # IndicatorEngine (multi-timeframe, numpy, optional numba)
+├── builtin/             # 8 registered strategies
+│   ├── ema_crossover.py
+│   ├── mean_reversion.py
+│   ├── momentum_intraday.py
+│   ├── vwap_reversion.py
+│   ├── macd_momentum.py
+│   ├── supertrend_follow.py
+│   ├── stochastic_scalper.py
+│   └── ml_signal.py
+├── regime/
+│   └── detector.py      # RegimeDetector (pure math)
+└── risk/
+    └── correlation_monitor.py  # CorrelationRiskMonitor (pure math)
+```
+
+## BaseStrategy Interface
+
+```python
+class BaseStrategy(ABC):
+    # Abstract (must implement):
+    async def on_start(self) -> None: ...
+    async def on_tick(self, tick: NormalizedTick) -> Signal | None: ...
+    async def on_stop(self) -> None: ...
+
+    # Optional (override if needed):
+    async def on_signal(self, signal: Signal) -> None: ...
+    async def on_fill(self, fill) -> None: ...
+    async def on_exit_signal(self, symbol: str) -> Signal | None: ...
+    async def on_eod(self) -> None: ...  # Called at 15:15 IST
+```
+
+**Instance variables set by engine**:
+- `self._indicator_state: dict[str, Any]` — shared indicators injected per tick
+- `self._current_regime` — regime detector result
+- `self.config: dict` — strategy parameters from DB
+
+## Signal Confidence Clamping
+
+```python
+class Signal:
+    def __init__(self, ..., confidence: float = 1.0):
+        self.confidence = max(0.0, min(1.0, confidence))
+```
+Strategies CANNOT set confidence > 1.0 or < 0.0. The constructor silently clamps.
+
+## Registration Pattern
+
+```python
+from chetak_strategies import register_strategy
+
+@register_strategy("my_strategy")
+class MyStrategy(BaseStrategy):
+    required_deps = ("model_server",)  # DI dependencies
+    ...
+```
+
+- `STRATEGY_REGISTRY` dict: `{"ema_crossover": EmaCrossover, ...}`
+- `register_strategy("name")` is a decorator from `Registry[BaseStrategy]`
+- New strategy files MUST be imported in `builtin/__init__.py` for auto-registration
+
+## Indicator Engine
+
+**Location gotcha**: `strategy-engine/src/signal_pipeline/indicator_engine.py` is a RE-EXPORT. Edit `packages/chetak-strategies/src/chetak_strategies/indicators/engine.py` instead.
+
+### Supported Indicators (all timeframes: 1m, 5m, 15m, 1h, 1d)
+
+| Indicator | Key Pattern | Min Bars |
+|-----------|-------------|----------|
+| SMA | `sma_20`, `sma_50_5m` | period |
+| EMA | `ema_9`, `ema_21_15m` | period |
+| RSI (Wilder's) | `rsi_14`, `rsi_14_5m` | 15 |
+| MACD (12/26/9) | `macd`, `macd_signal`, `macd_histogram` | 26 |
+| Bollinger Bands | `bb_upper`, `bb_middle`, `bb_lower` | 20 |
+| ATR | `atr_14` | 15 |
+| ADX | `adx_14` | 28 |
+| Stochastic | `stoch_k`, `stoch_d` | 14 |
+| CCI | `cci_20` | 20 |
+| VWAP | `vwap` | 1 (resets daily) |
+| OBV | `obv` | 1 |
+| Volume MA/Ratio | `volume_ma_20`, `volume_ratio` | 20 |
+
+### Key naming: `<indicator>_<period>[_<timeframe>]` — 1m timeframe has NO suffix.
+
+### Performance
+- Optional numba JIT (`_HAS_NUMBA` flag) for ~5-10x speedup on EMA
+- Rolling `deque(maxlen=500)` candles per symbol per timeframe
+- `sliding_window_view` for O(n) Stochastic instead of O(n*k) loop
+
+## Gotchas
+
+### Strategy Development
+- **`_indicator_state` pattern**: All 8 builtin strategies MUST use `self._indicator_state or self._indicator_engine.on_tick(tick)`. Engine injects shared indicators per tick. If you skip this check, backtesting breaks (backtester doesn't inject shared state).
+- **`get_param()` helper**: Use `self.get_param("fast_period", 9)` for safe config access with defaults. Never raw `self.config["key"]` which throws on missing keys.
+- **`required_deps` tuple**: Strategies declare DI dependencies. Engine injects from `_dep_registry`. Available: `model_server` (ML inference), `fundamental_provider` (company financials). Missing deps log warning, not crash.
+- **Cooldown pattern**: All builtin strategies use `_last_signal_time` with a cooldown window to prevent signal spam. Typical: 5-minute cooldown. New strategies should follow this pattern.
+- **`on_eod()` timing**: Called at 15:15 IST (before MIS squareoff at 15:15-15:20). Use for end-of-day cleanup, NOT for placing final orders.
+
+### Indian Market Context
+- **NSE sessions**: Pre-open 09:00-09:08, continuous trading 09:15-15:30, closing auction 15:30-15:40, post-market 15:40-16:00.
+- **MIS squareoff**: Brokers force-close MIS/intraday positions 15:15-15:20 IST. Strategies generating signals after 15:10 risk partial execution.
+- **Circuit limits**: Equities have ±2%, ±5%, ±10%, ±20% circuit limits based on volatility band. `CircuitLimitCheck` in `chetak-risk-common` validates before order submission.
+- **Lot sizes (F&O)**: NIFTY=25, BANKNIFTY=15, stock F&O varies (100-10000). Strategies trading derivatives MUST size in lot multiples.
+- **Symbol format**: `NSE:RELIANCE-EQ` (exchange:symbol-series). Derivatives use suffix: `NSE:NIFTY25MARCE` (no hyphen).
+
+### Indicator Math
+- **RSI uses Wilder's smoothing**: NOT Cutler's variant. Initial period uses SMA, subsequent values use exponential: `avg_gain = (prev * (period-1) + current) / period`.
+- **VWAP resets daily**: `vwap_day = tick.timestamp // 86_400_000`. Cumulative price*volume resets on new day.
+- **ADX needs 28 bars minimum**: ADX computation requires 14-period smoothed TR/DM, then 14-period smoothed DX. Total: 28 candles minimum.
+- **Regime detection thresholds**: ADX > 25 = trending, ADX < 20 = ranging, 20-25 with ATR% > 1.5 = volatile.
+- **Bollinger width uses population std**: `np.std(closes[-20:])` (ddof=0, population). Not sample std.

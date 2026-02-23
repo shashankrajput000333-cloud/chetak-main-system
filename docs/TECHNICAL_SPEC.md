@@ -117,11 +117,25 @@
 
 | Path | Description | QCLAW | Key Classes |
 |------|-------------|-------|-------------|
-| `base.py` | Broker execution ABC | Adapter | `BrokerExecutionBase` |
+| `base.py` | Broker execution ABC + `BrokerFunds` dataclass | Adapter | `BrokerExecutionBase`, `BrokerFunds` (`available_cash`, `used_margin`, `total_balance`, `broker_data`) |
 | `adapters/fyers_adapter.py` | Fyers broker integration | Adapter | `FyersExecutionAdapter` |
 | `adapters/zerodha_adapter.py` | Zerodha/Kite integration | Adapter | `ZerodhaExecutionAdapter` |
 | `adapters/shoonya_adapter.py` | Shoonya/Finvasia integration | Adapter | `ShoonyaExecutionAdapter` |
 | `adapters/upstox_adapter.py` | Upstox integration | Adapter | `UpstoxExecutionAdapter` |
+
+**Core methods** (abstract, all 4 adapters): `initialize()`, `place_order()`, `cancel_order()`, `get_order_status()`, `get_positions()`, `get_fills()`
+
+**Extended methods** (optional, default `NotImplementedError` or empty):
+
+| Method | Fyers | Zerodha | Upstox | Shoonya | Notes |
+|--------|-------|---------|--------|---------|-------|
+| `modify_order(broker_order_id, changes)` | PUT /orders | PUT /orders/regular/{id} | PUT /order/modify | POST /ModifyOrder | Modify pending order without cancel+replace |
+| `get_holdings()` | GET /holdings | GET /portfolio/holdings | GET /portfolio/long-term-holdings | POST /Holdings | Delivery holdings (CNC equity) |
+| `get_funds()` → `BrokerFunds` | GET /funds | GET /user/margins | GET /user/fund-margin | POST /Limits | Account funds/margin |
+| `get_order_book()` | GET /orders | GET /orders | GET /order/retrieve-all | POST /OrderBook | All orders for current day |
+| `position_convert(symbol, qty, from, to)` | PUT /positions | PUT /portfolio/positions | PUT /portfolio/positions-convert | POST /ProductConversion | MIS/CNC/NRML conversion |
+| `get_option_chain(symbol, expiry)` | GET /data/options | Returns `[]` | GET /option/chain | Returns `[]` | Fyers + Upstox only |
+| `shutdown()` | Closes httpx | Closes httpx | Closes httpx | Closes httpx | All 4 adapters |
 
 ### 2.9 OMS Risk — `src/oms/risk/`
 
@@ -205,17 +219,28 @@
 | `src/processing/dispatcher.py` | Tiered multi-channel dispatch | Adapter | `TieredDispatcher` — gRPC (<200us), Redis (<500us), Kafka (<10ms) |
 | `src/processing/codec.py` | Binary tick serialization | Logic | `BinaryTickCodec` (40 bytes/tick, struct-based) |
 | `src/grpc/grpc_service.py` | gRPC TickService implementation | Command | `TickServicer` (StreamTicks, Subscribe, Unsubscribe, GetHealth). `broadcast_tick()` short-circuits when no subscribers. `broker_mgr` injected by processor for dynamic subscription. |
-| `src/broker_adapters/base.py` | Broker WebSocket adapter ABC | Adapter | `BrokerAdapterBase` — connect, subscribe, unsubscribe, disconnect, normalize + reconnect with credential refresh |
+| `src/broker_adapters/base.py` | Broker WebSocket adapter ABC | Adapter | `BrokerAdapterBase` — connect, subscribe, unsubscribe, disconnect, normalize, `get_quote()`, `get_historical()` + reconnect with credential refresh |
 | `src/broker_adapters/connection_manager.py` | Multi-broker connection lifecycle | Adapter | `BrokerConnectionManager` — subscribe/unsubscribe routing, dedup, round-robin, Redis injection for order update forwarding |
-| `src/broker_adapters/fyers_adapter.py` | Fyers WebSocket feed | Adapter | `FyersAdapter` |
+| `src/broker_adapters/fyers_adapter.py` | Fyers WebSocket feed + REST (`_fyers_model`) | Adapter | `FyersAdapter` — `get_quote()` (FyersModel.quotes), `get_historical()` (FyersModel.history), litemode support |
 | `src/broker_adapters/fyers_auth.py` | Fyers auto-login + token refresh | Adapter | `FyersAuth` (`_credential_refresher` callback re-runs auto-login on reconnect) |
-| `src/broker_adapters/zerodha_adapter.py` | Zerodha/Kite WebSocket feed | Adapter | `ZerodhaAdapter` |
-| `src/broker_adapters/upstox_adapter.py` | Upstox WebSocket feed | Adapter | `UpstoxAdapter` |
-| `src/broker_adapters/shoonya_adapter.py` | Shoonya WebSocket feed | Adapter | `ShoonyaAdapter` |
+| `src/broker_adapters/zerodha_adapter.py` | Zerodha/Kite WebSocket feed + REST | Adapter | `ZerodhaAdapter` — `get_quote()` (kite.quote), `get_historical()` (kite.historical_data) |
+| `src/broker_adapters/upstox_adapter.py` | Upstox WebSocket + REST (`_rest_client`) + instrument sync | Adapter | `UpstoxAdapter` — `get_quote()`, `get_historical()`, `_fetch_instruments()` on connect |
+| `src/broker_adapters/shoonya_adapter.py` | Shoonya WebSocket feed + reconnection | Adapter | `ShoonyaAdapter` — daemon thread `_run_ws()` with retry loop + TOTP re-login, `get_historical()` |
 
 **Live Pipeline**: Fyers WS --> Feed Processor --> gRPC --> Strategy Engine (verified end-to-end).
 **Dynamic Subscription**: gRPC Subscribe/Unsubscribe RPCs -> TickServicer -> BrokerConnectionManager -> Adapter -> Broker SDK (verified live 2026-02-23).
 **Order Update Forwarding**: Zerodha/Shoonya adapters publish to Redis `orders:updates` channel for OMS Gateway (Redis injected via `inject_redis()`).
+
+**REST API Methods** (optional, added 2026-02-23):
+
+| Method | Fyers | Zerodha | Upstox | Shoonya |
+|--------|-------|---------|--------|---------|
+| `get_quote(symbols)` | `FyersModel.quotes()` | `kite.quote()` | `/market-quote/quotes` | NotImplementedError |
+| `get_historical(symbol, interval, from, to)` | `FyersModel.history()` | `kite.historical_data()` | `/historical-candle/` | `get_time_price_series()` |
+
+**Instrument Sync**: Zerodha (`_fetch_instruments()` NSE+NFO on connect), Upstox (`_fetch_instruments()` CSV on connect), Fyers (uses symbol strings directly), Shoonya (uses `exchange|token` directly).
+**Fyers Litemode**: `FYERS_LITEMODE` env var → `FyersCredentials.litemode` → `FyersDataSocket(litemode=...)`. LTP-only mode (~50% less bandwidth).
+**Shoonya Reconnection**: `_run_ws()` in daemon thread with exponential backoff, TOTP re-login via `_login()`, re-subscribes all symbols on reconnect.
 
 ---
 
@@ -570,7 +595,7 @@ All packages installed once in `chetak/deps-base:dev` image. **Never list in ser
 |-------|---------|------------|------------|
 | `ChetakBaseSettings` | _(base)_ | - | `postgres_host`, `postgres_port`, `postgres_db`, `postgres_password` (default: `change-me-local`) |
 | `BackendConfig` | forge | `BACKEND_` | `database_url`, `redis_url`, `jwt_secret`, `api_port`, `feed_grpc_host`, `otlp_endpoint` |
-| `FeedConfig` | scout | `FEED_` | `fyers_app_id`, `kafka_bootstrap`, `redis_url`, `grpc_port` |
+| `FeedConfig` | scout | `FEED_` | `fyers_app_id`, `kafka_bootstrap`, `redis_url`, `grpc_port`; `FyersCredentials.litemode` (env: `FYERS_LITEMODE`) |
 | `EngineConfig` | brain | `ENGINE_` | `redis_url`, `redis_oms_db=5`, `redis_ml_db=4`, `kafka_bootstrap`, `paper_mode`, `indicator_timeframes=["1m","5m","15m"]` |
 | `WorkerConfig` | rider | `WORKER_` | `redis_url`, `database_url`, `kafka_bootstrap` |
 | `SimulationConfig` | arena | `SIM_` | `database_url`, `redis_url` |
