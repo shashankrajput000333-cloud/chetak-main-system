@@ -78,6 +78,7 @@ class LocalOMSGateway(OMSGateway):
         self._reconciliation: ReconciliationEngine = ReconciliationEngine()
         self._broker_rate_limiter: BrokerRateLimiter = BrokerRateLimiter()
         self._kill_switch_lock = asyncio.Lock()
+        self._submit_lock = asyncio.Lock()
         self._update_listener_task: asyncio.Task | None = None
 
         # Phase 12: Margin Simulator (lazy import to avoid crash if scipy missing)
@@ -247,65 +248,70 @@ class LocalOMSGateway(OMSGateway):
     # ── Order submission ──────────────────────────────────────────
 
     async def submit_order(self, request: OrderRequest) -> OrderAck:
-        """Accept an order request, validate, route to broker, and return ack."""
-        if ack := self._check_kill_switch(request):
-            return ack
-        if ack := await self._check_algo_id(request):
-            return ack
-        if ack := self._check_idempotency(request):
-            return ack
-        if ack := self._check_risk_layer3(request):
-            return ack
-        if ack := self._check_risk_pipeline(request):
-            return ack
-        if request.quantity <= 0:
-            return OrderAckFactory.rejected(request, "quantity must be positive")
-        if ack := self._check_wash_trade(request):
-            return ack
-        if ack := self._check_broker_rate_limit(request):
-            return ack
+        """Accept an order request, validate, route to broker, and return ack.
 
-        # Phase 12: Pre-Trade Margin & Greek Portfolio Simulation Check
-        if self._margin_simulator and (request.symbol.endswith("CE") or request.symbol.endswith("PE")):
-            # Only run advanced Greek simulations on derivatives
-            try:
-                # Synchronous wrapper for simulation due to async nature of original method
-                # We could await it, but we need to ensure the event loop exists
-                # Actually, submit_order is async, so we can await it directly.
-                simulated_impact = await self._margin_simulator.simulate_trade(request)
-                
-                # Mock global constraints
-                MAX_PORTFOLIO_DELTA = 10000.0
-                MAX_GLOBAL_MARGIN = 2_500_000.0  # ₹25 Lakhs
-                
-                if abs(simulated_impact.net_delta) > MAX_PORTFOLIO_DELTA:
-                    logger.warning("Rejected by MarginSimulator: Max Delta %.2f > %.2f", 
-                                   simulated_impact.net_delta, MAX_PORTFOLIO_DELTA)
-                    return OrderAckFactory.rejected(request, f"Excessive Portfolio Delta: {simulated_impact.net_delta:.2f}")
-                    
-                if simulated_impact.margin_span > MAX_GLOBAL_MARGIN:
-                    logger.warning("Rejected by MarginSimulator: Margin %.2f > %.2f",
-                                   simulated_impact.margin_span, MAX_GLOBAL_MARGIN)
-                    return OrderAckFactory.rejected(request, f"Insufficient Simulated Portfolio Margin: {simulated_impact.margin_span:.2f}")
-            except Exception as e:
-                logger.error("MarginSimulator failed: %s", e)
+        The guard chain + order creation is serialized via _submit_lock to
+        prevent concurrent submissions from racing on idempotency checks,
+        daily count, and shared state.  The lock is released before broker
+        routing so parallel broker calls remain possible.
+        """
+        # ── Guard chain (serialized) ──────────────────────────────────
+        async with self._submit_lock:
+            if ack := self._check_kill_switch(request):
+                return ack
+            if ack := await self._check_algo_id(request):
+                return ack
+            if ack := self._check_idempotency(request):
+                return ack
+            if ack := self._check_risk_layer3(request):
+                return ack
+            if ack := self._check_risk_pipeline(request):
+                return ack
+            if request.quantity <= 0:
+                return OrderAckFactory.rejected(request, "quantity must be positive")
+            if ack := self._check_wash_trade(request):
+                return ack
+            if ack := self._check_broker_rate_limit(request):
+                return ack
 
-        order_id = str(uuid.uuid4())
-        managed = ManagedOrder(order_id=order_id, request=request)
-        managed.latency_waterfall["oms_received"] = int(_time.time() * 1000)
-        self._orders[order_id] = managed
-        self._symbol_orders.setdefault(request.symbol, []).append(order_id)
-        self._evict_completed_orders()
+            # Phase 12: Pre-Trade Margin & Greek Portfolio Simulation Check
+            if self._margin_simulator and (request.symbol.endswith("CE") or request.symbol.endswith("PE")):
+                try:
+                    simulated_impact = await self._margin_simulator.simulate_trade(request)
 
-        # Register idempotency key for this order (with timestamp for TTL eviction)
-        idem_key = getattr(request, "idempotency_key", None) or ""
-        if idem_key:
-            self._idempotency_map[idem_key] = (order_id, _time.time())
+                    MAX_PORTFOLIO_DELTA = 10000.0
+                    MAX_GLOBAL_MARGIN = 2_500_000.0  # ₹25 Lakhs
 
-        managed.latency_waterfall["risk_checks_done"] = int(_time.time() * 1000)
-        # Increment daily count AFTER all guards pass (not inside RiskLayer3)
-        self._risk_layer3._daily_count += 1
+                    if abs(simulated_impact.net_delta) > MAX_PORTFOLIO_DELTA:
+                        logger.warning("Rejected by MarginSimulator: Max Delta %.2f > %.2f",
+                                       simulated_impact.net_delta, MAX_PORTFOLIO_DELTA)
+                        return OrderAckFactory.rejected(request, f"Excessive Portfolio Delta: {simulated_impact.net_delta:.2f}")
 
+                    if simulated_impact.margin_span > MAX_GLOBAL_MARGIN:
+                        logger.warning("Rejected by MarginSimulator: Margin %.2f > %.2f",
+                                       simulated_impact.margin_span, MAX_GLOBAL_MARGIN)
+                        return OrderAckFactory.rejected(request, f"Insufficient Simulated Portfolio Margin: {simulated_impact.margin_span:.2f}")
+                except Exception as e:
+                    logger.error("MarginSimulator failed for %s: %s — rejecting order", request.symbol, e)
+                    return OrderAckFactory.rejected(request, f"margin_simulator_error: {e}")
+
+            order_id = str(uuid.uuid4())
+            managed = ManagedOrder(order_id=order_id, request=request)
+            managed.latency_waterfall["oms_received"] = int(_time.time() * 1000)
+            self._orders[order_id] = managed
+            self._symbol_orders.setdefault(request.symbol, []).append(order_id)
+            self._evict_completed_orders()
+
+            # Register idempotency key for this order (with timestamp for TTL eviction)
+            idem_key = getattr(request, "idempotency_key", None) or ""
+            if idem_key:
+                self._idempotency_map[idem_key] = (order_id, _time.time())
+
+            managed.latency_waterfall["risk_checks_done"] = int(_time.time() * 1000)
+            # Increment daily count AFTER all guards pass (not inside RiskLayer3)
+            self._risk_layer3._daily_count += 1
+
+        # ── Post-lock: logging + broker routing (parallel-safe) ───────
         logger.info(
             "Order submitted: %s %s %s qty=%d algo=%s",
             order_id,

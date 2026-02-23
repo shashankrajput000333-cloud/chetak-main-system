@@ -54,11 +54,40 @@ class FillProcessingService:
         self._order_publisher = publisher
 
     async def run(self, shutdown_event: asyncio.Event) -> None:
-        """Background task: process fills from OMS."""
-        from ..analytics.performance_tracker import TradeRecord
+        """Supervised fill processing — restarts on unexpected crash.
 
+        If the inner loop exits due to an unhandled exception (not
+        CancelledError), the supervisor restarts after a 1-second cooldown.
+        This prevents a single crash from making the engine permanently
+        deaf to fills.
+        """
         if self._order_publisher is None:
             return
+
+        restarts = 0
+        while not shutdown_event.is_set():
+            try:
+                await self._fill_loop(shutdown_event)
+                break  # Clean exit (shutdown or cancelled)
+            except asyncio.CancelledError:
+                break
+            except Exception:
+                restarts += 1
+                logger.critical(
+                    "Fill processing loop crashed (restart #%d) — restarting in 1s",
+                    restarts,
+                    exc_info=True,
+                )
+                try:
+                    await asyncio.sleep(1.0)
+                except asyncio.CancelledError:
+                    break
+
+    async def _fill_loop(self, shutdown_event: asyncio.Event) -> None:
+        """Inner fill processing loop."""
+        from ..analytics.performance_tracker import TradeRecord
+
+        assert self._order_publisher is not None
 
         while not shutdown_event.is_set():
             try:

@@ -44,7 +44,7 @@ Available DI deps: `model_server` (ML inference), `fundamental_provider` (compan
 
 ### Engine & Fill Processing
 - **DailyOrchestrator phase order matters**: `_pre_market()` reloads strategies from DB. `_post_market()` sets `_grpc_consumer = None` -- subsequent phases must handle None. `_eod()` records PnL BEFORE squareoff (position state changes after).
-- **`_process_fills` resilience**: Fill processing block MUST be wrapped in try/except. An unhandled exception kills the asyncio task permanently -- engine becomes deaf to all fills with no auto-restart.
+- **`_process_fills` resilience**: `run()` is a supervisor that restarts `_fill_loop()` on crash (1s cooldown). Inner loop catches exceptions and routes to DLQ. Never remove the supervisor wrapper.
 - **Paper/live mode parity**: Paper mode fill paths in `order_publisher.py` must match live: `await put()` with timeout (not `put_nowait`), ERROR-level logging, and FILLS_BACKPRESSURE metric on queue full.
 - **Load shedding drains to 10**: When tick queue exceeds 100, engine drains oldest ticks until 10 remain (keeps newest). Never revert to single-tick-drop.
 - **PnL recording captures pre-fill state**: `_process_fills()` must read `before_qty`, `before_side`, `entry_price` BEFORE calling `pm.on_fill()`. Flipped positions (side change) must also be recorded.
@@ -52,6 +52,7 @@ Available DI deps: `model_server` (ML inference), `fundamental_provider` (compan
 - **Kill switch sync feedback loop**: Engine `KillSwitchSync._listen()` filters by `source` field -- ignores `source=engine`. Never remove this guard.
 - **Position snapshot v2**: `engine:positions:snapshot` Redis key has `"version": 2` with per-position entries. `_recover_positions()` handles v1 (logs warning) and v2 (full restore). Keep backward compat.
 - **`publish_order()` return value**: Returns `bool`. ALL callers must check the return value -- unchecked returns silently drop failed orders.
+- **Signal sizing combined penalty**: `signal_service.py:handle_signal()` multiplies ML, regime, and correlation penalties into `combined_penalty`, then applies a single `max(1, int(qty * combined_penalty))`. Never apply sequential `int()` truncation per penalty — it cascades to zero.
 - **Engine tick loop ordering** (`_evaluate_tick`): regime detection -> ML safety (drift/anomaly) -> correlation update -> strategy eval. New pre-strategy checks must respect this order.
 - **DailyOrchestrator lifecycle wiring**: New modules need: reset in `_pre_market()`, save/snapshot in `_eod()`, flush/persist in `_post_market()`. Currently wired: regime_detector, correlation_monitor, trade_journal, performance_store.
 - **DailyOrchestrator pre_market isolation**: Each step individually wrapped in try/except. One failure must NOT cascade. New steps must follow this pattern.

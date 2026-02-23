@@ -19,7 +19,12 @@ logger = logging.getLogger(__name__)
 
 # Valid state transitions (from -> {to, ...})
 _VALID_TRANSITIONS: dict[OrderStatus, set[OrderStatus]] = {
-    OrderStatus.NEW: {OrderStatus.SUBMITTED, OrderStatus.REJECTED},
+    OrderStatus.NEW: {
+        OrderStatus.SUBMITTED,
+        OrderStatus.REJECTED,
+        OrderStatus.PARTIAL,  # Fast fill before SUBMITTED ack
+        OrderStatus.FILLED,   # Instant fill before SUBMITTED ack
+    },
     OrderStatus.SUBMITTED: {
         OrderStatus.PARTIAL,
         OrderStatus.FILLED,

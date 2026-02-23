@@ -22,7 +22,8 @@ ruff check src/ tests/
 - **RiskLayer3 daily_count**: Incremented by `gateway.submit_order()` AFTER all guards pass, not inside `RiskLayer3.check()`. Prevents inflating count when downstream guards reject.
 - **Lifecycle from_state**: Always capture `prev_status = managed.status` BEFORE updating status, then pass correct `OrderStatus` to `lifecycle.transition()`.
 - **BaseEvent auto-populate**: Passing `event_id=""` and `timestamp=0` is intentional -- `BaseEvent.__post_init__` fills them with UUID + epoch ms.
-- **Order state machine** (`order_lifecycle.py`): `PARTIAL -> {FILLED, CANCELLED, REJECTED}`. The REJECTED transition covers broker-initiated rejections of partially-filled orders. Do NOT remove it.
+- **Order state machine** (`order_lifecycle.py`): `NEW -> {SUBMITTED, REJECTED, PARTIAL, FILLED}` (PARTIAL/FILLED cover fast-fill race), `SUBMITTED -> {PARTIAL, FILLED, CANCELLED, REJECTED}`, `PARTIAL -> {FILLED, CANCELLED, REJECTED}`. The REJECTED transition covers broker-initiated rejections of partially-filled orders. Do NOT remove it.
+- **submit_order serialization**: Guard chain + order creation protected by `_submit_lock` (asyncio.Lock). Lock is released BEFORE broker routing so parallel broker calls remain possible.
 - **RiskPipelineGuard** (`oms/guards/risk_pipeline_guard.py`): Adapter wrapping `chetak-risk-common` RiskPipeline. Excludes checks already in RiskLayer3 via `_DEFAULT_EXCLUDED` frozenset. Only `position_concentration` active by default.
 - **KillSwitch callback** (`oms/guards/kill_switch.py`): `on_state_change: Callable[[KillSwitchState, str, str], None]` -- injected by adapter layer for Redis pub/sub broadcast. Pure Logic, no infra imports.
 - **KillSwitchSync** (`communication/kill_switch_sync.py`): Subscribes to `killswitch:state` Redis channel. Filters by `source=oms` to prevent feedback loops. Must be shut down before engine shutdown.
@@ -62,6 +63,7 @@ All 4 adapters in `oms/execution/adapters/` implement the `BrokerExecutionBase` 
 - **PreTradeValidator check ordering**: Checks run cheapest -> most expensive. `_check_quantity()` (O(1)) must be first. Never add expensive checks before cheap validation.
 - **CQRS status authority**: CQRS read side is **BUILT, NOT LIVE** -- projection consumer is wired but not actively reading from live topics.
 - **MarginSimulator lazy import**: `LocalOMSGateway.__init__` wraps `MarginSimulator` import in try/except -- degrades if scipy/numpy missing. Never make it an eager top-level import.
+- **MarginSimulator fail-closed**: If `simulate_trade()` throws, the order is REJECTED (not bypassed). This prevents unhedged derivative exposure on simulator errors.
 - **Wash trade guard uses OrderStatus enum**: Compare with `OrderStatus.FILLED`, not string `"FILLED"`. Values are lowercase (`"filled"`, `"cancelled"`), and `"CANCELED"` (single-L) does not exist.
 - **OrderSide enum comparison**: Always compare `side == OrderSide.SELL`, NEVER `side.value == "SELL"` (values are lowercase). Uppercase comparison silently evaluates to False.
 - **Derivative detection**: Use `symbol.endswith("CE")` or `symbol.endswith("PE")`, NOT `"CE" in symbol` -- the latter matches equities like "ICEMEN".

@@ -122,14 +122,17 @@ class SignalService:
                     max_position_size=config.max_position_size if config else 0,
                 )
 
+                # Combine all penalties multiplicatively, apply single floor.
+                # Prevents cascading int() truncation from zeroing quantity.
+                combined_penalty = 1.0
                 if ml_penalty < 1.0:
-                    qty = int(qty * ml_penalty)
+                    combined_penalty *= ml_penalty
 
                 signal_regime = self._regime_detector.get_regime(signal.symbol)
                 if signal_regime == MarketRegime.CRISIS:
-                    qty = int(qty * 0.5)
+                    combined_penalty *= 0.5
                 elif signal_regime == MarketRegime.HIGH_VOL_RANGE:
-                    qty = int(qty * 0.75)
+                    combined_penalty *= 0.75
 
                 current_positions = {
                     sid: [pos.symbol for pos in pm_.open_positions]
@@ -140,7 +143,10 @@ class SignalService:
                     signal.symbol, current_positions,
                 )
                 if corr_penalty < 1.0:
-                    qty = int(qty * corr_penalty)
+                    combined_penalty *= corr_penalty
+
+                if combined_penalty < 1.0:
+                    qty = max(1, int(qty * combined_penalty))
 
                 if qty <= 0:
                     return

@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### P0 Forensic Audit Fixes (2026-02-24)
+
+Critical fixes identified by forensic flow audit — all 5 block M2 paper trading.
+
+#### Fixed
+- **H-04**: Added NEW→PARTIAL and NEW→FILLED state transitions to order lifecycle (handles fast-fill race where broker fill arrives before SUBMITTED ack)
+- **C-06**: Fixed penalty cascading to zero in signal sizing — ML, regime, and correlation penalties now combined multiplicatively with single `max(1, int(qty * combined_penalty))` floor
+- **M-08**: MarginSimulator now fail-closed — derivative orders rejected on simulator error instead of bypassing margin checks
+- **C-05**: Added `_submit_lock` (asyncio.Lock) to serialise the guard chain + order creation in `submit_order()`, preventing concurrent idempotency and daily count races
+- **C-07**: Added supervisor wrapper to fill processing — `run()` restarts `_fill_loop()` on unexpected crash (1s cooldown) instead of dying permanently
+
 ### Complete Broker SDK Feature Integration (2026-02-23)
 
 Full broker API surface implementation across feed processor (scout) and backend OMS (forge). All 4 brokers now support order modification, holdings, funds, order book, position conversion, and option chains (where available). Feed processor gains REST quote/historical APIs and reconnection fixes.
