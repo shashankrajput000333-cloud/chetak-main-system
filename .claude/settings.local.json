@@ -99,7 +99,18 @@
       "Bash(tail:*)",
       "Bash(echo === Health ===:*)",
       "Bash(unzip:*)",
-      "Bash(bash:*)"
+      "Bash(bash:*)",
+      "WebFetch(domain:myapi.fyers.in)",
+      "WebFetch(domain:kite.trade)",
+      "WebFetch(domain:upstox.com)",
+      "WebFetch(domain:api.shoonya.com)",
+      "WebFetch(domain:support.fyers.in)",
+      "WebFetch(domain:medium.com)",
+      "Bash(xxd:*)",
+      "WebFetch(domain:upstox-totp.readthedocs.io)",
+      "WebFetch(domain:community.upstox.com)",
+      "WebFetch(domain:forum.unofficed.com)",
+      "Bash(echo Prometheus query failed:*)"
     ]
   },
   "enableAllProjectMcpServers": true,

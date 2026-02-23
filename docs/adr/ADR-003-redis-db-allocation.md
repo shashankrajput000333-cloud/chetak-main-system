@@ -91,6 +91,15 @@ Deploy Redis Cluster with hash slots assigned per concern.
 - Docker Compose configures DB numbers via environment variables (e.g., `CELERY_BROKER_URL=redis://pulse:6379/0`, `BACKEND_REDIS_URL=redis://pulse:6379/5`)
 - worker-compliance (sentinel) uses DB 5, not DB 0, because it needs access to OMS data for OTR calculations
 
+## Current State (2026-02-24)
+
+All DB allocations remain as decided. Current key patterns:
+
+- See root `CLAUDE.md` Redis DB Allocation table (source of truth for DB numbers)
+- See `docs/DATA_FLOWS.md` Section 1 for expanded key patterns per DB
+- DB 2 is "Sessions/Engine" — includes strategy subscriptions, config pub/sub, and identity service tokens
+- DB 3 is "Cache/Sim" — also used for instrument cache (`instruments:{exchange}:{symbol}`)
+
 ## Related
 
 - ADR-001: QCLAW architecture (Adapter layer owns Redis connections)

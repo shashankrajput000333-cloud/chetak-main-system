@@ -1,7 +1,11 @@
 # Chetak Trading Platform -- Comprehensive Architecture Review
 
 > [!CAUTION]
-> **Path Corrections (2026-02-17):** All `app/` paths in this document should read `src/`. The codebase has been restructured since this review. See [`docs/TECHNICAL_SPEC.md`](../TECHNICAL_SPEC.md) for accurate module paths and [`docs/DATA_FLOWS.md`](../DATA_FLOWS.md) for current data flow reference.
+> **ARCHIVED (2026-02-17)**: This review uses outdated `app/` paths (now `src/`) and pre-Cavalry naming.
+> Current authoritative references:
+> - [`TECHNICAL_SPEC.md`](../TECHNICAL_SPEC.md) — Module reference
+> - [`DATA_FLOWS.md`](../DATA_FLOWS.md) — Inter-service communication
+> - [`IMPLEMENTATION_STATUS.md`](IMPLEMENTATION_STATUS.md) — Current status
 
 > **Version 1.0** | AWS Advisor + Best Practices + Component Duplication + Coding Guidelines | 2026-02-10
 

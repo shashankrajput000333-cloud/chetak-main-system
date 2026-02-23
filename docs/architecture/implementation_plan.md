@@ -6,7 +6,7 @@ Implement the 7 architectural enhancements from `design_enhancements.md` and com
 
 ## Enhancement 1: Centralized Identity & Session Service
 
-### [NEW] [identity_service.py](file:///C:/Users/shash/Documents/Algo/shashank-active-algo-24feb/shashank-algo-3-cursor/chetak-main-system/packages/chetak-infra-common/src/chetak_infra_common/identity_service.py)
+### [NEW] [identity_service.py](packages/chetak-infra-common/src/chetak_infra_common/identity_service.py)
 
 New module providing centralized broker token management:
 - `IdentityService` class with `lease_token(broker)`, `refresh_all()`, `get_active_sessions()`
@@ -14,7 +14,7 @@ New module providing centralized broker token management:
 - Proactive refresh 60 min before expiry via background task
 - Rate-limit protection: serialized login calls per broker
 
-### [MODIFY] [base.py](file:///C:/Users/shash/Documents/Algo/shashank-active-algo-24feb/shashank-algo-3-cursor/chetak-main-system/services/feed-processor/src/broker_adapters/base.py)
+### [MODIFY] [base.py](services/feed-processor/src/broker_adapters/base.py)
 
 Update `BrokerAdapterBase._do_reconnect()` to optionally use `IdentityService` instead of local credential refresher.
 
@@ -22,7 +22,7 @@ Update `BrokerAdapterBase._do_reconnect()` to optionally use `IdentityService` i
 
 ## Enhancement 2: Master Data & Instrument Orchestrator
 
-### [NEW] [instrument_sync.py](file:///C:/Users/shash/Documents/Algo/shashank-active-algo-24feb/shashank-algo-3-cursor/chetak-main-system/packages/chetak-infra-common/src/chetak_infra_common/instrument_sync.py)
+### [NEW] [instrument_sync.py](packages/chetak-infra-common/src/chetak_infra_common/instrument_sync.py)
 
 MDaaS pipeline:
 - `InstrumentSyncer` with `sync_all()` method (runs daily at 08:30 IST)
@@ -34,7 +34,7 @@ MDaaS pipeline:
 
 ## Enhancement 3: MarketCalendar Abstraction
 
-### [MODIFY] [market_calendar.py](file:///C:/Users/shash/Documents/Algo/shashank-active-algo-24feb/shashank-algo-3-cursor/chetak-main-system/packages/chetak-models/src/chetak_models/market_calendar.py)
+### [MODIFY] [market_calendar.py](packages/chetak-models/src/chetak_models/market_calendar.py)
 
 Extract `MarketCalendar` ABC from existing `IndianMarketCalendar`, add `USMarketCalendar` and `CryptoCalendar`:
 
@@ -50,7 +50,7 @@ class MarketCalendar(ABC):
     def get_session_end(self, dt: datetime) -> datetime: ...
 ```
 
-### [MODIFY] [daily_orchestrator.py](file:///C:/Users/shash/Documents/Algo/shashank-active-algo-24feb/shashank-algo-3-cursor/chetak-main-system/services/strategy-engine/src/lifecycle/daily_orchestrator.py)
+### [MODIFY] [daily_orchestrator.py](services/strategy-engine/src/lifecycle/daily_orchestrator.py)
 
 Use `MarketCalendar` interface instead of hardcoded IST times.
 
@@ -58,7 +58,7 @@ Use `MarketCalendar` interface instead of hardcoded IST times.
 
 ## Enhancement 4: Kafka Bus Hardening
 
-### [NEW] [kafka_config.py](file:///C:/Users/shash/Documents/Algo/shashank-active-algo-24feb/shashank-algo-3-cursor/chetak-main-system/packages/chetak-infra-common/src/chetak_infra_common/kafka_config.py)
+### [NEW] [kafka_config.py](packages/chetak-infra-common/src/chetak_infra_common/kafka_config.py)
 
 Centralized Kafka configuration factory:
 - `make_producer_config(topic_class)` — returns `acks=all` for orders, `acks=1` for ticks
@@ -70,7 +70,7 @@ Centralized Kafka configuration factory:
 
 ## Enhancement 5: gRPC Dynamic Subscription
 
-### [MODIFY] [grpc_tick_consumer.py](file:///C:/Users/shash/Documents/Algo/shashank-active-algo-24feb/shashank-algo-3-cursor/chetak-main-system/services/strategy-engine/src/communication/grpc_tick_consumer.py)
+### [MODIFY] [grpc_tick_consumer.py](services/strategy-engine/src/communication/grpc_tick_consumer.py)
 
 Add `update_subscription()` RPC stub and heartbeat detection:
 - Allow symbol add/remove without reconnecting the stream
@@ -80,14 +80,14 @@ Add `update_subscription()` RPC stub and heartbeat detection:
 
 ## Enhancement 6: Decimal Precision Guards
 
-### [NEW] [precision.py](file:///C:/Users/shash/Documents/Algo/shashank-active-algo-24feb/shashank-algo-3-cursor/chetak-main-system/packages/chetak-infra-common/src/chetak_infra_common/precision.py)
+### [NEW] [precision.py](packages/chetak-infra-common/src/chetak_infra_common/precision.py)
 
 Financial math utilities enforcing Decimal discipline:
 - `to_money(val)` — converts float/str to quantized `Decimal("0.01")`
 - `safe_divide(num, denom, default)` — division with epsilon/zero guards
 - `pnl_diff(entry, exit, qty, side)` — guaranteed Decimal PnL computation
 
-### [MODIFY] [position_manager.py](file:///C:/Users/shash/Documents/Algo/shashank-active-algo-24feb/shashank-algo-3-cursor/chetak-main-system/services/strategy-engine/src/positions/position_manager.py)
+### [MODIFY] [position_manager.py](services/strategy-engine/src/positions/position_manager.py)
 
 Replace float PnL arithmetic with `precision.pnl_diff()`.
 
@@ -95,7 +95,7 @@ Replace float PnL arithmetic with `precision.pnl_diff()`.
 
 ## Enhancement 7: Position Auto-Rectification
 
-### [NEW] [auto_rectifier.py](file:///C:/Users/shash/Documents/Algo/shashank-active-algo-24feb/shashank-algo-3-cursor/chetak-main-system/services/strategy-engine/src/positions/auto_rectifier.py)
+### [NEW] [auto_rectifier.py](services/strategy-engine/src/positions/auto_rectifier.py)
 
 Automated discrepancy resolution:
 - `PositionRectifier` class with `check_and_correct(strategy_id)` method

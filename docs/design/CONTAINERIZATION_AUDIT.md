@@ -1,5 +1,8 @@
 # Containerization Audit & Enhancement Proposal
 
+> [!CAUTION]
+> **ARCHIVED (2026-02-16)**: Pre-Cavalry naming. See [docs/README.md](../README.md) for current service names.
+
 **Date**: 2026-02-16
 **Version**: 1.0
 **Scope**: Dockerfiles, docker-compose.yml, and alignment with QCLAW Architecture.

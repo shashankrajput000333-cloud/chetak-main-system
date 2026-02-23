@@ -321,31 +321,31 @@ The following flaws were identified through a line-by-line review of all major s
 ### 🔴 CRITICAL (Capital Loss / Data Loss)
 
 ### 7. Tick Loop Load Shedding Discards Real Prices
-**Bug Location**: [engine.py#L466-L481](file:///C:/Users/shash/Documents/Algo/shashank-active-algo-24feb/shashank-algo-3-cursor/chetak-main-system/services/strategy-engine/src/engine.py#L466-L481)
+**Bug Location**: [engine.py#L466-L481](services/strategy-engine/src/engine.py#L466-L481)
 **Issue**: When the tick queue exceeds 100 items, the engine drains it down to 10 by calling `get_nowait()` in a tight loop. These discarded ticks are **not passed** through `mark_to_market()`.
 **Why it's dangerous**: If you shed 90 ticks and the price moved ₹50 during that window, all open position MTM values are stale by ₹50. The `RealTimeMonitor` that checks drawdown and exposure on *every tick* is now evaluating risk against a price that's 90 ticks old. In a flash crash, the risk monitor would fail to trip the kill switch because it never sees the drop. This is a **silent risk monitoring bypass**.
 **Fix**: Before discarding, run `pm.mark_to_market()` on the last tick per symbol in the shed batch.
 
 ### 8. Trailing Stop & Exit Manager Mutation During Iteration
-**Bug Location**: [engine.py#L548-L564](file:///C:/Users/shash/Documents/Algo/shashank-active-algo-24feb/shashank-algo-3-cursor/chetak-main-system/services/strategy-engine/src/engine.py#L548-L564)
+**Bug Location**: [engine.py#L548-L564](services/strategy-engine/src/engine.py#L548-L564)
 **Issue**: The tick evaluation loop iterates over `pm.open_positions` (a property returning a list) and when a trailing stop or exit manager fires, it calls `_handle_signal()` which eventually publishes an exit order. If the fill comes back fast enough (paper mode = instant), `pm.on_fill()` mutates the position collection. Even though `open_positions` returns a new list, the `_handle_signal` *also* evaluates strategy signals via `on_tick()` which can trigger **additional** entry signals in the same tick cycle.
 **Why it's dangerous**: An exit + re-entry in the same tick cycle means the position manager briefly hits `qty=0` then immediately opens a new position, but the performance tracker records the exit as a complete trade. If this happens repeatedly during choppy price action, the system generates phantom PnL records at high frequency, corrupting Sharpe ratio computations used by the adaptive sizer.
 **Fix**: Queue exit signals and process them after the main strategy evaluation loop completes, or introduce a one-tick cooldown after a position close.
 
 ### 9. OMS Idempotency Map Memory Leak
-**Bug Location**: [gateway.py#L65](file:///C:/Users/shash/Documents/Algo/shashank-active-algo-24feb/shashank-algo-3-cursor/chetak-main-system/services/backend/src/oms/gateway.py#L65)
+**Bug Location**: [gateway.py#L65](services/backend/src/oms/gateway.py#L65)
 **Issue**: `_idempotency_map` is a plain `dict[str, str]`. The comment says "entries auto-expire after the trading session" but there is **no TTL or eviction logic**. It grows unbounded.
 **Why it's dangerous**: Over a live trading day with thousands of orders, this dict accumulates indefinitely. Over weeks without restart, it causes gradual memory pressure on the backend pod. More critically, idempotency keys from yesterday could collide with today's keys if the strategy engine reuses UUID patterns (e.g., deterministic keys based on symbol+timestamp). A legitimate new order would be rejected as "duplicate" because of a stale key from a previous session.
 **Fix**: Add daily clearing in the shutdown or pre-market cycle, or use an LRU cache with TTL.
 
 ### 10. Emergency Squareoff Is Fire-and-Forget
-**Bug Location**: [engine.py#L180-L191](file:///C:/Users/shash/Documents/Algo/shashank-active-algo-24feb/shashank-algo-3-cursor/chetak-main-system/services/strategy-engine/src/engine.py#L180-L191)
+**Bug Location**: [engine.py#L180-L191](services/strategy-engine/src/engine.py#L180-L191)
 **Issue**: `_emergency_squareoff()` is called from the kill switch, with a 30-second hard timeout. If the timeout fires, it logs `CRITICAL` and **moves on**. There is no retry, no escalation to a human, no verification that positions are actually flat.
 **Why it's dangerous**: If the broker API is slow and the squareoff times out, the system thinks it has squared off but the broker still has open positions. The engine continues with stale position state (qty=0 in memory, qty=N at broker). Overnight carry of unintended positions in leveraged instruments (F&O) can result in massive margin calls.
 **Fix**: After timeout, the system must enter a `CRITICAL_UNRESOLVED` state, block all new orders, and fire an immediate alert to the operator.
 
 ### 11. Fill Processing Discards Fill On Any Exception
-**Bug Location**: [engine.py#L837-L841](file:///C:/Users/shash/Documents/Algo/shashank-active-algo-24feb/shashank-algo-3-cursor/chetak-main-system/services/strategy-engine/src/engine.py#L837-L841)
+**Bug Location**: [engine.py#L837-L841](services/strategy-engine/src/engine.py#L837-L841)
 **Issue**: The `_process_fills` loop catches all exceptions and logs "fill discarded". The fill is then lost forever — there is no DLQ (Dead Letter Queue), no retry, no persistence to disk.
 **Why it's dangerous**: If a fill comes back from the broker but processing throws (e.g., a `Decimal` conversion error on the price), the engine's position state diverges from reality. The broker executed the trade, charged the account, but the engine doesn't know about it. This creates a phantom open position at the broker with zero tracking locally.
 **Fix**: On fill processing error, write the raw fill to a DLQ Redis stream and raise an alert. Never silently discard broker fills.
@@ -355,25 +355,25 @@ The following flaws were identified through a line-by-line review of all major s
 ### 🟠 HIGH (Incorrect Computations / Metric Corruption)
 
 ### 12. Daily Orchestrator Pre-Market Kill Switch Auto-Reset
-**Bug Location**: [daily_orchestrator.py#L180-L184](file:///C:/Users/shash/Documents/Algo/shashank-active-algo-24feb/shashank-algo-3-cursor/chetak-main-system/services/strategy-engine/src/lifecycle/daily_orchestrator.py#L180-L184)
+**Bug Location**: [daily_orchestrator.py#L180-L184](services/strategy-engine/src/lifecycle/daily_orchestrator.py#L180-L184)
 **Issue**: At 06:00 every morning, the orchestrator unconditionally clears the kill switch: `engine.kill_switch.resume_engine()`. There is no check for *why* it was halted.
 **Why it's dangerous**: If the kill switch was triggered at 14:55 IST due to a max drawdown breach, the system automatically re-enables trading the next morning without any human acknowledgment. A cascading loss pattern will repeat day after day, with the operator only discovering it after cumulative damage. Kill switch resets for risk-based halts should require **explicit human approval**.
 **Fix**: Persist the halt reason. Only auto-clear `system:shutdown` and `eod` halts. Require manual override for risk-based halts (`daily_loss_limit`, `max_drawdown`).
 
 ### 13. Drawdown Calculation Ignores Unrealized PnL
-**Bug Location**: [engine.py#L666](file:///C:/Users/shash/Documents/Algo/shashank-active-algo-24feb/shashank-algo-3-cursor/chetak-main-system/services/strategy-engine/src/engine.py#L666)
+**Bug Location**: [engine.py#L666](services/strategy-engine/src/engine.py#L666)
 **Issue**: The `_handle_signal` code computes drawdown as: `snap.drawdown / snap.peak_pnl * 100`. But `PortfolioState.snapshot()` tracks drawdown from *realized* PnL peaks. This means unrealized losses on open positions don't count toward the drawdown brake in the adaptive sizer.
 **Why it's dangerous**: A strategy with a ₹50,000 unrealized loss and ₹10,000 realized profit would show 0% drawdown, causing the adaptive sizer to assign full Kelly-optimal position sizes. The moment those ₹50k unrealized losses crystallize into realized losses, the drawdown jumps from 0% to catastrophic in a single tick.
 **Fix**: Use `realized + unrealized` PnL in the drawdown computation fed to the adaptive sizer.
 
 ### 14. OMS Reconciliation Has Empty `oms_positions`
-**Bug Location**: [gateway.py#L420-L438](file:///C:/Users/shash/Documents/Algo/shashank-active-algo-24feb/shashank-algo-3-cursor/chetak-main-system/services/backend/src/oms/gateway.py#L420-L438)
+**Bug Location**: [gateway.py#L420-L438](services/backend/src/oms/gateway.py#L420-L438)
 **Issue**: `run_reconciliation()` builds `oms_positions` as an empty dict `{}` every time. The comment says "Build OMS positions (aggregated from fills)" but the aggregation code was **never implemented**. It passes an empty dict to `ReconciliationEngine.run_full_reconciliation()`.
 **Why it's dangerous**: The reconciliation engine compares broker positions against OMS positions. Since OMS always says "I have nothing", every broker position will be flagged as an anomaly. The operator gets thousands of false alerts, trains themselves to ignore reconciliation — and then misses the one real discrepancy that matters.
 **Fix**: Aggregate filled orders by symbol into net positions and pass that to the reconciliation engine.
 
 ### 15. Position Manager Doesn't Track Per-Symbol Daily PnL
-**Bug Location**: [position_manager.py#L120](file:///C:/Users/shash/Documents/Algo/shashank-active-algo-24feb/shashank-algo-3-cursor/chetak-main-system/services/strategy-engine/src/positions/position_manager.py#L120)
+**Bug Location**: [position_manager.py#L120](services/strategy-engine/src/positions/position_manager.py#L120)
 **Issue**: `_daily_realized_pnl` is a single running sum for the entire strategy. There is no per-symbol breakdown.
 **Why it's dangerous**: If a strategy trades 10 symbols and one symbol hemorrhages money while the other 9 are mildly profitable, the aggregate daily PnL might look acceptable. The `RealTimeMonitor` checks the aggregate against `_daily_loss_limit` but cannot identify and halt the bleeding symbol individually. A concentrated loss in one instrument goes undetected until it overwhelms the aggregate limit.
 **Fix**: Track per-symbol daily PnL alongside the aggregate, and add per-symbol circuit breakers in `RealTimeMonitor`.
@@ -383,13 +383,13 @@ The following flaws were identified through a line-by-line review of all major s
 ### 🟡 MEDIUM (Design Debt / Operational Risk)
 
 ### 16. Feed Processor Price Deviation Rejects Legitimate Gap-Up/Down Opens
-**Bug Location**: [processor.py#L194-L204](file:///C:/Users/shash/Documents/Algo/shashank-active-algo-24feb/shashank-algo-3-cursor/chetak-main-system/services/feed-processor/src/processing/processor.py#L194-L204)
+**Bug Location**: [processor.py#L194-L204](services/feed-processor/src/processing/processor.py#L194-L204)
 **Issue**: The tick validator rejects any tick where the price deviation from the *last seen* price exceeds `_max_price_deviation_pct`. The `_last_prices` dict persists across sessions (set in `_validate_tick` line 207).
 **Why it's dangerous**: Indian stocks can gap up/down 5-20% overnight on earnings announcements or global events. If yesterday's close was ₹1000 and today's open is ₹850 (a -15% gap), the first tick of the day gets rejected as "excessive price deviation". The engine doesn't see the open price. All warmup indicators are computing against yesterday's close. Strategies generate signals based on phantom prices.
 **Fix**: Clear `_last_prices` at start-of-day (SOD), or disable the deviation check for the first tick of each session per symbol.
 
 ### 17. Strategy Engine Post-Market Stops gRPC Consumer and Nullifies It
-**Bug Location**: [daily_orchestrator.py#L338-L340](file:///C:/Users/shash/Documents/Algo/shashank-active-algo-24feb/shashank-algo-3-cursor/chetak-main-system/services/strategy-engine/src/lifecycle/daily_orchestrator.py#L338-L340)
+**Bug Location**: [daily_orchestrator.py#L338-L340](services/strategy-engine/src/lifecycle/daily_orchestrator.py#L338-L340)
 **Issue**: At 15:30, `_post_market()` sets `engine._grpc_consumer = None`. The next morning at 09:10, `_pre_open()` checks `if engine._grpc_consumer:` and since it's `None`, creates a brand new `GrpcTickConsumer`. But there is no cleanup of the old gRPC channel resources from the previous day's consumer.
 **Why it's dangerous**: Over multiple trading days without a full pod restart, this leaks gRPC channels. Each day adds a new client connection to the Feed Processor's gRPC server. The Feed Processor's gRPC server has a maximum concurrent connection limit (typically 1000). After enough days, new connections are rejected and the Strategy Engine silently receives zero ticks.
 **Fix**: The `_pre_open` phase should always properly close the old consumer before creating a new one, or reuse the existing one by calling `update_symbols()`.
@@ -404,7 +404,7 @@ The following flaws were identified through a line-by-line review of all major s
 **Status**: Fixed (2026-02-22). `start_config_listener()` already had bounds validation for critical params (max_position_size, base_capital, max_drawdown_limit, target_risk_pct). It was wired into `main.py` startup — previously it existed but was never called. The method rejects out-of-bounds values with a warning log before they reach live strategies.
 
 ### 20. Shutdown Order Races: Fills Arrive After Engine Stops Listening
-**Bug Location**: [engine.py#L848-L893](file:///C:/Users/shash/Documents/Algo/shashank-active-ago-24feb/shashank-algo-3-cursor/chetak-main-system/services/strategy-engine/src/engine.py#L848-L893)
+**Bug Location**: [engine.py#L848-L893](services/strategy-engine/src/engine.py#L848-L893)
 **Issue**: During `shutdown()`, the engine cancels the fill task (line 869) *before* undeploying strategies (line 872) and closing the order publisher (line 881). If a fill arrives between the fill task cancellation and the publisher close, it sits in the `fill_queue` forever.
 **Why it's dangerous**: The last fills of the day (especially EOD squareoff fills) may arrive during this window. If the EOD exit order was filled at the broker but the fill is never processed locally, the engine's position recovery snapshot still shows an open position. The next morning's `_recover_positions()` restores a phantom position that the broker already closed.
 **Fix**: Drain the fill queue to completion before cancelling the fill task. Process all remaining fills, *then* undeploy strategies.

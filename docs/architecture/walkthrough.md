@@ -37,11 +37,11 @@ Proposals created to scale Chetak for international and crypto markets.
 *   **MarketCalendar**: Timezone abstraction for global exchanges (NYSE/NASDAQ/Crypto).
 *   **Auto-Correction**: Automated position/order rectification workflow.
 
-Refer to [system_startup_flow.md](file:///C:/Users/shash/.gemini/antigravity/brain/15e6a8a4-63d9-4146-b1e4-8fa1f95b292d/system_startup_flow.md) and [design_enhancements.md](file:///C:/Users/shash/.gemini/antigravity/brain/15e6a8a4-63d9-4146-b1e4-8fa1f95b292d/design_enhancements.md) for full technical details.
+Refer to [system_startup_flow.md](docs/architecture/system_startup_flow.md) and [implementation_plan.md](docs/architecture/implementation_plan.md) for full technical details.
 
 ## Phase 4b: Logic Flaw Fixes (11 fixes across 4 files)
 
-### Batch 1: Critical Engine Fixes ([engine.py](file:///C:/Users/shash/Documents/Algo/shashank-active-algo-24feb/shashank-algo-3-cursor/chetak-main-system/services/strategy-engine/src/engine.py))
+### Batch 1: Critical Engine Fixes ([engine.py](services/strategy-engine/src/engine.py))
 | # | Flaw | Fix |
 |---|------|-----|
 | 7 | Load shedding discarded ticks without MTM update | Capture last tick per symbol during shed, run `pm.mark_to_market()` |
@@ -52,11 +52,11 @@ Refer to [system_startup_flow.md](file:///C:/Users/shash/.gemini/antigravity/bra
 ### Batch 2: High-Severity Fixes
 | # | Flaw | Fix | File |
 |---|------|-----|------|
-| 12 | Kill switch auto-cleared all halts daily | Only clear system halts; risk halts require manual override | [daily_orchestrator.py](file:///C:/Users/shash/Documents/Algo/shashank-active-algo-24feb/shashank-algo-3-cursor/chetak-main-system/services/strategy-engine/src/lifecycle/daily_orchestrator.py) |
-| 13 | Drawdown ignored unrealized PnL | Include `pm.total_unrealized_pnl` in drawdown calc | [engine.py](file:///C:/Users/shash/Documents/Algo/shashank-active-algo-24feb/shashank-algo-3-cursor/chetak-main-system/services/strategy-engine/src/engine.py) |
-| 20 | Shutdown cancelled fill task before draining | 5s drain grace period before cancel | [engine.py](file:///C:/Users/shash/Documents/Algo/shashank-active-algo-24feb/shashank-algo-3-cursor/chetak-main-system/services/strategy-engine/src/engine.py) |
+| 12 | Kill switch auto-cleared all halts daily | Only clear system halts; risk halts require manual override | [daily_orchestrator.py](services/strategy-engine/src/lifecycle/daily_orchestrator.py) |
+| 13 | Drawdown ignored unrealized PnL | Include `pm.total_unrealized_pnl` in drawdown calc | [engine.py](services/strategy-engine/src/engine.py) |
+| 20 | Shutdown cancelled fill task before draining | 5s drain grace period before cancel | [engine.py](services/strategy-engine/src/engine.py) |
 
-### Batch 3: Backend OMS Fixes ([gateway.py](file:///C:/Users/shash/Documents/Algo/shashank-active-algo-24feb/shashank-algo-3-cursor/chetak-main-system/services/backend/src/oms/gateway.py))
+### Batch 3: Backend OMS Fixes ([gateway.py](services/backend/src/oms/gateway.py))
 | # | Flaw | Fix |
 |---|------|-----|
 | 9 | Idempotency map unbounded dict (memory leak) | TTL-aware `OrderedDict` with 24h auto-eviction |
@@ -65,11 +65,11 @@ Refer to [system_startup_flow.md](file:///C:/Users/shash/.gemini/antigravity/bra
 ### Batch 4: Config & Infrastructure
 | # | Flaw | Fix | File |
 |---|------|-----|------|
-| 17 | gRPC consumer leak | Confirmed already handled by existing code | [daily_orchestrator.py](file:///C:/Users/shash/Documents/Algo/shashank-active-algo-24feb/shashank-algo-3-cursor/chetak-main-system/services/strategy-engine/src/lifecycle/daily_orchestrator.py) |
-| 19 | Config hot reload applied unvalidated params | Bounds-check dangerous keys before applying | [engine.py](file:///C:/Users/shash/Documents/Algo/shashank-active-algo-24feb/shashank-algo-3-cursor/chetak-main-system/services/strategy-engine/src/engine.py) |
+| 17 | gRPC consumer leak | Confirmed already handled by existing code | [daily_orchestrator.py](services/strategy-engine/src/lifecycle/daily_orchestrator.py) |
+| 19 | Config hot reload applied unvalidated params | Bounds-check dangerous keys before applying | [engine.py](services/strategy-engine/src/engine.py) |
 
 ### Supporting Change
-- Added `halt_reason` property and `strategy_halt_reason()` to [kill_switch.py](file:///C:/Users/shash/Documents/Algo/shashank-active-algo-24feb/shashank-algo-3-cursor/chetak-main-system/services/strategy-engine/src/risk/kill_switch.py) to enable conditional auto-reset logic.
+- Added `halt_reason` property and `strategy_halt_reason()` to [kill_switch.py](services/strategy-engine/src/risk/kill_switch.py) to enable conditional auto-reset logic.
 
 ## Phase 5: Design Enhancements (7 modules, 5 new files)
 
@@ -77,37 +77,37 @@ Refer to [system_startup_flow.md](file:///C:/Users/shash/.gemini/antigravity/bra
 
 | Module | Purpose |
 |--------|---------|
-| [identity_service.py](file:///C:/Users/shash/Documents/Algo/shashank-active-algo-24feb/shashank-algo-3-cursor/chetak-main-system/packages/chetak-infra-common/src/chetak_infra_common/identity_service.py) | Centralized broker token leasing, proactive refresh, rate-limit protection |
-| [instrument_sync.py](file:///C:/Users/shash/Documents/Algo/shashank-active-algo-24feb/shashank-algo-3-cursor/chetak-main-system/packages/chetak-infra-common/src/chetak_infra_common/instrument_sync.py) | Daily MDaaS pipeline: broker API → normalize → Redis Hash + Pub/Sub |
-| [kafka_config.py](file:///C:/Users/shash/Documents/Algo/shashank-active-algo-24feb/shashank-algo-3-cursor/chetak-main-system/packages/chetak-infra-common/src/chetak_infra_common/kafka_config.py) | Topic-class-aware producer/consumer configs (acks, compression, ordering) |
-| [precision.py](file:///C:/Users/shash/Documents/Algo/shashank-active-algo-24feb/shashank-algo-3-cursor/chetak-main-system/packages/chetak-infra-common/src/chetak_infra_common/precision.py) | Decimal math utilities (zero-floats-for-money): `to_money`, `pnl_diff`, `bps` |
+| [identity_service.py](packages/chetak-infra-common/src/chetak_infra_common/identity_service.py) | Centralized broker token leasing, proactive refresh, rate-limit protection |
+| [instrument_sync.py](packages/chetak-infra-common/src/chetak_infra_common/instrument_sync.py) | Daily MDaaS pipeline: broker API → normalize → Redis Hash + Pub/Sub |
+| [kafka_config.py](packages/chetak-infra-common/src/chetak_infra_common/kafka_config.py) | Topic-class-aware producer/consumer configs (acks, compression, ordering) |
+| [precision.py](packages/chetak-infra-common/src/chetak_infra_common/precision.py) | Decimal math utilities (zero-floats-for-money): `to_money`, `pnl_diff`, `bps` |
 
 ### Market Calendar Abstraction
 - Extracted `MarketCalendar` ABC from existing `IndianMarketCalendar`
 - Added `USMarketCalendar` (NYSE/NASDAQ hours + US federal holidays)
 - Added `CryptoCalendar` (24/7/365)
-- File: [market_calendar.py](file:///C:/Users/shash/Documents/Algo/shashank-active-algo-24feb/shashank-algo-3-cursor/chetak-main-system/packages/chetak-models/src/chetak_models/market_calendar.py)
+- File: [market_calendar.py](packages/chetak-models/src/chetak_models/market_calendar.py)
 
 ### Position Auto-Rectification
-- [auto_rectifier.py](file:///C:/Users/shash/Documents/Algo/shashank-active-algo-24feb/shashank-algo-3-cursor/chetak-main-system/services/strategy-engine/src/positions/auto_rectifier.py): Detects broker-internal position discrepancies, sets strategy to `SAFE_MODE`, injects synthetic fills, logs to Redis audit stream
+- [auto_rectifier.py](services/strategy-engine/src/positions/auto_rectifier.py): Detects broker-internal position discrepancies, sets strategy to `SAFE_MODE`, injects synthetic fills, logs to Redis audit stream
 
 ### gRPC Heartbeat Watchdog
-- [grpc_tick_consumer.py](file:///C:/Users/shash/Documents/Algo/shashank-active-algo-24feb/shashank-algo-3-cursor/chetak-main-system/services/strategy-engine/src/communication/grpc_tick_consumer.py): Detects silent feed failures within 5s and triggers automatic reconnect. Exposes `last_tick_age_ms` monitoring property.
+- [grpc_tick_consumer.py](services/strategy-engine/src/communication/grpc_tick_consumer.py): Detects silent feed failures within 5s and triggers automatic reconnect. Exposes `last_tick_age_ms` monitoring property.
 
 ## Phase 6: Final Verification
 
-All exports wired in [__init__.py](file:///C:/Users/shash/Documents/Algo/shashank-active-algo-24feb/shashank-algo-3-cursor/chetak-main-system/packages/chetak-infra-common/src/chetak_infra_common/__init__.py). SEBI `algo_id` stamping verified across all order types (existing fix from Phase 4). All 6 phases of the audit are now **complete**.
+All exports wired in [__init__.py](packages/chetak-infra-common/src/chetak_infra_common/__init__.py). SEBI `algo_id` stamping verified across all order types (existing fix from Phase 4). All 6 phases of the audit are now **complete**.
 
 ## Phase 7: Module Wiring (6 integration points across 4 files)
 
 | Integration | File | What Was Wired |
 |---|---|---|
-| Identity Service | [engine.py](file:///C:/Users/shash/Documents/Algo/shashank-active-algo-24feb/shashank-algo-3-cursor/chetak-main-system/services/strategy-engine/src/engine.py) | `IdentityService` instantiated in `__init__`, started/stopped by orchestrator |
-| Position Rectifier | [engine.py](file:///C:/Users/shash/Documents/Algo/shashank-active-algo-24feb/shashank-algo-3-cursor/chetak-main-system/services/strategy-engine/src/engine.py) | `PositionRectifier` instantiated, runs post-market |
-| InstrumentSyncer | [daily_orchestrator.py](file:///C:/Users/shash/Documents/Algo/shashank-active-algo-24feb/shashank-algo-3-cursor/chetak-main-system/services/strategy-engine/src/lifecycle/daily_orchestrator.py) | Daily sync in pre-market step 11 |
-| MarketCalendar | [daily_orchestrator.py](file:///C:/Users/shash/Documents/Algo/shashank-active-algo-24feb/shashank-algo-3-cursor/chetak-main-system/services/strategy-engine/src/lifecycle/daily_orchestrator.py) | Constructor accepts `calendar` param (defaults to `IndianMarketCalendar`) |
-| Kafka Config | [kafka_producer.py](file:///C:/Users/shash/Documents/Algo/shashank-active-algo-24feb/shashank-algo-3-cursor/chetak-main-system/services/strategy-engine/src/communication/kafka_producer.py) | `make_producer_config(EVENTS)` for topic-class-aware settings |
-| Decimal Precision | [position_manager.py](file:///C:/Users/shash/Documents/Algo/shashank-active-algo-24feb/shashank-algo-3-cursor/chetak-main-system/services/strategy-engine/src/positions/position_manager.py) | `_to_decimal` delegates to `to_money` from `precision.py` |
+| Identity Service | [engine.py](services/strategy-engine/src/engine.py) | `IdentityService` instantiated in `__init__`, started/stopped by orchestrator |
+| Position Rectifier | [engine.py](services/strategy-engine/src/engine.py) | `PositionRectifier` instantiated, runs post-market |
+| InstrumentSyncer | [daily_orchestrator.py](services/strategy-engine/src/lifecycle/daily_orchestrator.py) | Daily sync in pre-market step 11 |
+| MarketCalendar | [daily_orchestrator.py](services/strategy-engine/src/lifecycle/daily_orchestrator.py) | Constructor accepts `calendar` param (defaults to `IndianMarketCalendar`) |
+| Kafka Config | [kafka_producer.py](services/strategy-engine/src/communication/kafka_producer.py) | `make_producer_config(EVENTS)` for topic-class-aware settings |
+| Decimal Precision | [position_manager.py](services/strategy-engine/src/positions/position_manager.py) | `_to_decimal` delegates to `to_money` from `precision.py` |
 
 ## Phase 8: Advanced Market Data & Risk Enhancements
 

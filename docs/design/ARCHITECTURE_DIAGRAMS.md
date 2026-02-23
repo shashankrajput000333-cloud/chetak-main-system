@@ -37,6 +37,10 @@ These are the definitive set with node-level color coding, clear hierarchy, and 
 | 8 | **Health + Daily Lifecycle** | 3 state machines: Engine Health (5 levels), Kill Switch (4 states), Daily Trading Cycle (6 IST phases) | [Open in FigJam](https://www.figma.com/online-whiteboard/create-diagram/0b23242b-a367-41a4-b834-15f9a5d4f6b4?utm_source=claude&utm_content=edit_in_figjam) |
 | 9 | **Docker Networks + Deps** | deps-base inheritance, 3 network subgraphs (infra/app/edge), profile-gated containers in gray | [Open in FigJam](https://www.figma.com/online-whiteboard/create-diagram/cab333c1-f520-42f7-a4be-03ff9902074f?utm_source=claude&utm_content=edit_in_figjam) |
 
+> **ARCHIVED**: v1 and v2 diagrams below use pre-Cavalry naming (backend, frontend, worker).
+> Current naming: see [docs/README.md Service Naming table](../README.md).
+> Use **Quant Finance** or **v3** diagrams above for current architecture.
+
 ## v2 Diagrams (Improved)
 
 Intermediate iteration with better layout and reduced node count.

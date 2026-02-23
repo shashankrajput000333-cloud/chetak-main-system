@@ -300,6 +300,32 @@ Quick commands:
 - ADR template: `docs/adr/_TEMPLATE.md`
 - Enhancement template: `docs/enhancements/_TEMPLATE.md`
 
+## Documentation Sync Policy
+
+### What MUST be updated after code changes
+
+| Change Type | Update Required |
+|-------------|----------------|
+| New/modified Redis key or DB | Root `CLAUDE.md` Redis sections + `docs/DATA_FLOWS.md` Section 1-2 |
+| New/modified Kafka topic | Root `CLAUDE.md` Kafka Topics Reference + `docs/DATA_FLOWS.md` Section 3 |
+| New/modified gRPC method | `docs/DATA_FLOWS.md` Section 4 |
+| New API endpoint | `docs/TECHNICAL_SPEC.md` endpoint table |
+| New DB table/column | `docs/DATA_FLOWS.md` Section 6 + `infrastructure/timescaledb/init.sql` |
+| Service port change | Root `CLAUDE.md` Quick Reference + `docs/README.md` naming table |
+| New shared package | Root `CLAUDE.md` + create `packages/<name>/CLAUDE.md` |
+| Architecture decision | New ADR in `docs/adr/` using template |
+| Feature status change | `docs/design/IMPLEMENTATION_STATUS.md` |
+
+### Service Naming Convention
+
+All documentation MUST use cavalry codenames (ADR-008). Quick reference:
+- Frontend = `visor` (NOT arena, NOT frontend)
+- Simulation = `arena` (NOT frontend)
+- Database = `vault` (NOT postgres, NOT timescaledb)
+- Cache = `pulse` (NOT redis)
+- Message bus = `herald` (NOT kafka)
+- Full table: `docs/README.md` Service Naming section
+
 ## Reference Documentation
 
 | Document | Purpose |

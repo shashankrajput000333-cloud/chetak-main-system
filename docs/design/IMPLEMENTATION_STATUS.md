@@ -18,6 +18,16 @@
 | **Build Phases** | All complete (Phases 0-12 + Hardening Waves 1-5 + Enhancements E-I + Power E1-E6) |
 | **Live Verified** | 2026-02-17 14:50 IST (Fyers ticks ~34/s, gRPC ~12/s) |
 
+### Status Label Convention
+
+| Label | Meaning |
+|-------|---------|
+| **ACTIVE** | In production, live, processing data |
+| **BUILT, NOT LIVE** | Code exists + tests pass, but not enabled in production |
+| **WRITE ACTIVE / READ PENDING** | Asymmetric — producer live, consumer disabled (CQRS pattern) |
+| **PENDING** | Designed but not yet implemented |
+| **DEFERRED** | Intentionally postponed (documented reason) |
+
 ---
 
 ## QCLAW v2.2 Architecture

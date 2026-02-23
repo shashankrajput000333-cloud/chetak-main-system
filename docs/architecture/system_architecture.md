@@ -19,7 +19,7 @@ graph TB
         BE["forge — Backend & OMS (Pod 5)"]
         SE["brain — Strategy Engine (Pod 6)"]
         WK["rider/guru/scribe — Workers"]
-        FE["arena — Frontend Dashboard"]
+        FE["visor — Frontend (React)"]
         TB["telegram-bot"]
     end
 
@@ -63,7 +63,7 @@ All services depend on three foundational stores:
 
 ### A. Backend & OMS — `forge` (Pod 5)
 
-[main.py](file:///C:/Users/shash/Documents/Algo/shashank-active-algo-24feb/shashank-algo-3-cursor/chetak-main-system/services/backend/src/main.py)
+[main.py](services/backend/src/main.py)
 
 ```mermaid
 sequenceDiagram
@@ -90,7 +90,7 @@ sequenceDiagram
 
 ### B. Feed Processor — `scout` (Pod 4)
 
-[main.py](file:///C:/Users/shash/Documents/Algo/shashank-active-algo-24feb/shashank-algo-3-cursor/chetak-main-system/services/feed-processor/src/main.py)
+[main.py](services/feed-processor/src/main.py)
 
 ```mermaid
 sequenceDiagram
@@ -108,14 +108,14 @@ sequenceDiagram
     Proc->>Redis: PUBLISH tick:{symbol}
 ```
 
-- **Broker adapters**: Zerodha (KiteTicker), Fyers, Upstox — each inherits from [BrokerAdapterBase](file:///C:/Users/shash/Documents/Algo/shashank-active-algo-24feb/shashank-algo-3-cursor/chetak-main-system/services/feed-processor/src/broker_adapters/base.py)
+- **Broker adapters**: Zerodha (KiteTicker), Fyers, Upstox — each inherits from [BrokerAdapterBase](services/feed-processor/src/broker_adapters/base.py)
 - **Normalization**: All brokers emit a uniform `NormalizedTick(symbol, timestamp_ms, price, volume, bid, ask, sequence)`
 - **IdentityService**: Centralized token leasing replaces per-adapter credential management
 - **Heartbeat Watchdog**: Detects silent feed failures within 5s and auto-reconnects
 
 ### C. Strategy Engine — `brain` (Pod 6)
 
-[engine.py](file:///C:/Users/shash/Documents/Algo/shashank-active-algo-24feb/shashank-algo-3-cursor/chetak-main-system/services/strategy-engine/src/engine.py) — the heart of the platform
+[engine.py](services/strategy-engine/src/engine.py) — the heart of the platform
 
 ```mermaid
 sequenceDiagram
@@ -170,7 +170,7 @@ sequenceDiagram
 
 ## 3. Daily Trading Lifecycle
 
-The [DailyOrchestrator](file:///C:/Users/shash/Documents/Algo/shashank-active-algo-24feb/shashank-algo-3-cursor/chetak-main-system/services/strategy-engine/src/lifecycle/daily_orchestrator.py) runs as a timer-based state machine with pluggable `MarketCalendar`:
+The [DailyOrchestrator](services/strategy-engine/src/lifecycle/daily_orchestrator.py) runs as a timer-based state machine with pluggable `MarketCalendar`:
 
 ```mermaid
 stateDiagram-v2
@@ -284,13 +284,13 @@ packages/
 
 | Module | Package | Purpose |
 |---|---|---|
-| [identity_service.py](file:///C:/Users/shash/Documents/Algo/shashank-active-algo-24feb/shashank-algo-3-cursor/chetak-main-system/packages/chetak-infra-common/src/chetak_infra_common/identity_service.py) | `chetak-infra-common` | Token leasing, proactive refresh, rate-limit protection |
-| [instrument_sync.py](file:///C:/Users/shash/Documents/Algo/shashank-active-algo-24feb/shashank-algo-3-cursor/chetak-main-system/packages/chetak-infra-common/src/chetak_infra_common/instrument_sync.py) | `chetak-infra-common` | Daily MDaaS: broker API → normalize → Redis |
-| [kafka_config.py](file:///C:/Users/shash/Documents/Algo/shashank-active-algo-24feb/shashank-algo-3-cursor/chetak-main-system/packages/chetak-infra-common/src/chetak_infra_common/kafka_config.py) | `chetak-infra-common` | Topic-class-aware Kafka producer/consumer configs |
-| [precision.py](file:///C:/Users/shash/Documents/Algo/shashank-active-algo-24feb/shashank-algo-3-cursor/chetak-main-system/packages/chetak-infra-common/src/chetak_infra_common/precision.py) | `chetak-infra-common` | Decimal math: `to_money`, `pnl_diff`, `bps` |
-| [market_calendar.py](file:///C:/Users/shash/Documents/Algo/shashank-active-algo-24feb/shashank-algo-3-cursor/chetak-main-system/packages/chetak-models/src/chetak_models/market_calendar.py) | `chetak-models` | ABC + India/US/Crypto calendars |
-| [auto_rectifier.py](file:///C:/Users/shash/Documents/Algo/shashank-active-algo-24feb/shashank-algo-3-cursor/chetak-main-system/services/strategy-engine/src/positions/auto_rectifier.py) | `strategy-engine` | Position discrepancy detection + synthetic fill injection |
-| [margin_simulator.py](file:///C:/Users/shash/Documents/Algo/shashank-active-algo-24feb/shashank-algo-3-cursor/chetak-main-system/services/backend/src/oms/risk/margin_simulator.py) | `backend/oms` | Pre-Trade portfolio Delta/Span validation |
+| [identity_service.py](packages/chetak-infra-common/src/chetak_infra_common/identity_service.py) | `chetak-infra-common` | Token leasing, proactive refresh, rate-limit protection |
+| [instrument_sync.py](packages/chetak-infra-common/src/chetak_infra_common/instrument_sync.py) | `chetak-infra-common` | Daily MDaaS: broker API → normalize → Redis |
+| [kafka_config.py](packages/chetak-infra-common/src/chetak_infra_common/kafka_config.py) | `chetak-infra-common` | Topic-class-aware Kafka producer/consumer configs |
+| [precision.py](packages/chetak-infra-common/src/chetak_infra_common/precision.py) | `chetak-infra-common` | Decimal math: `to_money`, `pnl_diff`, `bps` |
+| [market_calendar.py](packages/chetak-models/src/chetak_models/market_calendar.py) | `chetak-models` | ABC + India/US/Crypto calendars |
+| [auto_rectifier.py](services/strategy-engine/src/positions/auto_rectifier.py) | `strategy-engine` | Position discrepancy detection + synthetic fill injection |
+| [margin_simulator.py](services/backend/src/oms/risk/margin_simulator.py) | `backend/oms` | Pre-Trade portfolio Delta/Span validation |
 
 ---
 
