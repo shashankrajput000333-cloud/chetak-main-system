@@ -49,10 +49,12 @@ Available DI deps: `model_server` (ML inference), `fundamental_provider` (compan
 - **Load shedding drains to 10**: When tick queue exceeds 100, engine drains oldest ticks until 10 remain (keeps newest). Never revert to single-tick-drop.
 - **PnL recording captures pre-fill state**: `_process_fills()` must read `before_qty`, `before_side`, `entry_price` BEFORE calling `pm.on_fill()`. Flipped positions (side change) must also be recorded.
 - **EOD squareoff bypasses risk**: Orders tagged `eod_squareoff` skip `_pre_trade.validate()`. Adding new bypass tags requires careful review.
+- **EOD squareoff tracks published, not filled**: `execute_squareoff()` counts `close_orders_published` (submitted to OMS), NOT confirmed fills. Fill confirmation arrives asynchronously via `fill_processing`. Summary includes `positions_still_open` count for monitoring.
 - **Kill switch sync bidirectional**: Engine `KillSwitchSync._listen()` handles BOTH trigger (`triggered=True` → `halt_engine()`) and reset (`triggered=False` → `resume_engine()`) from OMS. Filters by `source` to prevent feedback loops. `broadcast()` sends trigger, `broadcast_reset()` sends reset.
 - **Ack queue overflow metric**: `ACKS_DROPPED` counter tracks dropped order acks. Queue capacity is 100K (increased from 1K).
 - **Heartbeat intervals**: 3s check + 8s TTL (reduced from 5s/10s to minimize blind spot).
 - **Position snapshot v2**: `engine:positions:snapshot` Redis key has `"version": 2` with per-position entries. `_recover_positions()` handles v1 (logs warning) and v2 (full restore). Keep backward compat.
+- **Position recovery PnL warning**: If `daily_realized_pnl` is missing from a v2 snapshot with open positions, a WARNING is logged. Daily loss limits default to 0 (too permissive) until the next PnL event arrives.
 - **`publish_order()` return value**: Returns `bool`. ALL callers must check the return value -- unchecked returns silently drop failed orders.
 - **Signal sizing combined penalty**: `signal_service.py:handle_signal()` multiplies ML, regime, and correlation penalties into `combined_penalty`, then applies a single `max(1, int(qty * combined_penalty))`. Never apply sequential `int()` truncation per penalty — it cascades to zero.
 - **Engine tick loop ordering** (`_evaluate_tick`): regime detection -> ML safety (drift/anomaly) -> correlation update -> strategy eval. New pre-strategy checks must respect this order.

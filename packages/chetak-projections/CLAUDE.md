@@ -57,3 +57,5 @@ await consumer.start()
 - **historical_pnl table**: Must exist in `init.sql` (added 2026-02-23). TimescaleDB hypertable with `time` column.
 - **order_state_log table**: Also required in `init.sql` for state transition audit trail.
 - **Activation blocker**: Needs EventPublisher actively emitting events (currently active in forge) AND scribe container consuming (currently paused).
+- **Redis pipelines transactional**: All projection write pipelines use `pipeline(transaction=True)` for atomicity. Read-only pipelines (e.g., `get_open_orders` bulk fetch) use `transaction=False`. Do not mix.
+- **DLQ does NOT commit offset**: When a message exhausts retries and routes to DLQ, its Kafka offset is NOT committed. This ensures Kafka redelivers the message on consumer restart, giving projections a chance to heal. Prevents permanent blind spots in read-side state.

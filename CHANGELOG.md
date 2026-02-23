@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### P2 Forensic Audit Fixes (2026-02-24)
+
+Sprint-level hardening — 7 fixes across 4 services improving timeout safety, data integrity, and operational visibility.
+
+#### Fixed
+- **M-01**: Redis pipeline `execute()` now has 5s timeout — prevents indefinite hang during network partition (dispatcher.py)
+- **M-02**: Kafka `send()` now has 10s timeout — prevents indefinite hang during broker loss (dispatcher.py)
+- **H-03**: Circuit breaker re-enqueue failures now tracked via `TICKS_DROPPED` metric with `redis_circuit_requeue_full`/`kafka_circuit_requeue_full` reasons — previously silent data loss
+- **H-09**: Position recovery logs WARNING when `daily_realized_pnl` missing from snapshot — daily loss limits may be inaccurate until next PnL event
+- **M-13**: All projection write pipelines now use `pipeline(transaction=True)` — prevents partial Redis writes (e.g., hdel succeeds but delete fails)
+- **C-09**: Projection DLQ no longer commits Kafka offset — failed messages will be redelivered on consumer restart instead of creating permanent blind spots
+- **H-12**: EOD squareoff now tracks `close_orders_published` (not `closed_positions`) and reports `positions_still_open` — correctly distinguishes published orders from confirmed fills
+
 ### P1 Forensic Audit Fixes (2026-02-24)
 
 Hardening fixes for production reliability — all 8 items improve M2 paper trading safety.

@@ -41,6 +41,7 @@ from ..metrics import (
     REDIS_QUEUE_SIZE,
     REDIS_WRITE_ERRORS,
     REDIS_WRITES,
+    TICKS_DROPPED,
 )
 from ..models import NormalizedTick
 
@@ -324,11 +325,19 @@ class TieredDispatcher:
             if self._redis_breaker.is_open:
                 REDIS_BACKPRESSURE.inc()
                 # Re-enqueue batch items to avoid data loss
+                dropped = 0
                 for item in batch:
                     try:
                         self._redis_queue.put_nowait(item)
                     except asyncio.QueueFull:
-                        break  # queue full -- oldest items already there
+                        dropped = len(batch) - batch.index(item)
+                        break
+                if dropped > 0:
+                    TICKS_DROPPED.labels(broker="unknown", reason="redis_circuit_requeue_full").inc(dropped)
+                    logger.warning(
+                        "Redis circuit breaker re-enqueue: %d/%d items dropped (queue full)",
+                        dropped, len(batch),
+                    )
                 await asyncio.sleep(1.0)  # back off before retrying
                 continue
 
@@ -349,10 +358,14 @@ class TieredDispatcher:
                         maxlen=10_000,
                         approximate=True,
                     )
-                await pipe.execute()
+                await asyncio.wait_for(pipe.execute(), timeout=5.0)
                 REDIS_WRITES.inc()
                 REDIS_BATCH_SIZE.observe(len(batch))
                 self._redis_breaker.record_success()
+            except asyncio.TimeoutError:
+                logger.error("Redis pipeline timeout (batch=%d, timeout=5s)", len(batch))
+                REDIS_WRITE_ERRORS.inc()
+                self._redis_breaker.record_failure()
             except Exception:
                 logger.exception("Redis pipeline error (batch=%d)", len(batch))
                 REDIS_WRITE_ERRORS.inc()
@@ -384,15 +397,23 @@ class TieredDispatcher:
                 try:
                     self._kafka_queue.put_nowait((key, value))
                 except asyncio.QueueFull:
-                    pass  # queue full -- accept loss of oldest
+                    TICKS_DROPPED.labels(broker="unknown", reason="kafka_circuit_requeue_full").inc()
+                    logger.warning("Kafka circuit breaker re-enqueue failed (queue full)")
                 await asyncio.sleep(1.0)  # back off before retrying
                 continue
 
             try:
                 assert self._kafka_producer is not None
-                await self._kafka_producer.send(topic, value=value, key=key)
+                await asyncio.wait_for(
+                    self._kafka_producer.send(topic, value=value, key=key),
+                    timeout=10.0,
+                )
                 KAFKA_SENDS.inc()
                 self._kafka_breaker.record_success()
+            except asyncio.TimeoutError:
+                logger.error("Kafka send timeout (timeout=10s)")
+                KAFKA_SEND_ERRORS.inc()
+                self._kafka_breaker.record_failure()
             except Exception:
                 logger.exception("Kafka send error")
                 KAFKA_SEND_ERRORS.inc()

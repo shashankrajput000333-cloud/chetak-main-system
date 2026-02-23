@@ -71,7 +71,7 @@ class PositionView(BaseProjection):
             
         new_qty = current_qty + fill_qty
         
-        async with self.redis.pipeline() as pipe:
+        async with self.redis.pipeline(transaction=True) as pipe:
             # Update simple symbol -> quantity map
             if new_qty == 0:
                 pipe.hdel(key, event.symbol)
@@ -84,7 +84,7 @@ class PositionView(BaseProjection):
                     "last_update": str(event.timestamp),
                     "symbol": event.symbol
                 })
-            
+
             await pipe.execute()
             
         logger.info(
@@ -99,7 +99,7 @@ class PositionView(BaseProjection):
         key = f"positions:{event.user_id}"
         detail_key = f"position_details:{event.user_id}:{event.symbol}"
         
-        async with self.redis.pipeline() as pipe:
+        async with self.redis.pipeline(transaction=True) as pipe:
             if event.quantity == 0:
                 pipe.hdel(key, event.symbol)
                 pipe.delete(detail_key)
@@ -119,7 +119,7 @@ class PositionView(BaseProjection):
         key = f"positions:{event.user_id}"
         detail_key = f"position_details:{event.user_id}:{event.symbol}"
         
-        async with self.redis.pipeline() as pipe:
+        async with self.redis.pipeline(transaction=True) as pipe:
             pipe.hdel(key, event.symbol)
             pipe.delete(detail_key)
             await pipe.execute()

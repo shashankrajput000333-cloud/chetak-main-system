@@ -159,6 +159,8 @@ Previously `start_websocket()` blocked in the connect thread — when the WS die
 
 ## Gotchas
 
+- **Dispatcher timeouts**: Redis pipeline `execute()` has 5s timeout, Kafka `send()` has 10s timeout. Timeouts trigger circuit breaker failure recording. Never remove these — without them, a network partition hangs the writer loop indefinitely.
+- **Circuit breaker re-enqueue metrics**: When circuit breaker opens and re-enqueue fails (queue full), dropped items are counted via `TICKS_DROPPED` with reason `redis_circuit_requeue_full` or `kafka_circuit_requeue_full`. Monitor these for data loss.
 - **Kafka message keys**: Dispatcher sends compact keys `"t"` (timestamp), `"q"` (sequence), `"b"` (broker). Consumers must use these, NOT `"ts"`, `"seq"`, `"broker"`.
 - **gRPC broadcast short-circuit**: `broadcast_tick()` returns immediately when no subscribers (avoids protobuf allocation).
 - **Tick validation**: `_validate_tick()` runs 5 sanity checks (price>0, volume>=0, timestamp freshness, bid<=ask, deviation<20%). Invalid ticks are logged and dropped.

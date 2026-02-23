@@ -56,7 +56,7 @@ class OrderBookView(BaseProjection):
         open_orders_key = f"open_orders:{event.user_id}"
         detail_key = f"order_details:{event.order_id}"
         
-        async with self.redis.pipeline() as pipe:
+        async with self.redis.pipeline(transaction=True) as pipe:
             # Add to open orders set
             pipe.sadd(open_orders_key, event.order_id)
             
@@ -90,7 +90,7 @@ class OrderBookView(BaseProjection):
         is_fully_filled = not event.is_partial
         status = "FILLED" if is_fully_filled else "PARTIALLY_FILLED"
         
-        async with self.redis.pipeline() as pipe:
+        async with self.redis.pipeline(transaction=True) as pipe:
             pipe.hset(detail_key, mapping={
                 "status": status,
                 "remaining_quantity": str(event.remaining_quantity),
@@ -118,7 +118,7 @@ class OrderBookView(BaseProjection):
         detail_key = f"order_details:{event.order_id}"
         open_orders_key = f"open_orders:{event.user_id}"
         
-        async with self.redis.pipeline() as pipe:
+        async with self.redis.pipeline(transaction=True) as pipe:
             pipe.hset(detail_key, mapping={
                 "status": "CANCELLED",
                 "updated_at": str(event.timestamp),
@@ -133,7 +133,7 @@ class OrderBookView(BaseProjection):
         detail_key = f"order_details:{event.order_id}"
         open_orders_key = f"open_orders:{event.user_id}"
         
-        async with self.redis.pipeline() as pipe:
+        async with self.redis.pipeline(transaction=True) as pipe:
             pipe.hset(detail_key, mapping={
                 "status": "REJECTED",
                 "updated_at": str(event.timestamp),
@@ -151,8 +151,8 @@ class OrderBookView(BaseProjection):
         if not order_ids:
             return []
         
-        # Pipeline fetch all details
-        async with self.redis.pipeline() as pipe:
+        # Pipeline fetch all details (read-only, no transaction needed)
+        async with self.redis.pipeline(transaction=False) as pipe:
             for oid in order_ids:
                 pipe.hgetall(f"order_details:{oid.decode('utf-8')}")
             results = await pipe.execute()

@@ -95,13 +95,16 @@ class EODHandler:
         )
 
         cancelled_count = 0
-        closed_count = 0
+        published_count = 0
         errors = 0
 
         # Step 0: Cancel pending (unfilled) orders via OMS cancel channel
         cancelled_count = await self._cancel_pending_orders(engine)
 
         # Step 1: Close all open positions
+        # NOTE: published_count tracks orders SUBMITTED to OMS, not confirmed fills.
+        # Actual fill confirmation arrives asynchronously via fill_processing.
+        # Positions may remain open if OMS rejects or partially fills.
         for sid, pm in list(engine._position_managers.items()):
             for pos in pm.open_positions:
                 if pos.current_qty == 0:
@@ -121,9 +124,9 @@ class EODHandler:
                 try:
                     published = await engine.publish_order(order)
                     if published:
-                        closed_count += 1
+                        published_count += 1
                         logger.info(
-                            "EOD close: %s %s qty=%d @ %.2f (strategy=%s)",
+                            "EOD close published: %s %s qty=%d @ %.2f (strategy=%s)",
                             pos.symbol, exit_side.value, abs(pos.current_qty), price, sid,
                         )
                     else:
@@ -136,16 +139,29 @@ class EODHandler:
         # Step 2: Session cleanup -- reset daily counters
         self._cleanup_session(engine)
 
+        # Check for remaining open positions after publishing close orders
+        remaining_open = sum(
+            1 for _, pm in engine._position_managers.items()
+            for pos in pm.open_positions if pos.current_qty != 0
+        )
+        if remaining_open > 0 and published_count > 0:
+            logger.warning(
+                "EOD: %d close orders published but %d positions still open "
+                "(fills arrive asynchronously — monitor fill_processing for confirmation)",
+                published_count, remaining_open,
+            )
+
         summary = {
             "event": "eod_squareoff",
             "timestamp": int(now.timestamp() * 1000),
             "cancelled_orders": cancelled_count,
-            "closed_positions": closed_count,
+            "close_orders_published": published_count,
             "errors": errors,
+            "positions_still_open": remaining_open,
         }
         logger.warning(
-            "EOD square-off complete: cancelled=%d closed=%d errors=%d",
-            cancelled_count, closed_count, errors,
+            "EOD square-off complete: cancelled=%d close_published=%d errors=%d remaining_open=%d",
+            cancelled_count, published_count, errors, remaining_open,
         )
         return summary
 

@@ -79,6 +79,12 @@ class PositionRecoveryService:
                 if daily_rpnl is not None:
                     from decimal import Decimal
                     pm._daily_realized_pnl = Decimal(str(daily_rpnl))
+                elif count > 0:
+                    logger.warning(
+                        "Position recovery: daily_realized_pnl MISSING from snapshot for strategy=%s "
+                        "(defaulting to 0 — daily loss limits may be inaccurate until next PnL event)",
+                        sid,
+                    )
                 logger.info("Positions restored: strategy=%s count=%d", sid, count)
 
             if total_restored > 0:

@@ -169,7 +169,10 @@ class EventConsumer:
                     await self._send_to_dlq(msg, last_error)
                     if self._on_event_error:
                         self._on_event_error("retries_exhausted")
-                    pending_commits += 1
+                    # Do NOT increment pending_commits for DLQ messages.
+                    # This prevents offset commit so Kafka redelivers the message
+                    # after consumer restart, giving projections a chance to heal
+                    # once the underlying issue (Redis timeout, DB lock) resolves.
 
                 # Batch commit: flush every COMMIT_BATCH_SIZE messages
                 if pending_commits >= COMMIT_BATCH_SIZE:
