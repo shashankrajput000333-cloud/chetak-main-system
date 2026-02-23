@@ -180,18 +180,18 @@ class PgStrategyRepository(StrategyRepository):
             "risk_budget": strategy.risk_budget,
             "max_position_size": strategy.max_position_size,
         }
+        # created_at is TIMESTAMPTZ DEFAULT NOW() — let DB handle it.
         await self._pool.execute(
             """
             INSERT INTO strategies
-                (strategy_id, name, strategy_type, parameters, is_active, created_at)
-            VALUES ($1,$2,$3,$4,$5,$6)
+                (strategy_id, name, strategy_type, parameters, is_active)
+            VALUES ($1,$2,$3,$4,$5)
             """,
             strategy.strategy_id,
             strategy.name,
             strategy.strategy_type,
             json.dumps(parameters),
             strategy.enabled,
-            strategy.created_at or int(time.time() * 1000),
         )
 
     async def get_by_id(self, strategy_id: str) -> StrategyRecord | None:
@@ -269,9 +269,7 @@ class PgStrategyRepository(StrategyRepository):
         if not sets:
             return
 
-        sets.append(f"updated_at = ${idx}")
-        args.append(int(time.time() * 1000))
-        idx += 1
+        sets.append("updated_at = NOW()")
         args.append(strategy_id)
         query = f"UPDATE strategies SET {', '.join(sets)} WHERE strategy_id = ${idx}"
         await self._pool.execute(query, *args)
@@ -324,6 +322,16 @@ class PgStrategyRepository(StrategyRepository):
         return results
 
     @staticmethod
+    def _ts_to_epoch_ms(val: Any) -> int:
+        """Convert TIMESTAMPTZ to epoch milliseconds for the DTO."""
+        if val is None:
+            return 0
+        if isinstance(val, int):
+            return val
+        # datetime object from asyncpg
+        return int(val.timestamp() * 1000)
+
+    @staticmethod
     def _to_record(row: asyncpg.Record) -> StrategyRecord:
         # DB schema stores all config in a single `parameters` JSONB column.
         # Extract well-known fields, leave the rest as generic params.
@@ -340,8 +348,8 @@ class PgStrategyRepository(StrategyRepository):
             enabled=row.get("is_active", True),
             risk_budget=risk_budget,
             max_position_size=max_position_size,
-            created_at=row.get("created_at", 0),
-            updated_at=row.get("updated_at", 0),
+            created_at=PgStrategyRepository._ts_to_epoch_ms(row.get("created_at")),
+            updated_at=PgStrategyRepository._ts_to_epoch_ms(row.get("updated_at")),
         )
 
 

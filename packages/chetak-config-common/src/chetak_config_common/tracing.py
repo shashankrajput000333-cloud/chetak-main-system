@@ -29,14 +29,18 @@ _configured = False
 
 def configure_tracing(
     service_name: str,
-    otlp_endpoint: str = "http://tracer:4317",
+    otlp_endpoint: str = "",
     environment: str = "development",
 ) -> bool:
     """Initialize OpenTelemetry with OTLP gRPC exporter to Tempo.
 
     Returns True if tracing was successfully configured.
+    Pass empty string (default) to disable tracing.
     """
     global _tracer, _provider, _configured  # noqa: PLW0603
+
+    if not otlp_endpoint:
+        return False
 
     try:
         from opentelemetry import trace

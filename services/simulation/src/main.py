@@ -25,8 +25,10 @@ def create_app():
     """Create FastAPI application for simulation service."""
     config = SimulationConfig()
 
-    # OpenTelemetry distributed tracing (sends to Tempo via OTLP)
-    configure_tracing(service_name="chetak-simulation", otlp_endpoint="http://tracer:4317")
+    # OpenTelemetry distributed tracing (empty endpoint = disabled)
+    otlp_endpoint = getattr(config, "otlp_endpoint", "")
+    if otlp_endpoint:
+        configure_tracing(service_name="chetak-simulation", otlp_endpoint=otlp_endpoint)
     instrument_redis()
 
     # Use health app as base (provides /health, /ready, /metrics)

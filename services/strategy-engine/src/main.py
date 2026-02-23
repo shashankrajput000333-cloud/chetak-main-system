@@ -80,9 +80,10 @@ async def _load_strategies_from_db(config: EngineConfig) -> list[StrategyConfig]
 
 
 async def _run(config: EngineConfig) -> None:
-    # OpenTelemetry distributed tracing (sends to Tempo via OTLP)
-    otlp_endpoint = getattr(config, "otlp_endpoint", "") or "http://tracer:4317"
-    configure_tracing(service_name="chetak-strategy-engine", otlp_endpoint=otlp_endpoint)
+    # OpenTelemetry distributed tracing (empty endpoint = disabled)
+    otlp_endpoint = getattr(config, "otlp_endpoint", "")
+    if otlp_endpoint:
+        configure_tracing(service_name="chetak-strategy-engine", otlp_endpoint=otlp_endpoint)
     instrument_redis()
 
     engine = StrategyExecutionEngine(config)

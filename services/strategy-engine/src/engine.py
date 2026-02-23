@@ -311,7 +311,7 @@ class StrategyExecutionEngine:
     async def start(self) -> None:
         """Initialise all components."""
         configure_logging(service_name="chetak-strategy-engine", json_output=True)
-        configure_tracing(service_name="chetak-strategy-engine")
+        # Tracing is configured in main.py — skip duplicate call here
 
         ENGINE_INFO.info(
             {
