@@ -33,8 +33,8 @@ ignore = [
     "B905",
     # Empty method without abstract — many are optional hooks
     "B027",
-    # Non-PEP 604 annotations — not migrating now
-    "UP007", "UP046",
+    # Non-PEP 604 annotations/isinstance — not migrating now
+    "UP007", "UP038",
     # Global statement — used for module-level state (registries, singletons)
     "PLW0603",
     # Module import not at top — conditional/deferred imports are intentional
