@@ -1,0 +1,27 @@
+meta {
+  name: Strategy Builder
+  type: http
+  seq: 3
+}
+
+post {
+  url: {{base_url}}/options/strategy-builder
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{access_token}}
+}
+
+body:json {
+  {
+    "name": "Bull Call Spread",
+    "legs": [
+      {"option_type": "CE", "strike": 2500, "premium": 80, "qty": 1, "is_buy": true, "expiry": "2026-03-27"},
+      {"option_type": "CE", "strike": 2600, "premium": 30, "qty": 1, "is_buy": false, "expiry": "2026-03-27"}
+    ],
+    "description": "Bullish spread on NIFTY",
+    "lot_size": 50
+  }
+}

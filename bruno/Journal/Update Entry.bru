@@ -1,0 +1,22 @@
+meta {
+  name: Update Journal Entry
+  type: http
+  seq: 4
+}
+
+patch {
+  url: {{base_url}}/journal/{{entry_id}}
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{access_token}}
+}
+
+body:json {
+  {
+    "body": "Updated observation after market close",
+    "sentiment": "neutral"
+  }
+}

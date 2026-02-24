@@ -1,0 +1,15 @@
+meta {
+  name: Delete Strategy
+  type: http
+  seq: 5
+}
+
+delete {
+  url: {{base_url}}/strategies/{{strategy_id}}
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{access_token}}
+}

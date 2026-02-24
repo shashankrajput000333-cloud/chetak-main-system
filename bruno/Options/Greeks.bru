@@ -1,0 +1,27 @@
+meta {
+  name: Compute Greeks
+  type: http
+  seq: 1
+}
+
+post {
+  url: {{base_url}}/options/greeks
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{access_token}}
+}
+
+body:json {
+  {
+    "spot": 2500.0,
+    "strike": 2500.0,
+    "time_to_expiry": 0.08,
+    "volatility": 0.25,
+    "option_type": "CE",
+    "risk_free_rate": 0.065,
+    "dividend_yield": 0.01
+  }
+}

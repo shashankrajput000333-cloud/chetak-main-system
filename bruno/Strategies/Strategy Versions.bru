@@ -1,0 +1,15 @@
+meta {
+  name: Strategy Versions
+  type: http
+  seq: 6
+}
+
+get {
+  url: {{base_url}}/strategies/{{strategy_id}}/versions
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{access_token}}
+}

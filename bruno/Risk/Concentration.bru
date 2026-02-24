@@ -1,0 +1,15 @@
+meta {
+  name: Concentration
+  type: http
+  seq: 6
+}
+
+get {
+  url: {{base_url}}/risk/concentration
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{access_token}}
+}

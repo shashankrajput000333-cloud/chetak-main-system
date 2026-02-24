@@ -1,0 +1,19 @@
+meta {
+  name: Value at Risk
+  type: http
+  seq: 4
+}
+
+get {
+  url: {{base_url}}/risk/var
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{access_token}}
+}
+
+params:query {
+  ~lookback_days: 252
+}

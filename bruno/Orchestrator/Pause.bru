@@ -1,0 +1,19 @@
+meta {
+  name: Pause Strategy
+  type: http
+  seq: 3
+}
+
+post {
+  url: {{base_url}}/orchestrator/pause
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{access_token}}
+}
+
+params:query {
+  strategy_id: {{strategy_id}}
+}

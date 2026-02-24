@@ -1,0 +1,15 @@
+meta {
+  name: Pipeline Status
+  type: http
+  seq: 4
+}
+
+get {
+  url: {{base_url}}/market-data/status
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{access_token}}
+}

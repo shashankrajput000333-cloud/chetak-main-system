@@ -1,0 +1,23 @@
+meta {
+  name: Download Historical
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{base_url}}/market-data/download
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{access_token}}
+}
+
+body:json {
+  {
+    "symbol": "NSE:RELIANCE",
+    "broker": "fyers",
+    "days": 30
+  }
+}

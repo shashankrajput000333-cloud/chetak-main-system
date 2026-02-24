@@ -1,0 +1,15 @@
+meta {
+  name: Token Status
+  type: http
+  seq: 5
+}
+
+get {
+  url: {{base_url}}/brokers/{{broker_name}}/token-status
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{access_token}}
+}

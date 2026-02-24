@@ -1,0 +1,15 @@
+meta {
+  name: Live PnL
+  type: http
+  seq: 6
+}
+
+get {
+  url: {{base_url}}/trading/live-pnl
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{access_token}}
+}

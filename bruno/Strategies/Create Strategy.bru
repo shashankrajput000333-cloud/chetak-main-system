@@ -1,0 +1,29 @@
+meta {
+  name: Create Strategy
+  type: http
+  seq: 3
+}
+
+post {
+  url: {{base_url}}/strategies/
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{access_token}}
+}
+
+body:json {
+  {
+    "name": "Test Strategy",
+    "strategy_type": "ema_crossover",
+    "symbols": ["NSE:TCS"],
+    "params": {
+      "fast": 9,
+      "slow": 21
+    },
+    "risk_budget": 50000,
+    "max_position_size": 100
+  }
+}

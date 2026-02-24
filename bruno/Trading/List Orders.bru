@@ -1,0 +1,20 @@
+meta {
+  name: List Orders
+  type: http
+  seq: 2
+}
+
+get {
+  url: {{base_url}}/trading/orders
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{access_token}}
+}
+
+params:query {
+  ~symbol: NSE:RELIANCE
+  ~status: OPEN
+}

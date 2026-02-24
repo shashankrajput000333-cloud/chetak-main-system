@@ -1,0 +1,26 @@
+meta {
+  name: Bracket Order
+  type: http
+  seq: 1
+}
+
+post {
+  url: {{base_url}}/advanced-orders/bracket
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{access_token}}
+}
+
+body:json {
+  {
+    "symbol": "NSE:RELIANCE",
+    "side": "BUY",
+    "qty": 1,
+    "entry_price": 2500.0,
+    "stop_loss": 2450.0,
+    "target": 2580.0
+  }
+}

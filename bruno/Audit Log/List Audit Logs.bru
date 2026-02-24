@@ -1,0 +1,22 @@
+meta {
+  name: List Audit Logs
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{base_url}}/audit-log/
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{access_token}}
+}
+
+params:query {
+  ~page: 1
+  ~page_size: 50
+  ~action: login
+  ~username: admin
+}

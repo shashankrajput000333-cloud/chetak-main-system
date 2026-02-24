@@ -1,0 +1,19 @@
+meta {
+  name: List Backtests
+  type: http
+  seq: 3
+}
+
+get {
+  url: {{base_url}}/backtest/
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{access_token}}
+}
+
+params:query {
+  ~limit: 20
+}

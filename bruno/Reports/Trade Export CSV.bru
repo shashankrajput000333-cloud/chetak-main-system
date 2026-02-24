@@ -1,0 +1,21 @@
+meta {
+  name: Trade Export CSV
+  type: http
+  seq: 2
+}
+
+get {
+  url: {{base_url}}/reports/trades/export
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{access_token}}
+}
+
+params:query {
+  ~start_date: 2026-01-01
+  ~end_date: 2026-02-24
+  ~strategy_id: ema-crossover-1
+}

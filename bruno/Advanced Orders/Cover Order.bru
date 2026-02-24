@@ -1,0 +1,25 @@
+meta {
+  name: Cover Order
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{base_url}}/advanced-orders/cover
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{access_token}}
+}
+
+body:json {
+  {
+    "symbol": "NSE:RELIANCE",
+    "side": "BUY",
+    "qty": 1,
+    "price": 2500.0,
+    "stop_loss": 2450.0
+  }
+}

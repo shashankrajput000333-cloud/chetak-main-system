@@ -1,0 +1,15 @@
+meta {
+  name: Margin Utilization
+  type: http
+  seq: 4
+}
+
+get {
+  url: {{base_url}}/reports/margin
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{access_token}}
+}

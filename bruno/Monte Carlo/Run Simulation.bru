@@ -1,0 +1,31 @@
+meta {
+  name: Run Monte Carlo
+  type: http
+  seq: 1
+}
+
+post {
+  url: {{base_url}}/monte-carlo/run
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{access_token}}
+}
+
+body:json {
+  {
+    "trade_pnls": [100, -50, 200, -30, 150, -80, 120, -40, 90, -60],
+    "num_simulations": 1000,
+    "initial_capital": 1000000,
+    "ruin_threshold": 0.5,
+    "num_trades_forward": 100
+  }
+}
+
+script:post-response {
+  if (res.body && res.body.result_uid) {
+    bru.setEnvVar("result_uid", res.body.result_uid);
+  }
+}

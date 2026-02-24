@@ -1,0 +1,15 @@
+meta {
+  name: Fundamentals
+  type: http
+  seq: 5
+}
+
+get {
+  url: {{base_url}}/market-data/fundamentals/NSE:RELIANCE
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{access_token}}
+}

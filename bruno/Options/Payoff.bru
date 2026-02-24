@@ -1,0 +1,26 @@
+meta {
+  name: Payoff Diagram
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{base_url}}/options/payoff
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{access_token}}
+}
+
+body:json {
+  {
+    "legs": [
+      {"option_type": "CE", "strike": 2500, "premium": 80, "qty": 1, "is_buy": true, "lot_size": 50}
+    ],
+    "spot": 2500.0,
+    "range_pct": 10,
+    "num_points": 50
+  }
+}

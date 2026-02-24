@@ -1,0 +1,32 @@
+meta {
+  name: Run Backtest
+  type: http
+  seq: 1
+}
+
+post {
+  url: {{base_url}}/backtest/run
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{access_token}}
+}
+
+body:json {
+  {
+    "strategy_name": "ema_crossover",
+    "symbols": ["NSE:RELIANCE"],
+    "start_date": "2025-01-01",
+    "end_date": "2025-12-31",
+    "initial_capital": 1000000,
+    "params": {"fast": 9, "slow": 21}
+  }
+}
+
+script:post-response {
+  if (res.body && res.body.result_uid) {
+    bru.setEnvVar("result_uid", res.body.result_uid);
+  }
+}

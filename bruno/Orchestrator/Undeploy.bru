@@ -1,0 +1,19 @@
+meta {
+  name: Undeploy Strategy
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{base_url}}/orchestrator/undeploy
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{access_token}}
+}
+
+params:query {
+  strategy_id: {{strategy_id}}
+}

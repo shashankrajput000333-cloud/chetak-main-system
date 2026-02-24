@@ -1,0 +1,24 @@
+meta {
+  name: Update Strategy
+  type: http
+  seq: 4
+}
+
+patch {
+  url: {{base_url}}/strategies/{{strategy_id}}
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{access_token}}
+}
+
+body:json {
+  {
+    "params": {
+      "fast": 12,
+      "slow": 26
+    }
+  }
+}

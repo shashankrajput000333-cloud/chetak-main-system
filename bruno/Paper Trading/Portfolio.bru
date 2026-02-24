@@ -1,0 +1,15 @@
+meta {
+  name: Portfolio
+  type: http
+  seq: 3
+}
+
+get {
+  url: {{base_url}}/paper-trading/{{session_id}}/portfolio
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{access_token}}
+}

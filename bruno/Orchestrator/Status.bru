@@ -1,0 +1,15 @@
+meta {
+  name: Orchestrator Status
+  type: http
+  seq: 5
+}
+
+get {
+  url: {{base_url}}/orchestrator/status
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{access_token}}
+}

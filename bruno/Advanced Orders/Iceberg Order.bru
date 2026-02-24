@@ -1,0 +1,25 @@
+meta {
+  name: Iceberg Order
+  type: http
+  seq: 4
+}
+
+post {
+  url: {{base_url}}/advanced-orders/iceberg
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{access_token}}
+}
+
+body:json {
+  {
+    "symbol": "NSE:RELIANCE",
+    "side": "BUY",
+    "qty": 100,
+    "price": 2500.0,
+    "chunk_size": 10
+  }
+}

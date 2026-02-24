@@ -1,0 +1,30 @@
+meta {
+  name: Start Paper Session
+  type: http
+  seq: 1
+}
+
+post {
+  url: {{base_url}}/paper-trading/start
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{access_token}}
+}
+
+body:json {
+  {
+    "strategy_name": "ema_crossover",
+    "strategy_params": {"fast": 9, "slow": 21},
+    "symbols": ["NSE:RELIANCE"],
+    "initial_capital": 1000000
+  }
+}
+
+script:post-response {
+  if (res.body && res.body.session_id) {
+    bru.setEnvVar("session_id", res.body.session_id);
+  }
+}

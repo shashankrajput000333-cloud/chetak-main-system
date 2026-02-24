@@ -1,0 +1,15 @@
+meta {
+  name: Get Strategy
+  type: http
+  seq: 2
+}
+
+get {
+  url: {{base_url}}/strategies/{{strategy_id}}
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{access_token}}
+}

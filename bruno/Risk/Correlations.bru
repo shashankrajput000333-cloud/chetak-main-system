@@ -1,0 +1,15 @@
+meta {
+  name: Correlations
+  type: http
+  seq: 7
+}
+
+get {
+  url: {{base_url}}/risk/correlations
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{access_token}}
+}

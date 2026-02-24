@@ -1,0 +1,15 @@
+meta {
+  name: Session Status
+  type: http
+  seq: 2
+}
+
+get {
+  url: {{base_url}}/paper-trading/{{session_id}}/status
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{access_token}}
+}

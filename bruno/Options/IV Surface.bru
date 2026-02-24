@@ -1,0 +1,27 @@
+meta {
+  name: IV Surface
+  type: http
+  seq: 4
+}
+
+post {
+  url: {{base_url}}/options/iv-surface
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{access_token}}
+}
+
+body:json {
+  {
+    "chain": [
+      {"strike": 2400, "expiry_days": 30, "price": 120.5, "option_type": "CE"},
+      {"strike": 2500, "expiry_days": 30, "price": 80.0, "option_type": "CE"},
+      {"strike": 2600, "expiry_days": 30, "price": 30.0, "option_type": "CE"}
+    ],
+    "spot": 2500.0,
+    "risk_free_rate": 0.065
+  }
+}

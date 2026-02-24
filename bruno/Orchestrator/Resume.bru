@@ -1,0 +1,19 @@
+meta {
+  name: Resume Strategy
+  type: http
+  seq: 4
+}
+
+post {
+  url: {{base_url}}/orchestrator/resume
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{access_token}}
+}
+
+params:query {
+  strategy_id: {{strategy_id}}
+}

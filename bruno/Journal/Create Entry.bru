@@ -1,0 +1,31 @@
+meta {
+  name: Create Journal Entry
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{base_url}}/journal/
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{access_token}}
+}
+
+body:json {
+  {
+    "title": "EMA crossover observation",
+    "body": "Noticed strong momentum on RELIANCE after 9/21 crossover",
+    "strategy_id": "ema-crossover-1",
+    "tags": ["momentum", "observation"],
+    "sentiment": "bullish"
+  }
+}
+
+script:post-response {
+  if (res.body && res.body.id) {
+    bru.setEnvVar("entry_id", res.body.id);
+  }
+}

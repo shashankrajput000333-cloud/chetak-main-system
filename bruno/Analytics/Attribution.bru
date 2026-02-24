@@ -1,0 +1,20 @@
+meta {
+  name: PnL Attribution
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{base_url}}/analytics/attribution
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{access_token}}
+}
+
+params:query {
+  ~start_date: 2026-01-01
+  ~end_date: 2026-02-24
+}

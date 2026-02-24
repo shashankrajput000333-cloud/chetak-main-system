@@ -1,0 +1,15 @@
+meta {
+  name: Stop Session
+  type: http
+  seq: 4
+}
+
+post {
+  url: {{base_url}}/paper-trading/{{session_id}}/stop
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{access_token}}
+}

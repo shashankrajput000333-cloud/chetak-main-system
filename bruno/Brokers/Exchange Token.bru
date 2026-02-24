@@ -1,0 +1,23 @@
+meta {
+  name: Exchange Token
+  type: http
+  seq: 4
+}
+
+post {
+  url: {{base_url}}/brokers/{{broker_name}}/exchange-token
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{access_token}}
+}
+
+body:json {
+  {
+    "broker": "{{broker_name}}",
+    "code": "AUTH_CODE_HERE",
+    "redirect_uri": "http://localhost:8000/callback"
+  }
+}

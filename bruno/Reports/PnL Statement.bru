@@ -1,0 +1,15 @@
+meta {
+  name: PnL Statement
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{base_url}}/reports/pnl
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{access_token}}
+}

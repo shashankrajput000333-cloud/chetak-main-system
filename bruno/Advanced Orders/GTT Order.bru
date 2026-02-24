@@ -1,0 +1,25 @@
+meta {
+  name: GTT Order
+  type: http
+  seq: 3
+}
+
+post {
+  url: {{base_url}}/advanced-orders/gtt
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{access_token}}
+}
+
+body:json {
+  {
+    "symbol": "NSE:RELIANCE",
+    "side": "BUY",
+    "qty": 1,
+    "trigger_price": 2400.0,
+    "limit_price": 2410.0
+  }
+}

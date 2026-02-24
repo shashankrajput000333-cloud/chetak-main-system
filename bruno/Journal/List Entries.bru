@@ -1,0 +1,20 @@
+meta {
+  name: List Journal Entries
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{base_url}}/journal/
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{access_token}}
+}
+
+params:query {
+  ~strategy_id: ema-crossover-1
+  ~limit: 50
+}

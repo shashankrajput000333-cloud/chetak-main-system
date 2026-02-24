@@ -1,0 +1,27 @@
+meta {
+  name: Stress Test
+  type: http
+  seq: 5
+}
+
+post {
+  url: {{base_url}}/risk/stress-test
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{access_token}}
+}
+
+body:json {
+  {
+    "scenarios": [
+      {
+        "name": "Market Crash -10%",
+        "description": "Broad market decline",
+        "shocks": {"NSE:RELIANCE": -0.10, "NSE:HDFCBANK": -0.12}
+      }
+    ]
+  }
+}
