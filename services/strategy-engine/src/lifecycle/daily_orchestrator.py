@@ -201,9 +201,19 @@ class DailyOrchestrator:
         #    operator override to prevent cascading day-over-day losses.
         try:
             _SAFE_HALT_REASONS = {"system:shutdown", "eod", "system:post_market", ""}
+
+            def _is_safe_halt(reason: str) -> bool:
+                """Check if halt reason is safe to auto-clear at pre-market."""
+                if reason in _SAFE_HALT_REASONS:
+                    return True
+                # Health monitor pauses are transient — auto-clear daily
+                if reason.startswith("Health monitor:"):
+                    return True
+                return False
+
             if engine.kill_switch.is_engine_halted():
                 reason = engine.kill_switch.halt_reason
-                if reason in _SAFE_HALT_REASONS:
+                if _is_safe_halt(reason):
                     engine.kill_switch.resume_engine()
                     logger.info("Kill switch auto-cleared (reason=%s)", reason)
                 else:
@@ -213,8 +223,9 @@ class DailyOrchestrator:
                     )
             for sid in list(engine.kill_switch.halted_strategies):
                 strat_reason = engine.kill_switch.strategy_halt_reason(sid)
-                if strat_reason in _SAFE_HALT_REASONS:
+                if _is_safe_halt(strat_reason):
                     engine.kill_switch.resume_strategy(sid)
+                    logger.info("Strategy %s kill switch auto-cleared (reason=%s)", sid, strat_reason)
         except Exception:
             logger.exception("PRE-MARKET: Failed to reset kill switch")
 

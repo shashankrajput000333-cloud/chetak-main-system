@@ -200,6 +200,8 @@ class HealthMonitor:
             self._on_halt(health)
         elif health.level == HealthLevel.PAUSED:
             self._on_pause(health)
+        elif health.level == HealthLevel.HEALTHY and old_level >= HealthLevel.PAUSED:
+            self._on_recovery(health, old_level)
 
     def _on_pause(self, health: StrategyHealth) -> None:
         """Handle PAUSED level: halt strategy via kill switch."""
@@ -237,6 +239,19 @@ class HealthMonitor:
                 self._auto_restart(health.strategy_id),
                 name=f"auto-restart-{health.strategy_id}",
             )
+
+    def _on_recovery(self, health: StrategyHealth, old_level: HealthLevel) -> None:
+        """Handle recovery from PAUSED/HALTED -> HEALTHY: resume kill switch."""
+        ks = self._engine.kill_switch
+        if ks.is_strategy_halted(health.strategy_id):
+            reason = ks.strategy_halt_reason(health.strategy_id)
+            if reason.startswith("Health monitor:"):
+                ks.resume_strategy(health.strategy_id)
+                logger.info(
+                    "Strategy %s auto-resumed (%s -> HEALTHY)",
+                    health.strategy_id,
+                    old_level.name,
+                )
 
     async def _auto_restart(self, strategy_id: str) -> None:
         """Undeploy, wait, and redeploy a strategy with fresh state."""
