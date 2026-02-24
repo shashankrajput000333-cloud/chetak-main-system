@@ -1,7 +1,7 @@
 # Roadmap
 
-**Current Milestone:** M1 — First Docker Startup
-**Status:** COMPLETE
+**Current Milestone:** M2 — Paper Trading
+**Status:** ~95% COMPLETE (pending live market-day observation)
 
 ---
 
@@ -9,6 +9,7 @@
 
 **Goal:** Full stack boots, health checks pass, API responds, no crashes
 **Target:** All 15 containers healthy with seed data loaded
+**Status:** COMPLETE (2026-02-23)
 
 ### Features
 
@@ -64,7 +65,7 @@
 - 27/27 GET endpoints return HTTP 200 (all endpoint groups tested)
 - Fixed 9 missing DB tables (init.sql out of sync with Alembic migrations 002 + 003)
 - Fixed `Database.instance()` bug in market_data.py (nonexistent method → DI pattern)
-- DB now has 25 tables (was 16); all reporting, backtest, walk-forward, paper-trading endpoints functional
+- DB now has 34 tables (was 16); all reporting, backtest, walk-forward, paper-trading endpoints functional
 
 ---
 
@@ -72,28 +73,74 @@
 
 **Goal:** Engine executes strategies with simulated fills, PnL tracking works end-to-end
 **Target:** 1 full market day in paper mode with no crashes
+**Status:** ~95% COMPLETE — all infrastructure built, first lifecycle day passed, awaiting live market-day order observation
 
 ### Features
 
-**Fyers Paper Mode** - PLANNED
+**Fyers Paper Mode** - COMPLETE
 
-- Configure Fyers sandbox/paper credentials
-- Verify tick stream from Fyers WebSocket → gRPC → engine
-- Paper mode fills (OrderPublisher._simulate_fill)
-- Position tracking, PnL recording, trade journal entries
+- Fyers TOTP auto-login wired in scout (6-step `fyers_auth.py`)
+- Tick stream verified: Fyers WebSocket → gRPC → engine (~34/s live, ~12/s gRPC)
+- Paper mode fills via `OrderPublisher._simulate_fill`
+- Position tracking + PnL recording + trade journal entries wired
+- Signal → order pipeline fixed: `on_signal()` default returns `OrderRequest(quantity=0)` for adaptive sizer (was silently dropping all signals for 9 days)
+- Anomaly detector feature normalization: 8 relative features replacing 11 raw (Mahalanobis scale fix)
 
-**Daily Lifecycle Validation** - PLANNED
+**Daily Lifecycle Validation** - COMPLETE
 
-- Pre-market phase: strategy reload, position recovery
-- Market open: strategies activate, process ticks, generate signals
-- EOD: squareoff with 30s timeout, PnL snapshot
-- Post-market: deactivate, position snapshot v2
+- First full market day passed 2026-02-24: market_open → eod (15:15) → post_market (15:30)
+- Pre-market: strategy reload from DB, position recovery from Redis snapshot, indicator warmup
+- Market open: strategies activate, tick processing, signal generation
+- EOD: squareoff with 30s timeout, PnL snapshot, cancel ack channel
+- Post-market: deactivate, position snapshot v2, PerformanceStore save
+- 651K ticks persisted, OHLCV pipeline running (1m → 5m → 15m → 1h → daily)
+- HistoricalWriter crash fixed (epoch-ms → datetime for asyncpg TIMESTAMPTZ)
+- Celery Beat enabled (`-B` flag + `-Q` all queues)
 
-**Monitoring & Alerts** - PLANNED
+**OHLCV Pipeline** - COMPLETE
 
-- Grafana dashboards: order flow, PnL, latency histograms
-- Prometheus alert rules: kill switch triggers, fill failures, queue backpressure
-- Telegram bot: /status command returns live system state
+- Higher-timeframe tables: `ohlcv_5m`, `ohlcv_15m`, `ohlcv_1h`, `ohlcv_daily` in init.sql
+- Hypertable partitioning + compression enabled
+- Worker aggregation: 1m ticks → ohlcv_1m (60s) → higher TFs (re-aggregate from 1m)
+- Celery Beat schedules: 15m, 1h, daily aggregation
+
+**Monitoring & Alerts** - COMPLETE
+
+- 5 Grafana dashboards (Overview, Order Flow, Strategy & Risk, Feed Pipeline, Workers & Simulation)
+- Paper trading dashboard: 25 panels — system health, tick pipeline, orders/fills, P&L/risk, strategy status
+- 8 Prometheus trading alert rules: tick queue, fill processing, strategy paused, broker disconnect, no ticks, publish failures, drop rate, gRPC backpressure
+- Telegram bot: `/pnl`, `/positions`, `/kill`, `/status` commands operational
+
+**Platform Hardening** - COMPLETE
+
+- Platform audit: 3 CRITICAL + 14 HIGH findings fixed (3d2e75e)
+- Forensic flow audit: 41 issues identified, 22 fixed (P0 5/5, P1 8/8, P2 9/12)
+- Cross-service order flow wiring: OMS heartbeat, orders:ack feedback loop, config hot-reload, fill price precision
+- Shared broker token cache: IdentityService (scout stores → forge reads + subscribes)
+- 4 broker adapters: field mappings verified against SDK source, dynamic subscription wired
+
+**Frontend API Integration** - COMPLETE
+
+- 9 new backend endpoints: position close, strategy enable/disable/metrics, broker credentials/test, instrument search, dashboard summary, admin kill-switch alias
+- Enriched response schemas: StrategyResponse, OrderListItem, PositionItem, Orchestrator status
+- WebSocket relay: tick relay (Redis DB 1 → WS) + fill relay (Redis DB 5 → WS positions channel)
+
+### Remaining
+
+**Live Market-Day Observation** - PENDING
+
+- Run during NSE trading hours and confirm paper orders flow end-to-end
+- Verify: strategy generates signal → on_signal → OrderRequest → OMS → paper fill → PnL recorded
+- This is a passive observation, not a code change
+
+**Known Gaps (non-blocking for M2, carry to M3)**
+
+- 9 new frontend integration endpoints lack dedicated tests (backend stays at 202)
+- `smoke-test-api.sh` needs update for 3 new GET endpoints
+- DriftMonitor inactive (no reference data → returns 1.0 penalty)
+- Funds → MarginSimulator not wired (hardcoded 15% rate)
+- EOD handler fires twice (harmless — cancel acks idempotent)
+- 3 P2 forensic audit items deferred: Kafka overflow buffer (C-02), gRPC backpressure (H-01), Kafka-first writes (H-07)
 
 ---
 
@@ -101,17 +148,20 @@
 
 **Goal:** Real orders placed and filled via Fyers with all risk checks active
 **Target:** 1 week of profitable or break-even trading with full audit trail
+**Status:** PLANNED
 
 ### Features
 
 **Broker Auth Flow** - PLANNED
 
-- Wire IdentityService refresher callback for Fyers
+- Wire IdentityService refresher callback for Fyers (proactive token refresh before expiry)
 - Implement Fyers token refresh (currently NotImplementedError)
 - Test auto-login during market hours reconnection
 
 **Risk Hardening** - PLANNED
 
+- Wire `get_funds()` into MarginSimulator (replace hardcoded 15% rate)
+- Wire `get_funds()` into RiskContextBuilder (replace hardcoded 20L capital)
 - Verify margin simulator with real Fyers margin requirements
 - Stress-test kill switch sync (OMS ↔ Engine bidirectional)
 - Verify OTR calculator produces correct metrics for SEBI
@@ -124,8 +174,15 @@
 
 **Broker Adapter Resilience** - PLANNED
 
-- Retry/backoff for transient HTTP errors in Fyers adapter
+- Retry/backoff for transient HTTP errors in Fyers adapter (429, 5xx)
 - GrpcOMSGateway implementation (for OMS_MODE=remote, future multi-host)
+
+**Deferred Architecture Items** - PLANNED
+
+- C-02: Kafka secondary overflow buffer
+- H-01: gRPC backpressure queued model
+- H-07: Kafka-first write pattern (event sourcing purity)
+- DriftMonitor auto-reference from training data
 
 ---
 
