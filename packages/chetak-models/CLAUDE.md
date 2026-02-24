@@ -23,7 +23,7 @@ Immutable DTO layer shared by all 7 services. Zero external dependencies. Define
 | `strategy.py` | `StrategyConfig`, `StrategyState` (enum) | State machine: pending→deploying→active→paused→stopping→stopped→error |
 | `kill_switch.py` | `GlobalHaltProtocol` (Protocol), `KillSwitchSource`, `KillSwitchSyncMessage` | Protocol enables duck-typing for OMS + Engine |
 | `fundamental.py` | `FundamentalData` (frozen) | P/E, P/B, market cap, sector, 52-week ranges |
-| `market_calendar.py` | `MarketCalendar` (ABC), `IndianMarketCalendar`, `USMarketCalendar`, `CryptoCalendar` | NSE holidays hardcoded 2024-2026, update annually |
+| `market_calendar.py` | `MarketCalendar` (ABC), `IndianMarketCalendar`, `USMarketCalendar`, `CryptoCalendar` | NSE holidays hardcoded through 2026; add 2027+ holidays before Jan 1 |
 | `enums.py` | `SignalType`, `OrderSide`, `OrderType`, `ProductType` | All `(str, Enum)` — serialize directly to JSON |
 
 ## Gotchas

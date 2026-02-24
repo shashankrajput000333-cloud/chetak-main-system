@@ -77,6 +77,35 @@ All 4 adapters in `oms/execution/adapters/` implement the `BrokerExecutionBase` 
 - **market_data.py pool access**: Uses `_get_pool(request)` helper, not repository DI. Do NOT use `Database.instance()` -- that method does not exist.
 - **Strategy repository JSONB mapping**: `postgres.py:_to_record()` extracts `symbols`, `risk_budget`, `max_position_size` from `parameters` JSONB via `pop()`. `insert()` merges all fields INTO `parameters` JSONB. `update()` fetches current JSONB, merges changes, writes back. The DB has NO `symbols`, `params`, `enabled` columns — only `parameters` (JSONB) and `is_active` (boolean). `list_strategies(enabled=True)` queries `WHERE is_active = $1`.
 - **Broker `connected` = has_token AND available**: `brokers.py:list_brokers()` cross-references `request.app.state.broker_tokens` with `BrokerSelector.is_available`. A broker without a token in the store shows `connected: false` even if scoring metrics look healthy.
+- **Runtime broker credentials are in-memory**: `PUT /brokers/{name}/credentials` stores in `_runtime_broker_credentials` module dict — lost on restart. `_get_broker_credentials()` checks runtime dict first, then env vars. Future: persist to DB or vault.
+- **Instrument search uses raw pool**: `instruments.py` uses `request.app.state.pool.fetch()` directly (not a repository). ILIKE search on `symbol` and `name` columns in `instruments` table.
+
+## Frontend Integration Endpoints (added 5ec0a8f)
+
+Schema enrichments (additive — no fields removed, all new fields have defaults):
+
+| Endpoint | New Response Fields |
+|----------|-------------------|
+| `GET /strategies` | `id`, `type`, `parameters`, `created_at`, `updated_at` (aliases for existing data) |
+| `GET /trading/orders` | `id`, `price` (paisa/100), `strategy_id`, `created_at`, `updated_at` |
+| `GET /trading/positions` | `avg_price`, `avg_entry` (paisa/100), `ltp`, `pnl`, `pnl_percent` (nullable) |
+| `GET /orchestrator/status` | `subscriptions: []`, `conflicts: []`, `total_strategies` |
+
+New endpoints:
+
+| Endpoint | Purpose |
+|----------|---------|
+| `POST /trading/positions/{symbol}/close` | Close position via counter-order (aggregates fills, submits market order) |
+| `POST /strategies/{id}/enable` | Convenience wrapper → `update(enabled=True)` |
+| `POST /strategies/{id}/disable` | Convenience wrapper → `update(enabled=False)` |
+| `GET /strategies/{id}/metrics` | Per-strategy PnL/win-rate from `analytics.trade_journal` |
+| `PUT /brokers/{name}/credentials` | Runtime credential storage (api_key, api_secret, totp_secret) |
+| `POST /brokers/{name}/test` | Broker connection test (validates credentials) |
+| `GET /instruments/search` | ILIKE search on `instruments` table (q, exchange, segment params) |
+| `GET /dashboard/summary` | Aggregate: strategies + orders + positions + kill switch status |
+| `GET /admin/kill-switch` | Alias for `/risk/kill-switch/status` |
+
+WebSocket broadcast enrichments: `place_order` and `cancel_order` broadcasts now include `id`, `price`, `created_at` fields.
 
 ## Cross-Service Wiring (main.py lifespan)
 
@@ -90,6 +119,8 @@ All 4 adapters in `oms/execution/adapters/` implement the `BrokerExecutionBase` 
 | `orders:state` publisher | `orders:state` (Redis DB 5) | OMS → Engine/Frontend | Order state transitions |
 | `orders:fill` publisher | `orders:fill` (Redis DB 5) | OMS → Engine | Fill notifications |
 | `config:strategy_updated` | Redis DB 2 | Backend PATCH → Engine | Live strategy param hot-reload |
+| `tick-relay` | `ticks:*` (Redis DB 1) | Scout → WS clients | Relays ticks to frontend WebSocket `symbol` subscribers |
+| `fill-relay` | `orders:fill` (Redis DB 5) | OMS → WS clients | Relays fills to frontend WebSocket `positions` channel |
 
 - **OMS heartbeat interval**: 3s write, 8s TTL. Engine reads `oms:heartbeat` every 3s; if missing, `_oms_available=False`.
 - **Fill event precision**: `fill_tracker.py` sends `str(Decimal)` for `fill_price`, `avg_fill_price`, `fees` — preserves paisa precision for SEBI audit trail. Consumer uses `Decimal(str(value))` or `float(value)`.

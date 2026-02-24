@@ -45,7 +45,7 @@ class BaseStrategy(ABC):
     async def on_stop(self) -> None: ...
 
     # Optional (override if needed):
-    async def on_signal(self, signal: Signal) -> None: ...
+    def on_signal(self, signal: Signal) -> OrderRequest | None: ...  # Default: OrderRequest(quantity=0) for adaptive sizing
     async def on_fill(self, fill) -> None: ...
     async def on_exit_signal(self, symbol: str) -> Signal | None: ...
     async def on_eod(self) -> None: ...  # Called at 15:15 IST
@@ -111,6 +111,7 @@ class MyStrategy(BaseStrategy):
 ## Gotchas
 
 ### Strategy Development
+- **`on_signal()` returns OrderRequest**: Default returns `OrderRequest(quantity=0)` which tells the adaptive sizer to compute quantity. Override to set explicit quantity. Returning `None` silently drops the signal (was a 9-day bug pre-bf2e03b). All 8 builtin strategies rely on the default.
 - **`_indicator_state` pattern**: All 8 builtin strategies MUST use `self._indicator_state or self._indicator_engine.on_tick(tick)`. Engine injects shared indicators per tick. If you skip this check, backtesting breaks (backtester doesn't inject shared state).
 - **`get_param()` helper**: Use `self.get_param("fast_period", 9)` for safe config access with defaults. Never raw `self.config["key"]` which throws on missing keys.
 - **`required_deps` tuple**: Strategies declare DI dependencies. Engine injects from `_dep_registry`. Available: `model_server` (ML inference), `fundamental_provider` (company financials). Missing deps log warning, not crash.

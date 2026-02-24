@@ -69,7 +69,7 @@ Dockerfile.deps-base
 
 ## TimescaleDB (init.sql)
 
-### Schema Layout (4 schemas, 25 tables)
+### Schema Layout (4 schemas, 34 tables)
 
 | Schema | Tables | Purpose |
 |--------|--------|---------|
