@@ -12,7 +12,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from typing import TYPE_CHECKING
+
+from chetak_infra_common import BrokerSession, IdentityService
 
 from ..config import (
     FeedConfig,
@@ -58,6 +61,12 @@ class BrokerConnectionManager:
         self._symbol_broker_map: dict[str, str] = {}
         # Dedup: track already-subscribed symbols to avoid duplicate broker calls
         self._subscribed_symbols: set[str] = set()
+        # Shared broker token cache (IdentityService) -- set via set_identity_service()
+        self._identity: IdentityService | None = None
+
+    def set_identity_service(self, identity: IdentityService) -> None:
+        """Inject IdentityService for cross-service broker token sharing."""
+        self._identity = identity
 
     # ── Lifecycle ──────────────────────────────────────────────────────
 
@@ -89,14 +98,33 @@ class BrokerConnectionManager:
             creds = self._load_credentials(name)
             adapter.store_credentials(creds)
 
-            # Inject credential refresher so reconnections get fresh tokens
-            adapter.set_credential_refresher(lambda n=name: self._load_credentials(n))
+            # Credential refresher that also updates IdentityService on reconnect
+            def _refresher_with_identity(n: str = name) -> dict:
+                fresh_creds = self._load_credentials(n)
+                if self._identity is not None and fresh_creds.get("access_token"):
+                    meta = self._build_broker_metadata(n, fresh_creds)
+                    session = BrokerSession(
+                        broker=n,
+                        access_token=fresh_creds["access_token"],
+                        expires_at=time.time() + 86400,
+                        leased_by="scout",
+                        metadata=meta,
+                    )
+                    asyncio.run_coroutine_threadsafe(
+                        self._identity.store_session(session), self._loop,
+                    )
+                return fresh_creds
+
+            adapter.set_credential_refresher(_refresher_with_identity)
 
             logger.info("Starting %s adapter...", name)
             # SDK connect() is blocking -- run in thread pool
             await self._loop.run_in_executor(None, adapter.connect, creds)
             self._adapters[name] = adapter
             logger.info("%s adapter connected", name)
+
+            # Store token in IdentityService for cross-service sharing (forge)
+            await self._store_broker_session(name, creds, adapter)
         except Exception:
             logger.exception("Failed to start %s adapter -- skipping", name)
 
@@ -207,6 +235,43 @@ class BrokerConnectionManager:
             for name, adapter in self._adapters.items()
             if adapter.is_connected()
         ]
+
+    # ── IdentityService helpers ──────────────────────────────────────────
+
+    @staticmethod
+    def _build_broker_metadata(name: str, creds: dict) -> dict[str, str]:
+        """Extract broker-specific metadata forge needs for adapter init."""
+        meta: dict[str, str] = {}
+        if name == "fyers":
+            meta["app_id"] = creds.get("client_id", "")
+        elif name in ("zerodha", "upstox"):
+            meta["api_key"] = creds.get("api_key", "")
+            meta["api_secret"] = creds.get("api_secret", "")
+        elif name == "shoonya":
+            meta["user_id"] = creds.get("user_id", "")
+        return meta
+
+    async def _store_broker_session(
+        self, name: str, creds: dict, adapter: BrokerAdapterBase,
+    ) -> None:
+        """Store broker session in IdentityService for cross-service sharing."""
+        if self._identity is None:
+            return
+        token = creds.get("access_token", "")
+        if name == "shoonya":
+            token = getattr(adapter, "_session_token", "")
+        if not token:
+            return
+        meta = self._build_broker_metadata(name, creds)
+        session = BrokerSession(
+            broker=name,
+            access_token=token,
+            expires_at=time.time() + 86400,  # 24h default
+            leased_by="scout",
+            metadata=meta,
+        )
+        await self._identity.store_session(session)
+        logger.info("[%s] Token stored in IdentityService for forge", name)
 
     # ── Internal helpers ───────────────────────────────────────────────
 

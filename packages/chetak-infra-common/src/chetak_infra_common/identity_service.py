@@ -176,6 +176,11 @@ class IdentityService:
     async def store_session(self, session: BrokerSession) -> None:
         """Store a broker session (e.g. after initial login)."""
         await self._persist_session(session)
+        # Notify listeners (e.g. forge) of the new/updated token
+        r = await self._redis_manager.get(self._db_index)
+        await r.publish(self.CHANNEL, json.dumps({
+            "broker": session.broker, "refreshed_at": time.time(),
+        }))
         logger.info("Stored session for %s (expires_at=%s)", session.broker, session.expires_at)
 
     async def get_session(self, broker: str) -> BrokerSession | None:

@@ -18,7 +18,7 @@ import collections
 import logging
 import time
 
-from chetak_infra_common import RedisManager
+from chetak_infra_common import IdentityService, RedisManager
 from redis.asyncio import Redis
 
 from ..broker_adapters.connection_manager import BrokerConnectionManager
@@ -135,6 +135,9 @@ class OptimizedFeedProcessor:
 
         # 4. Broker connection manager
         self._broker_mgr = BrokerConnectionManager(self._config, self._loop)
+        # Wire IdentityService for shared broker token cache (Redis DB 2)
+        identity_service = IdentityService(redis_manager=self._redis_manager, db_index=2)
+        self._broker_mgr.set_identity_service(identity_service)
         await self._broker_mgr.start()
 
         # 5. Wire cross-component references

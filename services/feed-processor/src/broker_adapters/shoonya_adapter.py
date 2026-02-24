@@ -30,6 +30,7 @@ class ShoonyaAdapter(BrokerAdapterBase):
         self._api = None
         self._ws_thread: threading.Thread | None = None
         self._stored_credentials: dict | None = None
+        self._session_token: str = ""
 
     # ── Lifecycle ──────────────────────────────────────────────────────
 
@@ -75,6 +76,7 @@ class ShoonyaAdapter(BrokerAdapterBase):
             self._state = ConnectionState.ERROR
             raise ConnectionError(f"[shoonya] Login failed: {ret}")
 
+        self._session_token = ret.get("susertoken", "")
         logger.info("[shoonya] Login successful")
 
     def _run_ws(self) -> None:

@@ -223,6 +223,7 @@ mypy services/backend/src/
 | `orders:updates` | Broker webhooks → OMS Gateway | Tier 1 & 2 real-time order status updates |
 | `instruments:updated` | InstrumentSyncer → SymbolMapper | Hot-swap instrument cache after daily sync |
 | `config:strategy_updated` | Backend API → Strategy Engine | Live strategy param hot-reload with bounds validation |
+| `identity:token_refreshed` | Scout → Forge (via IdentityService) | Broker token refresh notification — forge re-inits adapter on receive |
 
 ## Redis DB Allocation
 
@@ -234,6 +235,13 @@ mypy services/backend/src/
 | 3 | Cache/Sim |
 | 4 | ML |
 | 5 | OMS |
+
+### Shared Broker Token Cache (IdentityService)
+- Scout stores `BrokerSession` via `IdentityService.store_session()` after auto-login (Redis DB 2, key `identity:session:{broker}`)
+- Forge reads via `IdentityService.get_active_sessions()` at startup
+- Forge subscribes to `identity:token_refreshed` pub/sub for live updates (no polling)
+- `BrokerSession.metadata` carries broker-specific creds (app_id, api_key, etc.)
+- Shoonya: `_session_token` extracted from `ret["susertoken"]` in `_login()`. Zerodha: requires manual OAuth first
 
 ## Kafka Topics Reference
 

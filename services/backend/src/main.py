@@ -36,7 +36,7 @@ from .core.cache import app_cache
 from .core.tracing import TracingMiddleware, configure_tracing, shutdown_tracing
 from .notifications.in_app_notifier import in_app_notifier
 from chetak_events import EventPublisher
-from chetak_infra_common import KafkaProducerManager
+from chetak_infra_common import BrokerSession, IdentityService, KafkaProducerManager
 
 from .oms import metrics as _oms_metrics  # noqa: F401 - register Prometheus collectors
 from .oms.gateway import LocalOMSGateway
@@ -56,6 +56,7 @@ session_revoke_listener_task: asyncio.Task[None] | None = None
 oms_heartbeat_task: asyncio.Task[None] | None = None
 order_subscriber_task: asyncio.Task[None] | None = None
 order_subscriber: RedisOrderSubscriber | None = None
+token_listener_task: asyncio.Task[None] | None = None
 
 
 def ws_envelope(
@@ -74,10 +75,25 @@ def ws_envelope(
     }
 
 
+def _build_broker_creds(broker_name: str, session: BrokerSession) -> dict[str, str]:
+    """Build credentials dict from BrokerSession for adapter initialization."""
+    creds: dict[str, str] = {"access_token": session.access_token}
+    meta = session.metadata
+    if broker_name == "fyers":
+        creds["app_id"] = meta.get("app_id", "")
+    elif broker_name in ("zerodha", "upstox"):
+        creds["api_key"] = meta.get("api_key", "")
+        creds["api_secret"] = meta.get("api_secret", "")
+    elif broker_name == "shoonya":
+        creds["susertoken"] = session.access_token
+        creds["user_id"] = meta.get("user_id", "")
+    return creds
+
+
 @asynccontextmanager
 async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     """Application startup/shutdown lifecycle."""
-    global config, db, redis, session_revoke_listener_task, oms_heartbeat_task, order_subscriber_task, order_subscriber  # noqa: PLW0603
+    global config, db, redis, session_revoke_listener_task, oms_heartbeat_task, order_subscriber_task, order_subscriber, token_listener_task  # noqa: PLW0603
 
     config = BackendConfig()
     logger.info("Backend API starting (env=%s)...", config.environment)
@@ -295,6 +311,39 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     except Exception:
         logger.warning("Execution adapters not loaded -- broker routing disabled")
 
+    # 6b-pre. Load broker tokens from scout's shared IdentityService cache (Redis DB 2)
+    identity_service: IdentityService | None = None
+    if redis is not None:
+        try:
+            identity_service = IdentityService(redis_manager=redis, db_index=2)
+            application.state.identity_service = identity_service
+            sessions = await identity_service.get_active_sessions()
+            from .core.broker_auth import BrokerTokenSet
+            for broker_name, session in sessions.items():
+                if not session.access_token:
+                    continue
+                token_set = BrokerTokenSet.from_broker_session(session)
+                application.state.broker_tokens[broker_name] = token_set
+                creds_from_identity = _build_broker_creds(broker_name, session)
+                try:
+                    await order_router.initialize_broker(broker_name, creds_from_identity)
+                    logger.info("Broker initialized from IdentityService: %s", broker_name)
+                except KeyError:
+                    logger.debug("No execution adapter for '%s'", broker_name)
+                except Exception:
+                    logger.warning(
+                        "Failed to init broker from IdentityService: %s",
+                        broker_name, exc_info=True,
+                    )
+            if sessions:
+                logger.info(
+                    "Loaded %d broker token(s) from IdentityService: %s",
+                    len(sessions), list(sessions.keys()),
+                )
+        except Exception:
+            logger.warning("Could not load shared broker tokens from IdentityService", exc_info=True)
+
+    # 6b. Load broker credentials from config.json (fallback if IdentityService has no tokens)
     config_path = Path(
         os.environ.get("CHETAK_CONFIG_PATH", "config.json")
     )
@@ -403,6 +452,69 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
             name="redis-order-subscriber",
         )
 
+        # 8. Token refresh listener: IdentityService publishes to
+        # identity:token_refreshed when scout stores/refreshes a broker token.
+        # React immediately instead of polling.
+        if identity_service is not None:
+            async def _listen_token_refreshes(app_ref: FastAPI) -> None:
+                rm = getattr(app_ref.state, "redis_manager", None)
+                if rm is None:
+                    return
+                r = await rm.get(2)
+                pubsub = r.pubsub()
+                await pubsub.subscribe("identity:token_refreshed")
+                logger.info("Subscribed to identity:token_refreshed channel")
+                try:
+                    while True:
+                        msg = await pubsub.get_message(
+                            ignore_subscribe_messages=True, timeout=1.0,
+                        )
+                        if msg is None:
+                            await asyncio.sleep(0.1)
+                            continue
+                        data_raw = msg.get("data")
+                        if not isinstance(data_raw, (str, bytes)):
+                            continue
+                        try:
+                            payload = json.loads(data_raw)
+                        except (json.JSONDecodeError, TypeError):
+                            continue
+                        bname = payload.get("broker", "")
+                        if not bname:
+                            continue
+                        id_svc = getattr(app_ref.state, "identity_service", None)
+                        if id_svc is None:
+                            continue
+                        sess = await id_svc.get_session(bname)
+                        if sess is None or not sess.access_token:
+                            continue
+                        from .core.broker_auth import BrokerTokenSet as _BTS
+                        existing = app_ref.state.broker_tokens.get(bname)
+                        if existing and existing.access_token == sess.access_token:
+                            continue  # No change
+                        token_set = _BTS.from_broker_session(sess)
+                        app_ref.state.broker_tokens[bname] = token_set
+                        new_creds = _build_broker_creds(bname, sess)
+                        try:
+                            router = app_ref.state.order_router
+                            await router.initialize_broker(bname, new_creds)
+                            logger.info("Re-initialized broker from IdentityService: %s", bname)
+                        except Exception:
+                            logger.warning(
+                                "Failed to re-init %s from IdentityService",
+                                bname, exc_info=True,
+                            )
+                except asyncio.CancelledError:
+                    pass
+                finally:
+                    await pubsub.unsubscribe("identity:token_refreshed")
+                    await pubsub.close()
+
+            token_listener_task = asyncio.create_task(
+                _listen_token_refreshes(application),
+                name="broker-token-listener",
+            )
+
     logger.info("Backend API ready on :%d", config.api_port)
     yield
 
@@ -452,6 +564,11 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         with suppress(asyncio.CancelledError):
             await order_subscriber_task
         order_subscriber_task = None
+    if token_listener_task is not None:
+        token_listener_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await token_listener_task
+        token_listener_task = None
 
     # 5. Disconnect all WebSocket clients
     await in_app_notifier.disconnect_all()

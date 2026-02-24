@@ -81,6 +81,16 @@ class BrokerTokenSet:
             "refresh_token": self.refresh_token,
         }
 
+    @classmethod
+    def from_broker_session(cls, session) -> BrokerTokenSet:
+        """Create from IdentityService BrokerSession (written by scout)."""
+        return cls(
+            broker=session.broker,
+            access_token=session.access_token,
+            obtained_at_ms=int(session.lease_until * 1000) if session.lease_until else 0,
+            raw=session.metadata,
+        )
+
 
 class BrokerAuthFlow(ABC):
     """Abstract base for broker-specific OAuth/auth flows."""
