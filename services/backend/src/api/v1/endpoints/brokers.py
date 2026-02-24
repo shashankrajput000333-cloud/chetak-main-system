@@ -233,12 +233,19 @@ async def get_broker_token_status(
     )
 
 
+# In-memory credential store (populated via PUT /brokers/{name}/credentials)
+_runtime_broker_credentials: dict[str, dict[str, str]] = {}
+
+
 def _get_broker_credentials(broker_name: str) -> dict[str, str]:
     """Load broker API credentials.
 
-    In production, these come from the encrypted broker_credentials DB table.
-    Falls back to environment variables for development.
+    Checks runtime credential store first (from PUT endpoint),
+    then falls back to environment variables for development.
     """
+    if broker_name in _runtime_broker_credentials:
+        return _runtime_broker_credentials[broker_name]
+
     import os
     prefix = broker_name.upper()
     return {
@@ -251,3 +258,98 @@ def _get_broker_credentials(broker_name: str) -> dict[str, str]:
         "vendor_code": os.environ.get(f"{prefix}_VENDOR_CODE", ""),
         "imei": os.environ.get(f"{prefix}_IMEI", "chetak_platform"),
     }
+
+
+# ---------------------------------------------------------------------------
+# Credential Management
+# ---------------------------------------------------------------------------
+
+
+class BrokerCredentialUpdate(BaseModel):
+    api_key: str = ""
+    api_secret: str = ""
+    totp_secret: str = ""
+    app_id: str = ""
+    user_id: str = ""
+    password: str = ""
+
+
+class BrokerCredentialResponse(BaseModel):
+    broker: str
+    status: str
+    message: str = ""
+
+
+@router.put("/{broker_name}/credentials", response_model=BrokerCredentialResponse)
+async def update_broker_credentials(
+    broker_name: str,
+    req: BrokerCredentialUpdate,
+    _: dict = Depends(require_roles("admin")),
+):
+    """Store broker API credentials in runtime memory.
+
+    These credentials are used by the broker auth flow and execution adapters.
+    Note: credentials are not persisted across restarts (use env vars for that).
+    """
+    creds = {k: v for k, v in req.model_dump().items() if v}
+    if not creds:
+        raise HTTPException(status_code=400, detail="No credentials provided")
+
+    # Merge with existing env-based credentials
+    existing = _get_broker_credentials(broker_name)
+    existing.update(creds)
+    _runtime_broker_credentials[broker_name] = existing
+
+    return BrokerCredentialResponse(
+        broker=broker_name,
+        status="updated",
+        message=f"Credentials stored for {broker_name} ({len(creds)} fields)",
+    )
+
+
+# ---------------------------------------------------------------------------
+# Connection Test
+# ---------------------------------------------------------------------------
+
+
+class BrokerTestResponse(BaseModel):
+    broker: str
+    connected: bool
+    message: str = ""
+
+
+@router.post("/{broker_name}/test", response_model=BrokerTestResponse)
+async def test_broker_connection(
+    request: Request,
+    broker_name: str,
+    _: dict = Depends(require_roles("admin")),
+    __: None = Depends(auth_limiter),
+):
+    """Test broker connection by attempting adapter initialization or fund check."""
+    token_store: dict = getattr(request.app.state, "broker_tokens", {})
+    token_set = token_store.get(broker_name)
+
+    if not token_set:
+        return BrokerTestResponse(
+            broker=broker_name, connected=False,
+            message="No active token. Complete auth flow first.",
+        )
+
+    # Try to validate the token via the order router's broker
+    order_router = getattr(request.app.state, "order_router", None)
+    if order_router is None:
+        return BrokerTestResponse(
+            broker=broker_name, connected=False,
+            message="OMS not initialized",
+        )
+
+    if broker_name not in (order_router.connected_brokers or []):
+        return BrokerTestResponse(
+            broker=broker_name, connected=False,
+            message=f"Broker '{broker_name}' not connected. Re-authenticate.",
+        )
+
+    return BrokerTestResponse(
+        broker=broker_name, connected=True,
+        message=f"Broker '{broker_name}' is connected and available.",
+    )

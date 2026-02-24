@@ -45,13 +45,18 @@ class OrderResponse(BaseModel):
 
 
 class OrderListItem(BaseModel):
+    id: str = ""
     order_id: str
     symbol: str
     side: str
     quantity: int
+    price: float | None = None
     price_paisa: int
     order_type: str
     status: str
+    strategy_id: str = ""
+    created_at: int = 0
+    updated_at: int = 0
 
 
 @router.post("/orders", response_model=OrderResponse)
@@ -97,12 +102,18 @@ async def place_order(
         "schema_version": "1.1",
         "request_id": request.headers.get("X-Request-ID", str(uuid4())),
         "ts_ms": now_ms,
+        "id": order_id,
         "order_id": order_id,
         "status": "submitted",
         "symbol": req.symbol,
         "side": req.side,
+        "order_type": req.order_type,
+        "quantity": req.quantity,
         "qty": req.quantity,
+        "price": req.normalized_price_paisa() / 100.0,
         "price_paisa": req.normalized_price_paisa(),
+        "strategy_id": "manual",
+        "created_at": now_ms,
         "user": user.get("sub"),
     }
     await in_app_notifier.broadcast_channel("orders", event)
@@ -120,9 +131,10 @@ async def list_orders(
     records = await repo.list_orders(symbol=symbol, status=status, limit=100)
     return [
         OrderListItem(
-            order_id=r.order_id, symbol=r.symbol, side=r.side,
-            quantity=r.quantity, price_paisa=r.price_paisa,
-            order_type=r.order_type, status=r.status,
+            id=r.order_id, order_id=r.order_id, symbol=r.symbol, side=r.side,
+            quantity=r.quantity, price=r.price_paisa / 100.0 if r.price_paisa else None,
+            price_paisa=r.price_paisa, order_type=r.order_type, status=r.status,
+            strategy_id=r.strategy_id, created_at=r.created_at, updated_at=r.updated_at,
         )
         for r in records
     ]
@@ -139,9 +151,12 @@ async def get_order(
     if not record:
         raise HTTPException(status_code=404, detail="Order not found")
     return OrderListItem(
-        order_id=record.order_id, symbol=record.symbol, side=record.side,
-        quantity=record.quantity, price_paisa=record.price_paisa,
-        order_type=record.order_type, status=record.status,
+        id=record.order_id, order_id=record.order_id, symbol=record.symbol,
+        side=record.side, quantity=record.quantity,
+        price=record.price_paisa / 100.0 if record.price_paisa else None,
+        price_paisa=record.price_paisa, order_type=record.order_type,
+        status=record.status, strategy_id=record.strategy_id,
+        created_at=record.created_at, updated_at=record.updated_at,
     )
 
 
@@ -168,8 +183,16 @@ async def cancel_order(
             "schema_version": "1.1",
             "request_id": request.headers.get("X-Request-ID", str(uuid4())),
             "ts_ms": int(time.time() * 1000),
+            "id": order_id,
             "order_id": order_id,
+            "symbol": record.symbol,
+            "side": record.side,
+            "order_type": record.order_type,
+            "quantity": record.quantity,
+            "price": record.price_paisa / 100.0 if record.price_paisa else None,
+            "price_paisa": record.price_paisa,
             "status": "cancelled",
+            "strategy_id": record.strategy_id,
             "user": user.get("sub"),
         },
     )
@@ -180,7 +203,12 @@ class PositionItem(BaseModel):
     symbol: str
     side: str
     quantity: int
+    avg_price: float | None = None
+    avg_entry: float | None = None
     avg_price_paisa: int
+    ltp: float | None = None
+    pnl: float | None = None
+    pnl_percent: float | None = None
     realized_pnl: float = 0.0
     strategy_id: str = ""
 
@@ -222,17 +250,104 @@ async def list_positions(
         positions[key]["total_qty"] += f.quantity
         positions[key]["total_cost"] += f.price_paisa * f.quantity
 
-    return [
-        PositionItem(
+    result = []
+    for p in positions.values():
+        if p["total_qty"] <= 0:
+            continue
+        avg_paisa = p["total_cost"] // p["total_qty"] if p["total_qty"] else 0
+        avg_price = avg_paisa / 100.0 if avg_paisa else None
+        result.append(PositionItem(
             symbol=p["symbol"],
             side=p["side"],
             quantity=p["total_qty"],
-            avg_price_paisa=p["total_cost"] // p["total_qty"] if p["total_qty"] else 0,
+            avg_price=avg_price,
+            avg_entry=avg_price,
+            avg_price_paisa=avg_paisa,
             strategy_id=p["strategy_id"],
-        )
-        for p in positions.values()
-        if p["total_qty"] > 0
-    ]
+        ))
+    return result
+
+
+class ClosePositionRequest(BaseModel):
+    pin: str = ""
+
+
+@router.post("/positions/{symbol}/close", response_model=OrderResponse)
+async def close_position(
+    request: Request,
+    symbol: str,
+    req: ClosePositionRequest | None = None,
+    user: dict = Depends(require_roles("admin", "trader")),
+    _: None = Depends(verify_trading_pin),
+    __: None = Depends(order_limiter),
+    order_repo: OrderRepository = Depends(get_order_repo),
+    fill_repo: FillRepository = Depends(get_fill_repo),
+):
+    """Close an open position by placing a counter-order at market price."""
+    # Aggregate fills to find net position for symbol
+    try:
+        fills = await fill_repo.list_recent(limit=10000)
+    except Exception:
+        raise HTTPException(status_code=503, detail="Could not load fills")
+
+    net_qty: dict[str, int] = {}
+    net_side: dict[str, str] = {}
+    for f in fills:
+        if f.symbol != symbol:
+            continue
+        key = f.side
+        net_qty[key] = net_qty.get(key, 0) + f.quantity
+        net_side[key] = f.side
+
+    # Determine position to close (buy fills minus sell fills, or vice versa)
+    buy_qty = net_qty.get("buy", 0)
+    sell_qty = net_qty.get("sell", 0)
+    net = buy_qty - sell_qty
+
+    if net == 0:
+        raise HTTPException(status_code=400, detail=f"No open position for {symbol}")
+
+    # Counter-order: if net > 0 (long), sell; if net < 0 (short), buy
+    close_side = "sell" if net > 0 else "buy"
+    close_qty = abs(net)
+
+    from ....repositories.base import OrderRecord
+
+    order_id = str(uuid4())
+    now_ms = int(time.time() * 1000)
+    record = OrderRecord(
+        order_id=order_id,
+        symbol=symbol,
+        side=close_side,
+        quantity=close_qty,
+        price_paisa=0,
+        order_type="MARKET",
+        status="submitted",
+        user_id=user.get("sub", ""),
+        strategy_id="manual_close",
+        broker_order_id="",
+        created_at=now_ms,
+    )
+    await order_repo.insert(record)
+
+    await in_app_notifier.broadcast_channel(
+        "orders",
+        {
+            "type": "order_update",
+            "id": order_id,
+            "order_id": order_id,
+            "status": "submitted",
+            "symbol": symbol,
+            "side": close_side,
+            "quantity": close_qty,
+            "order_type": "MARKET",
+            "strategy_id": "manual_close",
+        },
+    )
+    return OrderResponse(
+        order_id=order_id, status="submitted",
+        message=f"Close order placed: {close_side} {close_qty} {symbol}",
+    )
 
 
 @router.get("/live-pnl", response_model=LivePnLResponse)
@@ -263,11 +378,15 @@ async def get_live_pnl(
     if oms_gateway is not None:
         for order in oms_gateway._orders.values():
             if order.filled_qty > 0:
+                avg_paisa = int(order.avg_fill_price * 100)
+                avg_price = float(order.avg_fill_price) if order.avg_fill_price else None
                 positions.append(PositionItem(
                     symbol=order.request.symbol,
                     side=order.request.side.value if hasattr(order.request.side, "value") else str(order.request.side),
                     quantity=order.filled_qty,
-                    avg_price_paisa=int(order.avg_fill_price * 100),
+                    avg_price=avg_price,
+                    avg_entry=avg_price,
+                    avg_price_paisa=avg_paisa,
                     strategy_id=order.request.strategy_id,
                 ))
 

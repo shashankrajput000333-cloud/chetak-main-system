@@ -515,6 +515,102 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
                 name="broker-token-listener",
             )
 
+    # 9. Tick relay: read tick data from Redis DB 1 pub/sub and broadcast to
+    # WebSocket clients subscribed to ticks/symbols. This enables real-time
+    # price updates on the frontend without polling.
+    tick_relay_task: asyncio.Task[None] | None = None
+    if redis is not None:
+        async def _relay_ticks_to_ws() -> None:
+            assert redis is not None
+            tick_redis = await redis.get(1)
+            pubsub = tick_redis.pubsub()
+            await pubsub.psubscribe("ticks:*")
+            logger.info("Tick relay: subscribed to ticks:* on Redis DB 1")
+            try:
+                while True:
+                    msg = await pubsub.get_message(
+                        ignore_subscribe_messages=True, timeout=1.0,
+                    )
+                    if msg is None:
+                        await asyncio.sleep(0.05)
+                        continue
+                    data_raw = msg.get("data")
+                    if not isinstance(data_raw, (str, bytes)):
+                        continue
+                    try:
+                        import orjson
+                        tick = orjson.loads(data_raw)
+                    except Exception:
+                        continue
+                    symbol = tick.get("symbol", "")
+                    if not symbol:
+                        continue
+                    # Broadcast to symbol subscribers
+                    ws_tick = {
+                        "type": "tick",
+                        "symbol": symbol,
+                        "ltp": tick.get("price", tick.get("ltp")),
+                        "volume": tick.get("volume"),
+                        "timestamp": tick.get("timestamp"),
+                    }
+                    await in_app_notifier.broadcast_symbol(symbol, ws_tick)
+            except asyncio.CancelledError:
+                pass
+            finally:
+                await pubsub.punsubscribe("ticks:*")
+                await pubsub.close()
+                logger.info("Tick relay stopped")
+
+        tick_relay_task = asyncio.create_task(
+            _relay_ticks_to_ws(), name="tick-relay-to-ws",
+        )
+
+    # 10. Fill → position broadcast: when OMS publishes fills on orders:fill,
+    # broadcast updated position to frontend via 'positions' WS channel.
+    fill_relay_task: asyncio.Task[None] | None = None
+    if redis is not None and oms_redis is not None:
+        async def _relay_fills_to_positions() -> None:
+            assert oms_redis is not None
+            pubsub = oms_redis.pubsub()
+            await pubsub.subscribe("orders:fill")
+            logger.info("Fill relay: subscribed to orders:fill for position broadcast")
+            try:
+                while True:
+                    msg = await pubsub.get_message(
+                        ignore_subscribe_messages=True, timeout=1.0,
+                    )
+                    if msg is None:
+                        await asyncio.sleep(0.1)
+                        continue
+                    data_raw = msg.get("data")
+                    if not isinstance(data_raw, (str, bytes)):
+                        continue
+                    try:
+                        fill_data = json.loads(data_raw)
+                    except (json.JSONDecodeError, TypeError):
+                        continue
+                    # Broadcast position update to frontend
+                    pos_event = {
+                        "type": "position_update",
+                        "symbol": fill_data.get("symbol", ""),
+                        "side": fill_data.get("side", ""),
+                        "fill_qty": fill_data.get("fill_qty", 0),
+                        "fill_price": fill_data.get("fill_price"),
+                        "strategy_id": fill_data.get("strategy_id", ""),
+                        "order_id": fill_data.get("order_id", ""),
+                    }
+                    await in_app_notifier.broadcast_channel("positions", pos_event)
+            except asyncio.CancelledError:
+                pass
+            finally:
+                await pubsub.unsubscribe("orders:fill")
+                await pubsub.close()
+                logger.info("Fill relay stopped")
+
+        fill_relay_task = asyncio.create_task(
+            _relay_fills_to_positions(), name="fill-relay-to-positions",
+        )
+
     logger.info("Backend API ready on :%d", config.api_port)
     yield
 
@@ -569,6 +665,14 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         with suppress(asyncio.CancelledError):
             await token_listener_task
         token_listener_task = None
+    if tick_relay_task is not None:
+        tick_relay_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await tick_relay_task
+    if fill_relay_task is not None:
+        fill_relay_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await fill_relay_task
 
     # 5. Disconnect all WebSocket clients
     await in_app_notifier.disconnect_all()

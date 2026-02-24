@@ -315,3 +315,19 @@ async def get_kill_switch_status(
             for e in ks.history[-10:]
         ],
     )
+
+
+# ---------------------------------------------------------------------------
+# Admin convenience alias — frontend + Telegram call GET /admin/kill-switch
+# ---------------------------------------------------------------------------
+
+admin_router = APIRouter()
+
+
+@admin_router.get("/kill-switch", response_model=KillSwitchStatusResponse)
+async def admin_kill_switch_status(
+    request: Request,
+    _: dict = Depends(require_roles("admin", "trader")),
+):
+    """Alias for GET /risk/kill-switch/status (convenience for frontend/Telegram)."""
+    return await get_kill_switch_status(request, _)

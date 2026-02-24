@@ -18,6 +18,8 @@ from .endpoints import (
     advanced_orders,
     market_data,
     journal,
+    instruments,
+    dashboard,
 )
 
 api_router = APIRouter(prefix="/api/v1")
@@ -42,3 +44,6 @@ api_router.include_router(advanced_orders.router, prefix="/advanced-orders", tag
 api_router.include_router(market_data.router, prefix="/market-data", tags=["market-data"])
 api_router.include_router(journal.router, prefix="/journal", tags=["journal"])
 api_router.include_router(audit.router, prefix="/audit-log", tags=["audit"])
+api_router.include_router(instruments.router, prefix="/instruments", tags=["instruments"])
+api_router.include_router(dashboard.router, prefix="/dashboard", tags=["dashboard"])
+api_router.include_router(risk.admin_router, prefix="/admin", tags=["admin"])

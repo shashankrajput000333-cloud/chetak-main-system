@@ -216,6 +216,7 @@ async def orchestrator_status(_: dict = Depends(require_roles("admin", "trader",
     return {
         "active_sessions": len(active),
         "total_sessions": mgr.total_sessions,
+        "total_strategies": mgr.total_sessions,
         "sessions": [
             SessionStatusResponse(
                 session_id=s.session_id,
@@ -226,4 +227,6 @@ async def orchestrator_status(_: dict = Depends(require_roles("admin", "trader",
             ).model_dump()
             for s in active
         ],
+        "subscriptions": [],
+        "conflicts": [],
     }
