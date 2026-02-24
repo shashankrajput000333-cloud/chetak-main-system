@@ -75,7 +75,7 @@ async def _load_strategies_from_db(config: EngineConfig) -> list[StrategyConfig]
         await db_reader.close()
         return strategies
     except Exception:
-        logger.warning("Failed to load strategies from DB -- using default")
+        logger.exception("Failed to load strategies from DB -- using default")
         return []
 
 

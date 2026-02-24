@@ -6,6 +6,7 @@ periodically refresh policies.
 
 from __future__ import annotations
 
+import json
 import logging
 from typing import Any
 
@@ -35,12 +36,22 @@ class DatabaseReader:
         self._pool: asyncpg.Pool | None = None
 
     async def connect(self) -> None:
-        """Create asyncpg pool."""
+        """Create asyncpg pool with JSONB codec."""
+
+        async def _init_conn(conn: asyncpg.Connection) -> None:
+            await conn.set_type_codec(
+                "jsonb",
+                encoder=json.dumps,
+                decoder=json.loads,
+                schema="pg_catalog",
+            )
+
         self._pool = await asyncpg.create_pool(
             self._dsn,
             min_size=1,
             max_size=4,
             command_timeout=30,
+            init=_init_conn,
         )
         logger.info("DatabaseReader connected to TimescaleDB")
 
@@ -65,8 +76,10 @@ class DatabaseReader:
 
         configs: list[StrategyConfig] = []
         for row in rows:
-            params = dict(row["parameters"] or {})
-            constraints = dict(row["constraints"] or {})
+            raw_params = row["parameters"] or {}
+            raw_constraints = row["constraints"] or {}
+            params = json.loads(raw_params) if isinstance(raw_params, str) else dict(raw_params)
+            constraints = json.loads(raw_constraints) if isinstance(raw_constraints, str) else dict(raw_constraints)
             symbols = params.get("symbols", constraints.get("symbols", []))
             if isinstance(symbols, str):
                 symbols = [s.strip() for s in symbols.split(",") if s.strip()]
