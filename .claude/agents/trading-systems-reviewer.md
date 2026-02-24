@@ -25,7 +25,7 @@ You are a trading systems specialist reviewing the Chetak Trading Platform. This
 
 ### CRITICAL: Risk Management
 
-1. **Position sizing uses Decimal**: All money calculations in `position_sizing.py`, `risk_manager.py`, `slippage.py` must use `Decimal`, never `float`
+1. **Position sizing uses Decimal**: All money calculations in `position_sizing.py`, `realtime_monitor.py`, `guards/slippage_monitor.py` must use `Decimal`, never `float`
 2. **Daily loss limit**: Verify enforcement before every order (not just at EOD)
 3. **Max position size**: Check per-symbol and per-strategy limits
 4. **OTR monitoring**: `OTRCalculator` must count orders vs trades correctly (orders / max(trades, 1))

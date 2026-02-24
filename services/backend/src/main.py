@@ -441,7 +441,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
                     "order_id": ack.order_id,
                     "strategy_id": order_request.strategy_id,
                     "status": ack.status,
-                    "reason": getattr(ack, "message", ""),
+                    "reason": ack.reason or "",
                 })
                 await oms_redis.publish("orders:ack", ack_payload)
             except Exception:

@@ -243,11 +243,15 @@ class PositionManager:
 
     @property
     def total_exposure(self) -> float:
-        return sum(
-            abs(p.current_qty * p.last_price)
-            for p in self._positions.values()
-            if p.current_qty > 0
+        total = sum(
+            (
+                Decimal(abs(p.current_qty)) * Decimal(str(p.last_price))
+                for p in self._positions.values()
+                if p.current_qty > 0
+            ),
+            Decimal("0"),
         )
+        return float(total)
 
     @property
     def daily_realized_pnl(self) -> float:

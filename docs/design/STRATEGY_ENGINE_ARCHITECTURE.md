@@ -1,13 +1,13 @@
 # Chetak Strategy Engine -- Detailed Architecture Document
 
-> **Implementation Status (2026-02-17):** Pod 6 (Strategy Engine) is **DONE**. 214 tests passing. All types migrated to chetak-* packages. gRPC stubs generated. Comprehensive hardening complete (Phases 1-6 + audit fixes).
+> **Implementation Status (2026-02-24):** Pod 6 (Strategy Engine) is **DONE**. 300 tests passing. All types migrated to chetak-* packages. gRPC stubs generated. Comprehensive hardening complete (Phases 1-6 + audit fixes).
 
 > **Version 3.3 (QCLAW)** | Pod 6 | Strategy Execution + Risk Management + ML Inference | 2026-02-17
 
 > [!NOTE]
 > **Current Write Path**: `OrderPublisher` publishes orders to OMS via Redis pub/sub (`orders:new` channel). The OMS processes orders and writes directly to TimescaleDB. All `OrderRequest` objects must include `algo_id` per SEBI mandate.
 >
-> **Future Architecture**: `chetak-events` and `chetak-projections` packages are built but NOT YET INTEGRATED into the live order path. When integrated, `OrderPublisher` will wrap `EventPublisher` to publish events to Kafka, and reads will come from CQRS projections.
+> **Event Sourcing**: Write-side `EventPublisher` is ACTIVE in OMS (`gateway.py`, `fill_tracker.py`, `order_lifecycle.py`). Read-side CQRS projections (`chetak-projections`, `scribe` worker) are built but NOT yet consuming from live topics.
 
 ---
 

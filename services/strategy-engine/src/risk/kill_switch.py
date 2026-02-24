@@ -50,6 +50,7 @@ class KillSwitch:
         self._engine_halt_reason: str = ""
         self._halt_reasons: dict[str, str] = {}  # strategy_id -> reason
         self._squareoff_callback = squareoff_callback
+        self._squareoff_task: asyncio.Task[None] | None = None
 
     # ── Heartbeat ──────────────────────────────────────────────────────
 
@@ -94,7 +95,7 @@ class KillSwitch:
         if self._squareoff_callback is not None:
             try:
                 loop = asyncio.get_running_loop()
-                loop.create_task(
+                self._squareoff_task = loop.create_task(
                     self._squareoff_callback(),
                     name="emergency-squareoff",
                 )

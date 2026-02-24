@@ -23,9 +23,11 @@ def create_oms_gateway() -> OMSGateway:
     """
     mode = os.getenv("OMS_MODE", "local").lower()
     if mode == "remote":
-        from .grpc_gateway import GrpcOMSGateway
-
-        return GrpcOMSGateway()
+        raise RuntimeError(
+            "OMS_MODE=remote is not yet implemented. "
+            "GrpcOMSGateway methods are all stubs (NotImplementedError). "
+            "Use OMS_MODE=local (default)."
+        )
 
     from .gateway import LocalOMSGateway
 

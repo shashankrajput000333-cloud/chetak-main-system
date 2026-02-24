@@ -37,9 +37,9 @@
 # 2. Start the full stack
 docker compose -f infrastructure/docker/docker-compose.yml up -d
 
-# 3. Run tests (1040 total)
-cd services/backend && pytest tests/ -v                              # 179
-cd services/strategy-engine && pytest tests/ -v                      # 284
+# 3. Run tests (1055 total across 13 suites)
+cd services/backend && pytest tests/ -v                              # 202
+cd services/strategy-engine && pytest tests/ -v                      # 300
 cd services/feed-processor && pytest tests/ -v                       # 42
 cd services/simulation && pytest tests/ -v                           # 25
 cd services/frontend && npm test                                     # 223

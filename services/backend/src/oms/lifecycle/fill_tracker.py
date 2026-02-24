@@ -57,6 +57,22 @@ class FillTracker:
         self._redis = redis_client
         self._event_publisher = event_publisher
 
+    def reset_daily(self) -> None:
+        """Clear daily in-memory fill state to prevent unbounded growth.
+
+        Called by pre_market phase or at the start of each trading day.
+        DB-persisted fills are unaffected.
+        """
+        prev_fills = len(self._fills)
+        prev_dedup = len(self._seen_broker_fill_ids)
+        self._fills.clear()
+        self._seen_broker_fill_ids.clear()
+        self._fill_quality_scorer = FillQualityScorer()
+        logger.info(
+            "FillTracker daily reset: cleared %d orders, %d broker_fill_ids",
+            prev_fills, prev_dedup,
+        )
+
     # ── Core fill recording ───────────────────────────────────────────
 
     async def record_fill(

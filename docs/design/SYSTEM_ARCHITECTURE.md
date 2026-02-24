@@ -1,12 +1,11 @@
 # Chetak Trading Platform -- Unified System Architecture
 
-> **Version 3.0 (QCLAW)** | 10-Pod Production Topology | 2026-02-16
+> **Version 3.0 (QCLAW)** | 11-Pod Production Topology | 2026-02-16
 
 > [!CAUTION]
 > **Path & Status Corrections (2026-02-17):**
 > - All services use `src/` directory structure (not `app/`). See [`docs/TECHNICAL_SPEC.md`](../TECHNICAL_SPEC.md) for accurate module paths.
-> - **Event Sourcing is NOT LIVE**: `chetak-events` and `chetak-projections` packages are built but NOT integrated into the live order path. Current write path: Redis pub/sub + direct DB writes.
-> - References to `EventPublisher` in the OMS describe the **future architecture**, not the current implementation.
+> - **Event Sourcing (write-side) is ACTIVE**: `EventPublisher` is imported and called in 3 OMS modules: `gateway.py`, `fill_tracker.py`, `order_lifecycle.py`. Events are published to Kafka on the live order path alongside Redis pub/sub and DB writes. The **read-side** (`chetak-projections`, CQRS consumer) is built but NOT yet consuming from live topics.
 > - PriceLevelTree, OrderList, SymbolBook data structures are **planned but not implemented**.
 
 > [!IMPORTANT]
@@ -47,7 +46,7 @@
 
 1. [Executive Summary](#1-executive-summary)
 2. [Design Principles & Constraints](#2-design-principles--constraints)
-3. [10-Pod Topology](#3-10-pod-topology)
+3. [11-Pod Topology](#3-10-pod-topology)
 4. [Pod-by-Pod Specification](#4-pod-by-pod-specification)
 5. [Data Flow Architecture](#5-data-flow-architecture)
 6. [Strategy Execution Architecture](#6-strategy-execution-architecture)
@@ -125,7 +124,7 @@ A trading platform without observability is a liability. All monitoring consolid
 
 ---
 
-## 3. 10-Pod Topology
+## 3. 11-Pod Topology
 
 ### Pod Layout Overview
 

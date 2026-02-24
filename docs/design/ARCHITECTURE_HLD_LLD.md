@@ -16,7 +16,7 @@
 
 1. [High-Level Design (HLD)](#1-high-level-design)
    - 1.1 System Overview
-   - 1.2 10-Pod Topology
+   - 1.2 11-Pod Topology
    - 1.3 Data Flow Diagram
    - 1.4 Network & Port Map
    - 1.5 Technology Stack
@@ -110,7 +110,7 @@ Chetak is a **10-pod microservice platform** for algorithmic trading on Indian e
                                 (Broker APIs — External)
 ```
 
-### 1.2 10-Pod Topology
+### 1.2 11-Pod Topology
 
 | Pod | Service | Port(s) | Role | Scaling |
 |-----|---------|---------|------|---------|

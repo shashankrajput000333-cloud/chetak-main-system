@@ -8,6 +8,7 @@ import asyncio
 import time
 from typing import TYPE_CHECKING
 
+from chetak_analytics_common.fill_math import realized_pnl as _realized_pnl
 from chetak_config_common.logging import get_logger
 from chetak_config_common.tracing import trace_span
 
@@ -141,7 +142,10 @@ class FillProcessingService:
                             close_qty = before_qty - after_qty if not position_closed else before_qty
                             exit_price = float(fill.fill_price)
                             is_long = before_side == OrderSide.BUY
-                            pnl = (exit_price - entry_price) * close_qty if is_long else (entry_price - exit_price) * close_qty
+                            pnl = float(_realized_pnl(
+                                pos_before.avg_entry_price, fill.fill_price,
+                                close_qty, is_long,
+                            ))
                             self._performance_tracker.record_trade(
                                 TradeRecord(
                                     strategy_id=fill.strategy_id,

@@ -45,8 +45,28 @@ class PositionRecoveryService:
                 return
 
             import orjson
+            import datetime as _dt
+
             snapshot = orjson.loads(raw)
             version = snapshot.get("version", 1)
+
+            # ── Freshness check: reject snapshots from a previous trading day ──
+            snap_ts = snapshot.get("timestamp")
+            if snap_ts and isinstance(snap_ts, (int, float)):
+                snap_date = _dt.datetime.fromtimestamp(
+                    snap_ts / 1000 if snap_ts > 1e12 else snap_ts,
+                    tz=_dt.timezone(_dt.timedelta(hours=5, minutes=30)),
+                ).date()
+                today = _dt.datetime.now(
+                    tz=_dt.timezone(_dt.timedelta(hours=5, minutes=30)),
+                ).date()
+                if snap_date < today:
+                    logger.warning(
+                        "STALE position snapshot from %s (today=%s) — skipping restore. "
+                        "Manual reconciliation with broker recommended.",
+                        snap_date.isoformat(), today.isoformat(),
+                    )
+                    return
 
             if version < 2:
                 strategies = snapshot.get("strategies", [])

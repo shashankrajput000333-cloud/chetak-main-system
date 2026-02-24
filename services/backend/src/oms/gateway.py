@@ -151,6 +151,20 @@ class LocalOMSGateway(OMSGateway):
             else:
                 break  # Ordered by insertion time, rest are newer
 
+    def reset_daily(self) -> None:
+        """Reset all daily counters and caches at pre-market.
+
+        Chains reset_daily() on: risk_layer3, fill_tracker,
+        idempotency map, and completed order cache.
+        """
+        if self._risk_layer3:
+            self._risk_layer3.reset_daily()
+        if self._fill_tracker:
+            self._fill_tracker.reset_daily()
+        self._idempotency_map.clear()
+        self._evict_completed_orders()
+        logger.info("OMS gateway daily reset complete")
+
     # ── Guard methods ─────────────────────────────────────────────
 
     def _check_kill_switch(self, request: OrderRequest) -> OrderAck | None:

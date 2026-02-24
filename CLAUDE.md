@@ -258,8 +258,6 @@ mypy services/backend/src/
 | `trading.events.signals` | EventPublisher (chetak-events) | Active (provisioned; not yet consumed) |
 | `trading.events.risk` | Compliance worker (sentinel) | Active |
 | `trading.events.dlq` | Projection consumer DLQ | Active |
-| `order.events` | EventPublisher (QCLAW event sourcing, dot notation) | Active (auto-created by producer) |
-| `strategy.events` | Strategy engine (pre-provisioned) | Active (provisioned; not yet consumed) |
 
 ## Agent Skills
 

@@ -2,7 +2,7 @@
 
 > **Implementation Status (2026-02-16):** Pod 7 (Worker) is **DONE**. Historical writer, 4 Celery task modules, ML pipeline (feature_engineering, model_publisher, validation), health, metrics all implemented. **QCLAW v2.0:** Added `worker-projection` and `worker-compliance` services.
 
-> **Version 2.0 (QCLAW)** | **Pod 7 in the 10-Pod Topology** | **Status: Design Complete + QCLAW Workers**
+> **Version 2.0 (QCLAW)** | **Pod 7 in the 11-Pod Topology** | **Status: Design Complete + QCLAW Workers**
 
 > [!IMPORTANT]
 > **QCLAW v2.0 Upgrade (Feb 2026)**: Pod 7 now includes two additional worker services:

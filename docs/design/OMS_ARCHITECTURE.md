@@ -86,7 +86,7 @@ The Order Management System (OMS) is the order routing, lifecycle tracking, and 
 
 1. **Separable by configuration** -- `OMS_MODE=local` (in-process) or `OMS_MODE=remote` (gRPC to separate pod). Zero code changes.
 2. **O(1) order operations** -- PyLimitBook-inspired data structures for cancel, modify, and status lookup.
-3. **Integer arithmetic** -- All prices stored as paisa (int) to eliminate float comparison bugs.
+3. **Decimal arithmetic** -- All prices use `Decimal` type throughout the order path (`OrderRequest.price`, `OrderFill.fill_price`, `Position.avg_entry_price`). DB storage converts to integer paisa for the `fills.fill_price_paisa` column only.
 4. **Book state for ML** -- Publish bid/ask volume, spread, and imbalance to Redis for Pod 6 `OrderFlowFeatures`.
 5. **Broker-agnostic** -- `BaseBroker` ABC abstracts all 4 broker APIs behind a uniform interface.
 6. **Layer 3 risk** -- Rate limiting, capital checks, and broker health checks before every broker call.
@@ -98,8 +98,8 @@ The Order Management System (OMS) is the order routing, lifecycle tracking, and 
 **P1: OMSGateway is the only entry point**
 All consumers (FastAPI routes, Orchestrator, webhooks, Redis subscriber) call OMS through the `OMSGateway` abstract interface. No direct access to OMS internals.
 
-**P2: Integer prices everywhere**
-Prices are stored as `int` in paisa units (1 paisa = ₹0.01). `₹2456.75` becomes `245675`. This eliminates floating-point comparison bugs and is 3-5x faster for price matching.
+**P2: Decimal prices throughout**
+Prices are `Decimal` in all core models (`OrderRequest`, `OrderFill`, `Position`). Only the DB `fills` table stores `fill_price_paisa` as integer for historical queries. This preserves exact precision across the entire order path while allowing efficient DB indexing.
 
 **P3: Order state is authoritative in-memory, persisted asynchronously**
 The OMS `order_map` is the source of truth for order state. TimescaleDB writes happen asynchronously (fire-and-forget) and serve as audit trail and recovery source.
@@ -1524,9 +1524,9 @@ backend:
 
 **Zero code changes required.** Only configuration and deployment changes.
 
-### 20.3 10-Pod Constraint
+### 20.3 11-Pod Constraint
 
-When OMS is extracted, it replaces one of the current 10 pods or requires a topology redesign. Suggested approach: merge Backend API + Orchestrator (Pod 5) with Workers (Pod 7) to free a pod slot for OMS.
+When OMS is extracted, it replaces one of the current 11 pods or requires a topology redesign. Suggested approach: merge Backend API + Orchestrator (Pod 5) with Workers (Pod 7) to free a pod slot for OMS.
 
 ---
 
