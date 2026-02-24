@@ -18,6 +18,18 @@ from .base import BrokerAdapterBase
 logger = logging.getLogger(__name__)
 
 
+def _strip_segment_suffix(symbol: str) -> str:
+    """Strip Fyers/Zerodha segment suffixes to produce canonical symbols.
+
+    ``NSE:RELIANCE-EQ`` → ``NSE:RELIANCE``, ``NSE:NIFTY50-INDEX`` → ``NSE:NIFTY50``.
+    """
+    if symbol.endswith("-EQ"):
+        return symbol[:-3]
+    if symbol.endswith("-INDEX"):
+        return symbol[:-6]
+    return symbol
+
+
 class ZerodhaAdapter(BrokerAdapterBase):
     """Wraps ``kiteconnect.KiteTicker``."""
 
@@ -232,7 +244,7 @@ class ZerodhaAdapter(BrokerAdapterBase):
         sell_depth = depth.get("sell", [])
 
         return NormalizedTick(
-            symbol=symbol,
+            symbol=_strip_segment_suffix(symbol),
             timestamp=ts,
             price=raw.get("last_price", 0.0),
             volume=int(raw.get("volume", 0)),

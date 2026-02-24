@@ -30,6 +30,21 @@ def _normalize_ts(ts: int | float) -> int:
     return ts_int
 
 
+def _normalize_fyers_symbol(raw_symbol: str) -> str:
+    """Convert Fyers symbol to canonical format.
+
+    Fyers uses segment suffixes that other services don't:
+      ``NSE:RELIANCE-EQ``    → ``NSE:RELIANCE``     (equity)
+      ``NSE:NIFTY50-INDEX``  → ``NSE:NIFTY50``      (index)
+      ``NSE:NIFTY24FEB18CE`` → ``NSE:NIFTY24FEB18CE`` (F&O, unchanged)
+    """
+    if raw_symbol.endswith("-EQ"):
+        return raw_symbol[:-3]
+    if raw_symbol.endswith("-INDEX"):
+        return raw_symbol[:-6]
+    return raw_symbol
+
+
 class FyersAdapter(BrokerAdapterBase):
     """Wraps ``fyers_apiv3.FyersWebsocket.data_ws.FyersDataSocket``."""
 
@@ -244,7 +259,7 @@ class FyersAdapter(BrokerAdapterBase):
         #   high_price, low_price, open_price, prev_close_price, ch, chp, type, symbol
         # Note: Index ticks (type="if") have fewer fields (no volume, no bid/ask).
         return NormalizedTick(
-            symbol=raw.get("symbol", ""),
+            symbol=_normalize_fyers_symbol(raw.get("symbol", "")),
             timestamp=_normalize_ts(raw.get("exch_feed_time", 0)),
             price=raw.get("ltp", 0.0),
             volume=int(raw.get("vol_traded_today", 0)),
