@@ -12,7 +12,6 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import httpx
-
 from telegram import (
     BotCommand,
     InlineKeyboardButton,
@@ -119,7 +118,7 @@ async def run_shell_command(command: str, working_dir: str, timeout: int = 300) 
 
         return output if output.strip() else "✅ Command completed (no output)"
 
-    except asyncio.TimeoutError:
+    except TimeoutError:
         return f"⏱️ Command timed out after {timeout} seconds"
     except Exception as e:
         return f"❌ Error: {str(e)}"
@@ -154,7 +153,7 @@ async def run_claude_command(prompt: str, working_dir: str) -> str:
 
         return output if output.strip() else "✅ Command completed (no output)"
 
-    except asyncio.TimeoutError:
+    except TimeoutError:
         return "⏱️ Command timed out after 5 minutes"
     except FileNotFoundError:
         return "❌ Claude CLI not found"
@@ -253,7 +252,9 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                 config.working_dir,
                 timeout=120
             )
-            result = f"*Backend:*\n```\n{truncate_message(backend_result, 1500)}\n```\n\n*Frontend:*\n```\n{truncate_message(frontend_result, 1500)}\n```"
+            be = truncate_message(backend_result, 1500)
+            fe = truncate_message(frontend_result, 1500)
+            result = f"*Backend:*\n```\n{be}\n```\n\n*Frontend:*\n```\n{fe}\n```"
             try:
                 await query.edit_message_text(result, parse_mode="Markdown")
             except:
@@ -286,7 +287,7 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                 await query.edit_message_text(result)
 
     elif action_type == "sh":
-        await query.edit_message_text(f"⏳ Running...")
+        await query.edit_message_text("⏳ Running...")
         result = await run_shell_command(action_value, config.working_dir, timeout=60)
         result = truncate_message(result)
         try:
@@ -314,7 +315,9 @@ async def test_all(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         timeout=120
     )
 
-    result = f"🐍 *Backend:*\n```\n{truncate_message(backend_result, 1500)}\n```\n\n⚛️ *Frontend:*\n```\n{truncate_message(frontend_result, 1500)}\n```"
+    be = truncate_message(backend_result, 1500)
+    fe = truncate_message(frontend_result, 1500)
+    result = f"🐍 *Backend:*\n```\n{be}\n```\n\n⚛️ *Frontend:*\n```\n{fe}\n```"
     try:
         await msg.edit_text(result, parse_mode="Markdown")
     except:
@@ -374,7 +377,7 @@ async def shell_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         return
 
     command_key = context.args[0]
-    
+
     if command_key not in SAFE_COMMANDS:
         await update.message.reply_text(
             f"❌ Unknown command: `{command_key}`\nUse /sh without arguments to see available commands.",
@@ -405,19 +408,19 @@ async def claude_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         return
 
     prompt = " ".join(context.args)
-    
+
     # Validate prompt length
     if len(prompt) > MAX_PROMPT_LENGTH:
         await update.message.reply_text(f"❌ Prompt too long (max {MAX_PROMPT_LENGTH} characters)")
         return
-    
+
     # Check for forbidden patterns
     for pattern in FORBIDDEN_PATTERNS:
         if pattern.lower() in prompt.lower():
             await update.message.reply_text(f"❌ Forbidden pattern detected: `{pattern}`", parse_mode="Markdown")
             return
-    
-    msg = await update.message.reply_text(f"🤖 Processing...")
+
+    msg = await update.message.reply_text("🤖 Processing...")
 
     result = await run_claude_command(prompt, config.working_dir)
     result = truncate_message(result)
@@ -476,12 +479,12 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     text = update.message.text.strip()
     if not text:
         return
-    
+
     # Validate prompt length
     if len(text) > MAX_PROMPT_LENGTH:
         await update.message.reply_text(f"❌ Message too long (max {MAX_PROMPT_LENGTH} characters)")
         return
-    
+
     # Check for forbidden patterns
     for pattern in FORBIDDEN_PATTERNS:
         if pattern.lower() in text.lower():

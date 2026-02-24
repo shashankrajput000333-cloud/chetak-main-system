@@ -31,14 +31,14 @@ def configure_tracing(
     global _tracer, _meter, _provider, _configured
 
     try:
-        from opentelemetry import trace, metrics
+        from opentelemetry import metrics, trace
+        from opentelemetry.exporter.otlp.proto.grpc.metric_exporter import OTLPMetricExporter
+        from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import OTLPSpanExporter
+        from opentelemetry.sdk.metrics import MeterProvider
+        from opentelemetry.sdk.metrics.export import PeriodicExportingMetricReader
+        from opentelemetry.sdk.resources import Resource
         from opentelemetry.sdk.trace import TracerProvider
         from opentelemetry.sdk.trace.export import BatchSpanProcessor
-        from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import OTLPSpanExporter
-        from opentelemetry.sdk.resources import Resource
-        from opentelemetry.sdk.metrics import MeterProvider
-        from opentelemetry.exporter.otlp.proto.grpc.metric_exporter import OTLPMetricExporter
-        from opentelemetry.sdk.metrics.export import PeriodicExportingMetricReader
 
         resource = Resource.create({
             "service.name": service_name,
@@ -172,9 +172,7 @@ class APILatencyMetrics:
         normalized = []
         for p in parts:
             # If part looks like a UUID or numeric ID, collapse it
-            if len(p) > 8 and "-" in p:
-                normalized.append("{id}")
-            elif p.isdigit():
+            if len(p) > 8 and "-" in p or p.isdigit():
                 normalized.append("{id}")
             else:
                 normalized.append(p)
@@ -193,11 +191,10 @@ def inject_trace_headers(headers: dict[str, str] | None = None) -> dict[str, str
     if not _configured:
         return headers
     try:
-        from opentelemetry import trace, context
-        from opentelemetry.trace.propagation import TraceContextTextMapPropagator
+        from opentelemetry.trace.propagation import TraceContextTextMapPropagator  # noqa: F401
 
         propagator = TraceContextTextMapPropagator()
-        propagator.inject(headers)
+        propagator.inject(headers)  # inject() uses opentelemetry.context internally
     except (ImportError, Exception):
         pass
     return headers

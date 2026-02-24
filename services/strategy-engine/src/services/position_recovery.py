@@ -44,8 +44,9 @@ class PositionRecoveryService:
                 logger.info("No position snapshot found -- starting fresh")
                 return
 
-            import orjson
             import datetime as _dt
+
+            import orjson
 
             snapshot = orjson.loads(raw)
             version = snapshot.get("version", 1)

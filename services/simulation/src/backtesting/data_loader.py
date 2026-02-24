@@ -1,5 +1,6 @@
 """DataLoader -- load historical data from TimescaleDB for backtesting."""
 from __future__ import annotations
+
 import logging
 from dataclasses import dataclass
 from typing import Any
@@ -18,20 +19,20 @@ class HistoricalCandle:
 
 class DataLoader:
     """Load historical market data for backtesting."""
-    
+
     def __init__(self, dsn: str = ""):
         self._dsn = dsn
         self._pool = None
-    
+
     async def connect(self) -> None:
         if self._dsn:
             import asyncpg
             self._pool = await asyncpg.create_pool(dsn=self._dsn, min_size=1, max_size=3)
-    
+
     async def close(self) -> None:
         if self._pool:
             await self._pool.close()
-    
+
     async def load_candles(self, symbol: str, start_ts: int, end_ts: int, timeframe: str = "1m") -> list[HistoricalCandle]:
         """Load OHLCV candles from TimescaleDB.
 
@@ -102,7 +103,7 @@ class DataLoader:
             )
             for r in rows
         ]
-    
+
     def load_candles_sync(self, candles: list[dict[str, Any]]) -> list[HistoricalCandle]:
         """Load candles from a list of dicts (for in-memory testing)."""
         return [

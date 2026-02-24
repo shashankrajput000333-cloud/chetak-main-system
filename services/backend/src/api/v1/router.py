@@ -1,25 +1,26 @@
 """API v1 router -- mounts all endpoint routers."""
 from fastapi import APIRouter
+
 from .endpoints import (
+    advanced_orders,
+    analytics,
     audit,
     auth,
+    backtest,
+    brokers,
+    dashboard,
+    instruments,
+    journal,
+    market_data,
+    monte_carlo,
+    options,
+    orchestrator,
+    paper_trading,
+    reporting,
+    risk,
     strategies,
     trading,
-    brokers,
-    orchestrator,
-    backtest,
-    paper_trading,
     walk_forward,
-    options,
-    risk,
-    analytics,
-    monte_carlo,
-    reporting,
-    advanced_orders,
-    market_data,
-    journal,
-    instruments,
-    dashboard,
 )
 
 api_router = APIRouter(prefix="/api/v1")

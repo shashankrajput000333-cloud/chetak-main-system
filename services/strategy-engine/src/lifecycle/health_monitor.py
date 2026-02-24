@@ -149,7 +149,7 @@ class HealthMonitor:
                     timeout=self._config.check_interval_sec,
                 )
                 break
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 pass
         logger.info("Health monitor stopped")
 

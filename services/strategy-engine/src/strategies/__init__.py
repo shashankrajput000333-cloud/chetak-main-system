@@ -10,6 +10,8 @@ Strategy registration uses the ``@register_strategy`` decorator from
 The ``STRATEGY_REGISTRY`` is the single source of truth for available strategies.
 """
 
+# Also import the chetak-strategies builtins to ensure they are registered
+import chetak_strategies.builtin  # noqa: F401 (side-effect import)
 from chetak_strategies.registry import STRATEGY_REGISTRY, get_strategy, register_strategy
 
 from .base import BaseStrategy
@@ -23,9 +25,6 @@ from .ema_crossover import EMACrossoverStrategy
 from .mean_reversion import MeanReversionStrategy
 from .ml_signal import MLSignalStrategy
 from .momentum_intraday import MomentumIntradayStrategy
-
-# Also import the chetak-strategies builtins to ensure they are registered
-import chetak_strategies.builtin  # noqa: F401 (side-effect import)
 
 # Register engine-local strategies that don't use the decorator
 # (because they import from engine-local modules, not chetak-strategies)

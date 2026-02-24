@@ -1,8 +1,6 @@
 """Tests for Monte Carlo simulation engine."""
 from __future__ import annotations
 
-import pytest
-
 from src.backtesting.monte_carlo import MonteCarloConfig, MonteCarloResult, MonteCarloSimulator
 
 

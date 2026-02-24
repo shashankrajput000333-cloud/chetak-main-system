@@ -7,12 +7,12 @@ from pydantic import BaseModel
 
 from ....core.auth import require_roles
 from ....core.rate_limit import rate_limiter
-from ....reporting.trade_export import TradeExporter
+from ....reporting.margin_report import MarginUtilizationReport
 from ....reporting.pnl_statement import PnLStatementGenerator
 from ....reporting.tax_computation import TaxComputationHelper
-from ....reporting.margin_report import MarginUtilizationReport
-from ...deps import get_trade_log_repo, get_margin_snapshot_repo
-from ....repositories.base import TradeLogRepository, MarginSnapshotRepository
+from ....reporting.trade_export import TradeExporter
+from ....repositories.base import MarginSnapshotRepository, TradeLogRepository
+from ...deps import get_margin_snapshot_repo, get_trade_log_repo
 
 router = APIRouter()
 report_limiter = rate_limiter.dependency("reporting_query", max_requests=10, window_seconds=60)

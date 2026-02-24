@@ -14,7 +14,7 @@ from __future__ import annotations
 import logging
 
 from chetak_infra_common import KafkaProducerManager
-from chetak_infra_common.kafka_config import make_producer_config, TopicClass
+from chetak_infra_common.kafka_config import TopicClass, make_producer_config
 
 from ..models import Signal
 

@@ -13,7 +13,6 @@ from chetak_analytics_common.fill_math import (
     weighted_avg_price,
 )
 
-
 # ── weighted_avg_price ───────────────────────────────────────────────
 
 

@@ -1,18 +1,17 @@
 """Unit tests for projection views."""
 from __future__ import annotations
 
+from unittest.mock import AsyncMock, MagicMock
+
 import pytest
-from unittest.mock import AsyncMock, MagicMock, patch
 
 from chetak_events import (
-    OrderPlacedEvent,
-    OrderFilledEvent,
     OrderCancelledEvent,
+    OrderFilledEvent,
+    OrderPlacedEvent,
     OrderRejectedEvent,
-    PositionUpdatedEvent,
     PositionClosedEvent,
 )
-
 
 # ── Helpers ──────────────────────────────────────────────────────────────
 

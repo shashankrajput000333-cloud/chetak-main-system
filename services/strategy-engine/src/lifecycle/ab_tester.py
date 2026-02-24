@@ -16,7 +16,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from enum import Enum
 from typing import TYPE_CHECKING
 
@@ -170,7 +170,7 @@ class ABTester:
                     self._cancel_event.wait(), timeout=3600.0,
                 )
                 break
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 pass
 
     async def _evaluate_test(self, test_id: str) -> None:

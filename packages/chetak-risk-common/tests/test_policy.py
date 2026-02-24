@@ -5,7 +5,7 @@ import asyncio
 import pytest
 
 from chetak_risk_common.loader import PolicyLoader
-from chetak_risk_common.policy import RiskLevel, RiskPolicy, RiskThresholds
+from chetak_risk_common.policy import RiskPolicy, RiskThresholds
 from chetak_risk_common.result import RiskCheckResult, RiskRejection
 
 

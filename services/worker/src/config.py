@@ -1,5 +1,6 @@
 """Worker configuration (Pod 7) via ChetakBaseSettings."""
 from __future__ import annotations
+
 from chetak_config_common.base import ChetakBaseSettings
 
 

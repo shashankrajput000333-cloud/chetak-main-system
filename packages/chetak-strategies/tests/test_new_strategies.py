@@ -13,16 +13,12 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock
 
-import pytest
-
 from chetak_models import NormalizedTick, StrategyConfig
 from chetak_models.enums import SignalType
-
 from chetak_strategies.builtin.macd_momentum import MACDMomentumStrategy
 from chetak_strategies.builtin.stochastic_scalper import StochasticScalperStrategy
 from chetak_strategies.builtin.supertrend_follow import SupertrendFollowStrategy
 from chetak_strategies.builtin.vwap_reversion import VWAPReversionStrategy
-
 
 # ---------------------------------------------------------------------------
 # Helpers

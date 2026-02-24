@@ -13,7 +13,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import Any
 
-from ..models import FillRecord, ManagedOrder
+from ..models import FillRecord
 
 __all__ = [
     "OrderTypeHandler",

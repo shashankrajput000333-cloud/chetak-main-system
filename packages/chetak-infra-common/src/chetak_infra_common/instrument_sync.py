@@ -12,12 +12,12 @@ Usage::
 
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 import time
-from dataclasses import asdict, dataclass, field
-from typing import Any, Callable, Coroutine
+from collections.abc import Callable, Coroutine
+from dataclasses import dataclass, field
+from typing import Any
 
 logger = logging.getLogger(__name__)
 

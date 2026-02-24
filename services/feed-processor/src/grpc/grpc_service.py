@@ -23,7 +23,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import time
 from collections import defaultdict
 
 import grpc
@@ -115,7 +114,7 @@ class TickServicer:
                     tick_proto = await asyncio.wait_for(queue.get(), timeout=1.0)
                     yield tick_proto
                     GRPC_TICKS_SENT.inc()
-                except asyncio.TimeoutError:
+                except TimeoutError:
                     continue  # keep-alive; check context.cancelled()
         except asyncio.CancelledError:
             pass
@@ -135,18 +134,18 @@ class TickServicer:
         """Subscribe symbols to the live feed (management RPC)."""
         if not _PROTO_AVAILABLE:
             return None
-            
+
         mode_str = "MODE_L2_FULL"
         if getattr(request, "mode", None) == tick_service_pb2.MODE_L1_QUOTE:
             mode_str = "MODE_L1_QUOTE"
-            
+
         if self._broker_mgr and request.symbols:
             logger.info("gRPC Subscribe received: %d symbols (mode=%s)", len(request.symbols), mode_str)
             # Fire-and-forget the actual broker subscription
             asyncio.create_task(
                 self._broker_mgr.subscribe(list(request.symbols), mode=mode_str)
             )
-            
+
         return tick_service_pb2.SubscribeResponse(
             success=True,
             message=f"Subscribed to {len(request.symbols)} symbols in {mode_str}",

@@ -16,7 +16,7 @@ import logging
 from dataclasses import dataclass, field
 from datetime import datetime
 
-from .engine import BacktestConfig, BacktestEngine, BacktestResult
+from .engine import BacktestConfig, BacktestEngine
 
 logger = logging.getLogger(__name__)
 

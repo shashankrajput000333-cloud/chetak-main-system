@@ -13,7 +13,7 @@ import pytest
 
 from src.config import EngineConfig
 from src.engine import StrategyExecutionEngine
-from src.models import NormalizedTick, SignalType, StrategyConfig
+from src.models import NormalizedTick, StrategyConfig
 
 
 @pytest.fixture

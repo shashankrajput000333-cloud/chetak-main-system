@@ -13,10 +13,11 @@ from decimal import Decimal
 from typing import Any
 
 import orjson
+
 from chetak_analytics_common.fill_math import slippage_bps, weighted_avg_price
 from chetak_events import EventPublisher, OrderFilledEvent
 
-from ..models import FillRecord, ManagedOrder, OrderStatus
+from ..models import FillRecord, ManagedOrder
 from ..monitoring.fill_quality import FillQualityScorer
 
 logger = logging.getLogger(__name__)
@@ -158,7 +159,7 @@ class FillTracker:
         if managed_order and hasattr(managed_order.request, "side"):
             side_val = getattr(managed_order.request.side, "value", str(managed_order.request.side))
             is_buy = str(side_val).lower() == "buy"
-        
+
         slip_bps = slippage_bps(avg_price, expected_price, is_buy=is_buy)
 
         logger.info(

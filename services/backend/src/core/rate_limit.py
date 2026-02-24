@@ -7,7 +7,6 @@ from collections.abc import Awaitable, Callable
 
 from fastapi import HTTPException, Request, status
 
-
 _redis_increment_cb: Callable[[str, int], Awaitable[int]] | None = None
 
 # Test-mode bypass: when True, all rate-limiter dependencies become no-ops.

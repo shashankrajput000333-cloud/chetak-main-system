@@ -10,13 +10,13 @@ from __future__ import annotations
 
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Body
+from fastapi import APIRouter, Body, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from ...deps import get_db_engine
 from ....core.auth import get_current_user, require_roles
+from ...deps import get_db_engine
 
 router = APIRouter()
 
@@ -73,7 +73,7 @@ async def register_algo(
         )
         RETURNING *
     """)
-    
+
     try:
         async with db_engine.begin() as conn:
             result = await conn.execute(query, {
@@ -81,13 +81,13 @@ async def register_algo(
                 "created_by": current_user["sub"]
             })
             row = result.fetchone()
-            
+
             if not row:
                 raise HTTPException(status_code=500, detail="Failed to create algo")
-                
+
             # Convert row to dict
             return dict(row._mapping)
-            
+
     except Exception as e:
         if "unique constraint" in str(e).lower():
             raise HTTPException(status_code=400, detail="Algo ID already exists")
@@ -104,7 +104,7 @@ async def approve_algo(
     """
     Approve an algorithm (Admin only).
     """
-    
+
     query = text("""
         UPDATE algo_registry
         SET approval_status = 'APPROVED',
@@ -115,7 +115,7 @@ async def approve_algo(
         WHERE algo_id = :algo_id
         RETURNING *
     """)
-    
+
     async with db_engine.begin() as conn:
         result = await conn.execute(query, {
             "algo_id": algo_id,
@@ -123,10 +123,10 @@ async def approve_algo(
             "approved_by": current_user["sub"]
         })
         row = result.fetchone()
-        
+
         if not row:
             raise HTTPException(status_code=404, detail="Algo not found")
-            
+
         return dict(row._mapping)
 
 
@@ -139,7 +139,7 @@ async def reject_algo(
     """
     Reject an algorithm (Admin only).
     """
-    
+
     query = text("""
         UPDATE algo_registry
         SET approval_status = 'REJECTED',
@@ -147,14 +147,14 @@ async def reject_algo(
         WHERE algo_id = :algo_id
         RETURNING *
     """)
-    
+
     async with db_engine.begin() as conn:
         result = await conn.execute(query, {"algo_id": algo_id})
         row = result.fetchone()
-        
+
         if not row:
             raise HTTPException(status_code=404, detail="Algo not found")
-            
+
         return dict(row._mapping)
 
 
@@ -173,7 +173,7 @@ async def list_algos(
     else:
         query = text("SELECT * FROM algo_registry ORDER BY created_at DESC")
         params = {}
-        
+
     async with db_engine.connect() as conn:
         result = await conn.execute(query, params)
         return [dict(row._mapping) for row in result]
@@ -189,12 +189,12 @@ async def get_algo(
     Get algorithm details.
     """
     query = text("SELECT * FROM algo_registry WHERE algo_id = :algo_id")
-    
+
     async with db_engine.connect() as conn:
         result = await conn.execute(query, {"algo_id": algo_id})
         row = result.fetchone()
-        
+
         if not row:
             raise HTTPException(status_code=404, detail="Algo not found")
-            
+
         return dict(row._mapping)

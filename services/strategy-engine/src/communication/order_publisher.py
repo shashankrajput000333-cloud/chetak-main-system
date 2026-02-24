@@ -15,8 +15,9 @@ import logging
 import time
 
 import orjson
-from chetak_infra_common import RedisManager
 from redis.asyncio import Redis
+
+from chetak_infra_common import RedisManager
 
 from ..metrics import (
     ACKS_DROPPED,
@@ -248,7 +249,7 @@ class OrderPublisher:
     async def _simulate_fill(self, order: OrderRequest) -> None:
         """Simulate an immediate fill for paper trading."""
         import time as _time
-        from decimal import Decimal, ROUND_HALF_UP
+        from decimal import ROUND_HALF_UP, Decimal
 
         if order.price <= 0:
             logger.error(
@@ -283,7 +284,7 @@ class OrderPublisher:
                 self.fill_queue.put(fill), timeout=_FILL_PUT_TIMEOUT,
             )
             FILLS_RECEIVED.labels(strategy_id=fill.strategy_id).inc()
-        except (asyncio.TimeoutError, asyncio.QueueFull):
+        except (TimeoutError, asyncio.QueueFull):
             FILLS_DROPPED.inc()
             FILLS_BACKPRESSURE.inc()
             logger.error(
@@ -344,7 +345,7 @@ class OrderPublisher:
                     self.fill_queue.put(fill), timeout=_FILL_PUT_TIMEOUT,
                 )
                 FILLS_RECEIVED.labels(strategy_id=fill.strategy_id).inc()
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 FILLS_DROPPED.inc()
                 FILLS_BACKPRESSURE.inc()
                 logger.error(

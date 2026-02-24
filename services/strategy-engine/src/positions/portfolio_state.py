@@ -10,8 +10,8 @@ Provides a single-pane view of:
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterator
 from dataclasses import dataclass, field
-from typing import Iterator
 
 from ..metrics import DRAWDOWN, EXPOSURE
 from ..models import Position

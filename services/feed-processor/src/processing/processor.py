@@ -18,13 +18,12 @@ import collections
 import logging
 import time
 
-from chetak_infra_common import IdentityService, RedisManager
 from redis.asyncio import Redis
 
+from chetak_infra_common import IdentityService, RedisManager
+
 from ..broker_adapters.connection_manager import BrokerConnectionManager
-from .codec import BinaryTickCodec
 from ..config import FeedConfig
-from .dispatcher import TieredDispatcher
 from ..grpc.grpc_service import TickServicer, start_grpc_server
 from ..metrics import (
     CRITICAL_ALERTS,
@@ -43,6 +42,8 @@ from ..metrics import (
     TICKS_REJECTED,
 )
 from ..models import NormalizedTick
+from .codec import BinaryTickCodec
+from .dispatcher import TieredDispatcher
 
 logger = logging.getLogger(__name__)
 
@@ -166,7 +167,7 @@ class OptimizedFeedProcessor:
                     tick = await asyncio.wait_for(
                         self._broker_mgr.get_tick(), timeout=1.0
                     )
-                except asyncio.TimeoutError:
+                except TimeoutError:
                     continue
 
                 await self._process_tick(tick)
@@ -213,11 +214,11 @@ class OptimizedFeedProcessor:
         last_price = self._last_prices.get(tick.symbol)
         if last_price is not None and last_price > 0:
             deviation_pct = abs(tick.price - last_price) / last_price * 100
-            
+
             # Options (CE/PE) can have massive legitimate intra-tick swings.
             is_option = tick.symbol.endswith("CE") or tick.symbol.endswith("PE") or "-OPT" in tick.symbol
             max_dev = 200.0 if is_option else self._max_price_deviation_pct
-            
+
             if deviation_pct > max_dev:
                 TICKS_REJECTED.labels(reason="price_deviation").inc()
                 logger.warning(
@@ -435,7 +436,7 @@ class OptimizedFeedProcessor:
             try:
                 await asyncio.wait_for(self._broker_mgr.stop(), timeout=5)
                 logger.info("  Broker connections stopped")
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 errors.append("broker_timeout")
                 logger.error("  Broker stop timed out")
 
@@ -467,7 +468,7 @@ class OptimizedFeedProcessor:
                     self._grpc_server.stop(grace=10), timeout=15
                 )
                 logger.info("  gRPC server stopped")
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 errors.append("grpc_timeout")
                 logger.error("  gRPC stop timed out")
 
@@ -476,7 +477,7 @@ class OptimizedFeedProcessor:
         try:
             await asyncio.wait_for(self._redis_manager.close_all(), timeout=5)
             logger.info("  Redis closed")
-        except asyncio.TimeoutError:
+        except TimeoutError:
             errors.append("redis_close_timeout")
 
         # 5. Report

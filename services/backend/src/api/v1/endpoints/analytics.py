@@ -4,11 +4,11 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 
+from ....analytics.performance_attribution import PerformanceAttributionEngine
 from ....core.auth import require_roles
 from ....core.rate_limit import rate_limiter
-from ....analytics.performance_attribution import PerformanceAttributionEngine
-from ...deps import get_trade_log_repo
 from ....repositories.base import TradeLogRepository
+from ...deps import get_trade_log_repo
 
 router = APIRouter()
 analytics_limiter = rate_limiter.dependency("analytics_query", max_requests=20, window_seconds=60)

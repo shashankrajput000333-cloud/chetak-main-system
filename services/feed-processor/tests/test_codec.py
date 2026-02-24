@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from src.processing.codec import TICK_BYTES, BinaryTickCodec
 from src.models import TickData
+from src.processing.codec import TICK_BYTES, BinaryTickCodec
 
 
 class TestBinaryTickCodec:

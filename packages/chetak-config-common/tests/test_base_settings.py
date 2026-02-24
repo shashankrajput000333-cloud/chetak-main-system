@@ -1,6 +1,5 @@
 """Tests for ChetakBaseSettings."""
 
-import pytest
 
 from chetak_config_common.base import ChetakBaseSettings
 

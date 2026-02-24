@@ -10,8 +10,8 @@ logger = logging.getLogger(__name__)
 
 from ....core.auth import require_roles
 from ....core.rate_limit import rate_limiter
-from ...deps import get_walk_forward_repo
 from ....repositories.base import WalkForwardResultRepository
+from ...deps import get_walk_forward_repo
 
 router = APIRouter()
 run_limiter = rate_limiter.dependency("walk_forward_run", max_requests=3, window_seconds=60)

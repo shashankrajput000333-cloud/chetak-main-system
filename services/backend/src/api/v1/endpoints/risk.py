@@ -231,7 +231,7 @@ async def activate_kill_switch(
     """
     gateway = _get_oms_gateway(request)
     username = user.get("sub", "unknown")
-    cancelled = await gateway.activate_kill_switch(
+    await gateway.activate_kill_switch(
         triggered_by=f"api:{username}",
         reason=req.reason,
     )

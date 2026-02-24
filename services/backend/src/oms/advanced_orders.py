@@ -309,9 +309,7 @@ class GTTOrderHandler(AdvancedOrderHandlerBase):
         # For BUY: trigger when price drops to or below trigger
         # For SELL: trigger when price rises to or above trigger
         triggered = False
-        if order.side == "BUY" and current_price <= trigger_price:
-            triggered = True
-        elif order.side == "SELL" and current_price >= trigger_price:
+        if order.side == "BUY" and current_price <= trigger_price or order.side == "SELL" and current_price >= trigger_price:
             triggered = True
 
         if triggered:
@@ -534,8 +532,9 @@ class AdvancedOrderEngine:
         compatible with what the handlers expect:
         ``{"order_id": ..., "status": ...}``.
         """
-        from .models import ManagedOrder, OrderStatus  # local import to avoid circulars
         from chetak_models.order import OrderRequest, OrderSide, OrderType
+
+        from .models import ManagedOrder  # local import to avoid circulars
 
         req = OrderRequest(
             symbol=symbol,

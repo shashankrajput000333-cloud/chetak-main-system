@@ -6,9 +6,7 @@ full contract of the corresponding ABC.
 """
 from __future__ import annotations
 
-import copy
 import time
-from collections import defaultdict
 from typing import Any
 
 from src.repositories.base import (

@@ -1,8 +1,9 @@
 """Tests for OrderRouter public API methods."""
 from __future__ import annotations
 
-import pytest
 from unittest.mock import AsyncMock, MagicMock
+
+import pytest
 
 from src.oms.lifecycle.order_router import OrderRouter
 

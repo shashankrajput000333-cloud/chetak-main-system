@@ -15,11 +15,10 @@ import json
 import logging
 import time
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
 
 from chetak_infra_common import RedisManager
 from chetak_models import NormalizedTick
-from chetak_models.enums import OrderSide, SignalType
+from chetak_models.enums import SignalType
 from chetak_strategies import STRATEGY_REGISTRY
 
 from .simulated_oms import SimulatedOMS, SimulatedOMSConfig

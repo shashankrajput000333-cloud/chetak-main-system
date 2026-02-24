@@ -219,7 +219,7 @@ _US_EASTERN = datetime.timezone(datetime.timedelta(hours=-5))
 _NYSE_OPEN: Final = datetime.time(9, 30, tzinfo=_US_EASTERN)
 _NYSE_CLOSE: Final = datetime.time(16, 0, tzinfo=_US_EASTERN)
 
-# Major US market holidays (simplified — MLK, Presidents, Memorial, 
+# Major US market holidays (simplified — MLK, Presidents, Memorial,
 # Independence, Labor, Thanksgiving, Christmas, New Year, Good Friday)
 _US_HOLIDAYS_2025_2026: frozenset[datetime.date] = frozenset({
     # 2025
@@ -291,12 +291,12 @@ class CryptoCalendar(MarketCalendar):
         return True  # 24/7
 
     def get_timezone(self) -> datetime.timezone:
-        return datetime.timezone.utc
+        return datetime.UTC
 
     def get_session_end(self, dt: datetime.datetime) -> datetime.datetime:
         # No session end — use midnight UTC as a logical boundary
-        utc_dt = dt.astimezone(datetime.timezone.utc)
+        utc_dt = dt.astimezone(datetime.UTC)
         return datetime.datetime.combine(
             utc_dt.date() + datetime.timedelta(days=1),
-            datetime.time(0, 0, tzinfo=datetime.timezone.utc),
+            datetime.time(0, 0, tzinfo=datetime.UTC),
         )

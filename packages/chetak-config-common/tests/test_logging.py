@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import logging
 
-import pytest
-
 from chetak_config_common.logging import configure_logging, get_logger, is_configured
 
 
@@ -117,8 +115,6 @@ class TestStructlogOutput:
         root.setLevel(logging.WARNING)
 
     def test_json_output_is_valid_json(self, capsys) -> None:
-        import json
-        import sys
 
         configure_logging(
             service_name="test-json", json_output=True, level="INFO"

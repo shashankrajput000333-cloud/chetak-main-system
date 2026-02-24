@@ -1,8 +1,6 @@
 """Tests for PerformanceTracker and related analytics classes."""
 from __future__ import annotations
 
-import math
-
 import pytest
 
 from src.analytics.performance_tracker import (
@@ -10,7 +8,6 @@ from src.analytics.performance_tracker import (
     StrategyPerformance,
     TradeRecord,
 )
-
 
 # ── TradeRecord ─────────────────────────────────────────────────────
 

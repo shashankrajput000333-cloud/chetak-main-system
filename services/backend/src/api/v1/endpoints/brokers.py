@@ -6,10 +6,11 @@ import logging
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
+
 from ....core.auth import require_roles
-from ....core.broker_auth import BROKER_AUTH_REGISTRY, get_auth_flow
+from ....core.broker_auth import get_auth_flow
 from ....core.rate_limit import rate_limiter
-from ....orchestrator.broker_selector import BrokerSelector, BrokerScore
+from ....orchestrator.broker_selector import BrokerSelector
 
 logger = logging.getLogger(__name__)
 

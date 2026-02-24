@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+from typing import TypedDict, Union
+
 import numpy as np
 import pandas as pd
-from typing import TypedDict, Union, Literal
 
 # py_vollib_vectorized is imported lazily inside methods — it monkey-patches
 # py_vollib's BSM functions to use SIMD vectorization.  Importing at module
@@ -43,14 +44,13 @@ class VectorizedGreeksCalculator:
         Using py_vollib_vectorized natively overrides py_vollib's black_scholes 
         to execute in C via NumPy.
         """
-        import py_vollib_vectorized  # noqa: F401 — monkey-patches py_vollib for SIMD
-        import py_vollib.black_scholes_merton.implied_volatility as iv_lib
         import py_vollib.black_scholes_merton.greeks.analytical as greeks_lib
+        import py_vollib_vectorized  # noqa: F401 — monkey-patches py_vollib for SIMD
         from py_vollib.black_scholes_merton import black_scholes_merton
-        
+
         # Calculate theoretical options price
         prices = black_scholes_merton(flag, S, K, t, r, sigma, q, return_as='numpy')
-        
+
         # Calculate Greeks natively using the vectorized monkeys patched functions
         delta = greeks_lib.delta(flag, S, K, t, r, sigma, q, return_as='numpy')
         gamma = greeks_lib.gamma(flag, S, K, t, r, sigma, q, return_as='numpy')
@@ -70,16 +70,16 @@ class VectorizedGreeksCalculator:
 
     @staticmethod
     def calculate_implied_volatility(
-        price: Vector, 
-        flag: Vector, 
-        S: Vector, 
-        K: Vector, 
-        t: Vector, 
-        r: Vector, 
+        price: Vector,
+        flag: Vector,
+        S: Vector,
+        K: Vector,
+        t: Vector,
+        r: Vector,
         q: Vector = 0.0
     ) -> np.ndarray:
         """Calculate Implied Volatility for a vector of options using market price."""
         import py_vollib_vectorized  # noqa: F401 — monkey-patches py_vollib for SIMD
         from py_vollib.black_scholes_merton.implied_volatility import implied_volatility
-        
+
         return implied_volatility(price, flag, S, K, t, r, q, return_as='numpy')

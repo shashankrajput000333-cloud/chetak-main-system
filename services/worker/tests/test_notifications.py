@@ -12,7 +12,6 @@ from src.notifications.registry import (
     register_channel,
 )
 
-
 # ── Test channel implementations ────────────────────────────────────────
 
 

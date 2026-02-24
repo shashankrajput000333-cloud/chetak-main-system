@@ -10,8 +10,7 @@ from __future__ import annotations
 import csv
 import io
 import logging
-from dataclasses import dataclass, field
-from datetime import datetime
+from dataclasses import dataclass
 
 logger = logging.getLogger(__name__)
 
@@ -90,7 +89,7 @@ class TradeExporter:
         """Export as UTF-8 encoded CSV bytes (for HTTP response)."""
         return self.to_csv().encode("utf-8")
 
-    def filter_by_date_range(self, start: str, end: str) -> "TradeExporter":
+    def filter_by_date_range(self, start: str, end: str) -> TradeExporter:
         """Return new exporter filtered to date range (ISO 8601 strings)."""
         filtered = [
             t for t in self._trades
@@ -98,11 +97,11 @@ class TradeExporter:
         ]
         return TradeExporter(filtered)
 
-    def filter_by_strategy(self, strategy_id: str) -> "TradeExporter":
+    def filter_by_strategy(self, strategy_id: str) -> TradeExporter:
         filtered = [t for t in self._trades if t.strategy_id == strategy_id]
         return TradeExporter(filtered)
 
-    def filter_by_symbol(self, symbol: str) -> "TradeExporter":
+    def filter_by_symbol(self, symbol: str) -> TradeExporter:
         filtered = [t for t in self._trades if t.symbol == symbol]
         return TradeExporter(filtered)
 

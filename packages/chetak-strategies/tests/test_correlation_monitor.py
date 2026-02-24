@@ -4,10 +4,7 @@ from __future__ import annotations
 import math
 from decimal import Decimal
 
-import pytest
-
 from chetak_strategies.risk.correlation_monitor import (
-    ConcentrationWarning,
     CorrelationRiskMonitor,
 )
 
@@ -32,7 +29,6 @@ class TestCorrelationRiskMonitor:
 
     def test_negatively_correlated(self) -> None:
         monitor = CorrelationRiskMonitor(lookback=100, min_samples=5)
-        import math
         # Create anti-correlated returns: when A goes up, B goes down
         base_a = 100.0
         base_b = 200.0

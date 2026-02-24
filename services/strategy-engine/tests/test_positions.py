@@ -4,8 +4,6 @@ from __future__ import annotations
 
 from decimal import Decimal
 
-import pytest
-
 from src.models import NormalizedTick, OrderFill, OrderSide
 from src.positions.position_manager import PositionManager
 from src.positions.trailing_stop import StopConfig, TrailingStopManager

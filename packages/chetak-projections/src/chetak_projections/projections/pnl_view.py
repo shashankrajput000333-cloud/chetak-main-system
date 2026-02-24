@@ -12,6 +12,7 @@ from chetak_events import (
     BaseEvent,
     PositionClosedEvent,
 )
+
 from ..base import BaseProjection
 
 logger = logging.getLogger(__name__)
@@ -24,11 +25,11 @@ class PnLView(BaseProjection):
     Table: historical_pnl
     Columns: time, user_id, symbol, realized_pnl, holding_seconds
     """
-    
-    def __init__(self, db_engine: AsyncEngine, redis_client: redis.Redis):
+
+    def __init__(self, db_engine: AsyncEngine, redis_client: Any):
         super().__init__("PnLView", redis_client)
         self.db = db_engine
-    
+
     async def handle_event(self, event: BaseEvent) -> None:
         """Dispatch event to specific handlers with idempotency guard."""
         if not event.event_id:
@@ -42,7 +43,7 @@ class PnLView(BaseProjection):
 
         if event.event_id:
             await self.mark_processed(event.event_id)
-    
+
     async def _handle_position_closed(self, event: PositionClosedEvent) -> None:
         """Record realized P&L from closed position."""
         query = text("""
@@ -59,7 +60,7 @@ class PnLView(BaseProjection):
                 :holding_seconds
             )
         """)
-        
+
         async with self.db.begin() as conn:
             await conn.execute(query, {
                 "timestamp": event.timestamp,
@@ -86,7 +87,7 @@ class PnLView(BaseProjection):
             WHERE user_id = :user_id
             AND time::date = :date::date
         """)
-        
+
         async with self.db.connect() as conn:
             result = await conn.execute(query, {"user_id": user_id, "date": date})
             total = result.scalar()

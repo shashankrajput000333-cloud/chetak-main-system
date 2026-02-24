@@ -6,8 +6,8 @@ from pydantic import BaseModel
 
 from ....core.auth import require_roles
 from ....core.rate_limit import rate_limiter
-from ...deps import get_monte_carlo_repo
 from ....repositories.base import MonteCarloResultRepository
+from ...deps import get_monte_carlo_repo
 
 router = APIRouter()
 mc_limiter = rate_limiter.dependency("monte_carlo_run", max_requests=5, window_seconds=60)

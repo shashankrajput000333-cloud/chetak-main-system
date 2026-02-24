@@ -1,16 +1,19 @@
 """Auth endpoints -- login, register, refresh."""
 from __future__ import annotations
+
 import secrets
+
 from fastapi import APIRouter, Depends, Request, Response, status
 from pydantic import BaseModel
+
 from ....core.auth import (
     create_access_token,
     create_refresh_token,
     get_current_user,
     resolve_user_role,
     revoke_refresh_token,
-    verify_token,
     verify_refresh_token,
+    verify_token,
     verify_trading_pin,
 )
 from ....core.rate_limit import rate_limiter
@@ -181,6 +184,7 @@ async def register(
     _: None = Depends(register_limiter),
 ):
     from fastapi import HTTPException
+
     from ....core.security import hash_password
     from ....repositories.base import UserRecord
 

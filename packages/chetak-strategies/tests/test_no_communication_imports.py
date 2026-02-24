@@ -5,10 +5,7 @@ All infrastructure wiring belongs in Pod 6 service code.
 """
 
 import ast
-import importlib
-import sys
 from pathlib import Path
-
 
 FORBIDDEN_MODULES = {
     "redis",
@@ -46,4 +43,4 @@ def test_no_forbidden_imports() -> None:
                     if root in FORBIDDEN_MODULES:
                         violations.append(f"{py_file.name}:{node.lineno} imports from {node.module}")
 
-    assert not violations, f"Forbidden imports found:\n" + "\n".join(violations)
+    assert not violations, "Forbidden imports found:\n" + "\n".join(violations)

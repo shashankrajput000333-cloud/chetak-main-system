@@ -15,13 +15,11 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 from ..execution.base import (
     BrokerExecutionBase,
     BrokerOrderAck,
-    EXECUTION_REGISTRY,
     get_execution_adapter,
 )
 from ..models import ManagedOrder, OrderStatus
@@ -182,7 +180,7 @@ class OrderRouter:
             adapter = self._adapters[broker_name]
             health = self._health[broker_name]
             start = time.monotonic()
-            
+
             # Map symbol to broker token via zero-latency L1 Cache
             if self._symbol_mapper:
                 order.broker_symbol = self._symbol_mapper.get_broker_symbol(

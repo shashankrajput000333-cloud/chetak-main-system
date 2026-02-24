@@ -1,15 +1,17 @@
 """Trading endpoints -- manual order placement and management."""
 from __future__ import annotations
+
 import time
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, model_validator
+
 from ....core.auth import require_roles, verify_trading_pin
 from ....core.rate_limit import rate_limiter
 from ....notifications.in_app_notifier import in_app_notifier
-from ...deps import get_order_repo, get_fill_repo
 from ....repositories.base import FillRepository, OrderRepository
+from ...deps import get_fill_repo, get_order_repo
 
 router = APIRouter()
 order_limiter = rate_limiter.dependency("trading_orders", max_requests=30, window_seconds=60)
@@ -27,7 +29,7 @@ class PlaceOrderRequest(BaseModel):
     order_type: str = "MARKET"
 
     @model_validator(mode="after")
-    def validate_price_fields(self) -> "PlaceOrderRequest":
+    def validate_price_fields(self) -> PlaceOrderRequest:
         if self.price_paisa is None and self.price is None:
             raise ValueError("Either price_paisa or price must be provided")
         return self
@@ -484,8 +486,8 @@ async def broker_order_webhook(
         raise HTTPException(status_code=503, detail="Message broker unavailable")
 
     try:
+
         import orjson
-        import asyncio
         pubsub_payload = {
             "broker": broker.lower(),
             "event_type": "order_update_webhook",

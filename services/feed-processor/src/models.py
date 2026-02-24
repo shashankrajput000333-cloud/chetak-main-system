@@ -7,14 +7,13 @@ All tick data flows through NormalizedTick as the canonical internal format.
 # ---------------------------------------------------------------------------
 # Tick data -- from chetak-models
 # ---------------------------------------------------------------------------
-from chetak_models.tick import NormalizedTick, TickData
-
 # ---------------------------------------------------------------------------
 # Broker types -- from chetak-broker-common
 # ---------------------------------------------------------------------------
 from chetak_broker_common.credentials import BrokerCredentials
 from chetak_broker_common.enums import BrokerName, ConnectionState
 from chetak_broker_common.health import BrokerHealth
+from chetak_models.tick import NormalizedTick, TickData
 
 __all__ = [
     "NormalizedTick",

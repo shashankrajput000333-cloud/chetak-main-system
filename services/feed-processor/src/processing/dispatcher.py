@@ -25,10 +25,10 @@ import time
 from enum import Enum
 
 import orjson
-from chetak_infra_common import KafkaProducerManager, RedisManager
 from redis.asyncio import Redis
 
-from .codec import BinaryTickCodec
+from chetak_infra_common import KafkaProducerManager, RedisManager
+
 from ..config import FeedConfig
 from ..grpc.grpc_service import TickServicer
 from ..metrics import (
@@ -44,6 +44,7 @@ from ..metrics import (
     TICKS_DROPPED,
 )
 from ..models import NormalizedTick
+from .codec import BinaryTickCodec
 
 logger = logging.getLogger(__name__)
 
@@ -222,7 +223,7 @@ class TieredDispatcher:
             if task is not None:
                 try:
                     await asyncio.wait_for(task, timeout=20)
-                except (asyncio.TimeoutError, asyncio.CancelledError):
+                except (TimeoutError, asyncio.CancelledError):
                     task.cancel()
 
         # Flush Kafka
@@ -230,13 +231,13 @@ class TieredDispatcher:
             try:
                 await asyncio.wait_for(self._kafka_mgr.stop(), timeout=60)
                 logger.info("Kafka producer stopped")
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 logger.error("Kafka stop timed out")
         elif self._kafka_producer is not None:
             try:
                 await asyncio.wait_for(self._kafka_producer.stop(), timeout=60)
                 logger.info("Kafka producer stopped")
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 logger.error("Kafka stop timed out")
 
         # Close Redis (owned by RedisManager in processor.py -- skip if managed)
@@ -316,7 +317,7 @@ class TieredDispatcher:
                         timeout=max(0.001, deadline - time.monotonic()),
                     )
                     batch.append(item)
-                except asyncio.TimeoutError:
+                except TimeoutError:
                     break
 
             if not batch:
@@ -362,7 +363,7 @@ class TieredDispatcher:
                 REDIS_WRITES.inc()
                 REDIS_BATCH_SIZE.observe(len(batch))
                 self._redis_breaker.record_success()
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 logger.error("Redis pipeline timeout (batch=%d, timeout=5s)", len(batch))
                 REDIS_WRITE_ERRORS.inc()
                 self._redis_breaker.record_failure()
@@ -388,7 +389,7 @@ class TieredDispatcher:
                 key, value = await asyncio.wait_for(
                     self._kafka_queue.get(), timeout=0.1
                 )
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 continue
 
             if self._kafka_breaker.is_open:
@@ -410,7 +411,7 @@ class TieredDispatcher:
                 )
                 KAFKA_SENDS.inc()
                 self._kafka_breaker.record_success()
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 logger.error("Kafka send timeout (timeout=10s)")
                 KAFKA_SEND_ERRORS.inc()
                 self._kafka_breaker.record_failure()

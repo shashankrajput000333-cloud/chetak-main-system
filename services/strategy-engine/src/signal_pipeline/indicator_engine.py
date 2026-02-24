@@ -7,12 +7,12 @@ within the strategy-engine service.
 from __future__ import annotations
 
 from chetak_strategies.indicators.engine import (
+    MAX_CANDLE_HISTORY,
+    TIMEFRAME_MS,
     Candle,
     IndicatorEngine,
     SymbolState,
     TimeframeState,
-    TIMEFRAME_MS,
-    MAX_CANDLE_HISTORY,
 )
 
 __all__ = [

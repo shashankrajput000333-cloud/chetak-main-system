@@ -10,17 +10,17 @@ from __future__ import annotations
 __version__ = "1.0.0"
 
 # Export base classes
-from .base import BaseEvent, OrderEvent, PositionEvent, SignalEvent, RiskEvent, EVENT_TYPE_REGISTRY
+from .base import EVENT_TYPE_REGISTRY, BaseEvent, OrderEvent, PositionEvent, RiskEvent, SignalEvent
+from .events import (
+    OrderCancelledEvent,
+    OrderFilledEvent,
+    OrderPlacedEvent,
+    OrderRejectedEvent,
+    PositionClosedEvent,
+    PositionUpdatedEvent,
+)
 from .publisher import EventPublisher
 from .serializer import EventSerializer
-from .events import (
-    OrderPlacedEvent,
-    OrderFilledEvent,
-    OrderCancelledEvent,
-    OrderRejectedEvent,
-    PositionUpdatedEvent,
-    PositionClosedEvent,
-)
 
 __all__ = [
     "BaseEvent",

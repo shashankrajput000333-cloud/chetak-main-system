@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
+import logging
 from abc import ABC, abstractmethod
 from typing import Any
-import logging
 
 from chetak_events.base import BaseEvent
 
@@ -18,11 +18,11 @@ class BaseProjection(ABC):
     A projection listens to events and updates a read-optimized view
     (e.g., in Redis or TimescaleDB).
     """
-    
-    def __init__(self, name: str, redis_client: redis.Redis | None = None):
+
+    def __init__(self, name: str, redis_client: Any | None = None):
         self.name = name
         self.redis = redis_client
-    
+
     async def is_processed(self, event_id: str) -> bool:
         """Check if an event has already been processed by this projection."""
         if not self.redis or not event_id:
@@ -46,7 +46,7 @@ class BaseProjection(ABC):
             event: The event to process
         """
         pass
-    
+
     async def reset(self) -> None:
         """
         Reset the projection state.

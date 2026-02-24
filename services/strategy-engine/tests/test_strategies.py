@@ -3,9 +3,9 @@ from __future__ import annotations
 
 import pytest
 
+from src.models import NormalizedTick, StrategyConfig
 from src.strategies.base import BaseStrategy
 from src.strategies.ema_crossover import EMACrossoverStrategy
-from src.models import StrategyConfig, NormalizedTick, SignalType
 
 
 @pytest.fixture

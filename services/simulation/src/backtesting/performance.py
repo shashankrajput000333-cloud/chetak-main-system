@@ -6,9 +6,12 @@ from dataclasses import dataclass
 from chetak_analytics_common import (
     consecutive_streaks,
     max_drawdown_pct,
-    profit_factor as _profit_factor,
     sharpe_ratio,
 )
+from chetak_analytics_common import (
+    profit_factor as _profit_factor,
+)
+
 
 @dataclass(slots=True)
 class PerformanceMetrics:
@@ -27,7 +30,7 @@ class PerformanceMetrics:
 
 class PerformanceCalculator:
     """Calculate backtest performance metrics from trade history."""
-    
+
     @staticmethod
     def calculate(trades: list[dict], equity_curve: list[float], risk_free_rate: float = 0.06) -> PerformanceMetrics:
         """Calculate all performance metrics.
@@ -44,7 +47,7 @@ class PerformanceCalculator:
                 avg_win=0, avg_loss=0, profit_factor=0,
                 max_consecutive_wins=0, max_consecutive_losses=0,
             )
-        
+
         pnls = [t.get("pnl", 0.0) for t in trades]
         winners = [p for p in pnls if p > 0]
         losers = [p for p in pnls if p < 0]

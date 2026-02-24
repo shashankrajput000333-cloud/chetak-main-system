@@ -5,8 +5,6 @@ from __future__ import annotations
 import json
 from decimal import Decimal
 
-import pytest
-
 from chetak_models import (
     NormalizedTick,
     OrderFill,

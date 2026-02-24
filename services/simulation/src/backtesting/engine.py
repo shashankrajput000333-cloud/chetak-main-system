@@ -25,7 +25,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
 
-from chetak_models.enums import OrderSide, SignalType
+from chetak_models.enums import SignalType
 from chetak_strategies import STRATEGY_REGISTRY
 
 from .data_loader import DataLoader, HistoricalCandle
@@ -240,7 +240,10 @@ class BacktestEngine:
                         d_fill_price = Decimal(str(fill.fill_price))
                         d_entry_price = Decimal(str(pos.entry_price))
                         d_qty = Decimal(str(pos.quantity))
-                        d_fees = Decimal(str(cost_model.calculate(fill.fill_price, pos.quantity, pos.side))) if cost_model else Decimal(str(fill.fees))
+                        d_fees = (
+                            Decimal(str(cost_model.calculate(fill.fill_price, pos.quantity, pos.side)))
+                            if cost_model else Decimal(str(fill.fees))
+                        )
                         d_direction = Decimal("1") if pos.side == "BUY" else Decimal("-1")
                         gross = (d_fill_price - d_entry_price) * d_qty * d_direction
                         net = gross - d_fees
@@ -281,7 +284,10 @@ class BacktestEngine:
             mtm_value = capital
             for pos in open_positions.values():
                 if pos.symbol == candle.symbol:
-                    unrealized = (Decimal(str(candle.close)) - Decimal(str(pos.entry_price))) * Decimal(str(pos.quantity)) * (Decimal("1") if pos.side == "BUY" else Decimal("-1"))
+                    d_close = Decimal(str(candle.close))
+                    d_entry = Decimal(str(pos.entry_price))
+                    d_dir = Decimal("1") if pos.side == "BUY" else Decimal("-1")
+                    unrealized = (d_close - d_entry) * Decimal(str(pos.quantity)) * d_dir
                     mtm_value += unrealized
             equity_curve.append(float(mtm_value))
 

@@ -20,8 +20,7 @@ from __future__ import annotations
 
 import logging
 import time
-from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 logger = logging.getLogger(__name__)
 
@@ -319,7 +318,6 @@ class BrokerSelector:
         now = time.time()
         results = []
         for broker, m in self._metrics.items():
-            w = self._weights
             latency_s = max(0, 100 - m.latency_p50 / 10)
             fill_s = m.fill_rate * 100
             slippage_s = max(0, 100 - m.avg_slippage_bps * 2)

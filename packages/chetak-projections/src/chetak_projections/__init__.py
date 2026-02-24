@@ -11,9 +11,9 @@ __version__ = "0.1.0"
 
 from .base import BaseProjection
 from .consumer import EventConsumer
-from .projections.position_view import PositionView
 from .projections.order_book_view import OrderBookView
 from .projections.pnl_view import PnLView
+from .projections.position_view import PositionView
 
 __all__ = [
     "BaseProjection",

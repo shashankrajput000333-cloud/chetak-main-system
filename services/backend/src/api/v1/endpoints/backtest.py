@@ -6,8 +6,8 @@ from pydantic import BaseModel
 
 from ....core.auth import require_roles
 from ....core.rate_limit import rate_limiter
-from ...deps import get_backtest_repo
 from ....repositories.base import BacktestResultRepository
+from ...deps import get_backtest_repo
 
 router = APIRouter()
 run_limiter = rate_limiter.dependency("backtest_run", max_requests=5, window_seconds=60)

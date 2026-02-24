@@ -138,7 +138,7 @@ def _dispatch_all_channels(
     results: dict[str, str] = {}
 
     # Telegram
-    tg_result = send_telegram.delay(telegram_msg)
+    send_telegram.delay(telegram_msg)
     results["telegram"] = "dispatched"
 
     # Email

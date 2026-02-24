@@ -12,7 +12,6 @@ from src.strategies.custom import (
     _restricted_builtins,
 )
 
-
 SAFE_STRATEGY_CODE = '''
 from chetak_strategies.base import BaseStrategy
 

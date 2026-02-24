@@ -189,7 +189,6 @@ class LocalOMSGateway(OMSGateway):
 
     def _check_idempotency(self, request: OrderRequest) -> OrderAck | None:
         """Return duplicate OrderAck if idempotency key already processed, else None."""
-        import time as _time
         # Auto-evict stale keys (24h TTL)
         self._evict_stale_idempotency_keys()
 
@@ -224,18 +223,19 @@ class LocalOMSGateway(OMSGateway):
 
     def _check_wash_trade(self, request: OrderRequest) -> OrderAck | None:
         """Return rejection OrderAck if this order creates a wash trade with another strategy."""
-        from chetak_models.order import OrderType, OrderSide
+        from chetak_models.order import OrderSide, OrderType
+
         from .models import OrderStatus
         if request.order_type != OrderType.LIMIT:
             return None
-            
+
         # Get all recent orders for this symbol
         order_ids = self._symbol_orders.get(request.symbol, [])
         for oid in order_ids:
             managed = self._orders.get(oid)
             if not managed:
                 continue
-                
+
             # Only consider active orders from a DIFFERENT strategy executing on the SAME broker terminal
             if managed.status in (OrderStatus.FILLED, OrderStatus.CANCELLED, OrderStatus.REJECTED):
                 continue
@@ -243,20 +243,20 @@ class LocalOMSGateway(OMSGateway):
                 continue
             if managed.request.order_type != OrderType.LIMIT:
                 continue
-                
+
             # Check price crossings
             opp_price = managed.request.price
             if request.side == OrderSide.BUY and managed.request.side == OrderSide.SELL:
                 if request.price >= opp_price:
-                    logger.warning("Wash trade prevented! %s BUY @ %s crosses %s SELL @ %s", 
+                    logger.warning("Wash trade prevented! %s BUY @ %s crosses %s SELL @ %s",
                                    request.strategy_id, request.price, managed.request.strategy_id, opp_price)
                     return OrderAckFactory.rejected(request, f"Wash trade threshold crossed with {managed.request.strategy_id}")
             elif request.side == OrderSide.SELL and managed.request.side == OrderSide.BUY:
                 if request.price <= opp_price:
-                    logger.warning("Wash trade prevented! %s SELL @ %s crosses %s BUY @ %s", 
+                    logger.warning("Wash trade prevented! %s SELL @ %s crosses %s BUY @ %s",
                                    request.strategy_id, request.price, managed.request.strategy_id, opp_price)
                     return OrderAckFactory.rejected(request, f"Wash trade threshold crossed with {managed.request.strategy_id}")
-                    
+
         return None
 
     # ── Order submission ──────────────────────────────────────────
@@ -437,7 +437,7 @@ class LocalOMSGateway(OMSGateway):
             prev_qty = managed.filled_qty - fill_qty
             total_cost = managed.avg_fill_price * Decimal(str(prev_qty)) + d_fill_price * Decimal(str(fill_qty))
             managed.avg_fill_price = total_cost / Decimal(str(managed.filled_qty)) if managed.filled_qty else Decimal("0")
-            
+
             # Phase 12: Update Shadow Portfolio Margin Simulator
             if self._margin_simulator is not None:
                 qty_multiplier = 1 if managed.request.side.value.lower() == "buy" else -1
@@ -446,7 +446,7 @@ class LocalOMSGateway(OMSGateway):
                     managed.filled_qty * qty_multiplier,
                     float(managed.avg_fill_price)
                 )
-                
+
             if managed.filled_qty >= managed.request.quantity:
                 # Use actual previous state for correct audit trail
                 from_state = (
@@ -649,7 +649,7 @@ class LocalOMSGateway(OMSGateway):
                     broker = payload.get("broker")
                     source = payload.get("event_type")
                     raw = payload.get("raw_data", {})
-                    
+
                     broker_order_id = ""
                     status_str = ""
                     filled_qty = 0
@@ -688,7 +688,7 @@ class LocalOMSGateway(OMSGateway):
                         if order.broker_order_id == broker_order_id:
                             local_order = order
                             break
-                    
+
                     if not local_order:
                         continue  # We don't track this order
 
@@ -696,7 +696,7 @@ class LocalOMSGateway(OMSGateway):
                     if status_str in ("complete", "filled"):
                         if local_order.status == OrderStatus.FILLED:
                             continue  # Idempotent return, already processed
-                        
+
                         logger.info("OMS Gateway Processing Fill from %s (%s) for %s", source, broker, local_order.order_id)
                         if not self._fill_tracker:
                             logger.warning("Fill tracker not configured, skipping fill for %s", local_order.order_id)
@@ -842,7 +842,7 @@ class LocalOMSGateway(OMSGateway):
             # Re-raise critical system errors that should crash the pod
             if isinstance(e, (MemoryError, SystemError)):
                 raise
-            
+
             logger.warning(
                 "Event publish failed (graceful degradation)",
                 extra={"event_type": type(event).__name__},
@@ -862,7 +862,7 @@ class LocalOMSGateway(OMSGateway):
         for attempt in range(_BROKER_MAX_RETRIES):
             try:
                 return await self._router.route_order(managed)
-            except (ConnectionError, OSError, asyncio.TimeoutError) as exc:
+            except (TimeoutError, ConnectionError, OSError) as exc:
                 last_exc = exc
                 delay = min(_BROKER_BASE_DELAY * (2 ** attempt), _BROKER_MAX_DELAY)
                 logger.warning(

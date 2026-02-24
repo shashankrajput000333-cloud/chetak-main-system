@@ -1,12 +1,11 @@
 """Tests for TradeJournal enhancements (E5: Trade Journal to DB)."""
 from __future__ import annotations
 
-import json
 from unittest.mock import AsyncMock
 
 import pytest
 
-from src.analytics.trade_journal import JournalEntry, JournalEntryState, TradeJournal
+from src.analytics.trade_journal import TradeJournal
 
 
 class TestTradeJournal:

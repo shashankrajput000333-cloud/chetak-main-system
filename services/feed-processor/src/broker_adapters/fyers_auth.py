@@ -18,7 +18,6 @@ Requires: ``fy_id``, ``totp_key``, ``pin``, ``client_id``, ``secret_key``.
 from __future__ import annotations
 
 import hashlib
-import json
 import logging
 import time
 from urllib import parse

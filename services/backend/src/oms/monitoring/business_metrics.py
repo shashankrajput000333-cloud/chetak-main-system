@@ -9,13 +9,15 @@ Exposes key trading metrics:
 """
 from __future__ import annotations
 
-from prometheus_client import Counter, Histogram, Gauge, Info
+import time
 from functools import wraps
 from typing import TYPE_CHECKING
-import time
+
+from prometheus_client import Counter, Gauge, Histogram, Info
 
 if TYPE_CHECKING:
-    from typing import Callable, Any
+    from collections.abc import Callable
+    from typing import Any
 
 
 # ============================================================

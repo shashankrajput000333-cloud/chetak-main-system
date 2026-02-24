@@ -1,7 +1,6 @@
 import asyncio
 import json
 import logging
-from typing import Dict, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -15,17 +14,17 @@ class CanonicalSymbolMapper:
 
     def __init__(self, redis_manager) -> None:
         self._redis_manager = redis_manager
-        
+
         # Local L1 Cache: canonical_symbol -> {broker: broker_token}
         # Example: "NSE:NIFTY50" -> {"zerodha": "738561", "upstox": "NSE_EQ|INE002A01018"}
-        self._local_map: Dict[str, Dict[str, str]] = {}
-        
-        self._pubsub_task: Optional[asyncio.Task] = None
+        self._local_map: dict[str, dict[str, str]] = {}
+
+        self._pubsub_task: asyncio.Task | None = None
 
     async def start(self) -> None:
         """Hydrate L1 cache and start listening for updates."""
         await self._hydrate_cache()
-        
+
         self._pubsub_task = asyncio.create_task(
             self._listen_for_updates(),
             name="symbol-mapper-pubsub"
@@ -35,13 +34,13 @@ class CanonicalSymbolMapper:
     async def _hydrate_cache(self) -> None:
         """Perform a mass fetch from Redis to populate the dictionary."""
         r = await self._redis_manager.get(3)  # Use DB 3 as per InstrumentSyncer
-        
-        new_map: Dict[str, Dict[str, str]] = {}
+
+        new_map: dict[str, dict[str, str]] = {}
         # Fetch all instrument keys using SCAN (non-blocking, O(1) per call)
         keys: list = []
         async for k in r.scan_iter(match="instruments:*", count=200):
             keys.append(k)
-        
+
         if not keys:
             logger.warning("No instruments found in Redis. Cache is empty.")
             self._local_map = new_map
@@ -51,9 +50,9 @@ class CanonicalSymbolMapper:
         pipe = r.pipeline(transaction=False)
         for k in keys:
             pipe.hget(k, "broker_tokens")
-        
+
         results = await pipe.execute()
-        
+
         for k, tokens_json in zip(keys, results):
             # Key format: instruments:EXCHANGE:SYMBOL -> "NSE:NIFTY50"
             # RedisManager.get() returns decoded strings by default (decode_responses=True)
@@ -76,7 +75,7 @@ class CanonicalSymbolMapper:
         r = await self._redis_manager.get(3)
         pubsub = r.pubsub()
         await pubsub.subscribe("instruments:updated")
-        
+
         try:
             async for message in pubsub.listen():
                 if message["type"] == "message":
@@ -95,7 +94,7 @@ class CanonicalSymbolMapper:
             except asyncio.CancelledError:
                 pass
         self._local_map.clear()
-        
+
     def get_broker_symbol(self, canonical_symbol: str, target_broker: str) -> str:
         """Perform O(1) in-memory lookup to map symbol to broker target.
         
@@ -105,5 +104,5 @@ class CanonicalSymbolMapper:
         mapping = self._local_map.get(canonical_symbol)
         if mapping and target_broker in mapping:
             return mapping[target_broker]
-        
+
         return canonical_symbol

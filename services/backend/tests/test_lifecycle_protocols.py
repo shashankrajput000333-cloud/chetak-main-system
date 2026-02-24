@@ -6,7 +6,7 @@ from typing import Any, Union, get_type_hints
 
 import pytest
 
-from src.oms.lifecycle.order_lifecycle import OrderLifecycle, _VALID_TRANSITIONS
+from src.oms.lifecycle.order_lifecycle import _VALID_TRANSITIONS, OrderLifecycle
 from src.oms.models import OrderStatus
 
 

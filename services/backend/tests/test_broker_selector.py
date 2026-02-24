@@ -5,6 +5,7 @@ Pure unit tests: no network, no database.
 from __future__ import annotations
 
 import time
+
 import pytest
 
 from src.orchestrator.broker_selector import BrokerSelector, ScoringWeights

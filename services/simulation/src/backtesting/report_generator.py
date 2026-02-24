@@ -11,8 +11,7 @@ No external JS/CSS dependencies -- single-file output.
 from __future__ import annotations
 
 import html
-import math
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -22,7 +21,7 @@ if TYPE_CHECKING:
 def generate_report(result: BacktestResult) -> str:
     """Generate a self-contained HTML backtest report."""
     cfg = result.config
-    now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    now = datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC")
 
     metrics_html = _metrics_section(result)
     equity_svg = _equity_svg(result.equity_curve, width=820, height=260)
@@ -260,8 +259,8 @@ def _trades_table(trades: list[Trade]) -> str:
     rows: list[str] = []
     for i, t in enumerate(trades[:500], 1):
         pnl_cls = "positive" if t.pnl >= 0 else "negative"
-        entry_dt = datetime.fromtimestamp(t.entry_time / 1000, tz=timezone.utc).strftime("%Y-%m-%d %H:%M")
-        exit_dt = datetime.fromtimestamp(t.exit_time / 1000, tz=timezone.utc).strftime("%Y-%m-%d %H:%M")
+        entry_dt = datetime.fromtimestamp(t.entry_time / 1000, tz=UTC).strftime("%Y-%m-%d %H:%M")
+        exit_dt = datetime.fromtimestamp(t.exit_time / 1000, tz=UTC).strftime("%Y-%m-%d %H:%M")
         rows.append(
             f"<tr>"
             f"<td>{i}</td>"

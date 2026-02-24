@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import logging
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 import numpy as np
@@ -88,7 +88,7 @@ class ModelTrainer:
         """
         logger.info("Training model for %s with %d days lookback", symbol, lookback_days)
         train_start = time.monotonic()
-        timestamp = datetime.now(timezone.utc).strftime("%Y%m%d")
+        timestamp = datetime.now(UTC).strftime("%Y%m%d")
 
         # Step 1: Fetch OHLCV candles from TimescaleDB
         candles = await self._fetch_candles(symbol, lookback_days)
@@ -168,7 +168,7 @@ class ModelTrainer:
             "valid": validation.get("valid", False),
             "drift_detected": drift.get("drift_detected", False),
             "max_psi": drift.get("max_psi", 0.0),
-            "trained_at": datetime.now(timezone.utc).isoformat(),
+            "trained_at": datetime.now(UTC).isoformat(),
         }
 
         # Step 7: Publish if validation passes

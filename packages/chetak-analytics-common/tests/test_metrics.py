@@ -15,7 +15,6 @@ from chetak_analytics_common.metrics import (
     win_rate,
 )
 
-
 # ── sharpe_ratio ──────────────────────────────────────────────────────
 
 

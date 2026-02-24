@@ -9,6 +9,7 @@ Provides:
   - IP whitelisting for admin endpoints
 """
 from __future__ import annotations
+
 import hashlib
 import hmac
 import logging
@@ -16,12 +17,13 @@ import secrets
 import uuid
 from collections import defaultdict
 from collections.abc import Awaitable, Callable
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
+
 import jwt
-from jwt.exceptions import InvalidTokenError
 from fastapi import Depends, Header, HTTPException, Request, status
-from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from jwt.exceptions import InvalidTokenError
 
 logger = logging.getLogger(__name__)
 
@@ -168,7 +170,7 @@ def _revoke_entire_family(family_id: str) -> None:
 
 def create_access_token(data: dict[str, Any], expires_delta: timedelta | None = None) -> str:
     to_encode = data.copy()
-    expire = datetime.now(timezone.utc) + (expires_delta or timedelta(minutes=_jwt_expire_minutes))
+    expire = datetime.now(UTC) + (expires_delta or timedelta(minutes=_jwt_expire_minutes))
     to_encode["exp"] = expire
     return jwt.encode(to_encode, _jwt_secret, algorithm=_jwt_algorithm)
 
@@ -180,7 +182,7 @@ def create_refresh_token(
 ) -> str:
     """Create a refresh token with token family tracking."""
     to_encode = data.copy()
-    expire = datetime.now(timezone.utc) + (expires_delta or timedelta(days=_jwt_refresh_days))
+    expire = datetime.now(UTC) + (expires_delta or timedelta(days=_jwt_refresh_days))
     to_encode["exp"] = expire
     to_encode["type"] = "refresh"
     jti = str(uuid.uuid4())
@@ -245,7 +247,7 @@ async def revoke_refresh_token(token: str) -> None:
         exp = payload.get("exp")
         ttl_seconds = 7 * 24 * 60 * 60
         if isinstance(exp, (int, float)):
-            ttl_seconds = max(60, int(exp - datetime.now(timezone.utc).timestamp()))
+            ttl_seconds = max(60, int(exp - datetime.now(UTC).timestamp()))
         if _refresh_revoke_cb:
             await _refresh_revoke_cb(jti, ttl_seconds)
 

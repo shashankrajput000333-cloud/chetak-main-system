@@ -7,8 +7,6 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
-import pytest
-
 # Define IST directly to avoid importing from historical_data (which pulls in Celery)
 IST = timezone(timedelta(hours=5, minutes=30))
 

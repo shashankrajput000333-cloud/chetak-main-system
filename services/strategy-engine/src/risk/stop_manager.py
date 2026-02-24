@@ -16,7 +16,7 @@ import time
 from dataclasses import dataclass
 from enum import Enum
 
-from ..models import NormalizedTick, OrderSide, Signal, SignalType
+from ..models import NormalizedTick, Signal, SignalType
 
 logger = logging.getLogger(__name__)
 

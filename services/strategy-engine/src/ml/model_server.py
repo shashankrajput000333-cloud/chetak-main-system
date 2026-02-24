@@ -25,8 +25,9 @@ import pickle
 import time
 
 import numpy as np
-from chetak_infra_common import RedisManager
 from redis.asyncio import Redis
+
+from chetak_infra_common import RedisManager
 
 from ..metrics import ML_INFERENCE_LATENCY, ML_INFERENCES, ML_MODEL_LOADED
 
@@ -489,7 +490,6 @@ class ModelServer:
             if challenger_model is None:
                 return False
 
-            old_champion = self._models.get(model_type)
             old_version = self._model_versions.get(model_type, "unknown")
             new_version = self._challenger_versions.get(model_type, "unknown")
 

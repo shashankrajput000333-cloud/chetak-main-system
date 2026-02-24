@@ -130,11 +130,11 @@ class PreTradeValidator:
         if ltp <= 0:
             return RiskCheckResult(approved=True, check_name="price_deviation")
         dev = abs(float(order.price) - ltp) / ltp * 100
-        
+
         # Options (CE/PE) can have massive valid intra-tick/order wings
         is_option = order.symbol.endswith("CE") or order.symbol.endswith("PE") or "-OPT" in order.symbol
         max_dev = 200.0 if is_option else self.max_price_deviation_pct
-        
+
         if dev > max_dev:
             return RiskCheckResult(
                 approved=False,

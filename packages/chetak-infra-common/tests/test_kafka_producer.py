@@ -112,8 +112,6 @@ async def test_context_manager():
     mgr = KafkaProducerManager()
 
     # Simulate start by directly setting producer
-    original_start = mgr.start
-
     async def mock_start():
         mgr._producer = mock_producer
 

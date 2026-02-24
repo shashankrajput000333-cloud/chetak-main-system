@@ -2,12 +2,12 @@
 
 from chetak_config_common.base import ChetakBaseSettings
 from chetak_config_common.health import create_health_router
+from chetak_config_common.logging import configure_logging, get_logger
 from chetak_config_common.metrics import (
     API_LATENCY_BUCKETS,
     ORDER_LATENCY_BUCKETS,
     TICK_LATENCY_BUCKETS,
 )
-from chetak_config_common.logging import configure_logging, get_logger
 from chetak_config_common.registry import Registry
 from chetak_config_common.retry import async_retry, retry_call
 from chetak_config_common.tracing import (

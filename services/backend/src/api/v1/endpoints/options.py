@@ -7,9 +7,9 @@ from pydantic import BaseModel
 from ....core.auth import require_roles
 from ....core.rate_limit import rate_limiter
 from ....options.greeks import BlackScholesModel
-from ....options.payoff import PayoffCalculator
 from ....options.multi_leg import MultiLegBuilder
-from ....risk.iv_surface import build_iv_surface, IVPoint as IVPointData
+from ....options.payoff import PayoffCalculator
+from ....risk.iv_surface import build_iv_surface
 
 router = APIRouter()
 compute_limiter = rate_limiter.dependency("options_compute", max_requests=30, window_seconds=60)

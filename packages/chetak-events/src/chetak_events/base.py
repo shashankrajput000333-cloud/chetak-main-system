@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
+import uuid
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
-import uuid
-
 
 # ── Event Type Registry ──────────────────────────────────────────────────────
 # Maps event_type string → concrete event class for discriminated deserialization.
@@ -58,7 +57,7 @@ class BaseEvent(ABC):
         """Get Kafka topic for this event type."""
         # Default implementation - can be overridden
         event_type = self.__class__.__name__.replace("Event", "").lower()
-        
+
         if "order" in event_type:
             return "trading.events.orders"
         elif "position" in event_type:
@@ -74,15 +73,15 @@ class BaseEvent(ABC):
 @dataclass
 class OrderEvent(BaseEvent):
     """Base class for order-related events."""
-    
+
     order_id: str
     symbol: str
     user_id: str
-    
+
     def get_topic(self) -> str:
         """Order events go to trading.events.orders topic."""
         return "trading.events.orders"
-    
+
     def to_dict(self) -> dict[str, Any]:
         """Convert to dictionary."""
         return {

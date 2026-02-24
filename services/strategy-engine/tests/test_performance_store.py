@@ -2,13 +2,12 @@
 from __future__ import annotations
 
 import json
-from collections import deque
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock
 
 import pytest
 
 from src.analytics.performance_store import PerformanceStore
-from src.analytics.performance_tracker import PerformanceTracker, StrategyPerformance
+from src.analytics.performance_tracker import PerformanceTracker
 
 
 @pytest.fixture

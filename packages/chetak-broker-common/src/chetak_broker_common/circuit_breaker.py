@@ -81,9 +81,7 @@ class CircuitBreaker:
         self._failure_count += 1
         self._last_failure_time = time.monotonic()
 
-        if self._state == CircuitState.HALF_OPEN:
-            self._state = CircuitState.OPEN
-        elif self._failure_count >= self._config.failure_threshold:
+        if self._state == CircuitState.HALF_OPEN or self._failure_count >= self._config.failure_threshold:
             self._state = CircuitState.OPEN
 
     def reset(self) -> None:

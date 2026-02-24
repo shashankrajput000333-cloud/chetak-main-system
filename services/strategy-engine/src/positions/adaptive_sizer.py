@@ -33,8 +33,6 @@ Usage::
 from __future__ import annotations
 
 import logging
-import math
-from decimal import Decimal
 
 from chetak_strategies.position_sizing import half_kelly
 
@@ -167,6 +165,6 @@ class AdaptiveSizer:
         range_dd = self._max_dd_limit - _DD_BRAKE_START
         if range_dd <= 0.01:  # Epsilon guard
             return _DD_BRAKE_FLOOR
-            
+
         progress = (current_drawdown_pct - _DD_BRAKE_START) / range_dd
         return 1.0 - progress * (1.0 - _DD_BRAKE_FLOOR)

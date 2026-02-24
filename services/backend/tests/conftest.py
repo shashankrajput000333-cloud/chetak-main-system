@@ -11,8 +11,6 @@ from __future__ import annotations
 import pytest
 from httpx import ASGITransport, AsyncClient
 
-from src.main import app
-
 # ── Import all real DI factory functions ──────────────────────────────
 from src.api.deps import (
     get_backtest_repo,
@@ -32,6 +30,7 @@ from src.api.deps import (
 # ── Auth / security stubs ────────────────────────────────────────────
 from src.core.auth import get_current_user, verify_trading_pin
 from src.core.rate_limit import set_bypass as _set_rate_limit_bypass
+from src.main import app
 
 # ── In-memory mocks ──────────────────────────────────────────────────
 from .mock_repos import (
@@ -48,7 +47,6 @@ from .mock_repos import (
     InMemoryUserRepository,
     InMemoryWalkForwardResultRepository,
 )
-
 
 # ── Fake auth helpers ─────────────────────────────────────────────────
 

@@ -5,9 +5,7 @@ from __future__ import annotations
 import time
 from decimal import Decimal
 
-import pytest
-
-from src.models import OrderRequest, OrderSide, RiskCheckResult
+from src.models import OrderRequest, OrderSide
 from src.risk.kill_switch import KillSwitch
 from src.risk.pre_trade_validator import PreTradeValidator
 

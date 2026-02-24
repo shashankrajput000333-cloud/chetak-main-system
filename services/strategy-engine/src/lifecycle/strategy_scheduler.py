@@ -16,7 +16,8 @@ from __future__ import annotations
 import asyncio
 import logging
 from dataclasses import dataclass
-from datetime import datetime, time as dt_time, timedelta, timezone
+from datetime import datetime, timedelta, timezone
+from datetime import time as dt_time
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -130,7 +131,7 @@ class StrategyScheduler:
                     self._cancel_event.wait(), timeout=30.0,
                 )
                 break
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 pass
 
     async def _evaluate_schedules(self) -> None:

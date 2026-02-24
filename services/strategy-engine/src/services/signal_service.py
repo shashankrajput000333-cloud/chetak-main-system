@@ -10,9 +10,12 @@ from chetak_config_common.logging import get_logger
 from chetak_config_common.tracing import trace_span
 
 from ..metrics import SIGNALS_GENERATED, SIGNALS_REJECTED
-from ..models import OrderRequest, OrderSide, StrategyConfig
+from ..models import OrderRequest, StrategyConfig
 
 if TYPE_CHECKING:
+    from chetak_strategies.regime import RegimeDetector
+    from chetak_strategies.risk import CorrelationRiskMonitor
+
     from ..analytics.performance_tracker import PerformanceTracker
     from ..analytics.trade_journal import TradeJournal
     from ..communication.order_publisher import OrderPublisher
@@ -21,9 +24,6 @@ if TYPE_CHECKING:
     from ..positions.position_manager import PositionManager
     from ..risk.pre_trade_validator import PreTradeValidator
     from ..strategies.base import BaseStrategy
-
-    from chetak_strategies.regime import MarketRegime, RegimeDetector
-    from chetak_strategies.risk import CorrelationRiskMonitor
 
 logger = get_logger(__name__)
 

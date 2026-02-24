@@ -3,15 +3,15 @@
 from __future__ import annotations
 
 import asyncio
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock
 
 import pytest
 
-from src.processing.codec import BinaryTickCodec
 from src.config import FeedConfig
-from src.processing.dispatcher import TieredDispatcher
 from src.grpc.grpc_service import TickServicer
 from src.models import NormalizedTick
+from src.processing.codec import BinaryTickCodec
+from src.processing.dispatcher import TieredDispatcher
 
 
 @pytest.fixture

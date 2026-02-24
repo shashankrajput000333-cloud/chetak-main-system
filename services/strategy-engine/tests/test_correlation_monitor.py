@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pytest
 
-from src.analytics.correlation_monitor import CorrelationMonitor, CorrelationPair
+from src.analytics.correlation_monitor import CorrelationMonitor
 
 
 class TestCorrelationMonitor:

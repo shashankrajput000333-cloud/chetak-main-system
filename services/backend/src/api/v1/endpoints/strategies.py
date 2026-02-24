@@ -1,15 +1,16 @@
 """Strategy management endpoints -- CRUD for strategy configs."""
 from __future__ import annotations
+
 import logging
 import uuid
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel
-from typing import Any
+
 from ....core.auth import require_roles
+from ....repositories.base import StrategyRecord, StrategyRepository
 from ...deps import get_strategy_repo
-from ....repositories.base import StrategyRepository
-from ....repositories.base import StrategyRecord
 
 logger = logging.getLogger(__name__)
 

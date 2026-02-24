@@ -1,8 +1,6 @@
 """Tests for the Supertrend indicator."""
 from __future__ import annotations
 
-import pytest
-
 from chetak_strategies.indicators.supertrend import Supertrend
 
 

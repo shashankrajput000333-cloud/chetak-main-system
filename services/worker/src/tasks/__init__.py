@@ -1,13 +1,15 @@
 """Task modules for Celery autodiscovery."""
 from __future__ import annotations
 
-from . import data_tasks  # noqa: F401
-from . import historical_data  # noqa: F401
-from . import historical_writer  # noqa: F401
-from . import maintenance_tasks  # noqa: F401
-from . import notification_tasks  # noqa: F401
-from . import order_tasks  # noqa: F401
-from . import ml_tasks  # noqa: F401
-from . import simulation_tasks  # noqa: F401
-from . import daily_narrative  # noqa: F401
-from . import compliance_report  # noqa: F401
+from . import (
+    compliance_report,  # noqa: F401
+    daily_narrative,  # noqa: F401
+    data_tasks,  # noqa: F401
+    historical_data,  # noqa: F401
+    historical_writer,  # noqa: F401
+    maintenance_tasks,  # noqa: F401
+    ml_tasks,  # noqa: F401
+    notification_tasks,  # noqa: F401
+    order_tasks,  # noqa: F401
+    simulation_tasks,  # noqa: F401
+)

@@ -1,7 +1,6 @@
 """Circuit breaker state transition tests."""
 
 import time
-from unittest.mock import patch
 
 from chetak_broker_common.circuit_breaker import CircuitBreaker, CircuitBreakerConfig, CircuitState
 

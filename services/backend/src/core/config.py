@@ -55,7 +55,7 @@ class BackendConfig(ChetakBaseSettings):
     tracing_enabled: bool = False
 
     @model_validator(mode="after")
-    def _validate_production_secrets(self) -> "BackendConfig":
+    def _validate_production_secrets(self) -> BackendConfig:
         if self.environment.lower() == "production":
             if self.jwt_secret in {"change-me-in-production", "change-me-local-jwt"}:
                 raise ValueError("BACKEND_JWT_SECRET must be set to a strong value in production")

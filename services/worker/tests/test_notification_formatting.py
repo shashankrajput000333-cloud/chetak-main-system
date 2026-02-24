@@ -11,10 +11,6 @@ from src.notifications.registry import (
     NotificationDispatcher,
     NotificationMessage,
 )
-from src.notifications.channels.builtin_channels import (
-    EmailChannel,
-    TelegramChannel,
-)
 
 
 class TestNotificationMessageCreation:

@@ -4,8 +4,6 @@ Uses in-memory mock repositories injected via conftest DI overrides.
 """
 from __future__ import annotations
 
-import pytest
-
 
 class TestListStrategies:
     """GET /api/v1/strategies/"""

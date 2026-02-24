@@ -6,6 +6,7 @@ Handles conflicts when multiple strategies want to trade the same symbol:
   * Priority-based resolution (higher priority strategy wins)
 """
 from __future__ import annotations
+
 import logging
 from dataclasses import dataclass
 
@@ -23,10 +24,10 @@ class ConflictResolver:
     def __init__(self):
         self._priorities: dict[str, int] = {}  # strategy_id -> priority (higher = more important)
         self._conflicts: list[Conflict] = []
-    
+
     def set_priority(self, strategy_id: str, priority: int) -> None:
         self._priorities[strategy_id] = priority
-    
+
     def resolve(self, symbol: str, strategy_a: str, strategy_b: str, reason: str = "opposite_signals") -> str:
         pri_a = self._priorities.get(strategy_a, 0)
         pri_b = self._priorities.get(strategy_b, 0)
@@ -35,7 +36,7 @@ class ConflictResolver:
         self._conflicts.append(conflict)
         logger.info("Conflict resolved: %s on %s, winner=%s", reason, symbol, winner)
         return winner
-    
+
     @property
     def recent_conflicts(self) -> list[Conflict]:
         return self._conflicts[-100:]  # Keep last 100

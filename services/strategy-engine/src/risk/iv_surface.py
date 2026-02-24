@@ -1,11 +1,10 @@
 import logging
-from dataclasses import dataclass
-from typing import Dict, Optional
 import time
+from dataclasses import dataclass
+
 import numpy as np
 from scipy.interpolate import interp1d
 
-from chetak_models import NormalizedTick
 from chetak_analytics_common import VectorizedGreeksCalculator
 
 logger = logging.getLogger(__name__)
@@ -30,22 +29,22 @@ class VolatilitySurface:
         self.underlying_symbol = underlying_symbol
         self.expiry_date = expiry_date
         self.risk_free_rate = risk_free_rate
-        
-        self._strikes: Dict[float, OptionStrikePoint] = {}
+
+        self._strikes: dict[float, OptionStrikePoint] = {}
         self._underlying_price: float = 0.0
-        
-        self._call_iv_spline: Optional[interp1d] = None
-        self._put_iv_spline: Optional[interp1d] = None
+
+        self._call_iv_spline: interp1d | None = None
+        self._put_iv_spline: interp1d | None = None
 
     def update_underlying_price(self, price: float) -> None:
         """Update the underlying Index/Stock price for BS calculations."""
         self._underlying_price = price
-        
+
     def update_option_chain(
-        self, 
-        strikes: list[float], 
-        call_prices: list[float], 
-        put_prices: list[float], 
+        self,
+        strikes: list[float],
+        call_prices: list[float],
+        put_prices: list[float],
         time_to_expiry_years: float
     ) -> None:
         """Process a vectorized Option Chain snapshot and rebuild the IV Spline.
@@ -56,16 +55,16 @@ class VolatilitySurface:
         if self._underlying_price <= 0:
             logger.debug("Cannot calculate IV surface without underlying price")
             return
-            
+
         n = len(strikes)
         if n == 0:
             return
-            
+
         S_array = np.full(n, self._underlying_price)
         K_array = np.array(strikes)
         T_array = np.full(n, time_to_expiry_years)
         R_array = np.full(n, self.risk_free_rate)
-        
+
         # Compute IV for all Calls simultaneously
         call_ivs = VectorizedGreeksCalculator.calculate_implied_volatility(
             price=np.array(call_prices),
@@ -75,7 +74,7 @@ class VolatilitySurface:
             t=T_array,
             r=R_array
         )
-        
+
         # Compute IV for all Puts simultaneously
         put_ivs = VectorizedGreeksCalculator.calculate_implied_volatility(
             price=np.array(put_prices),
@@ -85,23 +84,23 @@ class VolatilitySurface:
             t=T_array,
             r=R_array
         )
-        
+
         now = time.time()
         for i, k in enumerate(strikes):
             p = self._strikes.get(k)
             if not p:
                 p = OptionStrikePoint(strike=k)
                 self._strikes[k] = p
-            
+
             c_iv = float(call_ivs[i])
             p_iv = float(put_ivs[i])
-            
+
             p.call_iv = c_iv if not np.isnan(c_iv) else 0.0
             p.put_iv = p_iv if not np.isnan(p_iv) else 0.0
             p.call_price = call_prices[i]
             p.put_price = put_prices[i]
             p.updated_at = now
-            
+
         self._rebuild_splines()
 
     def _rebuild_splines(self) -> None:
@@ -109,16 +108,16 @@ class VolatilitySurface:
         sorted_strikes = sorted(self._strikes.keys())
         if len(sorted_strikes) < 3:
             return
-            
+
         x = np.array(sorted_strikes)
         y_call = np.array([self._strikes[k].call_iv for k in sorted_strikes])
         y_put = np.array([self._strikes[k].put_iv for k in sorted_strikes])
-        
-        # Use linear interpolation to prevent over-fitting oscillations 
+
+        # Use linear interpolation to prevent over-fitting oscillations
         # (Runge's phenomenon) that occur with cubic splines on sparse financial data.
         self._call_iv_spline = interp1d(x, y_call, kind='linear', fill_value="extrapolate")
         self._put_iv_spline = interp1d(x, y_put, kind='linear', fill_value="extrapolate")
-        
+
     def get_iv(self, strike: float, flag: str) -> float:
         """Query the IV curve for a specific strike. Interpolates missing strikes."""
         if flag.lower() == 'c':

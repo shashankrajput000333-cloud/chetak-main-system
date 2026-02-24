@@ -17,14 +17,16 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from datetime import datetime, time as dt_time, timedelta, timezone
+from datetime import datetime, timedelta, timezone
+from datetime import time as dt_time
 from enum import Enum
 from typing import TYPE_CHECKING, Any
 
+from chetak_infra_common import InstrumentSyncer
+from chetak_models.market_calendar import IndianMarketCalendar, MarketCalendar
+
 from ..communication.db_reader import DatabaseReader
 from ..lifecycle.warmup import WarmupManager
-from chetak_infra_common import InstrumentSyncer
-from chetak_models.market_calendar import MarketCalendar, IndianMarketCalendar
 
 if TYPE_CHECKING:
     from ..engine import StrategyExecutionEngine
@@ -135,7 +137,7 @@ class DailyOrchestrator:
                         self._cancel_event.wait(), timeout=min(wait, 60.0),
                     )
                     break
-                except asyncio.TimeoutError:
+                except TimeoutError:
                     pass
 
     async def _on_phase_change(self, phase: MarketPhase) -> None:

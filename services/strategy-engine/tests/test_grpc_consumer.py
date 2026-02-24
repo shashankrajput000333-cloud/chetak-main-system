@@ -1,8 +1,6 @@
 """Tests for GrpcTickConsumer dynamic symbol subscription."""
 from __future__ import annotations
 
-import asyncio
-
 import pytest
 
 from src.communication.grpc_tick_consumer import GrpcTickConsumer

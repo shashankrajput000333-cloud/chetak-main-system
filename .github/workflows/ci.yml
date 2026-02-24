@@ -25,7 +25,7 @@ jobs:
           cache: pip
           cache-dependency-path: services/backend/requirements/base.txt
       - run: pip install ruff==0.8.6
-      - run: ruff check services/ packages/
+      - run: ruff check --config pyproject.toml services/ packages/
 
       - name: Run Platform Audit (QCLAW Layering)
         run: python scripts/ci_audit.py

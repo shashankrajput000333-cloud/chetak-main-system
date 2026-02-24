@@ -11,7 +11,7 @@ from chetak_events.base import OrderEvent, PositionEvent
 @dataclass
 class OrderPlacedEvent(OrderEvent):
     """Event emitted when an order is placed."""
-    
+
     algo_id: str  # SEBI compliance requirement
     side: str  # BUY or SELL
     quantity: float
@@ -19,7 +19,7 @@ class OrderPlacedEvent(OrderEvent):
     order_type: str  # MARKET, LIMIT, STOP_LOSS, etc.
     strategy_id: str | None = None
     broker: str | None = None
-    
+
     def to_dict(self) -> dict[str, Any]:
         """Convert to dictionary."""
         base_dict = super().to_dict()
@@ -33,7 +33,7 @@ class OrderPlacedEvent(OrderEvent):
             "broker": self.broker,
         })
         return base_dict
-    
+
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> OrderPlacedEvent:
         """Create from dictionary."""
@@ -43,14 +43,14 @@ class OrderPlacedEvent(OrderEvent):
 @dataclass
 class OrderFilledEvent(OrderEvent):
     """Event emitted when an order is filled (fully or partially)."""
-    
+
     side: str  # BUY or SELL
     fill_quantity: float
     fill_price: float
     fill_id: str
     is_partial: bool = False
     remaining_quantity: float = 0.0
-    
+
     def to_dict(self) -> dict[str, Any]:
         """Convert to dictionary."""
         base_dict = super().to_dict()
@@ -63,7 +63,7 @@ class OrderFilledEvent(OrderEvent):
             "remaining_quantity": self.remaining_quantity,
         })
         return base_dict
-    
+
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> OrderFilledEvent:
         """Create from dictionary."""
@@ -73,10 +73,10 @@ class OrderFilledEvent(OrderEvent):
 @dataclass
 class OrderCancelledEvent(OrderEvent):
     """Event emitted when an order is cancelled."""
-    
+
     reason: str
     cancelled_by: str  # USER, SYSTEM, RISK_MANAGER, etc.
-    
+
     def to_dict(self) -> dict[str, Any]:
         """Convert to dictionary."""
         base_dict = super().to_dict()
@@ -85,7 +85,7 @@ class OrderCancelledEvent(OrderEvent):
             "cancelled_by": self.cancelled_by,
         })
         return base_dict
-    
+
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> OrderCancelledEvent:
         """Create from dictionary."""
@@ -95,10 +95,10 @@ class OrderCancelledEvent(OrderEvent):
 @dataclass
 class OrderRejectedEvent(OrderEvent):
     """Event emitted when an order is rejected."""
-    
+
     rejection_reason: str
     rejected_by: str  # BROKER, RISK_MANAGER, COMPLIANCE, etc.
-    
+
     def to_dict(self) -> dict[str, Any]:
         """Convert to dictionary."""
         base_dict = super().to_dict()
@@ -107,7 +107,7 @@ class OrderRejectedEvent(OrderEvent):
             "rejected_by": self.rejected_by,
         })
         return base_dict
-    
+
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> OrderRejectedEvent:
         """Create from dictionary."""

@@ -8,13 +8,15 @@ Includes:
   - Audit trail middleware
 """
 from __future__ import annotations
+
 import hmac
 import logging
 import time
 import uuid
+
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
-from starlette.responses import Response, JSONResponse
+from starlette.responses import JSONResponse
 
 from .audit import AuditAction, audit_logger
 

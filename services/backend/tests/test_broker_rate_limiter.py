@@ -5,17 +5,14 @@ import time
 from decimal import Decimal
 from unittest.mock import patch
 
-import pytest
-
+from chetak_models.enums import OrderSide, OrderType
+from chetak_models.order import OrderRequest
 from src.oms.guards.broker_rate_limiter import (
     BrokerRateLimit,
     BrokerRateLimiter,
-    DEFAULT_LIMITS,
     _MinuteCounter,
     _TokenBucket,
 )
-from chetak_models.order import OrderRequest
-from chetak_models.enums import OrderSide, OrderType
 
 
 def _make_request(broker_id: str = "fyers", symbol: str = "NSE:RELIANCE-EQ") -> OrderRequest:

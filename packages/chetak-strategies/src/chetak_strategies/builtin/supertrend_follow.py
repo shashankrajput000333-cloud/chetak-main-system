@@ -6,11 +6,10 @@ Uses ATR from indicator engine; tracks candle high/low from tick buffer.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 from chetak_models import NormalizedTick, StrategyConfig
 from chetak_models.enums import SignalType
-
 from chetak_strategies.base import BaseStrategy, Signal
 from chetak_strategies.indicators import IndicatorEngine, Supertrend
 from chetak_strategies.registry import register_strategy

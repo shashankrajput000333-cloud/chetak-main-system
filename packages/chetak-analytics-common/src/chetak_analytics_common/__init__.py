@@ -20,6 +20,7 @@ from chetak_analytics_common.metrics import (
     sharpe_ratio,
     win_rate,
 )
+
 __all__ = [
     # Portfolio metrics
     "sharpe_ratio",
@@ -46,6 +47,8 @@ def __getattr__(name: str):
     if name in ("VectorizedGreeksCalculator", "GreeksResult"):
         from chetak_analytics_common.options.greeks import (
             GreeksResult as _GreeksResult,
+        )
+        from chetak_analytics_common.options.greeks import (
             VectorizedGreeksCalculator as _VectorizedGreeksCalculator,
         )
         globals()["VectorizedGreeksCalculator"] = _VectorizedGreeksCalculator

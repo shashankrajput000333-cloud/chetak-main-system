@@ -10,8 +10,8 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Callable, Coroutine
+from datetime import UTC, datetime
 from typing import Any
-from datetime import datetime, timezone
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -46,7 +46,7 @@ class OTRCalculator:
         # OTR Limits (Example default)
         self.otr_limit = 50.0
         self.check_interval_seconds = 60  # Check every minute
-    
+
     async def run_loop(self) -> None:
         """Run the monitoring loop."""
         logger.info("Starting OTR Calculator loop...")
@@ -56,18 +56,17 @@ class OTRCalculator:
                 await asyncio.sleep(self.check_interval_seconds)
         except asyncio.CancelledError:
             logger.info("OTR Calculator loop cancelled")
-            
+
     async def calculate_all(self) -> None:
         """Calculate OTR for all active algos."""
         # Calculate cumulative OTR for the current day using the orders table.
         # OTR = total_orders / filled_orders (approximate; SEBI counts modifications too).
-        today = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
-        ts_ms = int(today.timestamp() * 1000)
-        
-        # NOTE: This query assumes we have a way to count modifications. 
+        today = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+
+        # NOTE: This query assumes we have a way to count modifications.
         # If not, we count placed and cancelled.
         # Using a simplified query for now.
-        
+
         active_query = text("""
             SELECT 
                 algo_id,
@@ -82,13 +81,13 @@ class OTRCalculator:
             async with self.db_engine.connect() as conn:
                 # Timestamptz comparison
                 result = await conn.execute(active_query, {"start_time": today})
-                
+
                 rows = result.fetchall()
                 for row in rows:
                     algo_id = row.algo_id
                     total_orders = row.total_orders
                     filled_count = row.filled_count
-                    
+
                     # Naive OTR calculation (Orders / Fills)
                     # This underestimates OTR if multiple modifications happen per order.
                     trades = filled_count
@@ -96,12 +95,12 @@ class OTRCalculator:
                         otr = total_orders / trades
                     else:
                         otr = float(total_orders)
-                        
+
                     logger.info(f"OTR Check | Algo: {algo_id} | OTR: {otr:.2f} | Orders: {total_orders} | Trades: {trades}")
-                    
+
                     if otr > self.otr_limit and total_orders > 10: # Minimum sample size
                         await self._alert_violation(algo_id, otr, total_orders, trades)
-                        
+
         except Exception as e:
             logger.error(f"Error calculating OTR: {e}")
 
@@ -137,7 +136,7 @@ class OTRCalculator:
                 "order_count": orders,
                 "trade_count": trades,
                 "action_taken": "ALERT",
-                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "timestamp": datetime.now(UTC).isoformat(),
             }
             try:
                 await self._on_violation(violation)

@@ -8,13 +8,13 @@ import os
 import signal
 from typing import Any
 
-import orjson
-from chetak_infra_common import KafkaProducerManager
 from prometheus_client import Counter, Gauge
 from sqlalchemy.ext.asyncio import create_async_engine
 
-from .otr_calculator import OTRCalculator
+from chetak_infra_common import KafkaProducerManager
+
 from ..metrics_server import start_metrics_server
+from .otr_calculator import OTRCalculator
 
 # ---------------------------------------------------------------------------
 # Prometheus metrics
@@ -137,5 +137,5 @@ if __name__ == "__main__":
         asyncio.run(main())
     except KeyboardInterrupt:
         pass
-    except Exception as e:
+    except Exception:
         logger.critical("Fatal error", exc_info=True)

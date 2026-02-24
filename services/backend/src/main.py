@@ -8,9 +8,9 @@ import logging
 import os
 import time
 import uuid
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
-from typing import AsyncIterator
 
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.exceptions import RequestValidationError
@@ -18,32 +18,32 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from prometheus_client import make_asgi_app
 
-from .core.config import BackendConfig
-from .core.database import Database
-from .core.redis_client import RedisManager
-from .core import auth as auth_module
-from .core import rate_limit as rate_limit_module
-from .core.middleware import (
-    CSRFMiddleware,
-    RequestLoggingMiddleware,
-    SecurityHeadersMiddleware,
-    AuditMiddleware,
-    IPWhitelistMiddleware,
-    ServiceAuthMiddleware,
-)
-from .core.audit import audit_logger
-from .core.cache import app_cache
-from .core.tracing import TracingMiddleware, configure_tracing, shutdown_tracing
-from .notifications.in_app_notifier import in_app_notifier
 from chetak_events import EventPublisher
 from chetak_infra_common import BrokerSession, IdentityService, KafkaProducerManager
 
+from .core import auth as auth_module
+from .core import rate_limit as rate_limit_module
+from .core.audit import audit_logger
+from .core.cache import app_cache
+from .core.config import BackendConfig
+from .core.database import Database
+from .core.middleware import (
+    AuditMiddleware,
+    CSRFMiddleware,
+    IPWhitelistMiddleware,
+    RequestLoggingMiddleware,
+    SecurityHeadersMiddleware,
+    ServiceAuthMiddleware,
+)
+from .core.redis_client import RedisManager
+from .core.tracing import TracingMiddleware, configure_tracing, shutdown_tracing
+from .notifications.in_app_notifier import in_app_notifier
 from .oms import metrics as _oms_metrics  # noqa: F401 - register Prometheus collectors
+from .oms.adapters.redis_order_subscriber import RedisOrderSubscriber
 from .oms.gateway import LocalOMSGateway
 from .oms.lifecycle.fill_tracker import FillTracker
 from .oms.lifecycle.order_lifecycle import OrderLifecycle
 from .oms.lifecycle.order_router import OrderRouter
-from .oms.adapters.redis_order_subscriber import RedisOrderSubscriber
 from .oms.symbols.mapper import CanonicalSymbolMapper
 
 logger = logging.getLogger(__name__)
@@ -239,7 +239,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     if redis is not None:
         symbol_mapper = CanonicalSymbolMapper(redis_manager=redis)
         await symbol_mapper.start()
-        
+
     order_router = OrderRouter(symbol_mapper=symbol_mapper)
     order_lifecycle = OrderLifecycle()
     fill_tracker = FillTracker()
@@ -774,6 +774,7 @@ async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONR
 
 # API v1 routes
 from .api.v1.router import api_router
+
 app.include_router(api_router)
 
 

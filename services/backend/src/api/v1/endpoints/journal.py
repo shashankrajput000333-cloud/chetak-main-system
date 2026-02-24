@@ -1,9 +1,6 @@
 """Trade journal endpoints -- CRUD for trade annotations and notes."""
 from __future__ import annotations
 
-import time
-from uuid import uuid4
-
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
@@ -152,7 +149,7 @@ async def update_journal_entry(
             sets.append(f"{key} = ${idx}")
             args.append(val)
             idx += 1
-    sets.append(f"updated_at = NOW()")
+    sets.append("updated_at = NOW()")
     args.append(entry_id)
     args.append(user_id)
 

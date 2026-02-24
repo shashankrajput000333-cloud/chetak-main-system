@@ -1,8 +1,6 @@
 """Tests for Celery worker tasks (unit-level, no broker)."""
 from __future__ import annotations
 
-import pytest
-
 from src.notifications.registry import NotificationMessage
 
 

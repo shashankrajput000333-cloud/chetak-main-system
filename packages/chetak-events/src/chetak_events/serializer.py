@@ -6,11 +6,13 @@ Uses orjson for high-performance JSON serialization.
 """
 
 from typing import Any
+
 import orjson
 from google.protobuf.json_format import MessageToDict, ParseDict
 from google.protobuf.message import Message
 
 from .base import BaseEvent
+
 
 class EventSerializer:
     """Serializer for Chetak events."""
@@ -28,10 +30,10 @@ class EventSerializer:
         """
         # Get dictionary representation
         data = event.to_dict()
-        
+
         # distinct separation between payload and metadata if needed?
         # For now, to_dict() returns the flat structure.
-        
+
         # Use orjson for fast serialization (returns bytes)
         return orjson.dumps(data)
 

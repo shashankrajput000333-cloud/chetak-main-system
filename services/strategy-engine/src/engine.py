@@ -16,61 +16,48 @@ from __future__ import annotations
 
 import asyncio
 import time
-from typing import Any
 
 import numpy as np
-import structlog
+
 from chetak_config_common.logging import configure_logging, get_logger
-from chetak_config_common.tracing import configure_tracing, trace_span
+from chetak_infra_common import IdentityService, RedisManager
+from chetak_strategies.regime import RegimeDetector
+from chetak_strategies.risk import CorrelationRiskMonitor
 
-from chetak_infra_common import RedisManager, IdentityService
-from chetak_infra_common.precision import to_money, pnl_diff, safe_divide
-
+from .analytics.performance_store import PerformanceStore
+from .analytics.performance_tracker import PerformanceTracker
+from .analytics.trade_journal import TradeJournal
 from .communication.grpc_tick_consumer import GrpcTickConsumer
 from .communication.kafka_producer import KafkaEventProducer
-from .data.fundamental_provider import FundamentalDataProvider
 from .communication.order_publisher import OrderPublisher
 from .communication.position_reporter import PositionReporter
 from .config import EngineConfig
+from .data.fundamental_provider import FundamentalDataProvider
+from .lifecycle.health_monitor import HealthConfig, HealthMonitor
 from .metrics import (
-    ACTIVE_STRATEGIES,
     ENGINE_INFO,
-    SIGNALS_GENERATED,
-    SIGNALS_REJECTED,
-    STRATEGY_EVAL_LATENCY,
-    STRATEGY_STATE,
-    TICK_EVAL_LATENCY,
-    TICKS_RECEIVED,
 )
 from .ml.drift_monitor import DriftMonitor
 from .ml.model_server import ModelServer
-from .models import NormalizedTick, OrderRequest, OrderSide, StrategyConfig, StrategyState
+from .models import NormalizedTick, OrderRequest, StrategyConfig, StrategyState
 from .positions.adaptive_sizer import AdaptiveSizer
-from .risk.anomaly_detector import AnomalyDetector
+from .positions.auto_rectifier import PositionRectifier
+from .positions.eod_handler import EODHandler
+from .positions.exit_manager import ExitManager
 from .positions.portfolio_state import PortfolioState
 from .positions.position_manager import PositionManager
-from .positions.eod_handler import EODHandler
-from .positions.exit_manager import ExitConfig, ExitManager
-from .positions.trailing_stop import StopConfig, TrailingStopManager
-from .analytics.performance_store import PerformanceStore
-from .analytics.performance_tracker import PerformanceTracker, TradeRecord
-from .analytics.trade_journal import TradeJournal
-from .lifecycle.health_monitor import HealthConfig, HealthMonitor
+from .positions.trailing_stop import TrailingStopManager
+from .risk.anomaly_detector import AnomalyDetector
 from .risk.kill_switch import KillSwitch
 from .risk.pre_trade_validator import PreTradeValidator
 from .risk.realtime_monitor import RealTimeMonitor
-from .signal_pipeline.indicator_engine import IndicatorEngine
-from .strategies import STRATEGY_REGISTRY
-from .strategies.base import BaseStrategy
-from .positions.auto_rectifier import PositionRectifier
-from .services.tick_evaluation import TickEvaluationService
-from .services.signal_service import SignalService
 from .services.fill_processing import FillProcessingService
-from .services.strategy_lifecycle import StrategyLifecycleService
 from .services.position_recovery import PositionRecoveryService
-
-from chetak_strategies.regime import MarketRegime, RegimeDetector
-from chetak_strategies.risk import CorrelationRiskMonitor
+from .services.signal_service import SignalService
+from .services.strategy_lifecycle import StrategyLifecycleService
+from .services.tick_evaluation import TickEvaluationService
+from .signal_pipeline.indicator_engine import IndicatorEngine
+from .strategies.base import BaseStrategy
 
 logger = get_logger(__name__)
 
@@ -281,7 +268,7 @@ class StrategyExecutionEngine:
                 self._eod_handler.execute_squareoff(self),
                 timeout=30.0,
             )
-        except asyncio.TimeoutError:
+        except TimeoutError:
             logger.critical("Emergency squareoff TIMED OUT after 30s")
             self._kill_switch.halt_engine(
                 "system:squareoff_timeout",

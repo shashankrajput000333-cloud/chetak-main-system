@@ -17,7 +17,7 @@ from ..models import OrderSide
 if TYPE_CHECKING:
     from chetak_infra_common import RedisManager
 
-    from ..analytics.performance_tracker import PerformanceTracker, TradeRecord
+    from ..analytics.performance_tracker import PerformanceTracker
     from ..analytics.trade_journal import TradeJournal
     from ..communication.order_publisher import OrderPublisher
     from ..positions.position_manager import PositionManager
@@ -95,7 +95,7 @@ class FillProcessingService:
                 fill = await asyncio.wait_for(
                     self._order_publisher.fill_queue.get(), timeout=1.0
                 )
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 continue
             except asyncio.CancelledError:
                 break

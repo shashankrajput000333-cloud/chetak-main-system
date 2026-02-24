@@ -17,8 +17,9 @@ import asyncio
 import json
 import logging
 import time
+from collections.abc import Callable, Coroutine
 from dataclasses import dataclass, field
-from typing import Any, Callable, Coroutine
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -281,5 +282,5 @@ class IdentityService:
                     self._stop_event.wait(), timeout=300.0
                 )
                 break  # Stop event set
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 continue

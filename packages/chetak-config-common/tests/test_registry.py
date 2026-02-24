@@ -5,7 +5,6 @@ import pytest
 
 from chetak_config_common.registry import Registry
 
-
 # ── Test base classes ──────────────────────────────────────────────
 
 

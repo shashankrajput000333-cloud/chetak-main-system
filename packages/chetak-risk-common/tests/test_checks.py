@@ -3,8 +3,6 @@ from __future__ import annotations
 
 import time
 
-import pytest
-
 from chetak_models.enums import OrderSide, OrderType
 from chetak_models.order import OrderRequest
 from chetak_risk_common.checks import (

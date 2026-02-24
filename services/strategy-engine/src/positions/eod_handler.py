@@ -13,7 +13,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import datetime, time as dt_time, timezone, timedelta
+from datetime import datetime, timedelta, timezone
+from datetime import time as dt_time
 
 from ..models import OrderRequest, OrderSide, OrderType
 
@@ -73,7 +74,7 @@ class EODHandler:
                 try:
                     await asyncio.wait_for(self._cancel_event.wait(), timeout=wait)
                     break  # cancelled
-                except asyncio.TimeoutError:
+                except TimeoutError:
                     pass  # timer expired -- proceed
 
             if not self._squared_off_today:
@@ -245,7 +246,7 @@ class EODHandler:
                 "EOD cancel acks complete: %d/%d received (cancelled=%d failed=%d)",
                 received, expected_count, total_cancelled, total_failed,
             )
-        except asyncio.TimeoutError:
+        except TimeoutError:
             logger.warning(
                 "EOD cancel ack timeout (10s): received %d/%d acks (cancelled=%d failed=%d)",
                 received, expected_count, total_cancelled, total_failed,

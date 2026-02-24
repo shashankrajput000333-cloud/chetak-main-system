@@ -7,16 +7,17 @@ Proxied through Pod 5 (Backend API) for the frontend.
 from __future__ import annotations
 
 import logging
+
 import uvicorn
 
 from chetak_config_common.tracing import configure_tracing, instrument_fastapi, instrument_redis
 
+from . import metrics as _metrics  # noqa: F401 - register Prometheus collectors
 from .api.backtest_routes import router as backtest_router
 from .api.paper_trading_routes import router as paper_router
 from .api.scanner_routes import router as scanner_router
 from .config import SimulationConfig
 from .health import app as health_app
-from . import metrics as _metrics  # noqa: F401 - register Prometheus collectors
 
 logger = logging.getLogger(__name__)
 

@@ -14,22 +14,21 @@ Usage::
         ...
 """
 
+# Core engine classes (moved from top-level indicator_engine.py into this package).
+from .engine import (
+    MAX_CANDLE_HISTORY,
+    TIMEFRAME_MS,
+    Candle,
+    IndicatorEngine,
+    SymbolState,
+    TimeframeState,
+)
 from .registry import (
     INDICATOR_REGISTRY,
     BaseIndicator,
     get_indicator,
     list_indicators,
     register_indicator,
-)
-
-# Core engine classes (moved from top-level indicator_engine.py into this package).
-from .engine import (
-    Candle,
-    IndicatorEngine,
-    SymbolState,
-    TimeframeState,
-    TIMEFRAME_MS,
-    MAX_CANDLE_HISTORY,
 )
 
 # Standalone indicator helpers

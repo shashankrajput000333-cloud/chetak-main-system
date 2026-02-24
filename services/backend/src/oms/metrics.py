@@ -6,13 +6,11 @@ This module re-exports the subset that was historically imported via
 """
 from __future__ import annotations
 
+from prometheus_client import Gauge, Histogram
+
 from .monitoring.business_metrics import (  # noqa: F401  -- re-export
     orders_submitted as ORDERS_SUBMITTED,
-    orders_filled as ORDERS_FILLED,
-    orders_rejected as ORDERS_REJECTED,
-    order_fill_latency as FILL_LATENCY,
 )
-from prometheus_client import Gauge, Histogram
 
 ORDERS_RECEIVED = ORDERS_SUBMITTED  # alias for legacy compat
 

@@ -1,5 +1,61 @@
-# Root-level pytest config for cross-service integration tests.
+# Root-level config for cross-service integration tests and shared linting.
 # Individual services have their own pyproject.toml for unit tests.
+
+[tool.ruff]
+target-version = "py312"
+line-length = 150
+
+exclude = [
+    "packages/chetak-stubs/src/chetak_stubs/*/v1/*_pb2.py",
+    "packages/chetak-stubs/src/chetak_stubs/*/v1/*_pb2_grpc.py",
+]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "N", "UP", "B", "A", "SIM", "ARG", "PLW"]
+ignore = [
+    # FastAPI uses function calls in default args: Depends(), Query(), Body()
+    "B008",
+    # Quant/math code uses uppercase vars (S, K, T, Greeks, etc.)
+    "N806", "N802", "N803", "N812", "N814", "N817",
+    # Unused args common in ABC overrides, callbacks, protocol implementations
+    "ARG001", "ARG002", "ARG003", "ARG004", "ARG005",
+    # __future__ annotations used consistently — not migrating now
+    "UP042",
+    # Ambiguous variable names (l, O, I) — common in quant formulas
+    "E741",
+    # Stylistic simplification preferences — not enforcing
+    "SIM105", "SIM108", "SIM102", "SIM103", "SIM113", "SIM114", "SIM117", "SIM222",
+    # Auto-generated stubs have whitespace in strings
+    "W291", "W293",
+    # Unused loop variables — common in range-based loops
+    "B007",
+    # zip strict — too pervasive to fix now
+    "B905",
+    # Empty method without abstract — many are optional hooks
+    "B027",
+    # Non-PEP 604 annotations — not migrating now
+    "UP007", "UP046",
+    # Global statement — used for module-level state (registries, singletons)
+    "PLW0603",
+    # Module import not at top — conditional/deferred imports are intentional
+    "E402",
+    # Raise without from inside except — will fix gradually
+    "B904",
+    # Bare except — will fix gradually (catches KeyboardInterrupt too)
+    "E722",
+    # Builtin variable/argument shadowing — low priority
+    "A001", "A002",
+    # Unnecessary lambda, redefined loop name — minor
+    "PLW0108", "PLW2901",
+]
+
+[tool.ruff.lint.isort]
+known-first-party = [
+    "chetak_analytics_common", "chetak_broker_common", "chetak_config_common",
+    "chetak_events", "chetak_features", "chetak_infra_common", "chetak_models",
+    "chetak_projections", "chetak_risk_common", "chetak_strategies", "chetak_stubs",
+    "src",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

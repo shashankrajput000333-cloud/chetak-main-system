@@ -13,7 +13,6 @@ from src.optimization.param_optimizer import (
 )
 from src.strategies.base import BaseStrategy, Signal
 
-
 # ── Test strategy that generates signals based on params ────────────
 
 

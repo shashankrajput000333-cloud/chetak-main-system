@@ -5,10 +5,6 @@ No real database or Redis is needed.
 """
 from __future__ import annotations
 
-import pytest
-
-from src.repositories.base import OrderRecord
-
 
 class TestPlaceOrder:
     """POST /api/v1/trading/orders"""

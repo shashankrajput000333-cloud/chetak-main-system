@@ -9,11 +9,12 @@ import redis.asyncio as redis
 
 from chetak_events import (
     BaseEvent,
-    OrderPlacedEvent,
-    OrderFilledEvent,
     OrderCancelledEvent,
+    OrderFilledEvent,
+    OrderPlacedEvent,
     OrderRejectedEvent,
 )
+
 from ..base import BaseProjection
 
 logger = logging.getLogger(__name__)
@@ -27,10 +28,10 @@ class OrderBookView(BaseProjection):
     - open_orders:{user_id} -> Set[order_id]
     - order_details:{order_id} -> Hash[details]
     """
-    
+
     def __init__(self, redis_client: redis.Redis):
         super().__init__("OrderBookView", redis_client)
-    
+
     async def handle_event(self, event: BaseEvent) -> None:
         """Dispatch event to specific handlers with idempotency guard."""
         if not event.event_id:
@@ -47,19 +48,19 @@ class OrderBookView(BaseProjection):
             await self._handle_order_cancelled(event)
         elif isinstance(event, OrderRejectedEvent):
             await self._handle_order_rejected(event)
-            
+
         if event.event_id:
             await self.mark_processed(event.event_id)
-    
+
     async def _handle_order_placed(self, event: OrderPlacedEvent) -> None:
         """Handle new order placement."""
         open_orders_key = f"open_orders:{event.user_id}"
         detail_key = f"order_details:{event.order_id}"
-        
+
         async with self.redis.pipeline(transaction=True) as pipe:
             # Add to open orders set
             pipe.sadd(open_orders_key, event.order_id)
-            
+
             # Store order details
             pipe.hset(detail_key, mapping={
                 "order_id": event.order_id,
@@ -74,50 +75,50 @@ class OrderBookView(BaseProjection):
                 "updated_at": str(event.timestamp)
             })
             await pipe.execute()
-        
+
         logger.info("Order added to book", order_id=event.order_id)
-    
+
     async def _handle_order_filled(self, event: OrderFilledEvent) -> None:
         """Handle order fill."""
         detail_key = f"order_details:{event.order_id}"
-        
+
         # In a real system, we'd need to fetch current remaining qty first
         # to know if it's fully filled.
         # For this projection, we rely on the event details if possible,
         # or we might need to query the current state.
-        
+
         # Assuming event.remaining_quantity is populated by the source
         is_fully_filled = not event.is_partial
         status = "FILLED" if is_fully_filled else "PARTIALLY_FILLED"
-        
+
         async with self.redis.pipeline(transaction=True) as pipe:
             pipe.hset(detail_key, mapping={
                 "status": status,
                 "remaining_quantity": str(event.remaining_quantity),
                 "updated_at": str(event.timestamp)
             })
-            
+
             if is_fully_filled:
-                # Remove from open orders set? 
+                # Remove from open orders set?
                 # Depends on read requirements. purely "open" orders book usually removes filled.
-                # But we need user_id to find the key. 
+                # But we need user_id to find the key.
                 # We would need to fetch user_id from details first if not in event.
                 # OrderFilledEvent has order_id but BaseEvent doesn't enforce user_id on all.
                 # Luckily OrderFilledEvent has user_id in our schema.
-                
+
                 open_orders_key = f"open_orders:{event.user_id}"
                 pipe.srem(open_orders_key, event.order_id)
                 # Keep details for history lookup? Or expire them?
                 # Let's set an expiry for details of closed orders
                 pipe.expire(detail_key, 86400)  # 1 day retention in cache
-            
+
             await pipe.execute()
 
     async def _handle_order_cancelled(self, event: OrderCancelledEvent) -> None:
         """Handle order cancellation."""
         detail_key = f"order_details:{event.order_id}"
         open_orders_key = f"open_orders:{event.user_id}"
-        
+
         async with self.redis.pipeline(transaction=True) as pipe:
             pipe.hset(detail_key, mapping={
                 "status": "CANCELLED",
@@ -132,7 +133,7 @@ class OrderBookView(BaseProjection):
         """Handle order rejection."""
         detail_key = f"order_details:{event.order_id}"
         open_orders_key = f"open_orders:{event.user_id}"
-        
+
         async with self.redis.pipeline(transaction=True) as pipe:
             pipe.hset(detail_key, mapping={
                 "status": "REJECTED",
@@ -147,19 +148,19 @@ class OrderBookView(BaseProjection):
         """Get all open orders for a user."""
         open_orders_key = f"open_orders:{user_id}"
         order_ids = await self.redis.smembers(open_orders_key)
-        
+
         if not order_ids:
             return []
-        
+
         # Pipeline fetch all details (read-only, no transaction needed)
         async with self.redis.pipeline(transaction=False) as pipe:
             for oid in order_ids:
                 pipe.hgetall(f"order_details:{oid.decode('utf-8')}")
             results = await pipe.execute()
-        
+
         orders = []
         for data in results:
             if data:
                 orders.append({k.decode("utf-8"): v.decode("utf-8") for k, v in data.items()})
-        
+
         return orders

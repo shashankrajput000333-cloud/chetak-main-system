@@ -8,7 +8,6 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 from decimal import Decimal
-from typing import Dict, List, Any
 
 from chetak_models.order import OrderRequest, OrderSide
 
@@ -46,7 +45,7 @@ class MarginSimulator:
         spread_margin_reduction: Decimal = Decimal("0.10"),
     ) -> None:
         # In-memory shadow book: symbol -> InstrumentPosition
-        self._positions: Dict[str, InstrumentPosition] = {}
+        self._positions: dict[str, InstrumentPosition] = {}
         self._naked_margin_pct = naked_margin_pct
         self._spread_margin_reduction = spread_margin_reduction
 

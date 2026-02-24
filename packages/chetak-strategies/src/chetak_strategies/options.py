@@ -1,9 +1,7 @@
 from abc import abstractmethod
-from typing import Any, List, Union
+from typing import Any
 
 from chetak_models import NormalizedTick, OrderRequest, StrategyConfig
-from chetak_models.enums import OrderSide, OrderType, SignalType
-
 from chetak_strategies.base import BaseStrategy, Signal
 
 
@@ -20,9 +18,9 @@ class OptionsStrategy(BaseStrategy):
 
     def __init__(self) -> None:
         super().__init__()
-        # Future enhancement: `_option_selector` will be injected by the Engine 
+        # Future enhancement: `_option_selector` will be injected by the Engine
         # to map 'NSE:NIFTY50' -> nearest ATM strikes dynamically.
-        self._option_selector: Any = None 
+        self._option_selector: Any = None
 
     @abstractmethod
     def on_start(self, config: StrategyConfig) -> None:
@@ -35,7 +33,7 @@ class OptionsStrategy(BaseStrategy):
         ...
 
     @abstractmethod
-    def select_options_legs(self, signal: Signal) -> Union[OrderRequest, List[OrderRequest], None]:
+    def select_options_legs(self, signal: Signal) -> OrderRequest | list[OrderRequest] | None:
         """Convert an underlying Index signal into specific Option Contract orders.
         
         Example:
@@ -47,14 +45,14 @@ class OptionsStrategy(BaseStrategy):
         """
         ...
 
-    def on_signal(self, signal: Signal) -> Union[OrderRequest, List[OrderRequest], None]:
+    def on_signal(self, signal: Signal) -> OrderRequest | list[OrderRequest] | None:
         """Intercepts the index signal and vectors it to the option chain.
         
         Overrides the BaseStrategy default dispatch to enforce the `UnderlyingMapper` pattern.
         """
         return self.select_options_legs(signal)
 
-    def on_exit_signal(self, signal: Signal) -> Union[OrderRequest, List[OrderRequest], None]:
+    def on_exit_signal(self, signal: Signal) -> OrderRequest | list[OrderRequest] | None:
         """Intercept the exit signal to close options legs instead of the index.
         
         Defaults to deferring to `select_options_legs` for the exit orders, 

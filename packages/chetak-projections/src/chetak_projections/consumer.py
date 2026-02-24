@@ -8,18 +8,18 @@ import time
 from collections.abc import Callable
 from typing import Any
 
+import redis.asyncio as redis
 from aiokafka import AIOKafkaConsumer, AIOKafkaProducer
 from sqlalchemy.ext.asyncio import AsyncEngine
-import redis.asyncio as redis
 
 from chetak_events import (
     EVENT_TYPE_REGISTRY,
     EventSerializer,
 )
 
-from .projections.position_view import PositionView
 from .projections.order_book_view import OrderBookView
 from .projections.pnl_view import PnLView
+from .projections.position_view import PositionView
 
 logger = logging.getLogger(__name__)
 

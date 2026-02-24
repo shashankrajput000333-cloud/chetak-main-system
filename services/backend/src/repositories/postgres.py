@@ -14,37 +14,37 @@ from typing import Any
 
 import asyncpg
 
-from .mapper import json_col
 from .base import (
-    OrderRecord,
-    OrderRepository,
-    StrategyRecord,
-    StrategyRepository,
-    UserRecord,
-    UserRepository,
     BacktestResultRecord,
     BacktestResultRepository,
-    WalkForwardResultRecord,
-    WalkForwardResultRepository,
-    PaperTradingSessionRecord,
-    PaperTradingSessionRepository,
-    MonteCarloResultRecord,
-    MonteCarloResultRepository,
-    RiskSnapshotRecord,
-    RiskSnapshotRepository,
-    PerformanceReportRecord,
-    PerformanceReportRepository,
-    TradeLogRecord,
-    TradeLogRepository,
-    MarginSnapshotRecord,
-    MarginSnapshotRepository,
     FillRecord,
     FillRepository,
-    InstrumentRecord,
-    InstrumentRepository,
     FundamentalDataRecord,
     FundamentalDataRepository,
+    InstrumentRecord,
+    InstrumentRepository,
+    MarginSnapshotRecord,
+    MarginSnapshotRepository,
+    MonteCarloResultRecord,
+    MonteCarloResultRepository,
+    OrderRecord,
+    OrderRepository,
+    PaperTradingSessionRecord,
+    PaperTradingSessionRepository,
+    PerformanceReportRecord,
+    PerformanceReportRepository,
+    RiskSnapshotRecord,
+    RiskSnapshotRepository,
+    StrategyRecord,
+    StrategyRepository,
+    TradeLogRecord,
+    TradeLogRepository,
+    UserRecord,
+    UserRepository,
+    WalkForwardResultRecord,
+    WalkForwardResultRepository,
 )
+from .mapper import json_col
 
 logger = logging.getLogger(__name__)
 
@@ -882,7 +882,8 @@ class PgInstrumentRepository(InstrumentRepository):
     ) -> InstrumentRecord | None:
         if strike_price is not None and option_type is not None:
             row = await self._pool.fetchrow(
-                "SELECT * FROM instruments WHERE symbol=$1 AND segment='FO' AND expiry_date=$2 AND strike_price=$3 AND option_type=$4 AND is_active=TRUE",
+                "SELECT * FROM instruments WHERE symbol=$1 AND segment='FO'"
+                " AND expiry_date=$2 AND strike_price=$3 AND option_type=$4 AND is_active=TRUE",
                 symbol, expiry_date, strike_price, option_type,
             )
         else:

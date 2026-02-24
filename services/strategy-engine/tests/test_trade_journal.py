@@ -9,7 +9,6 @@ from src.analytics.trade_journal import (
     TradeJournal,
 )
 
-
 # ── JournalEntry ────────────────────────────────────────────────────
 
 

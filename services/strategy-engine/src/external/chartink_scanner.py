@@ -12,7 +12,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import datetime, time as dt_time, timedelta, timezone
+from datetime import datetime, timedelta, timezone
+from datetime import time as dt_time
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -83,7 +84,7 @@ class ChartInkScanner:
                         self._cancel_event.wait(), timeout=wait,
                     )
                     break
-                except asyncio.TimeoutError:
+                except TimeoutError:
                     pass
 
             # Fetch and inject

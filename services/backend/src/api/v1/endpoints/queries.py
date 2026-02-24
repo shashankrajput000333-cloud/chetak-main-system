@@ -12,12 +12,12 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from ...deps import get_redis, get_db_engine
 from ....core.auth import get_current_user
+from ...deps import get_db_engine, get_redis
 
 # chetak_projections is an optional local package -- guarded import
 try:
-    from chetak_projections import PositionView, OrderBookView, PnLView  # type: ignore[import-untyped]
+    from chetak_projections import OrderBookView, PnLView, PositionView  # type: ignore[import-untyped]
 except ImportError:  # pragma: no cover
     PositionView = OrderBookView = PnLView = None  # type: ignore[assignment,misc]
 
@@ -36,9 +36,9 @@ async def get_positions(
     """
     view = PositionView(redis_client)
     user_id = current_user["id"]
-    
+
     positions = await view.get_all_positions(user_id)
-    
+
     # Convert Decimals to float/string for JSON response
     return {k: str(v) for k, v in positions.items()}
 
@@ -54,11 +54,11 @@ async def get_position_details(
     """
     view = PositionView(redis_client)
     user_id = current_user["id"]
-    
+
     details = await view.get_position(user_id, symbol)
     if not details:
         raise HTTPException(status_code=404, detail="Position not found")
-        
+
     return details
 
 
@@ -74,7 +74,7 @@ async def get_open_orders(
     """
     view = OrderBookView(redis_client)
     user_id = current_user["id"]
-    
+
     return await view.get_open_orders(user_id)
 
 
@@ -91,6 +91,6 @@ async def get_daily_pnl(
     """
     view = PnLView(db_engine)
     user_id = current_user["id"]
-    
+
     pnl = await view.get_daily_pnl(user_id, date)
     return {"date": date, "pnl": pnl}

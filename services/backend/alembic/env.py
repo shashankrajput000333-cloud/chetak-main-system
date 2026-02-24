@@ -8,9 +8,10 @@ from __future__ import annotations
 import asyncio
 import logging
 
-from alembic import context
-from sqlalchemy import pool, text
+from sqlalchemy import pool
 from sqlalchemy.ext.asyncio import create_async_engine
+
+from alembic import context
 
 logger = logging.getLogger("alembic.env")
 

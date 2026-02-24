@@ -9,11 +9,15 @@ import time
 from typing import TYPE_CHECKING
 
 import numpy as np
+
 from chetak_config_common.tracing import trace_span
 
 from ..models import NormalizedTick, StrategyState
 
 if TYPE_CHECKING:
+    from chetak_strategies.regime import RegimeDetector
+    from chetak_strategies.risk import CorrelationRiskMonitor
+
     from ..lifecycle.health_monitor import HealthMonitor
     from ..ml.drift_monitor import DriftMonitor
     from ..positions.exit_manager import ExitManager
@@ -25,9 +29,6 @@ if TYPE_CHECKING:
     from ..signal_pipeline.indicator_engine import IndicatorEngine
     from ..strategies.base import BaseStrategy
     from .signal_service import SignalService
-
-    from chetak_strategies.regime import RegimeDetector
-    from chetak_strategies.risk import CorrelationRiskMonitor
 
 from chetak_config_common.logging import get_logger
 
@@ -83,7 +84,7 @@ class TickEvaluationService:
         shutdown_event: asyncio.Event,
     ) -> None:
         """Main tick processing loop. Blocks until shutdown."""
-        from ..metrics import TICKS_RECEIVED, TICK_EVAL_LATENCY
+        from ..metrics import TICKS_RECEIVED
 
         logger.info("Entering tick evaluation loop...")
 
@@ -111,7 +112,7 @@ class TickEvaluationService:
                 tick = await asyncio.wait_for(
                     tick_queue.get(), timeout=1.0
                 )
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 self._kill_switch.heartbeat()
                 continue
             except asyncio.CancelledError:

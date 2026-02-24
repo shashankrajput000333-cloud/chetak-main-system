@@ -4,19 +4,21 @@ Consumes from market-data.ticks topic, batches ticks, and bulk inserts
 into market_data.historical_ticks table using asyncpg COPY.
 """
 from __future__ import annotations
+
 import asyncio
-from datetime import datetime, timezone
 import logging
 import time
-import orjson
+from datetime import UTC, datetime
+
 import asyncpg
+import orjson
 
 logger = logging.getLogger(__name__)
 
 
 def _epoch_ms_to_dt(epoch_ms: int | float) -> datetime:
     """Convert epoch-milliseconds to timezone-aware datetime (UTC)."""
-    return datetime.fromtimestamp(epoch_ms / 1_000, tz=timezone.utc)
+    return datetime.fromtimestamp(epoch_ms / 1_000, tz=UTC)
 
 
 def _normalize_symbol(raw: str) -> str:
@@ -84,7 +86,7 @@ class HistoricalWriter:
                     self._consumer.getmany(timeout_ms=1000, max_records=self._batch_size),
                     timeout=self._batch_timeout + 1,
                 )
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 result = {}
 
             for _tp, messages in result.items():
