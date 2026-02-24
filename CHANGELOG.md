@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### M2 Paper Trading Readiness (2026-02-24)
+
+Minimum changes needed for a full paper trading day with no crashes.
+
+#### Added
+- **OHLCV higher-timeframe tables**: `ohlcv_5m`, `ohlcv_15m`, `ohlcv_1h`, `ohlcv_daily` in `init.sql` — all with hypertable partitioning, compression policies, and unique indexes
+- **OHLCV re-aggregation from 1m candles**: `data_tasks.py` now targets correct table per timeframe (5m/15m/1h/daily aggregate from `ohlcv_1m` instead of ticks)
+- **Celery beat schedules**: 15m, 1h, and daily aggregation tasks added to beat schedule
+- **Grafana Paper Trading dashboard**: 20-panel dashboard covering system health, tick pipeline, orders & fills, P&L & risk, strategy status, drops & errors (`chetak-paper-trading.json`)
+- **Prometheus trading alerts**: 8 new alert rules — tick queue backlog, fill processing stopped, strategy paused, broker disconnected, no ticks received, order publish failures, tick drop rate, gRPC backpressure
+
+#### Verified (no changes needed)
+- **Strategy warmup**: All 6 builtin strategies gracefully handle missing indicators (return None until enough candles); IndicatorEngine omits keys below minimum bar thresholds
+- **PerformanceStore persistence**: Full save/restore cycle wired — `_eod()` saves daily snapshots, `_post_market()` saves all, `main.py` restores on startup
+- **Telegram bot commands**: Already implemented — `/pnl`, `/positions`, `/kill`, `/status` query forge API
+
 ### P2 Forensic Audit Fixes (2026-02-24)
 
 Sprint-level hardening — 9 fixes across 5 services improving timeout safety, data integrity, and operational visibility.

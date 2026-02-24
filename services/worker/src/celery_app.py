@@ -87,6 +87,27 @@ app.conf.update(
             "kwargs": {"timeframe": "5m"},
             "options": {"queue": "data"},
         },
+        # OHLCV 15m aggregation: every 15 minutes
+        "aggregate-ohlcv-15m": {
+            "task": "worker.aggregate_ohlcv",
+            "schedule": 900.0,
+            "kwargs": {"timeframe": "15m"},
+            "options": {"queue": "data"},
+        },
+        # OHLCV 1h aggregation: every hour
+        "aggregate-ohlcv-1h": {
+            "task": "worker.aggregate_ohlcv",
+            "schedule": 3600.0,
+            "kwargs": {"timeframe": "1h"},
+            "options": {"queue": "data"},
+        },
+        # OHLCV daily aggregation: at 15:35 IST (after market close)
+        "aggregate-ohlcv-daily": {
+            "task": "worker.aggregate_ohlcv",
+            "schedule": crontab(hour=15, minute=35),
+            "kwargs": {"timeframe": "1d"},
+            "options": {"queue": "data"},
+        },
         # TimescaleDB compression: daily at 16:00 IST (after market close)
         "trigger-compression-daily": {
             "task": "worker.trigger_compression",

@@ -92,6 +92,88 @@ groups:
           summary: "HTTP 5xx error rate exceeds 1%"
           description: "More than 1% of HTTP requests are returning 5xx status codes over the last 5 minutes."
 
+  - name: chetak_paper_trading
+    rules:
+      - alert: EngineTickQueueBacklog
+        expr: engine_tick_queue_size > 100
+        for: 1m
+        labels:
+          severity: warning
+          team: trading
+        annotations:
+          summary: "Engine tick queue backing up"
+          description: "Tick queue depth is {{ $value }} (threshold: 100). Load shedding may be active."
+
+      - alert: FillProcessingStopped
+        expr: rate(engine_fills_received_total[10m]) == 0 and engine_orders_published_total > 0
+        for: 10m
+        labels:
+          severity: critical
+          team: trading
+        annotations:
+          summary: "Fill processing appears stopped"
+          description: "No fills received in 10 minutes despite orders being published."
+
+      - alert: StrategyPaused
+        expr: engine_strategy_state == 0 and ON() engine_active_strategies > 0
+        for: 5m
+        labels:
+          severity: warning
+          team: trading
+        annotations:
+          summary: "Strategy {{ $labels.strategy_id }} is PAUSED"
+          description: "Strategy {{ $labels.strategy_id }} has been paused for more than 5 minutes during market hours."
+
+      - alert: BrokerDisconnected
+        expr: feed_broker_connected == 0
+        for: 2m
+        labels:
+          severity: critical
+          team: feed
+        annotations:
+          summary: "Broker feed disconnected"
+          description: "Feed processor broker connection has been down for more than 2 minutes."
+
+      - alert: NoTicksReceived
+        expr: rate(feed_ticks_received_total[5m]) == 0
+        for: 5m
+        labels:
+          severity: critical
+          team: feed
+        annotations:
+          summary: "No ticks received from broker"
+          description: "Feed processor has not received any ticks in 5 minutes. Broker connection may be dead."
+
+      - alert: HighOrderPublishFailures
+        expr: increase(engine_order_publish_failures_total[5m]) > 3
+        for: 0m
+        labels:
+          severity: critical
+          team: trading
+        annotations:
+          summary: "Order publish failures detected"
+          description: "{{ $value }} order publish failures in the last 5 minutes. Orders may be silently dropped."
+
+      - alert: TickDropRateHigh
+        expr: rate(engine_ticks_dropped_total[5m]) / clamp_min(rate(engine_ticks_received_total[5m]), 1) > 0.10
+        for: 5m
+        labels:
+          severity: warning
+          team: trading
+        annotations:
+          summary: "Engine dropping >10% of ticks"
+          description: "Engine tick drop rate is {{ $value | humanizePercentage }}. Processing may not keep up."
+
+      - alert: GrpcBackpressureHigh
+        expr: rate(feed_grpc_backpressure_total[5m]) > 1
+        for: 5m
+        labels:
+          severity: warning
+          team: feed
+        annotations:
+          summary: "gRPC backpressure events detected"
+          description: "Feed processor gRPC stream is experiencing backpressure. Engine may not be consuming ticks fast enough."
+
   - name: chetak_infrastructure
     rules:
       - alert: HighMemoryUsage

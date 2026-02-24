@@ -1,6 +1,6 @@
 # Chetak Trading Platform -- Implementation Status
 
-> **Last Updated:** 2026-02-23 | **Version:** QCLAW v2.2 Cavalry Edition | **All Phases Complete**
+> **Last Updated:** 2026-02-24 | **Version:** QCLAW v2.2 Cavalry Edition | **M2 Paper Trading Ready**
 
 ---
 
@@ -48,6 +48,16 @@ See [CLAUDE.md Kafka Topics Reference](../../CLAUDE.md) for the full 11-topic ta
 - `trading.events.positions` -- EventPublisher position events (active write; projection consumer wired, not yet active)
 - `trading.events.dlq` -- Projection consumer dead-letter queue (active)
 - `market-data.ticks` -- Feed processor (active)
+
+### M2 Paper Trading Readiness (2026-02-24)
+
+All blocking issues for a single paper trading day resolved:
+- **OHLCV higher-timeframe tables**: `ohlcv_5m`, `ohlcv_15m`, `ohlcv_1h`, `ohlcv_daily` added to init.sql with hypertable partitioning + compression
+- **OHLCV aggregation fixed**: Worker task now targets correct table per timeframe (was hardcoded to `ohlcv_1m`)
+- **Celery beat**: 15m, 1h, daily aggregation schedules added
+- **Grafana Paper Trading dashboard**: 20 panels — system health, tick pipeline, orders/fills, P&L/risk, strategy status, drops/errors
+- **Prometheus alerts**: 8 trading-specific rules — tick queue, fill processing, strategy paused, broker disconnect, no ticks, publish failures, drop rate, gRPC backpressure
+- **Verified safe**: Strategy warmup handles empty data gracefully; PerformanceStore save/restore cycle fully wired; Telegram bot already has `/pnl`, `/positions`, `/kill`, `/status`
 
 ### Forensic Flow Audit — P0+P1+P2 Fixes (2026-02-24)
 

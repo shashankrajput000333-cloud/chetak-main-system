@@ -19,61 +19,113 @@ def _get_config() -> WorkerConfig:
 
 
 async def _async_aggregate_ohlcv(symbol: str | None, timeframe: str) -> dict:
-    """Aggregate ticks into OHLCV candles."""
+    """Aggregate ticks/1m candles into OHLCV candles for the target timeframe."""
     config = _get_config()
     candles_created = 0
+
+    # Map timeframe to target table and interval
+    _TABLE_MAP = {
+        "1m": "ohlcv_1m",
+        "5m": "ohlcv_5m",
+        "15m": "ohlcv_15m",
+        "1h": "ohlcv_1h",
+        "1d": "ohlcv_daily",
+    }
+    _INTERVAL_MAP = {
+        "1m": "1 minute",
+        "5m": "5 minutes",
+        "15m": "15 minutes",
+        "1h": "1 hour",
+        "1d": "1 day",
+    }
+    # How far back to look for source data
+    _LOOKBACK_MAP = {
+        "1m": "2 hours",
+        "5m": "2 hours",
+        "15m": "4 hours",
+        "1h": "8 hours",
+        "1d": "2 days",
+    }
+
+    target_table = _TABLE_MAP.get(timeframe, "ohlcv_1m")
+    interval = _INTERVAL_MAP.get(timeframe, "1 minute")
+    lookback = _LOOKBACK_MAP.get(timeframe, "2 hours")
 
     pool = await create_worker_pool(config)
     try:
         async with pool.acquire() as conn:
-            # Build timeframe bucket interval
-            interval_map = {"1m": "1 minute", "5m": "5 minutes", "15m": "15 minutes", "1h": "1 hour", "1d": "1 day"}
-            interval = interval_map.get(timeframe, "1 minute")
-
             symbol_filter = ""
             params: list = [interval]
             if symbol:
                 symbol_filter = "AND symbol = $2"
                 params.append(symbol)
 
-            # Aggregate ticks into OHLCV candles using TimescaleDB time_bucket
-            # DB schema: ohlcv_1m(ts, symbol, o, h, l, c, v)
-            # DB schema: historical_ticks(timestamp, symbol, price, volume, ...)
-            async with conn.transaction():
-                result = await conn.execute(
-                    f"""
-                    INSERT INTO market_data.ohlcv_1m (
-                        ts, symbol, o, h, l, c, v
+            if timeframe == "1m":
+                # 1m: aggregate directly from ticks
+                async with conn.transaction():
+                    result = await conn.execute(
+                        f"""
+                        INSERT INTO market_data.{target_table} (
+                            ts, symbol, o, h, l, c, v
+                        )
+                        SELECT
+                            time_bucket($1::interval, timestamp) AS ts,
+                            symbol,
+                            FIRST(price, timestamp) AS o,
+                            MAX(price) AS h,
+                            MIN(price) AS l,
+                            LAST(price, timestamp) AS c,
+                            SUM(volume)::bigint AS v
+                        FROM market_data.historical_ticks
+                        WHERE timestamp >= NOW() - INTERVAL '{lookback}'
+                          {symbol_filter}
+                        GROUP BY ts, symbol
+                        ON CONFLICT (ts, symbol) DO UPDATE SET
+                            h = GREATEST(market_data.{target_table}.h, EXCLUDED.h),
+                            l = LEAST(market_data.{target_table}.l, EXCLUDED.l),
+                            c = EXCLUDED.c,
+                            v = EXCLUDED.v
+                        """,
+                        *params,
                     )
-                    SELECT
-                        time_bucket($1::interval, timestamp) AS ts,
-                        symbol,
-                        FIRST(price, timestamp) AS o,
-                        MAX(price) AS h,
-                        MIN(price) AS l,
-                        LAST(price, timestamp) AS c,
-                        SUM(volume)::bigint AS v
-                    FROM market_data.historical_ticks
-                    WHERE timestamp >= NOW() - INTERVAL '2 hours'
-                      {symbol_filter}
-                    GROUP BY ts, symbol
-                    ON CONFLICT (ts, symbol) DO UPDATE SET
-                        h = GREATEST(market_data.ohlcv_1m.h, EXCLUDED.h),
-                        l = LEAST(market_data.ohlcv_1m.l, EXCLUDED.l),
-                        c = EXCLUDED.c,
-                        v = EXCLUDED.v
-                    """,
-                    *params,
-                )
+            else:
+                # Higher timeframes: re-aggregate from 1m candles
+                async with conn.transaction():
+                    result = await conn.execute(
+                        f"""
+                        INSERT INTO market_data.{target_table} (
+                            ts, symbol, o, h, l, c, v
+                        )
+                        SELECT
+                            time_bucket($1::interval, ts) AS bucket_ts,
+                            symbol,
+                            FIRST(o, ts) AS o,
+                            MAX(h) AS h,
+                            MIN(l) AS l,
+                            LAST(c, ts) AS c,
+                            SUM(v)::bigint AS v
+                        FROM market_data.ohlcv_1m
+                        WHERE ts >= NOW() - INTERVAL '{lookback}'
+                          {symbol_filter}
+                        GROUP BY bucket_ts, symbol
+                        ON CONFLICT (ts, symbol) DO UPDATE SET
+                            h = GREATEST(market_data.{target_table}.h, EXCLUDED.h),
+                            l = LEAST(market_data.{target_table}.l, EXCLUDED.l),
+                            c = EXCLUDED.c,
+                            v = EXCLUDED.v
+                        """,
+                        *params,
+                    )
+
             # Parse INSERT count from result string
             if result and "INSERT" in result:
                 parts = result.split()
                 if len(parts) >= 3:
                     candles_created = int(parts[2]) if parts[2].isdigit() else 0
 
-            logger.info("OHLCV aggregation (%s): %d candles upserted", timeframe, candles_created)
+            logger.info("OHLCV aggregation (%s -> %s): %d candles upserted", timeframe, target_table, candles_created)
     except Exception:
-        logger.exception("OHLCV aggregation error")
+        logger.exception("OHLCV aggregation error (%s)", timeframe)
     finally:
         await pool.close()
 

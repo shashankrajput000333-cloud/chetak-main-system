@@ -74,7 +74,7 @@ Dockerfile.deps-base
 | Schema | Tables | Purpose |
 |--------|--------|---------|
 | `public` | users, strategies, risk_policies, instruments, audit_log, algo_registry, orders, order_fills, positions, alerts, notifications, telegram_users | Core trading |
-| `market_data` | ohlcv_1m, ohlcv_5m, ohlcv_15m, ohlcv_1h, ohlcv_daily | TimescaleDB hypertables |
+| `market_data` | ohlcv_1m, ohlcv_5m, ohlcv_15m, ohlcv_1h, ohlcv_daily, historical_ticks | TimescaleDB hypertables |
 | `ml_features` | feature_store, model_registry, predictions | ML pipeline |
 | `analytics` | daily_pnl, strategy_performance, trade_journal | Performance tracking |
 
