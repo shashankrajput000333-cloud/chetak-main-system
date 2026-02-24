@@ -15,7 +15,7 @@ numpy>=2.0.0,<3
 # Validation & config
 pydantic>=2.10.0,<3.0
 pydantic-settings>=2.6.0
-orjson==3.10.0
+orjson==3.11.7
 
 # Monitoring
 prometheus-client==0.21.0
