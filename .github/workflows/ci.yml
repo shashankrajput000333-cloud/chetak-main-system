@@ -181,10 +181,12 @@ jobs:
         run: |
           services=("backend" "strategy-engine" "feed-processor" "worker" "simulation" "frontend")
           SHA="${{ steps.tags.outputs.sha }}"
+          DEPS="${{ env.REGISTRY }}/deps-base:latest"
           for svc in "${services[@]}"; do
             echo "=== Building + pushing $svc ==="
             docker buildx build \
               --push \
+              --build-arg "DEPS_BASE=$DEPS" \
               -f "services/$svc/Dockerfile" \
               -t "${{ env.REGISTRY }}/$svc:latest" \
               -t "${{ env.REGISTRY }}/$svc:$SHA" \

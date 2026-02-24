@@ -1,7 +1,8 @@
 # ── Stage 1: Builder ─────────────────────────────────────────────
 # Worker ML -- includes PyTorch (CPU) / ONNX for training tasks
 # Build context: repo root (set in docker-compose.yml)
-FROM chetak/deps-base:dev AS builder
+ARG DEPS_BASE=chetak/deps-base:dev
+FROM ${DEPS_BASE} AS builder
 WORKDIR /build
 
 RUN apt-get update && apt-get install -y --no-install-recommends cmake && rm -rf /var/lib/apt/lists/*

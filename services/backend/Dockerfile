@@ -1,6 +1,7 @@
 # ── Stage 1: Builder ─────────────────────────────────────────────
 # Build context: repo root (set in docker-compose.yml)
-FROM chetak/deps-base:dev AS builder
+ARG DEPS_BASE=chetak/deps-base:dev
+FROM ${DEPS_BASE} AS builder
 WORKDIR /build
 
 # Install service dependencies (BuildKit cache mount)
