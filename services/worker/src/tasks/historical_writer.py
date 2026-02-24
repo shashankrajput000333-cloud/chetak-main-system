@@ -19,6 +19,19 @@ def _epoch_ms_to_dt(epoch_ms: int | float) -> datetime:
     return datetime.fromtimestamp(epoch_ms / 1_000, tz=timezone.utc)
 
 
+def _normalize_symbol(raw: str) -> str:
+    """Strip Fyers segment suffixes to canonical format.
+
+    ``NSE:RELIANCE-EQ`` -> ``NSE:RELIANCE``
+    ``NSE:NIFTY50-INDEX`` -> ``NSE:NIFTY50``
+    """
+    if raw.endswith("-EQ"):
+        return raw[:-3]
+    if raw.endswith("-INDEX"):
+        return raw[:-6]
+    return raw
+
+
 class HistoricalWriter:
     def __init__(
         self,
@@ -81,7 +94,7 @@ class HistoricalWriter:
                     ts = _epoch_ms_to_dt(raw_ts) if isinstance(raw_ts, (int, float)) else raw_ts
                     batch.append(
                         (
-                            data.get("s", ""),  # symbol
+                            _normalize_symbol(data.get("s", "")),  # symbol
                             ts,  # timestamp (datetime)
                             data.get("p", 0.0),  # price
                             data.get("v", 0),  # volume

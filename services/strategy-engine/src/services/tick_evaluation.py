@@ -240,16 +240,22 @@ class TickEvaluationService:
     def _extract_features(
         tick: NormalizedTick, indicators: dict[str, float],
     ) -> np.ndarray:
-        """Extract feature vector from tick + indicators for ML safety checks."""
+        """Extract feature vector from tick + indicators for ML safety checks.
+
+        Uses normalized/relative features so the anomaly detector works
+        correctly across multiple symbols with different price levels.
+        Raw price and volume are excluded (captured by relative features).
+        """
+        price = tick.price or 1.0
+        ema_fast = indicators.get("ema_fast", price)
+        ema_slow = indicators.get("ema_slow", price)
+        atr = indicators.get("atr_14", 0.0)
         return np.array([
-            tick.price,
-            tick.volume,
             indicators.get("rsi_14", 50.0),
             indicators.get("macd_histogram", 0.0),
             indicators.get("bb_bandwidth", 0.0),
-            indicators.get("atr_14", 0.0),
-            indicators.get("ema_fast", tick.price),
-            indicators.get("ema_slow", tick.price),
+            (atr / price * 100) if price > 0 else 0.0,  # ATR as % of price
+            ((ema_fast - ema_slow) / ema_slow * 100) if ema_slow > 0 else 0.0,  # EMA spread %
             indicators.get("volume_ratio", 1.0),
             indicators.get("price_change_pct", 0.0),
             indicators.get("volatility", 0.0),

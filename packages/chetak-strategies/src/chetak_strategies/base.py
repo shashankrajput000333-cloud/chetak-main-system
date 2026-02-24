@@ -66,9 +66,20 @@ class BaseStrategy(ABC):
     def on_signal(self, signal: Signal) -> OrderRequest | None:
         """Called when signal is generated. Return OrderRequest or None.
 
-        Default: no-op. Override to add custom order creation logic.
+        Default: creates a market order with quantity=0, which tells the
+        engine's adaptive sizer to compute the appropriate position size.
+        Override to add custom order creation logic.
         """
-        return None
+        from chetak_models.enums import OrderSide, OrderType
+
+        return OrderRequest(
+            strategy_id=signal.strategy_id,
+            symbol=signal.symbol,
+            side=OrderSide.BUY if signal.signal_type == SignalType.BUY else OrderSide.SELL,
+            quantity=0,  # engine adaptive sizer will compute
+            price=signal.price,
+            order_type=OrderType.MARKET,
+        )
 
     def on_fill(self, fill: OrderFill) -> None:
         """Called when an order is filled. Default: no-op."""

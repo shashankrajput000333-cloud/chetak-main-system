@@ -31,9 +31,9 @@ from ..metrics import ANOMALIES_DETECTED
 
 logger = logging.getLogger(__name__)
 
-# Default threshold: for 11 features, chi2(11) p99 ≈ sqrt(24.7) ≈ 5.0
-# Use 5.0 as a dimensionality-aware default
-_DEFAULT_THRESHOLD = 5.0
+# Default threshold: for 8 normalized features, chi2(8) p99 ≈ sqrt(20.09) ≈ 4.5
+# Use 4.5 as a dimensionality-aware default
+_DEFAULT_THRESHOLD = 4.5
 
 # Minimum observations before detection activates
 _DEFAULT_MIN_SAMPLES = 200
