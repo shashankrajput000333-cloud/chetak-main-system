@@ -95,7 +95,7 @@ docker compose -f infrastructure/docker/docker-compose.yml up -d
 bash scripts/bootstrap.sh --password <admin_pw>   # Full setup
 bash scripts/bootstrap.sh --skip-market-data       # Skip synthetic OHLCV
 
-# API smoke test (after bootstrap -- curls all 27 GET endpoints, asserts HTTP 200)
+# API smoke test (after bootstrap -- curls GET endpoints, asserts HTTP 200)
 bash scripts/smoke-test-api.sh                     # Uses admin123 default
 bash scripts/smoke-test-api.sh --password <pw>     # Custom admin password
 
@@ -224,6 +224,7 @@ mypy services/backend/src/
 | `instruments:updated` | InstrumentSyncer → SymbolMapper | Hot-swap instrument cache after daily sync |
 | `config:strategy_updated` | Backend API → Strategy Engine | Live strategy param hot-reload with bounds validation |
 | `identity:token_refreshed` | Scout → Forge (via IdentityService) | Broker token refresh notification — forge re-inits adapter on receive |
+| `ticks:*` (pattern sub) | Forge tick-relay → Frontend WS | Relays ticks from Redis DB 1 to WebSocket symbol subscribers |
 
 ## Redis DB Allocation
 
