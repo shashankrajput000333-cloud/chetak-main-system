@@ -177,9 +177,9 @@ jobs:
           cache-from: type=registry,ref=${{ env.REGISTRY }}/deps-base:latest
           cache-to: type=inline
 
-      - name: Build and push service images
+      - name: Build and push Python service images
         run: |
-          services=("backend" "strategy-engine" "feed-processor" "worker" "simulation" "frontend")
+          services=("backend" "strategy-engine" "feed-processor" "worker" "simulation")
           SHA="${{ steps.tags.outputs.sha }}"
           DEPS="${{ env.REGISTRY }}/deps-base:latest"
           for svc in "${services[@]}"; do
@@ -194,6 +194,18 @@ jobs:
               --cache-to "type=inline" \
               .
           done
+
+      - name: Build and push frontend
+        uses: docker/build-push-action@v6
+        with:
+          context: services/frontend
+          file: services/frontend/Dockerfile
+          push: true
+          tags: |
+            ${{ env.REGISTRY }}/frontend:latest
+            ${{ env.REGISTRY }}/frontend:${{ steps.tags.outputs.sha }}
+          cache-from: type=registry,ref=${{ env.REGISTRY }}/frontend:latest
+          cache-to: type=inline
 
       - name: Summary
         run: |
