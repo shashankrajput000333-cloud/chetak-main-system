@@ -5,6 +5,7 @@ OHLCV candles in ``market_data.ohlcv_1m``. Supports 1m, 5m, 15m, 1h, 1d.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 
 from ..celery_app import app
@@ -12,6 +13,29 @@ from ..config import WorkerConfig
 from ..db import create_worker_pool
 
 logger = logging.getLogger(__name__)
+
+# Maps are hardcoded — values are safe to embed in SQL (no injection risk).
+_TABLE_MAP = {
+    "1m": "ohlcv_1m",
+    "5m": "ohlcv_5m",
+    "15m": "ohlcv_15m",
+    "1h": "ohlcv_1h",
+    "1d": "ohlcv_daily",
+}
+_INTERVAL_MAP = {
+    "1m": "1 minute",
+    "5m": "5 minutes",
+    "15m": "15 minutes",
+    "1h": "1 hour",
+    "1d": "1 day",
+}
+_LOOKBACK_MAP = {
+    "1m": "2 hours",
+    "5m": "2 hours",
+    "15m": "4 hours",
+    "1h": "8 hours",
+    "1d": "2 days",
+}
 
 
 def _get_config() -> WorkerConfig:
@@ -23,30 +47,6 @@ async def _async_aggregate_ohlcv(symbol: str | None, timeframe: str) -> dict:
     config = _get_config()
     candles_created = 0
 
-    # Map timeframe to target table and interval
-    _TABLE_MAP = {
-        "1m": "ohlcv_1m",
-        "5m": "ohlcv_5m",
-        "15m": "ohlcv_15m",
-        "1h": "ohlcv_1h",
-        "1d": "ohlcv_daily",
-    }
-    _INTERVAL_MAP = {
-        "1m": "1 minute",
-        "5m": "5 minutes",
-        "15m": "15 minutes",
-        "1h": "1 hour",
-        "1d": "1 day",
-    }
-    # How far back to look for source data
-    _LOOKBACK_MAP = {
-        "1m": "2 hours",
-        "5m": "2 hours",
-        "15m": "4 hours",
-        "1h": "8 hours",
-        "1d": "2 days",
-    }
-
     target_table = _TABLE_MAP.get(timeframe, "ohlcv_1m")
     interval = _INTERVAL_MAP.get(timeframe, "1 minute")
     lookback = _LOOKBACK_MAP.get(timeframe, "2 hours")
@@ -55,9 +55,9 @@ async def _async_aggregate_ohlcv(symbol: str | None, timeframe: str) -> dict:
     try:
         async with pool.acquire() as conn:
             symbol_filter = ""
-            params: list = [interval]
+            params: list = []
             if symbol:
-                symbol_filter = "AND symbol = $2"
+                symbol_filter = "AND symbol = $1"
                 params.append(symbol)
 
             if timeframe == "1m":
@@ -69,7 +69,7 @@ async def _async_aggregate_ohlcv(symbol: str | None, timeframe: str) -> dict:
                             ts, symbol, o, h, l, c, v
                         )
                         SELECT
-                            time_bucket($1::interval, timestamp) AS ts,
+                            time_bucket(INTERVAL '{interval}', timestamp) AS ts,
                             symbol,
                             FIRST(price, timestamp) AS o,
                             MAX(price) AS h,
@@ -97,7 +97,7 @@ async def _async_aggregate_ohlcv(symbol: str | None, timeframe: str) -> dict:
                             ts, symbol, o, h, l, c, v
                         )
                         SELECT
-                            time_bucket($1::interval, ts) AS bucket_ts,
+                            time_bucket(INTERVAL '{interval}', ts) AS bucket_ts,
                             symbol,
                             FIRST(o, ts) AS o,
                             MAX(h) AS h,
@@ -170,10 +170,8 @@ async def _async_cleanup_old_data(days: int) -> dict:
 )
 def aggregate_ohlcv(symbol: str | None = None, timeframe: str = "1m") -> dict:
     """Aggregate tick data into OHLCV candles."""
-    import asyncio
-
     logger.info("Aggregating OHLCV (%s, %s)...", symbol or "all", timeframe)
-    return asyncio.get_event_loop().run_until_complete(_async_aggregate_ohlcv(symbol, timeframe))
+    return asyncio.run(_async_aggregate_ohlcv(symbol, timeframe))
 
 
 @app.task(
@@ -185,7 +183,5 @@ def aggregate_ohlcv(symbol: str | None = None, timeframe: str = "1m") -> dict:
 )
 def cleanup_old_data(days: int = 90) -> dict:
     """Remove data older than retention period."""
-    import asyncio
-
     logger.info("Cleaning up data older than %d days...", days)
-    return asyncio.get_event_loop().run_until_complete(_async_cleanup_old_data(days))
+    return asyncio.run(_async_cleanup_old_data(days))

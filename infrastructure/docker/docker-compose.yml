@@ -356,7 +356,7 @@ services:
           cpus: "2.0"
           memory: 2G
 
-  # Pod 7a: Workers -- Standard (Celery + Historical Writer) -- "rider"
+  # Pod 7a: Workers -- Standard (Celery + Beat + Historical Writer) -- "rider"
   rider:
     build:
       context: ../..
@@ -364,6 +364,7 @@ services:
     image: chetak/rider:dev
     container_name: chetak-rider
     restart: unless-stopped
+    command: ["celery", "-A", "src.celery_app", "worker", "-B", "-Q", "celery,data,orders,maintenance,notifications,simulation,compliance", "--loglevel=info", "--concurrency=4"]
     environment:
       WORKER_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-chetak}:${POSTGRES_PASSWORD:-change-me-local}@vault:5432/${POSTGRES_DB:-trading_db}
       WORKER_REDIS_URL: redis://pulse:6379/0

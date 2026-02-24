@@ -303,7 +303,7 @@ def download_historical_data(
     import asyncio
 
     logger.info("Downloading %d days of %s data from %s", days, symbol, broker)
-    return asyncio.get_event_loop().run_until_complete(
+    return asyncio.run(
         _async_download_historical(symbol, broker, days, credentials or {})
     )
 
@@ -344,7 +344,7 @@ def detect_data_gaps(symbol: str, days: int = 30, auto_fill: bool = True) -> dic
         finally:
             await pool.close()
 
-    return asyncio.get_event_loop().run_until_complete(_run())
+    return asyncio.run(_run())
 
 
 @app.task(name="worker.apply_corporate_actions")
@@ -361,4 +361,4 @@ def apply_corporate_actions(symbol: str) -> dict:
         finally:
             await pool.close()
 
-    return asyncio.get_event_loop().run_until_complete(_run())
+    return asyncio.run(_run())

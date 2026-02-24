@@ -327,7 +327,7 @@ def reconcile_orders() -> dict:
     import asyncio
 
     logger.info("Running order reconciliation...")
-    return asyncio.get_event_loop().run_until_complete(_async_reconcile())
+    return asyncio.run(_async_reconcile())
 
 
 @app.task(
@@ -342,7 +342,7 @@ def sync_positions() -> dict:
     import asyncio
 
     logger.info("Running position sync...")
-    return asyncio.get_event_loop().run_until_complete(_async_sync_positions())
+    return asyncio.run(_async_sync_positions())
 
 
 @app.task(
@@ -357,4 +357,4 @@ def eod_settlement() -> dict:
     import asyncio
 
     logger.info("Running EOD settlement...")
-    return asyncio.get_event_loop().run_until_complete(_async_eod_settlement())
+    return asyncio.run(_async_eod_settlement())

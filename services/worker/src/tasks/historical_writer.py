@@ -5,12 +5,18 @@ into market_data.historical_ticks table using asyncpg COPY.
 """
 from __future__ import annotations
 import asyncio
+from datetime import datetime, timezone
 import logging
 import time
 import orjson
 import asyncpg
 
 logger = logging.getLogger(__name__)
+
+
+def _epoch_ms_to_dt(epoch_ms: int | float) -> datetime:
+    """Convert epoch-milliseconds to timezone-aware datetime (UTC)."""
+    return datetime.fromtimestamp(epoch_ms / 1_000, tz=timezone.utc)
 
 
 class HistoricalWriter:
@@ -49,7 +55,7 @@ class HistoricalWriter:
             bootstrap_servers=self._bootstrap,
             group_id=self._group_id,
             value_deserializer=lambda v: orjson.loads(v),
-            auto_offset_reset="latest",
+            auto_offset_reset="earliest",
         )
         await self._consumer.start()
         self._running = True
@@ -71,10 +77,12 @@ class HistoricalWriter:
             for _tp, messages in result.items():
                 for msg in messages:
                     data = msg.value
+                    raw_ts = data.get("t", 0)
+                    ts = _epoch_ms_to_dt(raw_ts) if isinstance(raw_ts, (int, float)) else raw_ts
                     batch.append(
                         (
                             data.get("s", ""),  # symbol
-                            data.get("t", 0),  # timestamp
+                            ts,  # timestamp (datetime)
                             data.get("p", 0.0),  # price
                             data.get("v", 0),  # volume
                             data.get("bid", 0.0),
@@ -88,7 +96,10 @@ class HistoricalWriter:
             if len(batch) >= self._batch_size or (
                 batch and now - last_flush > self._batch_timeout
             ):
-                await self._flush(batch)
+                try:
+                    await self._flush(batch)
+                except Exception:
+                    logger.exception("Flush failed (%d rows dropped)", len(batch))
                 batch = []
                 last_flush = now
 

@@ -347,6 +347,6 @@ def send_eod_summary() -> dict:
             await pool.close()
 
     logger.info("Generating EOD summary...")
-    report = asyncio.get_event_loop().run_until_complete(_build_report())
+    report = asyncio.run(_build_report())
     send_telegram.delay(report)
     return {"status": "sent"}

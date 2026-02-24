@@ -115,7 +115,7 @@ def run_walk_forward_task(
     """Celery task: run walk-forward optimization."""
     logger.info("Celery task: walk-forward %s for %s", result_uid, strategy_name)
     try:
-        return asyncio.get_event_loop().run_until_complete(
+        return asyncio.run(
             _async_run_walk_forward(
                 result_uid, strategy_name, symbols, start_date, end_date,
                 param_grid, n_windows, train_pct, initial_capital,
