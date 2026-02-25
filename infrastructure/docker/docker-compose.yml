@@ -1,5 +1,5 @@
 # Chetak Trading Platform -- Development Docker Compose
-# 10-Pod Topology v2.2 (Cavalry Edition)
+# 11-Pod Topology v2.2 (Cavalry Edition)
 #
 # Pod 1:  vault            (TimescaleDB / PostgreSQL 14) -- Data treasury
 # Pod 2:  pulse            (Redis 7.2+)                  -- Real-time heartbeat

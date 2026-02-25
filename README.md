@@ -37,12 +37,14 @@
 # 2. Start the full stack
 docker compose -f infrastructure/docker/docker-compose.yml up -d
 
-# 3. Run tests (1055 total across 13 suites)
+# 3. Run tests (1,100 total across 15 suites)
+bash scripts/ci-local.sh                                             # All 1,100 tests
+# Or individually:
 cd services/backend && pytest tests/ -v                              # 202
 cd services/strategy-engine && pytest tests/ -v                      # 300
 cd services/feed-processor && pytest tests/ -v                       # 42
 cd services/simulation && pytest tests/ -v                           # 25
-cd services/frontend && npm test                                     # 223
+cd services/frontend && npm test                                     # 249
 ```
 
 ## Project Structure
@@ -99,7 +101,7 @@ chetak-main-system/
 | Layer | Technology |
 |-------|-----------|
 | Backend | Python 3.12+, FastAPI, asyncpg, Pydantic v2 |
-| Frontend | React 18, TypeScript, Zustand, React Query |
+| Frontend | React 19, TypeScript 5.x, Zustand 5, shadcn/ui, TanStack Query |
 | Database | PostgreSQL 14 + TimescaleDB 2.17 |
 | Cache | Redis 7.2 (6-DB allocation) |
 | Streaming | Apache Kafka 3.6 (KRaft mode) |
