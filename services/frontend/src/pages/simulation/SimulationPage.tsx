@@ -1,49 +1,29 @@
-import { useState } from "react";
-import { clsx } from "clsx";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import BacktestTab from "./components/BacktestTab";
 import PaperTradingTab from "./components/PaperTradingTab";
 import ScannerTab from "./components/ScannerTab";
 
-type TabId = "backtest" | "paper" | "scanner";
-
-const TABS: { id: TabId; label: string }[] = [
-  { id: "backtest", label: "Backtest" },
-  { id: "paper", label: "Paper Trading" },
-  { id: "scanner", label: "Scanner" },
-];
-
 export default function SimulationPage() {
-  const [activeTab, setActiveTab] = useState<TabId>("backtest");
-
   return (
-    <div className="min-h-screen bg-surface-900">
-      <header className="border-b border-slate-700/50 px-6 py-4">
-        <h1 className="text-xl font-semibold text-slate-100">Simulation</h1>
-      </header>
+    <div className="space-y-6">
+      <h1 className="text-2xl font-semibold">Simulation</h1>
 
-      <main className="p-6">
-        <div className="mb-6 flex border-b border-slate-700/50">
-          {TABS.map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setActiveTab(tab.id)}
-              className={clsx(
-                "px-4 py-3 text-sm font-medium transition-colors",
-                activeTab === tab.id
-                  ? "border-b-2 border-indigo-500 text-indigo-400"
-                  : "text-slate-400 hover:text-slate-200"
-              )}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
-
-        {activeTab === "backtest" && <BacktestTab />}
-        {activeTab === "paper" && <PaperTradingTab />}
-        {activeTab === "scanner" && <ScannerTab />}
-      </main>
+      <Tabs defaultValue="backtest">
+        <TabsList>
+          <TabsTrigger value="backtest">Backtest</TabsTrigger>
+          <TabsTrigger value="paper">Paper Trading</TabsTrigger>
+          <TabsTrigger value="scanner">Scanner</TabsTrigger>
+        </TabsList>
+        <TabsContent value="backtest" className="mt-6">
+          <BacktestTab />
+        </TabsContent>
+        <TabsContent value="paper" className="mt-6">
+          <PaperTradingTab />
+        </TabsContent>
+        <TabsContent value="scanner" className="mt-6">
+          <ScannerTab />
+        </TabsContent>
+      </Tabs>
     </div>
   );
 }

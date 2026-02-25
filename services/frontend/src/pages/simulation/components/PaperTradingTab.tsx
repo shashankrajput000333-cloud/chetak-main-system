@@ -1,9 +1,38 @@
 import { useState, useMemo } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { Activity, Play, Square } from "lucide-react";
-import { Button, Card, Badge, StatCard, Table, Input, Select } from "@/components/ui";
+import { Activity, Play, Square, Loader2 } from "lucide-react";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { cn } from "@/lib/utils";
+import { formatINR } from "@/lib/formatters";
 import { simulationApi, strategiesApi } from "@/lib/api";
 import type { Position, Strategy } from "@/lib/types";
+
+const STRATEGY_TYPES = [
+  { value: "ema_crossover", label: "EMA Crossover" },
+  { value: "momentum_intraday", label: "Momentum Intraday" },
+  { value: "mean_reversion", label: "Mean Reversion" },
+  { value: "chartink_920", label: "Chartink 920" },
+  { value: "ml_signal", label: "ML Signal" },
+];
 
 export default function PaperTradingTab() {
   const queryClient = useQueryClient();
@@ -19,26 +48,11 @@ export default function PaperTradingTab() {
   });
 
   const strategies: Strategy[] = strategiesRes?.data ?? [];
-  const strategyOptions = [
-    { value: "", label: "Select strategy type" },
-    { value: "ema_crossover", label: "EMA Crossover" },
-    { value: "momentum_intraday", label: "Momentum Intraday" },
-    { value: "mean_reversion", label: "Mean Reversion" },
-    { value: "chartink_920", label: "Chartink 920" },
-    { value: "ml_signal", label: "ML Signal" },
-    ...strategies.map((s) => ({
-      value: s.strategy_id ?? s.id,
-      label: s.name,
-    })),
-  ];
 
-  // Poll paper trading positions when session is active
   useQuery({
     queryKey: ["paper-status", sessionId],
     queryFn: async () => {
       if (!sessionId) return null;
-      // The simulation service status/positions endpoint would go here.
-      // For now, rely on the session_id to track state.
       return { session_id: sessionId };
     },
     enabled: sessionActive && !!sessionId,
@@ -49,10 +63,7 @@ export default function PaperTradingTab() {
     mutationFn: () =>
       simulationApi.startPaperTrading({
         strategy_type: strategyType,
-        symbols: symbols
-          .split(",")
-          .map((s) => s.trim())
-          .filter(Boolean),
+        symbols: symbols.split(",").map((s) => s.trim()).filter(Boolean),
         initial_capital: parseFloat(initialCapital) || 100000,
       }),
     onSuccess: (res) => {
@@ -75,132 +86,145 @@ export default function PaperTradingTab() {
 
   const positions: Position[] = useMemo(() => {
     if (!sessionActive) return [];
-    // Use real data when API returns it, otherwise show empty
     return [];
   }, [sessionActive]);
 
   const virtualPnl = positions.reduce((sum, p) => sum + (p.pnl ?? 0), 0);
 
-  const positionColumns = [
-    { key: "symbol", label: "Symbol" },
-    {
-      key: "side",
-      label: "Side",
-      render: (row: Position) => (
-        <span className={row.side === "long" ? "text-emerald-500" : "text-red-500"}>
-          {row.side}
-        </span>
-      ),
-    },
-    { key: "quantity", label: "Qty", render: (row: Position) => row.quantity },
-    {
-      key: "avg_price",
-      label: "Avg Price",
-      render: (row: Position) =>
-        row.avg_price != null ? `₹${row.avg_price.toFixed(2)}` : "—",
-    },
-    {
-      key: "ltp",
-      label: "LTP",
-      render: (row: Position) => (row.ltp != null ? `₹${row.ltp.toFixed(2)}` : "—"),
-    },
-    {
-      key: "pnl",
-      label: "P&L",
-      render: (row: Position) => (
-        <span className={row.pnl && row.pnl >= 0 ? "text-emerald-500" : "text-red-500"}>
-          {row.pnl != null ? `₹${row.pnl.toFixed(2)}` : "—"}
-        </span>
-      ),
-    },
-  ];
-
   return (
     <div className="space-y-6">
-      <Card title="Session Control">
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4 mb-4">
-          <Select
-            label="Strategy Type"
-            options={strategyOptions}
-            value={strategyType}
-            onChange={(e) => setStrategyType(e.target.value)}
-          />
-          <Input
-            label="Symbols"
-            placeholder="RELIANCE, TCS, INFY"
-            value={symbols}
-            onChange={(e) => setSymbols(e.target.value)}
-          />
-          <Input
-            label="Initial Capital"
-            type="number"
-            value={initialCapital}
-            onChange={(e) => setInitialCapital(e.target.value)}
-          />
-          <div className="flex items-end gap-2">
-            <Button
-              variant="primary"
-              disabled={sessionActive || !strategyType}
-              loading={startMutation.isPending}
-              onClick={() => startMutation.mutate()}
-              className="flex-1"
-            >
-              <Play className="h-4 w-4" />
-              Start
-            </Button>
-            <Button
-              variant="danger"
-              disabled={!sessionActive || !sessionId}
-              loading={stopMutation.isPending}
-              onClick={() => sessionId && stopMutation.mutate(sessionId)}
-              className="flex-1"
-            >
-              <Square className="h-4 w-4" />
-              Stop
-            </Button>
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-sm font-medium">Session Control</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="space-y-1.5">
+              <Label>Strategy Type</Label>
+              <Select value={strategyType} onValueChange={setStrategyType}>
+                <SelectTrigger>
+                  <SelectValue placeholder="Select strategy" />
+                </SelectTrigger>
+                <SelectContent>
+                  {STRATEGY_TYPES.map((t) => (
+                    <SelectItem key={t.value} value={t.value}>{t.label}</SelectItem>
+                  ))}
+                  {strategies.map((s) => (
+                    <SelectItem key={s.strategy_id ?? s.id} value={s.strategy_id ?? s.id}>
+                      {s.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="paper-symbols">Symbols</Label>
+              <Input id="paper-symbols" placeholder="RELIANCE, TCS, INFY" value={symbols} onChange={(e) => setSymbols(e.target.value)} />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="paper-capital">Initial Capital</Label>
+              <Input id="paper-capital" type="number" value={initialCapital} onChange={(e) => setInitialCapital(e.target.value)} />
+            </div>
+            <div className="flex items-end gap-2">
+              <Button
+                className="flex-1"
+                disabled={sessionActive || !strategyType}
+                onClick={() => startMutation.mutate()}
+              >
+                {startMutation.isPending ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : <Play className="mr-1 h-4 w-4" />}
+                Start
+              </Button>
+              <Button
+                variant="destructive"
+                className="flex-1"
+                disabled={!sessionActive || !sessionId}
+                onClick={() => sessionId && stopMutation.mutate(sessionId)}
+              >
+                {stopMutation.isPending ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : <Square className="mr-1 h-4 w-4" />}
+                Stop
+              </Button>
+            </div>
           </div>
-        </div>
-
-        <div className="flex items-center gap-3">
-          <Badge variant={sessionActive ? "active" : "stopped"}>
-            {sessionActive ? "Session Active" : "No Session"}
-          </Badge>
-          {sessionId && (
-            <span className="font-mono text-xs text-slate-500">
-              ID: {sessionId.slice(0, 12)}...
-            </span>
-          )}
-        </div>
+          <div className="flex items-center gap-3">
+            <Badge variant={sessionActive ? "default" : "secondary"}>
+              {sessionActive ? "Session Active" : "No Session"}
+            </Badge>
+            {sessionId && (
+              <span className="font-mono text-xs text-muted-foreground">
+                ID: {sessionId.slice(0, 12)}...
+              </span>
+            )}
+          </div>
+        </CardContent>
       </Card>
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-        <StatCard
-          label="Virtual P&L"
-          value={`₹${virtualPnl.toFixed(2)}`}
-          deltaType={virtualPnl >= 0 ? "up" : "down"}
-          delta={virtualPnl !== 0 ? `${virtualPnl >= 0 ? "+" : ""}${virtualPnl.toFixed(2)}` : undefined}
-          icon={<Activity className="h-5 w-5" />}
-        />
-        <StatCard
-          label="Open Positions"
-          value={positions.length}
-        />
-        <StatCard
-          label="Capital"
-          value={`₹${parseFloat(initialCapital || "100000").toLocaleString("en-IN")}`}
-        />
+        <Card>
+          <CardContent className="py-4">
+            <div className="flex items-center gap-2 text-sm text-muted-foreground">
+              <Activity className="h-4 w-4" /> Virtual P&L
+            </div>
+            <p className={cn("mt-1 text-2xl font-semibold font-mono tabular-nums", virtualPnl >= 0 ? "text-profit" : "text-loss")}>
+              {formatINR(virtualPnl)}
+            </p>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardContent className="py-4">
+            <div className="text-sm text-muted-foreground">Open Positions</div>
+            <p className="mt-1 text-2xl font-semibold">{positions.length}</p>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardContent className="py-4">
+            <div className="text-sm text-muted-foreground">Capital</div>
+            <p className="mt-1 text-2xl font-semibold font-mono tabular-nums">
+              ₹{parseFloat(initialCapital || "100000").toLocaleString("en-IN")}
+            </p>
+          </CardContent>
+        </Card>
       </div>
 
-      <Card title="Positions">
-        <Table
-          columns={positionColumns}
-          data={positions}
-          emptyMessage={
-            sessionActive
-              ? "Waiting for paper trading positions..."
-              : "Start a paper trading session to see virtual positions"
-          }
-        />
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-sm font-medium">Positions</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Symbol</TableHead>
+                <TableHead>Side</TableHead>
+                <TableHead className="text-right">Qty</TableHead>
+                <TableHead className="text-right">Avg Price</TableHead>
+                <TableHead className="text-right">LTP</TableHead>
+                <TableHead className="text-right">P&L</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {positions.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={6} className="py-8 text-center text-muted-foreground">
+                    {sessionActive ? "Waiting for paper trading positions..." : "Start a paper trading session to see virtual positions"}
+                  </TableCell>
+                </TableRow>
+              ) : positions.map((p) => (
+                <TableRow key={p.symbol}>
+                  <TableCell className="font-medium">{p.symbol}</TableCell>
+                  <TableCell>
+                    <span className={p.side === "long" ? "text-profit" : "text-loss"}>{p.side}</span>
+                  </TableCell>
+                  <TableCell className="text-right font-mono">{p.quantity}</TableCell>
+                  <TableCell className="text-right font-mono">{p.avg_price != null ? formatINR(p.avg_price) : "—"}</TableCell>
+                  <TableCell className="text-right font-mono">{p.ltp != null ? formatINR(p.ltp) : "—"}</TableCell>
+                  <TableCell className={cn("text-right font-mono", (p.pnl ?? 0) >= 0 ? "text-profit" : "text-loss")}>
+                    {p.pnl != null ? formatINR(p.pnl) : "—"}
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </CardContent>
       </Card>
     </div>
   );

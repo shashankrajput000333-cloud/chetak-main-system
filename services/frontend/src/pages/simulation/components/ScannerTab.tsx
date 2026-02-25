@@ -1,7 +1,26 @@
 import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
-import { Plus, Search } from "lucide-react";
-import { Button, Card, Input, Select, Table } from "@/components/ui";
+import { Plus, Search, X, Loader2 } from "lucide-react";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { cn } from "@/lib/utils";
 import { simulationApi } from "@/lib/api";
 
 interface FilterRow {
@@ -23,7 +42,6 @@ function toScanResult(row: Record<string, unknown>): ScanResult | null {
   const symbol = typeof row.symbol === "string" ? row.symbol : null;
   const lastPrice = typeof row.last_price === "number" ? row.last_price : null;
   if (!symbol || lastPrice == null) return null;
-
   return {
     symbol,
     last_price: lastPrice,
@@ -33,14 +51,14 @@ function toScanResult(row: Record<string, unknown>): ScanResult | null {
   };
 }
 
-const INDICATOR_OPTIONS = [
+const INDICATORS = [
   { value: "rsi", label: "RSI" },
   { value: "macd", label: "MACD" },
   { value: "sma", label: "SMA" },
   { value: "volume", label: "Volume" },
 ];
 
-const OPERATOR_OPTIONS = [
+const OPERATORS = [
   { value: ">", label: ">" },
   { value: "<", label: "<" },
   { value: "=", label: "=" },
@@ -59,7 +77,7 @@ export default function ScannerTab() {
     onSuccess: (res) => {
       const data = res?.data;
       if (data && Array.isArray(data.results)) {
-        setResults(data.results.map((row) => toScanResult(row)).filter((row): row is ScanResult => row != null));
+        setResults(data.results.map((row) => toScanResult(row)).filter((r): r is ScanResult => r != null));
       } else {
         setResults([
           { symbol: "RELIANCE", last_price: 2480.5, rsi: 55, volume: 1250000, score: 0.85 },
@@ -71,34 +89,12 @@ export default function ScannerTab() {
   });
 
   const addFilter = () => {
-    setFilters([
-      ...filters,
-      {
-        id: crypto.randomUUID(),
-        indicator: "rsi",
-        operator: ">",
-        value: "",
-      },
-    ]);
+    setFilters([...filters, { id: crypto.randomUUID(), indicator: "rsi", operator: ">", value: "" }]);
   };
 
-  const removeFilter = (id: string) => {
-    setFilters(filters.filter((f) => f.id !== id));
-  };
-
-  const updateFilter = (id: string, field: keyof FilterRow, value: string) => {
+  const removeFilter = (id: string) => setFilters(filters.filter((f) => f.id !== id));
+  const updateFilter = (id: string, field: keyof FilterRow, value: string) =>
     setFilters(filters.map((f) => (f.id === id ? { ...f, [field]: value } : f)));
-  };
-
-  const handleRunScan = () => {
-    runScanMutation.mutate({
-      filters: filters.map((f) => ({
-        indicator: f.indicator,
-        operator: f.operator,
-        value: f.value,
-      })),
-    });
-  };
 
   const handleSort = (col: string) => {
     if (sortColumn === col) {
@@ -109,136 +105,118 @@ export default function ScannerTab() {
     }
   };
 
-  const effectiveSortCol = sortColumn ?? "";
-  const effectiveSortDir = sortDirection;
-
   const sortedResults = [...results].sort((a, b) => {
-    if (!effectiveSortCol) return 0;
-    const aVal = a[effectiveSortCol as keyof ScanResult] ?? 0;
-    const bVal = b[effectiveSortCol as keyof ScanResult] ?? 0;
+    if (!sortColumn) return 0;
+    const aVal = a[sortColumn as keyof ScanResult] ?? 0;
+    const bVal = b[sortColumn as keyof ScanResult] ?? 0;
     if (typeof aVal === "string" && typeof bVal === "string") {
-      return effectiveSortDir === "asc"
-        ? aVal.localeCompare(bVal)
-        : bVal.localeCompare(aVal);
+      return sortDirection === "asc" ? aVal.localeCompare(bVal) : bVal.localeCompare(aVal);
     }
     const diff = (aVal as number) - (bVal as number);
-    return effectiveSortDir === "asc" ? diff : -diff;
+    return sortDirection === "asc" ? diff : -diff;
   });
-
-  const resultColumns = [
-    { key: "symbol", label: "Symbol", render: (row: ScanResult) => row.symbol },
-    {
-      key: "last_price",
-      label: "Last Price",
-      render: (row: ScanResult) => (
-        <span className="font-mono-price">{row.last_price?.toFixed(2) ?? "—"}</span>
-      ),
-    },
-    {
-      key: "rsi",
-      label: "RSI",
-      render: (row: ScanResult) => (
-        <span className="font-mono-price">{row.rsi?.toFixed(1) ?? "—"}</span>
-      ),
-    },
-    {
-      key: "volume",
-      label: "Volume",
-      render: (row: ScanResult) => (
-        <span className="font-mono-price">
-          {row.volume != null ? row.volume.toLocaleString() : "—"}
-        </span>
-      ),
-    },
-    {
-      key: "score",
-      label: "Score",
-      render: (row: ScanResult) => (
-        <span className="font-mono-price">{row.score?.toFixed(2) ?? "—"}</span>
-      ),
-    },
-  ];
 
   return (
     <div className="space-y-6">
-      <Card title="Filter Builder">
-        <div className="space-y-4">
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-sm font-medium">Filter Builder</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-4">
           {filters.map((filter) => (
             <div key={filter.id} className="flex flex-wrap items-end gap-2">
-              <Select
-                label="Indicator"
-                options={INDICATOR_OPTIONS}
-                value={filter.indicator}
-                onChange={(e) => updateFilter(filter.id, "indicator", e.target.value)}
-                className="min-w-[120px]"
-              />
-              <Select
-                label="Operator"
-                options={OPERATOR_OPTIONS}
-                value={filter.operator}
-                onChange={(e) => updateFilter(filter.id, "operator", e.target.value)}
-                className="min-w-[140px]"
-              />
-              <Input
-                label="Value"
-                value={filter.value}
-                onChange={(e) => updateFilter(filter.id, "value", e.target.value)}
-                placeholder="e.g. 30"
-                className="min-w-[100px]"
-              />
-              <Button variant="ghost" size="sm" onClick={() => removeFilter(filter.id)}>
-                Remove
+              <div className="w-32 space-y-1.5">
+                <Label className="text-xs">Indicator</Label>
+                <Select value={filter.indicator} onValueChange={(v) => updateFilter(filter.id, "indicator", v)}>
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    {INDICATORS.map((i) => <SelectItem key={i.value} value={i.value}>{i.label}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="w-36 space-y-1.5">
+                <Label className="text-xs">Operator</Label>
+                <Select value={filter.operator} onValueChange={(v) => updateFilter(filter.id, "operator", v)}>
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    {OPERATORS.map((o) => <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="w-24 space-y-1.5">
+                <Label className="text-xs">Value</Label>
+                <Input value={filter.value} onChange={(e) => updateFilter(filter.id, "value", e.target.value)} placeholder="30" />
+              </div>
+              <Button variant="ghost" size="icon" onClick={() => removeFilter(filter.id)}>
+                <X className="h-4 w-4" />
               </Button>
             </div>
           ))}
           <div className="flex gap-2">
-            <Button variant="secondary" size="sm" onClick={addFilter}>
-              <Plus className="h-4 w-4" />
-              Add Filter
+            <Button variant="outline" size="sm" onClick={addFilter}>
+              <Plus className="mr-1 h-3.5 w-3.5" /> Add Filter
             </Button>
-            <Button
-              variant="primary"
-              size="sm"
-              loading={runScanMutation.isPending}
-              onClick={handleRunScan}
-            >
-              <Search className="h-4 w-4" />
+            <Button size="sm" onClick={() => runScanMutation.mutate({ filters: filters.map((f) => ({ indicator: f.indicator, operator: f.operator, value: f.value })) })} disabled={runScanMutation.isPending}>
+              {runScanMutation.isPending ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : <Search className="mr-1 h-3.5 w-3.5" />}
               Run Scan
             </Button>
           </div>
-        </div>
+        </CardContent>
       </Card>
 
-      <Card
-        title="Results"
-        actions={
-          results.length > 0 ? (
-            <div className="flex items-center gap-2">
-              <span className="text-sm text-slate-400">Sort by:</span>
+      <Card>
+        <CardHeader className="flex flex-row items-center justify-between">
+          <CardTitle className="text-sm font-medium">Results</CardTitle>
+          {results.length > 0 && (
+            <div className="flex items-center gap-1 text-xs">
+              <span className="text-muted-foreground">Sort:</span>
               {["symbol", "last_price", "rsi", "volume", "score"].map((col) => (
                 <button
                   key={col}
                   type="button"
                   onClick={() => handleSort(col)}
-                  className={`rounded px-2 py-1 text-xs font-medium ${
-                    sortColumn === col
-                      ? "bg-indigo-500/20 text-indigo-400"
-                      : "text-slate-400 hover:text-slate-200"
-                  }`}
+                  className={cn(
+                    "rounded px-2 py-1 font-medium transition-colors",
+                    sortColumn === col ? "bg-primary/10 text-primary" : "text-muted-foreground hover:text-foreground",
+                  )}
                 >
                   {col.replace("_", " ")}
                   {sortColumn === col && (sortDirection === "asc" ? " ↑" : " ↓")}
                 </button>
               ))}
             </div>
-          ) : null
-        }
-      >
-        <Table
-          columns={resultColumns}
-          data={sortedResults}
-          emptyMessage="Run a scan to see results"
-        />
+          )}
+        </CardHeader>
+        <CardContent>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Symbol</TableHead>
+                <TableHead className="text-right">Last Price</TableHead>
+                <TableHead className="text-right">RSI</TableHead>
+                <TableHead className="text-right">Volume</TableHead>
+                <TableHead className="text-right">Score</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {sortedResults.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={5} className="py-8 text-center text-muted-foreground">
+                    Run a scan to see results
+                  </TableCell>
+                </TableRow>
+              ) : sortedResults.map((r) => (
+                <TableRow key={r.symbol}>
+                  <TableCell className="font-medium">{r.symbol}</TableCell>
+                  <TableCell className="text-right font-mono tabular-nums">{r.last_price?.toFixed(2) ?? "—"}</TableCell>
+                  <TableCell className="text-right font-mono tabular-nums">{r.rsi?.toFixed(1) ?? "—"}</TableCell>
+                  <TableCell className="text-right font-mono tabular-nums">{r.volume?.toLocaleString() ?? "—"}</TableCell>
+                  <TableCell className="text-right font-mono tabular-nums">{r.score?.toFixed(2) ?? "—"}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </CardContent>
       </Card>
     </div>
   );

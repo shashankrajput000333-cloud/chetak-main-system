@@ -6,19 +6,26 @@ import type {
   SubscriptionMapping,
   ConflictLog,
 } from "@/lib/types";
-import { Card, Badge, Table, Button } from "@/components/ui";
-import type { BadgeVariant } from "@/components/ui";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 import { Radio, Link2, AlertTriangle, Pause, Play, Square } from "lucide-react";
 import PinChallenge from "@/components/forms/PinChallenge";
 
-function mapStateBadge(state: string): BadgeVariant {
+function mapStateBadge(state: string): "default" | "secondary" | "destructive" | "outline" {
   const s = state?.toLowerCase() ?? "";
-  if (s === "active" || s === "running") return "active";
-  if (s === "paused") return "paused";
-  if (s === "stopped" || s === "stopping") return "stopped";
-  if (s === "error") return "error";
-  if (s === "deploying" || s === "pending") return "pending";
-  return "info";
+  if (s === "active" || s === "running") return "default";
+  if (s === "paused" || s === "deploying" || s === "pending") return "secondary";
+  if (s === "stopped" || s === "stopping" || s === "error") return "destructive";
+  return "outline";
 }
 
 function formatUptime(seconds: number): string {
@@ -31,13 +38,8 @@ function formatUptime(seconds: number): string {
 
 export default function OrchestratorPage() {
   const queryClient = useQueryClient();
-
-  // PIN challenge
   const [pinOpen, setPinOpen] = useState(false);
-  const [pinAction, setPinAction] = useState<{
-    type: "undeploy";
-    strategyId: string;
-  } | null>(null);
+  const [pinAction, setPinAction] = useState<{ type: "undeploy"; strategyId: string } | null>(null);
 
   const { data: statusRes } = useQuery({
     queryKey: ["orchestrator-status"],
@@ -46,24 +48,16 @@ export default function OrchestratorPage() {
   });
 
   const sessions: OrchestratorSession[] = statusRes?.data?.sessions ?? [];
-  const subscriptions: SubscriptionMapping[] =
-    statusRes?.data?.subscriptions ?? [];
+  const subscriptions: SubscriptionMapping[] = statusRes?.data?.subscriptions ?? [];
   const conflicts: ConflictLog[] = statusRes?.data?.conflicts ?? [];
 
-  const pauseMutation = useMutation({
-    mutationFn: (sid: string) => orchestratorApi.pause(sid),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["orchestrator-status"] }),
-  });
+  const invalidate = () => queryClient.invalidateQueries({ queryKey: ["orchestrator-status"] });
 
-  const resumeMutation = useMutation({
-    mutationFn: (sid: string) => orchestratorApi.resume(sid),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["orchestrator-status"] }),
-  });
-
+  const pauseMutation = useMutation({ mutationFn: (sid: string) => orchestratorApi.pause(sid), onSuccess: invalidate });
+  const resumeMutation = useMutation({ mutationFn: (sid: string) => orchestratorApi.resume(sid), onSuccess: invalidate });
   const undeployMutation = useMutation({
-    mutationFn: ({ id, pin }: { id: string; pin: string }) =>
-      orchestratorApi.undeploy(id, pin),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["orchestrator-status"] }),
+    mutationFn: ({ id, pin }: { id: string; pin: string }) => orchestratorApi.undeploy(id, pin),
+    onSuccess: invalidate,
   });
 
   const requestUndeployPin = useCallback((strategyId: string) => {
@@ -74,203 +68,146 @@ export default function OrchestratorPage() {
   const handlePinSubmit = useCallback(
     (pin: string) => {
       setPinOpen(false);
-      if (pinAction?.type === "undeploy") {
-        undeployMutation.mutate({ id: pinAction.strategyId, pin });
-      }
+      if (pinAction?.type === "undeploy") undeployMutation.mutate({ id: pinAction.strategyId, pin });
       setPinAction(null);
     },
     [pinAction, undeployMutation],
   );
 
-  const sessionColumns = [
-    {
-      key: "strategy_id",
-      label: "Strategy",
-      render: (r: OrchestratorSession) => (
-        <span className="font-medium text-slate-200">{r.strategy_id}</span>
-      ),
-    },
-    {
-      key: "session_id",
-      label: "Session",
-      render: (r: OrchestratorSession) => (
-        <span className="font-mono-price text-xs text-slate-400">
-          {r.session_id?.slice(0, 8)}
-        </span>
-      ),
-    },
-    {
-      key: "state",
-      label: "State",
-      render: (r: OrchestratorSession) => (
-        <Badge variant={mapStateBadge(r.state)}>{r.state}</Badge>
-      ),
-    },
-    {
-      key: "symbols",
-      label: "Symbols",
-      render: (r: OrchestratorSession) => r.symbols?.join(", ") ?? "—",
-    },
-    {
-      key: "broker",
-      label: "Broker",
-      render: (r: OrchestratorSession) => r.broker ?? "—",
-    },
-    {
-      key: "uptime",
-      label: "Uptime",
-      render: (r: OrchestratorSession) =>
-        formatUptime(r.uptime_seconds ?? 0),
-    },
-    {
-      key: "actions",
-      label: "Actions",
-      render: (r: OrchestratorSession) => {
-        const state = r.state?.toLowerCase() ?? "";
-        return (
-          <div className="flex items-center gap-1">
-            {state === "active" && (
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => pauseMutation.mutate(r.strategy_id)}
-                disabled={pauseMutation.isPending}
-                title="Pause"
-              >
-                <Pause className="h-3.5 w-3.5" />
-              </Button>
-            )}
-            {state === "paused" && (
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => resumeMutation.mutate(r.strategy_id)}
-                disabled={resumeMutation.isPending}
-                title="Resume"
-              >
-                <Play className="h-3.5 w-3.5 text-emerald-400" />
-              </Button>
-            )}
-            {(state === "active" || state === "paused") && (
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => requestUndeployPin(r.strategy_id)}
-                disabled={undeployMutation.isPending}
-                title="Undeploy"
-              >
-                <Square className="h-3.5 w-3.5 text-red-400" />
-              </Button>
-            )}
-          </div>
-        );
-      },
-    },
-  ];
-
-  const conflictColumns = [
-    {
-      key: "symbol",
-      label: "Symbol",
-      render: (r: ConflictLog) => r.symbol,
-    },
-    {
-      key: "strategies",
-      label: "Strategies",
-      render: (r: ConflictLog) => r.strategies?.join(", ") ?? "—",
-    },
-    {
-      key: "resolution",
-      label: "Resolution",
-      render: (r: ConflictLog) => r.resolution,
-    },
-    {
-      key: "resolved_at",
-      label: "Time",
-      render: (r: ConflictLog) => {
-        if (!r.resolved_at) return "—";
-        try {
-          return new Date(r.resolved_at).toLocaleTimeString("en-IN");
-        } catch {
-          return "—";
-        }
-      },
-    },
-  ];
-
   return (
     <div className="space-y-6">
-      <h1 className="text-2xl font-semibold text-slate-100">
-        Orchestrator Status
-      </h1>
+      <h1 className="text-2xl font-semibold">Orchestrator Status</h1>
 
-      {/* Live Sessions */}
-      <Card
-        title="Live Sessions"
-        actions={
-          <div className="flex items-center gap-2 text-sm text-slate-400">
-            <Radio className="h-4 w-4 text-emerald-500 animate-pulse" />
+      {/* Sessions */}
+      <Card>
+        <CardHeader className="flex flex-row items-center justify-between">
+          <CardTitle className="text-sm font-medium">Live Sessions</CardTitle>
+          <div className="flex items-center gap-2 text-sm text-muted-foreground">
+            <Radio className="h-4 w-4 animate-pulse text-profit" />
             {sessions.length} active
           </div>
-        }
-      >
-        <Table
-          columns={sessionColumns}
-          data={sessions}
-          emptyMessage="No active sessions"
-        />
+        </CardHeader>
+        <CardContent>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Strategy</TableHead>
+                <TableHead>Session</TableHead>
+                <TableHead>State</TableHead>
+                <TableHead>Symbols</TableHead>
+                <TableHead>Broker</TableHead>
+                <TableHead>Uptime</TableHead>
+                <TableHead className="text-right">Actions</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {sessions.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={7} className="py-8 text-center text-muted-foreground">
+                    No active sessions
+                  </TableCell>
+                </TableRow>
+              ) : sessions.map((s) => {
+                const state = s.state?.toLowerCase() ?? "";
+                return (
+                  <TableRow key={s.strategy_id}>
+                    <TableCell className="font-medium">{s.strategy_id}</TableCell>
+                    <TableCell className="font-mono text-xs text-muted-foreground">{s.session_id?.slice(0, 8)}</TableCell>
+                    <TableCell><Badge variant={mapStateBadge(s.state)}>{s.state}</Badge></TableCell>
+                    <TableCell className="text-sm">{s.symbols?.join(", ") ?? "—"}</TableCell>
+                    <TableCell className="text-sm">{s.broker ?? "—"}</TableCell>
+                    <TableCell className="font-mono text-sm">{formatUptime(s.uptime_seconds ?? 0)}</TableCell>
+                    <TableCell className="text-right">
+                      <div className="flex items-center justify-end gap-1">
+                        {state === "active" && (
+                          <Button variant="ghost" size="icon" onClick={() => pauseMutation.mutate(s.strategy_id)} disabled={pauseMutation.isPending} title="Pause">
+                            <Pause className="h-3.5 w-3.5" />
+                          </Button>
+                        )}
+                        {state === "paused" && (
+                          <Button variant="ghost" size="icon" onClick={() => resumeMutation.mutate(s.strategy_id)} disabled={resumeMutation.isPending} title="Resume">
+                            <Play className="h-3.5 w-3.5 text-profit" />
+                          </Button>
+                        )}
+                        {(state === "active" || state === "paused") && (
+                          <Button variant="ghost" size="icon" onClick={() => requestUndeployPin(s.strategy_id)} disabled={undeployMutation.isPending} title="Undeploy">
+                            <Square className="h-3.5 w-3.5 text-loss" />
+                          </Button>
+                        )}
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
+            </TableBody>
+          </Table>
+        </CardContent>
       </Card>
 
-      {/* Subscription Overview */}
-      <Card
-        title="Subscriptions"
-        actions={
-          <span className="text-sm text-slate-400">
-            <Link2 className="mr-1 inline h-4 w-4" />
-            {subscriptions.length} symbols
+      {/* Subscriptions */}
+      <Card>
+        <CardHeader className="flex flex-row items-center justify-between">
+          <CardTitle className="text-sm font-medium">Subscriptions</CardTitle>
+          <span className="flex items-center gap-1 text-sm text-muted-foreground">
+            <Link2 className="h-4 w-4" /> {subscriptions.length} symbols
           </span>
-        }
-      >
-        {subscriptions.length === 0 ? (
-          <p className="text-sm text-slate-400">No active subscriptions</p>
-        ) : (
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
-            {subscriptions.map((sub) => (
-              <div
-                key={sub.symbol}
-                className="flex items-center justify-between rounded-lg border border-slate-700/50 bg-surface-900 px-4 py-2"
-              >
-                <span className="font-medium text-slate-200">
-                  {sub.symbol}
-                </span>
-                <div className="flex gap-1">
-                  {sub.strategies.map((s) => (
-                    <Badge key={s} variant="info">
-                      {s}
-                    </Badge>
-                  ))}
+        </CardHeader>
+        <CardContent>
+          {subscriptions.length === 0 ? (
+            <p className="py-4 text-center text-sm text-muted-foreground">No active subscriptions</p>
+          ) : (
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+              {subscriptions.map((sub) => (
+                <div key={sub.symbol} className="flex items-center justify-between rounded-lg border px-4 py-2">
+                  <span className="font-medium">{sub.symbol}</span>
+                  <div className="flex gap-1">
+                    {sub.strategies.map((s) => (
+                      <Badge key={s} variant="secondary" className="text-xs">{s}</Badge>
+                    ))}
+                  </div>
                 </div>
-              </div>
-            ))}
-          </div>
-        )}
+              ))}
+            </div>
+          )}
+        </CardContent>
       </Card>
 
-      {/* Conflict Log */}
-      <Card
-        title="Conflict Log"
-        actions={
-          <span className="text-sm text-slate-400">
-            <AlertTriangle className="mr-1 inline h-4 w-4 text-amber-500" />
-            {conflicts.length} conflicts
+      {/* Conflicts */}
+      <Card>
+        <CardHeader className="flex flex-row items-center justify-between">
+          <CardTitle className="text-sm font-medium">Conflict Log</CardTitle>
+          <span className="flex items-center gap-1 text-sm text-muted-foreground">
+            <AlertTriangle className="h-4 w-4 text-amber-400" /> {conflicts.length} conflicts
           </span>
-        }
-      >
-        <Table
-          columns={conflictColumns}
-          data={conflicts}
-          emptyMessage="No conflicts recorded"
-        />
+        </CardHeader>
+        <CardContent>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Symbol</TableHead>
+                <TableHead>Strategies</TableHead>
+                <TableHead>Resolution</TableHead>
+                <TableHead>Time</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {conflicts.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={4} className="py-8 text-center text-muted-foreground">No conflicts recorded</TableCell>
+                </TableRow>
+              ) : conflicts.map((c, i) => (
+                <TableRow key={i}>
+                  <TableCell className="font-medium">{c.symbol}</TableCell>
+                  <TableCell className="text-sm">{c.strategies?.join(", ") ?? "—"}</TableCell>
+                  <TableCell className="text-sm">{c.resolution}</TableCell>
+                  <TableCell className="text-sm text-muted-foreground">
+                    {c.resolved_at ? new Date(c.resolved_at).toLocaleTimeString("en-IN") : "—"}
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </CardContent>
       </Card>
 
       <PinChallenge
