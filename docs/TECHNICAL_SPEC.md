@@ -473,32 +473,50 @@
 
 ## 7. Frontend (visor)
 
-### 7.1 Pages (16)
+> **UI Rewrite v2** (2026-02-26): Surgical UI rewrite — kept data layer (stores, API, WebSocket), replaced all pages with shadcn/ui + professional trading components. See [ADR-009](adr/ADR-009-frontend-ui-rewrite.md).
 
-| Page | Route | Description |
-|------|-------|-------------|
-| `LoginPage` | `/login` | JWT login form |
-| `RegisterPage` | `/register` | User registration |
-| `DashboardPage` | `/` | Portfolio overview, P&L, positions |
-| `StrategiesPage` | `/strategies` | Strategy list, activation toggle |
-| `StrategyDetailPage` | `/strategies/:id` | Strategy config, parameters, performance |
-| `TradingPage` | `/trading` | Live order entry, order book |
-| `BrokersPage` | `/brokers` | Broker credentials, connection status |
-| `SimulationPage` | `/simulation` | Backtest configuration and results |
-| `OrchestratorPage` | `/orchestrator` | Multi-strategy deployment |
-| `OptionsPage` | `/options` | Options chain, Greeks, payoff diagrams |
-| `RiskPage` | `/risk` | Portfolio risk, VaR, concentration |
-| `AnalyticsPage` | `/analytics` | Performance attribution, metrics |
-| `MonteCarloPage` | `/monte-carlo` | Monte Carlo simulation |
-| `ReportsPage` | `/reports` | PnL, tax, trade exports |
-| `WalkForwardPage` | `/walk-forward` | Walk-forward analysis |
-| `AuditPage` | `/audit` | SEBI audit trail viewer |
+### 7.1 Pages (17)
 
-### 7.2 State Management (Zustand Stores)
+| Page | Route | Roles | Description |
+|------|-------|-------|-------------|
+| `DashboardPage` | `/` | admin, trader | Draggable widget grid (P&L, strategies, chart, watchlist, positions, orders) |
+| `TradingPage` | `/trading` | admin, trader | 3-panel terminal: candlestick + order entry + blotter |
+| `StrategiesPage` | `/strategies` | admin, trader | Card/table toggle with sparklines, enable/disable |
+| `StrategyDetailPage` | `/strategies/:id` | admin, trader | Config editor + equity curve + drawdown + positions |
+| `MlDashboardPage` | `/ml` | admin, trader | ML pipeline status, drift PSI chart, penalty gauge, inference table |
+| `ChatPage` | `/chat` | admin, trader | AI assistant with T0-T3 safety tiers, order preview cards |
+| `RiskPage` | `/risk` | admin, trader | Kill switch, VaR, stress tests, concentration, correlation |
+| `AnalyticsPage` | `/analytics` | admin, trader | P&L attribution, monthly heatmap, stats |
+| `SimulationPage` | `/simulation` | admin, trader | 3 tabs: Backtest, Paper Trading, Scanner |
+| `OptionsPage` | `/options` | admin, trader | Chain grid, Greeks calculator, payoff diagram |
+| `BrokersPage` | `/brokers` | admin | Broker cards, credential dialogs, connection test |
+| `OrchestratorPage` | `/orchestrator` | admin | Session grid with Pause/Resume/Undeploy (PIN) |
+| `ReportsPage` | `/reports` | admin | PnL reports, trade history, CSV export |
+| `AuditPage` | `/audit` | admin | SEBI audit trail with search + filter |
+| `MonteCarloPage` | `/monte-carlo` | admin, trader | Monte Carlo simulation config + results |
+| `WalkForwardPage` | `/walk-forward` | admin, trader | Walk-forward analysis config + results |
+| `LoginPage` / `RegisterPage` | `/login`, `/register` | public | Auth forms (no sidebar) |
+
+### 7.2 Layout Architecture
+
+```
+AppShell (layout wrapper for all protected routes)
+├── Sidebar (collapsible, 60px↔240px, localStorage persist)
+├── Header (kill switch button, search, clock, connection dot, user menu)
+├── KillSwitchBanner (animated red banner when active, motion)
+├── main (with AnimatePresence page transitions)
+│   └── <Outlet /> (current page)
+├── CommandPalette (Ctrl+K — navigation, symbol search, kill switch toggle)
+└── Toaster (sonner — bottom-right toast notifications)
+```
+
+**Sidebar groups**: Overview (Dashboard, Trading, AI Chat) | Strategies (Strategies, Orchestrator) | Risk & Analytics (Risk, Analytics, Options, ML Dashboard) | Simulation (Simulation, Monte Carlo, Walk-Forward) | System (Brokers, Reports, Audit)
+
+### 7.3 State Management (Zustand Stores)
 
 | Store | Scope | Key State |
 |-------|-------|-----------|
-| `authStore` | Authentication | user, token, isAuthenticated, login(), logout() |
+| `authStore` | Authentication | user, token, role, isAuthenticated, login(), logout() |
 | `strategyStore` | Strategy management | strategies, activeStrategy, deploy(), deactivate() |
 | `tradingStore` | Order management | orders, positions, submitOrder(), cancelOrder() |
 | `marketStore` | Market data | ticks, watchlist, subscribe() |
@@ -508,34 +526,57 @@
 | `analyticsStore` | Analytics data | performance, attribution, metrics |
 | `reportingStore` | Report generation | reports, exportFormat, generateReport() |
 
-### 7.3 API Client Modules — `src/api/`
+### 7.4 API Client Modules — `src/api/`
 
 | Module | Backend Endpoints | Key Functions |
 |--------|-------------------|---------------|
 | `auth.ts` | `/auth/*` | login, refresh, logout |
-| `strategies.ts` | `/strategies/*` | CRUD, activate, deactivate |
-| `trading.ts` | `/trading/*`, `/orders/*` | submitOrder, getPositions, cancelOrder |
-| `brokers.ts` | `/brokers/*` | CRUD, authenticate, status |
-| `orchestrator.ts` | `/orchestrator/*` | deploy, undeploy, status |
-| `risk.ts` | `/risk/*` | getPortfolioRisk, getVaR |
+| `strategies.ts` | `/strategies/*` | CRUD, activate, deactivate, metrics |
+| `trading.ts` | `/trading/*`, `/orders/*` | submitOrder, getPositions, cancelOrder, closePosition |
+| `brokers.ts` | `/brokers/*` | list, updateCredentials, testConnection |
+| `orchestrator.ts` | `/orchestrator/*` | deploy, undeploy, pause, resume, status |
+| `risk.ts` | `/risk/*` | getPortfolioRisk, getVaR, killSwitch activate/deactivate |
 | `analytics.ts` | `/analytics/*` | getPerformance, getAttribution |
 | `options.ts` | `/options/*` | getChain, computeGreeks, getPayoff |
 | `monteCarlo.ts` | `/simulation/monte-carlo/*` | runSimulation, getResults |
 | `reporting.ts` | `/reports/*` | generatePnL, exportTrades, getTax |
 | `walkForward.ts` | `/walk-forward/*` | runAnalysis, getResults |
 | `advancedOrders.ts` | `/orders/advanced/*` | bracket, cover, iceberg |
+| `ml.ts` | `/ml/*` | getStatus, getDrift, getInferences |
+| `chat.ts` | `/chat/*` | sendMessage, getHistory, confirmTool, rejectTool |
 
-### 7.4 Components
+### 7.5 ML Dashboard API (backend endpoints needed)
 
-| Category | Components |
-|----------|------------|
-| **UI (10)** | Sidebar, Header, DataTable, StatusBadge, Modal, Tabs, Dropdown, Tooltip, Card, LoadingSpinner |
-| **Feedback (4)** | Toast, ErrorBoundary, EmptyState, ConfirmDialog |
-| **Forms (2)** | OrderForm, StrategyConfigForm |
-| **Guards (1)** | AuthGuard (route protection) |
-| **Charts (3)** | PriceChart (lightweight-charts), EquityCurve, PayoffDiagram |
+| Endpoint | Method | Response | Status |
+|----------|--------|----------|--------|
+| `/api/v1/ml/status` | GET | `MlPipelineStatus` (anomaly detector, drift monitor, model server, adaptive sizer) | **NOT BUILT** |
+| `/api/v1/ml/drift/{strategy_id}` | GET | `DriftStatus` (per-feature PSI scores, severity, overall penalty) | **NOT BUILT** |
+| `/api/v1/ml/inference/{strategy_id}?last_n=50` | GET | `InferenceHistory` (recent inferences with all penalty factors) | **NOT BUILT** |
 
-### 7.5 Hooks
+### 7.6 AI Chat API (backend endpoints needed)
+
+| Endpoint | Method | Response | Status |
+|----------|--------|----------|--------|
+| `/api/v1/chat/message` | POST (SSE) | Streamed `ChatMessage` with text + tool call parts | **NOT BUILT** |
+| `/api/v1/chat/history/{conversation_id}` | GET | `{ messages: ChatMessage[] }` | **NOT BUILT** |
+| `/api/v1/chat/confirm/{conversation_id}` | POST | Tool action confirmation (with PIN for T2-T3) | **NOT BUILT** |
+| `/api/v1/chat/reject/{conversation_id}` | POST | Tool action rejection | **NOT BUILT** |
+
+**Tool safety tiers**: T0 Read (no confirm) | T1 Config (inline confirm) | T2 Financial (PIN required) | T3 Emergency (PIN + typed phrase)
+
+### 7.7 Components
+
+| Category | Count | Components |
+|----------|-------|------------|
+| **shadcn/ui** | 25+ | Button, Card, Input, Label, Badge, Dialog, Select, Table, Tabs, Command, DropdownMenu, Tooltip, Sheet, Popover, ScrollArea, Skeleton, Switch, Separator, Progress, Slider, Toggle, ToggleGroup, Accordion, Alert, Checkbox, Sonner |
+| **Layout** | 4 | AppShell, Sidebar, Header, CommandPalette |
+| **Trading** | 3 | KillSwitchBanner, KillSwitchButton, PnlDisplay |
+| **Feedback** | 4 | ErrorBoundary, LoadingSpinner, EmptyState, ConnectionStatus |
+| **Forms** | 2 | SymbolPicker, PinChallenge |
+| **Guards** | 1 | RequireRole (route protection) |
+| **Charts** | 3 | CandlestickChart (lightweight-charts v5), EquityCurve, VolumeChart |
+
+### 7.8 Hooks
 
 | Hook | Purpose |
 |------|---------|
@@ -544,17 +585,41 @@
 | `useDebounce` | Input debouncing for search/filter |
 | `useKeyboardShortcut` | Global keyboard shortcuts |
 
-### 7.6 Stack
+### 7.9 Stack
 
 | Technology | Version | Purpose |
 |------------|---------|---------|
-| React | 18 | UI framework |
+| React | 19 | UI framework |
 | TypeScript | 5.x | Type safety |
-| Vite | 5.x | Build tool / dev server |
-| TanStack Query | 5.x | Server state management |
-| Zustand | 4.5 | Client state management |
-| TailwindCSS | 3.4 | Styling |
-| lightweight-charts | 4.1 | Financial charting |
+| Vite | 6 | Build tool / dev server |
+| Tailwind CSS | v4 | Utility-first styling (`@tailwindcss/vite` plugin) |
+| shadcn/ui | -- | 25+ Radix UI component primitives |
+| TanStack Query | 5 | Server state management |
+| Zustand | 5 | Client state management |
+| lightweight-charts | 5 | Candlestick + volume charting |
+| recharts | 3 | Analytics charts (bar, area, radial) |
+| react-grid-layout | 2.2 | Draggable dashboard grid |
+| motion | 12 | Page transitions, banner animations |
+| cmdk | 1 | Command palette (Ctrl+K) |
+| sonner | 2 | Toast notifications |
+
+### 7.10 Code Splitting
+
+Manual chunks in `vite.config.ts` for optimal caching:
+
+| Chunk | Contents | gzip |
+|-------|----------|------|
+| `vendor-react` | react, react-dom, react-router-dom | ~12 KB |
+| `vendor-state` | zustand, @tanstack/react-query | ~13 KB |
+| `vendor-ui` | Radix UI primitives | ~36 KB |
+| `vendor-charts-lw` | lightweight-charts | ~54 KB |
+| `vendor-charts-recharts` | recharts | (lazy-loaded) |
+| `vendor-network` | axios | ~15 KB |
+| `vendor-icons` | lucide-react | (tree-shaken) |
+| `app-shell` | layout, sidebar, header, command palette | ~61 KB |
+| `index` | main entry, routing, providers | ~69 KB |
+
+**Total gzipped**: ~280 KB (excluding lazy-loaded page chunks)
 
 ---
 
@@ -722,7 +787,7 @@ All Dockerfiles: multi-stage builds, non-root users, Python 3.12-slim, BuildKit 
 | Config Common | pytest | 51 | `cd packages/chetak-config-common && pytest tests/ -v` |
 | Analytics Common | pytest | 53 | `cd packages/chetak-analytics-common && pytest tests/ -v` |
 | Projections | pytest | 15 | `cd packages/chetak-projections && pytest tests/ -v` |
-| Frontend (visor) | vitest | 223 | `cd services/frontend && npm test` |
+| Frontend (visor) | vitest | 163 | `cd services/frontend && npm test` |
 | **Total** | | **1038** | |
 
 **Lint**: `ruff check services/ packages/` | `mypy services/backend/src/`
