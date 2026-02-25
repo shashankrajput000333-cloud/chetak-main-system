@@ -24,6 +24,7 @@ import {
   FileText,
   ScrollText,
   BrainCircuit,
+  MessageSquareMore,
   PanelLeftClose,
   PanelLeft,
 } from "lucide-react";
@@ -46,6 +47,7 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       { icon: LayoutDashboard, label: "Dashboard", path: "/" },
       { icon: ArrowRightLeft, label: "Trading", path: "/trading" },
+      { icon: MessageSquareMore, label: "AI Chat", path: "/chat" },
     ],
   },
   {
