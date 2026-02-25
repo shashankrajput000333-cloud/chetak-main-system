@@ -7,6 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Frontend Professional UI Rewrite v2 (2026-02-26)
+
+Complete UI layer rewrite — keeps data layer (stores, API, WebSocket), replaces all pages with shadcn/ui + professional trading components.
+
+#### Added
+- **shadcn/ui component library**: 25+ Radix UI primitives (Button, Card, Dialog, Table, Command, etc.)
+- **AppShell layout**: Collapsible sidebar (6 nav groups), Header with kill switch + search + notifications
+- **Command palette**: Ctrl+K global search — navigate pages, search symbols, toggle kill switch
+- **Dashboard**: Draggable widget grid (react-grid-layout) — P&L summary, strategy cards, risk, chart, watchlist, positions, orders
+- **Trading terminal**: 3-panel layout — candlestick chart (lightweight-charts v5), order entry form, tabbed blotter
+- **Strategies page**: Card/table toggle view with sparklines + inline enable/disable
+- **Strategy Detail**: Config editor + equity curve + drawdown chart + positions table
+- **ML Dashboard** (`/ml`): Pipeline status cards, feature drift PSI chart, penalty gauge, confidence waterfall, inference table
+- **AI Chat** (`/chat`): Conversational UI with T0-T3 safety tiers, order preview cards, provider selector (Claude/GPT-4o/GPT-4o-mini)
+- **Page transitions**: motion/react AnimatePresence with fade+slide on route changes
+- **nginx SSE proxy**: Unbuffered streaming block for `/api/v1/chat` (300s timeout)
+- **Kill switch banner**: Full-width animated banner when active (motion)
+- **Indian market formatting**: `formatINR()`, `formatIST()`, `formatCompact()` utilities
+
+#### Changed
+- All 17 pages migrated from custom primitives to direct shadcn/ui imports
+- Sidebar: 5 groups → 6 groups (added ML Dashboard under Risk & Analytics, AI Chat under Overview)
+- Dark theme mapped to CSS custom properties (`--color-profit`, `--color-loss`, `--color-primary`)
+
+#### Removed
+- 7 dead compat wrapper components (`legacy-button.tsx`, etc.)
+- Old `src/layouts/AppShell.tsx` (replaced by `src/components/layout/app-shell.tsx`)
+
 ### M2 Paper Trading Readiness (2026-02-24)
 
 Minimum changes needed for a full paper trading day with no crashes.

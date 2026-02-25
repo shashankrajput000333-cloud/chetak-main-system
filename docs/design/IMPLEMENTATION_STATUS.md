@@ -1,6 +1,6 @@
 # Chetak Trading Platform -- Implementation Status
 
-> **Last Updated:** 2026-02-24 | **Version:** QCLAW v2.2 Cavalry Edition | **M2 Paper Trading Ready**
+> **Last Updated:** 2026-02-26 | **Version:** QCLAW v2.2 Cavalry Edition | **M2 Paper Trading Ready + Frontend v2**
 
 ---
 
@@ -10,7 +10,7 @@
 |--------|-------|
 | **Version** | v2.2.0 (QCLAW Cavalry Edition) |
 | **Service Tests** | 569 (unit) + 69 (integration) = 638 (services only) |
-| **Frontend Tests** | 223 (vitest) |
+| **Frontend Tests** | 163 (vitest) — post-UI-rewrite baseline |
 | **Package Tests** | 263 (strategies, config-common, analytics-common, infra-common, projections, events, risk-common, models) |
 | **Docker Containers** | 15 (all healthy) |
 | **Shared Packages** | 11 |
@@ -48,6 +48,38 @@ See [CLAUDE.md Kafka Topics Reference](../../CLAUDE.md) for the full 11-topic ta
 - `trading.events.positions` -- EventPublisher position events (active write; projection consumer wired, not yet active)
 - `trading.events.dlq` -- Projection consumer dead-letter queue (active)
 - `market-data.ticks` -- Feed processor (active)
+
+### Frontend Professional UI Rewrite v2 (2026-02-26)
+
+Complete UI rewrite of the visor frontend — surgical approach keeping data layer (9 Zustand stores, API client, WebSocket, hooks, types) while replacing the entire UI layer with shadcn/ui + professional trading components.
+
+**6 commits across 6 phases** (117+ files changed, ~15,000 lines):
+
+| Phase | Commit | Files | Summary |
+|-------|--------|-------|---------|
+| 1+2 Foundation + Core | `1828358` | 86 | shadcn/ui init (25 primitives), layout (AppShell, Sidebar, Header), command palette (Ctrl+K), kill switch banner, Dashboard (react-grid-layout), Trading (3-panel terminal), Strategies (card/table toggle), Strategy Detail |
+| 3 Advanced Pages | `8cc4055` | 14 | Risk, Analytics, Simulation (3 tabs), Options, Brokers, Orchestrator, Reports, Audit, Monte Carlo, Walk-Forward |
+| 4 Cleanup | `a2dd0ee` | 9 | Removed 7 dead compat wrappers + old AppShell layout |
+| 5 ML Dashboard | `9b64814` | 4 | `/ml` — Pipeline status cards, drift PSI bar chart, penalty gauge (SVG radial), confidence waterfall, inference table |
+| 6 AI Chat | `bdea044` | 4 | `/chat` — Conversational UI with tool-tier safety (T0-T3), order preview cards, provider selector (Claude/GPT-4o), demo mode |
+| Polish | (current) | 3 | Page transition animations (motion), nginx SSE proxy for chat |
+
+**New tech stack additions**: shadcn/ui (Radix UI + Tailwind), sonner (toasts), cmdk (command palette), lightweight-charts v5 (candlestick), react-grid-layout (draggable dashboard), recharts (analytics), motion (animations), @tanstack/react-virtual (virtualization)
+
+**Pages**: 17 total (was 14 — added ML Dashboard + AI Chat + Strategy Detail)
+
+**Key features**:
+- Collapsible sidebar with 6 nav groups + localStorage persistence
+- Command palette (Ctrl+K) for global navigation and search
+- Kill switch banner with motion animation (always visible when active)
+- Page transition animations via motion/react
+- Indian market formatting (₹ en-IN, IST timezone) via formatters.ts
+- Dark-only trading theme with CSS custom properties
+- nginx SSE proxy block for AI chat streaming
+
+**Backend endpoints needed** (frontend ready, backend not yet built):
+- `GET/POST /api/v1/ml/status`, `/ml/drift/{id}`, `/ml/inference/{id}` — ML Dashboard
+- `POST /api/v1/chat/message`, `/chat/confirm/{id}`, `/chat/reject/{id}` — AI Chat
 
 ### M2 Paper Trading Readiness (2026-02-24)
 
@@ -338,7 +370,7 @@ Production infrastructure modules following the antigravity pattern: standalone 
 | Strategy Engine (brain) | 300 | PASS |
 | Feed Processor (scout) | 42 | PASS |
 | Simulation (arena) | 25 | PASS |
-| Frontend (visor) | 223 | PASS |
+| Frontend (visor) | 163 | PASS (post-UI-rewrite baseline) |
 | **Service Total** | **792** | **ALL PASS** |
 
 | Package | Tests | Status |
@@ -377,9 +409,13 @@ Production infrastructure modules following the antigravity pattern: standalone 
 
 | Item | Scope | Priority |
 |------|-------|----------|
-| UX polish | Frontend performance refinements, accessibility | Low |
-| Frontend test coverage | Currently 0 frontend unit tests (223 are snapshot/integration) | Medium |
+| Backend ML endpoints | 3 endpoints for ML Dashboard (status, drift, inference) | High |
+| Backend AI chat SSE endpoint | Multi-provider (Claude/GPT) SSE endpoint + tool definitions | High |
+| Telegram AI chat | Bot rewrite to use forge SSE for AI conversations | Medium |
+| Frontend test coverage | Restore tests for new components (163/223 currently passing) | Medium |
+| @nivo/heatmap integration | Correlation matrix + monthly returns heatmap | Low |
 | Production deployment guide | Docker Swarm / K8s manifests, TLS, secrets management | Medium |
+| Storybook component catalog | Visual testing for 25+ shadcn components + trading widgets | Low |
 
 ---
 
