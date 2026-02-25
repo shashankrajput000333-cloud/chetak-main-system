@@ -37,6 +37,7 @@ const WalkForwardPage = lazy(
   () => import("@/pages/walkforward/WalkForwardPage"),
 );
 const AuditPage = lazy(() => import("@/pages/audit/AuditPage"));
+const MlDashboardPage = lazy(() => import("@/pages/ml/MlDashboardPage"));
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -223,6 +224,14 @@ export default function App() {
                   element={
                     <RequireRole roles={["admin"]}>
                       <AuditPage />
+                    </RequireRole>
+                  }
+                />
+                <Route
+                  path="ml"
+                  element={
+                    <RequireRole roles={["admin", "trader"]}>
+                      <MlDashboardPage />
                     </RequireRole>
                   }
                 />

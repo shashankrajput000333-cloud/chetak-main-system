@@ -23,6 +23,7 @@ import {
   Plug,
   FileText,
   ScrollText,
+  BrainCircuit,
   PanelLeftClose,
   PanelLeft,
 } from "lucide-react";
@@ -60,6 +61,7 @@ const NAV_GROUPS: NavGroup[] = [
       { icon: ShieldAlert, label: "Risk", path: "/risk" },
       { icon: BarChart3, label: "Analytics", path: "/analytics" },
       { icon: Calculator, label: "Options", path: "/options" },
+      { icon: BrainCircuit, label: "ML Dashboard", path: "/ml" },
     ],
   },
   {
