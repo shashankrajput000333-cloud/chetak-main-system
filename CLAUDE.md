@@ -191,7 +191,7 @@ mypy services/backend/src/
 - **gRPC codegen**: Use `grpcio-tools>=1.68.0,<1.69`. Codegen deps in `scripts/requirements-codegen.txt`, NOT runtime requirements.
 - **Service file counts drift**: Service READMEs have file counts that silently become stale. Always verify with `Glob`.
 
-## Test Count Baseline (2026-02-22)
+## Test Count Baseline (2026-02-26)
 
 | Suite | Expected | Command |
 |-------|----------|---------|
@@ -207,8 +207,8 @@ mypy services/backend/src/
 | Config Common | 51 | `cd packages/chetak-config-common && pytest tests/ -v` |
 | Infra Common | 17 | `cd packages/chetak-infra-common && pytest tests/ -v` |
 | Analytics Common | 53 | `cd packages/chetak-analytics-common && pytest tests/ -v` |
-| Frontend (visor) | 223 | `cd services/frontend && npm test` |
-| **Total** | **1055** | |
+| Frontend (visor) | 163 | `cd services/frontend && npm test` |
+| **Total** | **995** | |
 
 ## Redis Pub/Sub Channels
 
