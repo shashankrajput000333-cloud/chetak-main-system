@@ -1,15 +1,15 @@
 # Stage 1: Build the React application
-FROM node:20-alpine AS build-stage
+FROM node:22-alpine AS build-stage
 
 WORKDIR /app
 
 # Install dependencies
 COPY package*.json ./
-RUN npm ci
+RUN npm ci --ignore-scripts
 
-# Copy source and build
+# Copy source and build (increased heap for shadcn + recharts + motion bundle)
 COPY . .
-RUN npm run build
+RUN NODE_OPTIONS="--max-old-space-size=4096" npm run build
 
 # Stage 2: Serve with Nginx
 FROM nginx:1.27-alpine
@@ -46,5 +46,7 @@ ENV API_BASE_URL="" \
 USER nginx
 
 EXPOSE 80
+
+HEALTHCHECK --interval=30s --timeout=3s CMD wget -qO- http://localhost:80/health || exit 1
 
 ENTRYPOINT ["/docker-entrypoint.sh"]
