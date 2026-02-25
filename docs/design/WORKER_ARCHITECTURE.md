@@ -24,7 +24,7 @@
 - [MARKET_DATA_FEED_ARCHITECTURE.md](MARKET_DATA_FEED_ARCHITECTURE.md) -- Section 3.3 (Historical Writer batch writes)
 - [OMS_ARCHITECTURE.md](OMS_ARCHITECTURE.md) -- Section 13.3 (Kafka audit publisher → Pod 7)
 - [DOMAIN_ANALYSIS.md](DOMAIN_ANALYSIS.md) -- Issue H2 (Feature parity), Recommendation R1 (chetak-features shared package)
-- [IMPLEMENTATION_BLUEPRINT.md](IMPLEMENTATION_BLUEPRINT.md) -- Section 5.3 (Worker implementation)
+- [TECHNICAL_SPEC.md](../TECHNICAL_SPEC.md) -- Authoritative module reference
 
 ---
 

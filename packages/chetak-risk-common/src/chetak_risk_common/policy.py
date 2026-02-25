@@ -1,6 +1,6 @@
 """Risk policy configuration matching the risk_policies DDL.
 
-Source: IMPLEMENTATION_BLUEPRINT.md DDL, DOMAIN_ANALYSIS.md R3
+Source: init.sql DDL, DOMAIN_ANALYSIS.md R3
 """
 
 from __future__ import annotations

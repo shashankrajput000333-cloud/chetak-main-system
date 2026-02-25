@@ -35,7 +35,7 @@ Key doc files to audit:
 - `docs/design/SYSTEM_ARCHITECTURE.md`
 - `docs/design/OMS_ARCHITECTURE.md`
 - `docs/design/STRATEGY_ENGINE_ARCHITECTURE.md`
-- `docs/design/ARCHITECTURE_HLD_LLD.md`
+- `docs/TECHNICAL_SPEC.md`
 - `docs/design/IMPLEMENTATION_STATUS.md`
 - `README.md`
 
@@ -142,7 +142,7 @@ Produce a structured report with severity-classified findings:
 ## Reference Documentation
 
 Before auditing, load these for accurate baselines:
-- `docs/TECHNICAL_SPEC.md` — Authoritative module reference (replaces IMPLEMENTATION_BLUEPRINT.md)
+- `docs/TECHNICAL_SPEC.md` — Authoritative module reference
 - `docs/DATA_FLOWS.md` — Redis keys, Kafka topics, gRPC, DB schema
 - `services/*/README.md` — Per-service architecture and module maps
 

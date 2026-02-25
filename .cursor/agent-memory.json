@@ -71,7 +71,7 @@
       ".cursor/agent-config.json": "Agent configuration and batching"
     },
     "architecture": {
-      "docs/design/ARCHITECTURE_HLD_LLD.md": "Full system architecture",
+      "docs/TECHNICAL_SPEC.md": "Authoritative module reference",
       "docs/design/OMS_ARCHITECTURE.md": "Order Management System design",
       "docs/design/IMPLEMENTATION_STATUS.md": "Current implementation status"
     },

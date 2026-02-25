@@ -11,7 +11,7 @@ This document defines the standard operating procedures (SOPs), system prompts, 
 **Solution**: Always read high-level context *before* code.
 
 1.  **Read `CLAUDE.md`**: The master map.
-2.  **Read `docs/design/ARCHITECTURE_HLD_LLD.md`**: If doing architectural work.
+2.  **Read `docs/TECHNICAL_SPEC.md`**: If doing architectural work.
 3.  **Read `docs/design/IMPLEMENTATION_STATUS.md`**: To know what's done vs. pending.
 4.  **Use `grep` / `ls`**: Explore the directory structure before reading file content.
 

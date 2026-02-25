@@ -189,7 +189,7 @@ graph TD
 
 ### Database Changes
 
-**Modified Tables** (already defined in IMPLEMENTATION_BLUEPRINT.md):
+**Modified Tables** (defined in `infrastructure/timescaledb/init.sql`):
 
 - `orders` -- Expanded with OMS paisa columns (`price_paisa`, `trigger_price_paisa`, etc.), status states, parent_order_id for bracket/cover
 - `fills` -- New table for immutable fill records with deduplication key
@@ -543,7 +543,7 @@ Before moving to production (Phase 4 of rollout), all of the following must be t
 
 | Dependency | Pod | Owner | Status | Risk | Notes |
 |------------|-----|-------|--------|------|-------|
-| TimescaleDB (orders, fills, positions tables) | Pod 1 | Infrastructure | DDL defined in IMPLEMENTATION_BLUEPRINT.md | Low | Schema ready; init.sql must include OMS tables |
+| TimescaleDB (orders, fills, positions tables) | Pod 1 | Infrastructure | DDL defined in init.sql | Low | Schema ready; init.sql includes OMS tables |
 | Redis 7.2+ (DB 5) | Pod 2 | Infrastructure | Config defined | Low | Dedicated DB for OMS; no sharing with Celery (DB 0) or ticks (DB 1) |
 | Kafka (order.events topic) | Pod 3 | Infrastructure | Topic defined | Low | 6 partitions, LZ4 compression, 7-day retention |
 | Broker Adapters (BaseBroker ABC) | Pod 5 | Backend | Partially ported from legacy | Medium | 4 broker implementations needed; legacy code exists for Fyers and Zerodha |

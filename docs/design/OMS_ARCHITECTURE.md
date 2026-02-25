@@ -11,8 +11,8 @@
 > - **OTR Monitoring**: The `worker-compliance` service monitors Order-to-Trade Ratio per algo_id. Alert threshold: OTR > 50.
 > - **Position Reads**: Redis snapshots (from `PositionReporter`) for real-time, TimescaleDB for historical.
 >
-> **Future Architecture (Not Yet Integrated)**:
-> The `chetak-events` and `chetak-projections` packages are built and tested but NOT YET wired into the live order path. When integrated: `OMSGateway.place_order()` will publish events to Kafka, and reads will use CQRS projections maintained by `worker-projection`.
+> **Event Sourcing Status**:
+> The `chetak-events` write side IS active — `EventPublisher.publish()` is called in `gateway.py`, `fill_tracker.py`, and `order_lifecycle.py` for durable Kafka writes. The `chetak-projections` read side is built and tested but the projection consumer (`worker-projection`) is not yet consuming from live topics.
 
 ---
 
@@ -29,7 +29,7 @@
 - `STRATEGY_ORCHESTRATOR_ARCHITECTURE.md` -- Broker selection, strategy deployment
 - `MARKET_DATA_FEED_ARCHITECTURE.md` -- Tick normalization, broker adapters
 - `DOMAIN_ANALYSIS.md` -- DDD bounded contexts, OrderMapper rationale (Issue M2), shared packages
-- `IMPLEMENTATION_BLUEPRINT.md` -- File-by-file module layout, shared packages directory
+- `../TECHNICAL_SPEC.md` -- Authoritative module reference
 
 ---
 

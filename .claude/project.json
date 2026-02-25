@@ -153,7 +153,7 @@
     },
     "documentation": {
         "masterContext": "CLAUDE.md",
-        "architecture": "docs/design/ARCHITECTURE_HLD_LLD.md",
+        "architecture": "docs/TECHNICAL_SPEC.md",
         "oms": "docs/design/OMS_ARCHITECTURE.md",
         "implementationStatus": "docs/design/IMPLEMENTATION_STATUS.md",
         "adr": "docs/adr/",

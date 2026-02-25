@@ -190,7 +190,7 @@ Use `/change-tracker` skill to guide documentation updates.
 
 ## Reference Documents
 
-- `docs/design/ARCHITECTURE_HLD_LLD.md` - Full architecture
+- `docs/TECHNICAL_SPEC.md` - Authoritative module reference
 - `docs/design/OMS_ARCHITECTURE.md` - OMS design
 - `CONTRIBUTING.md` - Contribution guidelines
 - `.cursor/rules/` - Detailed rules by domain

@@ -19,7 +19,7 @@ Systematically audit the Chetak codebase to identify gaps between the architectu
 
 Read these files to understand the target state:
 
-1. `docs/design/ARCHITECTURE_HLD_LLD.md` -- full system architecture
+1. `docs/TECHNICAL_SPEC.md` -- authoritative module reference
 2. Scan the plan file in `.cursor/plans/` for the gap inventory and phase definitions
 3. `CONTRIBUTING.md` -- extension points and CLAW rules
 

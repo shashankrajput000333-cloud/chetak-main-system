@@ -28,7 +28,7 @@
 - `MARKET_DATA_FEED_ARCHITECTURE.md` -- Market Data Feed v1.6
 - `WORKER_ARCHITECTURE.md` -- Workers + ML Training Pipeline
 - `AI_ML_ARCHITECTURE.md` -- AI/ML Architecture (Feature Store, Model Registry, RL, AI Assistant)
-- `IMPLEMENTATION_BLUEPRINT.md` -- File-by-file implementation spec
+- `../TECHNICAL_SPEC.md` -- Authoritative module reference
 - `DOMAIN_GROUPING.md` -- Component-to-domain mapping, namespace refactoring, fitness functions
 
 ---
@@ -1018,7 +1018,7 @@ The platform exhibits **strong architectural alignment with domain boundaries** 
 | `chetak-broker-common` | BrokerCredentials, BrokerHealth, CircuitBreaker | Pod 4, Pod 5 | Unified broker abstraction |
 | `chetak-risk-common` | RiskPolicy, RiskLevel, RiskCheckResult, PolicyLoader | Pod 5, Pod 6 | Unified risk configuration |
 | `chetak-models` | NormalizedTick, OrderRequest, ManagedOrder (schemas only) | All pods | Shared data transfer objects |
-| `chetak-config-common` | ChetakBaseSettings, create_health_router(), metric helpers | All pods | Consistent infrastructure (health, metrics, base config). See ARCHITECTURE_REVIEW.md |
+| `chetak-config-common` | ChetakBaseSettings, create_health_router(), metric helpers | All pods | Consistent infrastructure (health, metrics, base config) |
 
 ---
 

@@ -9,7 +9,7 @@ This project uses **`CLAUDE.md`** as the master context file for all AI agents. 
 When starting work, agents should read files in this order:
 
 1. **`CLAUDE.md`** — Master context: service map, QCLAW architecture, commands, patterns, gotchas
-2. **`docs/TECHNICAL_SPEC.md`** — Authoritative module-by-module reference (replaces IMPLEMENTATION_BLUEPRINT.md)
+2. **`docs/TECHNICAL_SPEC.md`** — Authoritative module-by-module reference
 3. **`docs/DATA_FLOWS.md`** — Redis keys, Kafka topics, gRPC, DB schema, order/tick flow traces
 4. **`docs/design/IMPLEMENTATION_STATUS.md`** — Current implementation status
 5. **`services/<service>/README.md`** — Service-specific agent landing page

@@ -1,7 +1,7 @@
 # Chetak Trading Platform — Technical Specification
 
 > **Authoritative module-by-module reference. Updated 2026-02-23.**
-> Replaces the outdated `IMPLEMENTATION_BLUEPRINT.md` for accurate file paths and structures.
+> Authoritative module reference for all services and packages.
 > Architecture: QCLAW v2.2 "Cavalry Edition" — Quantitative Command-Logic-Adapter-Worker.
 
 ---

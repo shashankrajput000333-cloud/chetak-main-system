@@ -354,7 +354,7 @@ All documentation MUST use cavalry codenames (ADR-008). Quick reference:
 | `docs/design/IMPLEMENTATION_STATUS.md` | Current implementation status |
 | `docs/AGENT_WORKFLOWS.md` | Agent roles, workflows, debugging protocols |
 
-**Note:** `docs/design/IMPLEMENTATION_BLUEPRINT.md` is **deprecated** — use `TECHNICAL_SPEC.md` instead.
+**Note:** `IMPLEMENTATION_BLUEPRINT.md` has been deleted (was deprecated). Use `docs/TECHNICAL_SPEC.md` as the authoritative module reference.
 
 ## Common Workflow Quick Reference
 

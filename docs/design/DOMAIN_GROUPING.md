@@ -16,8 +16,7 @@
 **Companion Documents:**
 - `DOMAIN_ANALYSIS.md` -- DDD Strategic Design (subdomains, bounded contexts, integration patterns)
 - `SYSTEM_ARCHITECTURE.md` -- 10-pod topology, Pod 5 module boundaries (Section 14.5), glossary (Section 14.7)
-- `IMPLEMENTATION_BLUEPRINT.md` -- File-by-file directory tree, shared packages
-- `ARCHITECTURE_REVIEW.md` -- AWS deployment, security hardening, common domain detection, coding standards
+- `../TECHNICAL_SPEC.md` -- Authoritative module reference
 
 ---
 

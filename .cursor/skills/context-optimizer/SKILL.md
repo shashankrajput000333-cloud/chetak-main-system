@@ -50,7 +50,7 @@ CLAUDE.md           # ~2KB - Project overview, commands
 ### Tier 2: Reference (Load for specific questions)
 
 ```
-docs/design/ARCHITECTURE_HLD_LLD.md    # ~50KB - Full architecture
+docs/TECHNICAL_SPEC.md                  # ~30KB - Module reference
 docs/design/OMS_ARCHITECTURE.md        # ~15KB - OMS details
 docs/design/IMPLEMENTATION_STATUS.md   # ~5KB - Current status
 ```
@@ -101,7 +101,7 @@ For cross-service or design work:
 Load:
 1. CLAUDE.md + .cursorrules (auto)
 2. .cursor/rules/claw-architecture.mdc
-3. docs/design/ARCHITECTURE_HLD_LLD.md (relevant sections)
+3. docs/TECHNICAL_SPEC.md (relevant sections)
 4. Entry points of affected services
 ```
 

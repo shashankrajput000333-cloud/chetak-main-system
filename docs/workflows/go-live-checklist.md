@@ -121,7 +121,7 @@ Complete checklist before deploying Chetak to live trading with real money. Ever
 ## Phase 5: Operational Readiness
 
 ### Documentation
-- [x] `docs/design/ARCHITECTURE_HLD_LLD.md` up to date
+- [x] `docs/TECHNICAL_SPEC.md` up to date (authoritative module reference)
 - [x] `docs/TECHNICAL_SPEC.md` covers all modules and endpoints (authoritative reference)
 - [x] Troubleshooting runbook accessible (`docs/workflows/troubleshoot-order.md`)
 - [ ] Emergency contacts documented

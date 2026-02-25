@@ -18,7 +18,7 @@
 - [SYSTEM_ARCHITECTURE.md](SYSTEM_ARCHITECTURE.md) -- Section 8 (AI/ML Pipeline Overview), Section 14.6 (Shared Packages)
 - [OMS_ARCHITECTURE.md](OMS_ARCHITECTURE.md) -- Section 12 (BookPublisher → order flow features)
 - [DOMAIN_ANALYSIS.md](DOMAIN_ANALYSIS.md) -- Issue H2 (Feature parity fragility), Recommendation R1 (chetak-features package)
-- [IMPLEMENTATION_BLUEPRINT.md](IMPLEMENTATION_BLUEPRINT.md) -- packages/chetak-features/ directory structure
+- [TECHNICAL_SPEC.md](../TECHNICAL_SPEC.md) -- Authoritative module reference
 
 ---
 
@@ -270,7 +270,7 @@ def verify_parity(online_features: np.ndarray, offline_features: np.ndarray) -> 
 
 > **Source:** `DOMAIN_ANALYSIS.md` Issue H2 -- this is the most fragile integration point in the system.
 
-The `chetak-features` shared package (see `IMPLEMENTATION_BLUEPRINT.md` packages/ directory) **must** include a CI parity test that runs on every PR touching feature definitions:
+The `chetak-features` shared package (see `packages/chetak-features/`) **must** include a CI parity test that runs on every PR touching feature definitions:
 
 ```python
 # packages/chetak-features/tests/test_parity.py

@@ -29,7 +29,7 @@
 - `STRATEGY_ORCHESTRATOR_ARCHITECTURE.md` -- Orchestrator v2.0 (Pod 5) -- downstream OMS
 - `DOMAIN_ANALYSIS.md` -- DDD: Strategy Execution context, ML Inference co-location rationale, shared packages
 - `WORKER_ARCHITECTURE.md` -- Pod 7: ML training pipeline, Historical Writer
-- `IMPLEMENTATION_BLUEPRINT.md` -- File-by-file spec for all services
+- `../TECHNICAL_SPEC.md` -- Authoritative module reference
 
 ---
 
@@ -1183,7 +1183,7 @@ engine_corporate_actions_processed_total{action_type}
 | 5 | Duplicate | 1,000ms window | Same `strategy:symbol:side` within window |
 | 6 | Rate Limit | 10 orders/sec | Sliding window counter per strategy_id |
 
-> **Note:** All risk defaults are overridden at runtime by `chetak-risk-common.PolicyLoader` reading from the `risk_policies` TimescaleDB table every 60s. See IMPLEMENTATION_BLUEPRINT.md for DDL.
+> **Note:** All risk defaults are overridden at runtime by `chetak-risk-common.PolicyLoader` reading from the `risk_policies` TimescaleDB table every 60s. See `infrastructure/timescaledb/init.sql` for DDL.
 
 **Execution order:** Cheapest checks first. First failure stops all subsequent checks (fail-fast).
 

@@ -73,17 +73,19 @@ for pkg in chetak-strategies chetak-events chetak-projections chetak-risk-common
 done
 echo "  OK: CLAUDE.md files checked"
 
-# 5. Check for deprecated docs without archive markers
-echo "Checking archive markers on stale docs..."
-for f in docs/design/ARCHITECTURE_REVIEW.md docs/design/IMPLEMENTATION_BLUEPRINT.md docs/design/CONTAINERIZATION_AUDIT.md; do
-  if [ -f "$f" ]; then
-    if ! grep -q "ARCHIVED\|DEPRECATED" "$f" 2>/dev/null; then
-      echo "  WARNING: $f has no ARCHIVED/DEPRECATED marker"
-      WARNINGS=$((WARNINGS + 1))
-    fi
+# 5. Check that archived docs are not back in docs/design/
+echo "Checking no archived docs leaked back..."
+LEAKED=0
+for f in ARCHITECTURE_REVIEW.md IMPLEMENTATION_BLUEPRINT.md CONTAINERIZATION_AUDIT.md ARCHITECTURE_HLD_LLD.md MARKET_DATA_FEED_RESEARCH.md KILL_SWITCH_V2.md GAP_RECOVERY.md; do
+  if [ -f "docs/design/$f" ]; then
+    echo "  WARNING: docs/design/$f should be in docs/archive/design/"
+    WARNINGS=$((WARNINGS + 1))
+    LEAKED=1
   fi
 done
-echo "  OK: Archive markers checked"
+if [ "$LEAKED" -eq 0 ]; then
+  echo "  OK: No archived docs leaked back"
+fi
 
 echo ""
 echo "=== Results ==="

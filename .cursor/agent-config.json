@@ -180,7 +180,7 @@
       ]
     },
     "referenceOnDemand": [
-      "docs/design/ARCHITECTURE_HLD_LLD.md",
+      "docs/TECHNICAL_SPEC.md",
       "docs/design/OMS_ARCHITECTURE.md",
       "CONTRIBUTING.md"
     ]

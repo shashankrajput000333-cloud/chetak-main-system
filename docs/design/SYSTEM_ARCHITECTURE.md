@@ -37,8 +37,7 @@
 - `AI_ML_ARCHITECTURE.md` -- AI/ML v1.0: Feature Store, Model Registry, RL, AI Assistant, Hyperopt
 - `DOMAIN_ANALYSIS.md` -- DDD Strategic Design: subdomains, bounded contexts, shared packages, linguistic glossary
 - `DOMAIN_GROUPING.md` -- Component-to-domain mapping, namespace refactoring plan, fitness functions
-- `ARCHITECTURE_REVIEW.md` -- AWS deployment, security hardening, common domain detection, coding standards
-- `IMPLEMENTATION_BLUEPRINT.md` -- File-by-file implementation spec
+- `../TECHNICAL_SPEC.md` -- Authoritative module reference
 
 ---
 
@@ -1016,7 +1015,7 @@ Layer 3: System-Level (Pod 5 -- OMS safeguards)
   +-- Broker health check     Reject if broker connection unhealthy
 ```
 
-**Unified Risk Configuration**: All risk thresholds are stored in the `risk_policies` table (TimescaleDB) and loaded by both Pod 5 and Pod 6 every 60 seconds via `chetak-risk-common.PolicyLoader`. This prevents threshold inconsistency between layers. See `IMPLEMENTATION_BLUEPRINT.md` Section 8.1 for DDL and `DOMAIN_ANALYSIS.md` Recommendation R3.
+**Unified Risk Configuration**: All risk thresholds are stored in the `risk_policies` table (TimescaleDB) and loaded by both Pod 5 and Pod 6 every 60 seconds via `chetak-risk-common.PolicyLoader`. This prevents threshold inconsistency between layers. See `infrastructure/timescaledb/init.sql` for DDL and `DOMAIN_ANALYSIS.md` Recommendation R3.
 
 ### 7.2 Kill Switch
 
@@ -1524,8 +1523,8 @@ Cross-pod shared code is extracted into versioned Python packages (see `DOMAIN_A
 | `chetak-features` | FeatureRegistry, FeatureComputer, drift detection | Pod 6, Pod 7 | **CI parity test on every change** |
 | `chetak-strategies` | BaseStrategy, IndicatorEngine, ConditionEvaluator | Pod 6, Pod 8 | **Must NOT import communication modules** |
 | `chetak-broker-common` | BrokerCredentials, BrokerHealth, CircuitBreaker | Pod 4, Pod 5 | Credential handling follows 14.2 |
-| `chetak-risk-common` | RiskPolicy, RiskLevel, PolicyLoader | Pod 5, Pod 6 | Reads from `risk_policies` table (see IMPLEMENTATION_BLUEPRINT.md) |
-| `chetak-config-common` | ChetakBaseSettings, create_health_router(), metric helpers | All pods | Consistent /health, /ready, /metrics endpoints (see ARCHITECTURE_REVIEW.md) |
+| `chetak-risk-common` | RiskPolicy, RiskLevel, PolicyLoader | Pod 5, Pod 6 | Reads from `risk_policies` table (see init.sql) |
+| `chetak-config-common` | ChetakBaseSettings, create_health_router(), metric helpers | All pods | Consistent /health, /ready, /metrics endpoints |
 
 **Installation**: Each service's `requirements.txt` installs shared packages as local editable deps:
 ```
@@ -1584,7 +1583,7 @@ To prevent cross-team confusion, these terms have **context-specific meanings** 
 
 ## 16. Implementation Phases
 
-> **Authoritative timeline:** See [IMPLEMENTATION_BLUEPRINT.md](IMPLEMENTATION_BLUEPRINT.md) Section 9 for the detailed phase-by-phase plan with file-level specifications. The summary below is kept in sync.
+> **Authoritative timeline:** See [TECHNICAL_SPEC.md](../TECHNICAL_SPEC.md) for the module reference. The summary below is kept in sync.
 >
 > **Status as of 2026-02-14:** Phases 0-7 complete (Pods 4-9 implemented). Frontend SPA live with 13 pages, 9 new backend API groups, 4 Alembic migrations. See [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) for details.
 
