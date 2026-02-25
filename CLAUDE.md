@@ -101,6 +101,9 @@ docker compose -f infrastructure/docker/docker-compose.yml up -d
 # First-run bootstrap (after docker compose up)
 bash scripts/bootstrap.sh --password <admin_pw>   # Full setup
 bash scripts/bootstrap.sh --skip-market-data       # Skip synthetic OHLCV
+# Default logins after bootstrap:
+#   Chetak UI (localhost:3000): admin / <your --password>
+#   Grafana (localhost:3001):   admin / admin
 
 # API smoke test (after bootstrap -- curls GET endpoints, asserts HTTP 200)
 bash scripts/smoke-test-api.sh                     # Uses admin123 default
@@ -109,6 +112,9 @@ bash scripts/smoke-test-api.sh --password <pw>     # Custom admin password
 # Lint
 ruff check services/ packages/
 mypy services/backend/src/
+
+# Doc lint (naming, paths, sprawl detection)
+bash scripts/doc-lint.sh
 ```
 
 ## File Patterns
@@ -159,6 +165,7 @@ mypy services/backend/src/
 - **Confluent Kafka binary**: `confluentinc/cp-kafka` uses `kafka-topics` (no `.sh`). Always use `kafka-topics` in scripts targeting `chetak-herald`.
 - **Scribe depends on forge-init**: `worker-projection` (scribe) has `forge-init: condition: service_completed_successfully`. Do not remove this dependency.
 - **OTLP tracing disabled by default**: All `*_OTLP_ENDPOINT` env vars are blank in docker-compose.yml. `configure_tracing()` defaults to empty string (= disabled). Only enable via `--profile monitoring-full` or explicit env override. Do NOT hardcode `http://tracer:4317` in Python code.
+- **Visor image staleness**: `chetak/visor:dev` is a snapshot — does NOT auto-update when frontend code changes. After modifying `services/frontend/`, rebuild: `docker compose -f infrastructure/docker/docker-compose.yml build visor && docker compose -f infrastructure/docker/docker-compose.yml up -d visor`.
 
 ### Code & Types
 - **Python 3.12 UnionType**: `get_type_hints()` with `X | None` returns `types.UnionType`, not `typing.Union`. Handle both in type-checking tests.
