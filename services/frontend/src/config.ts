@@ -7,6 +7,7 @@ interface RuntimeEnv {
   API_BASE_URL: string;
   WS_BASE_URL: string;
   ENVIRONMENT: string;
+  AI_CHAT_ENABLED: string;
 }
 
 declare global {
@@ -19,6 +20,7 @@ const env: RuntimeEnv = {
   API_BASE_URL: window.__ENV__?.API_BASE_URL || "",
   WS_BASE_URL: window.__ENV__?.WS_BASE_URL || "",
   ENVIRONMENT: window.__ENV__?.ENVIRONMENT || "development",
+  AI_CHAT_ENABLED: window.__ENV__?.AI_CHAT_ENABLED || "true",
 };
 
 /** API base URL. Empty string means relative (works with reverse proxy). */
@@ -36,3 +38,6 @@ export function getWsUrl(): string {
 }
 
 export const IS_PRODUCTION = env.ENVIRONMENT === "production";
+
+/** Whether AI chat feature is available (backend has API keys configured). */
+export const AI_CHAT_ENABLED = env.AI_CHAT_ENABLED === "true";
