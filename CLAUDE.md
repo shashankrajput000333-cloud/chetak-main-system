@@ -300,6 +300,7 @@ Skills are auto-discovered by Claude Code. Use `/help` to see available skills i
 | Lock file guard | PreToolUse Edit/Write | Blocks manual edits to lock files |
 | QCLAW layering guard | PreToolUse Edit/Write | Blocks infra imports in Logic layer (oms/, strategies/) |
 | Deleted file guard | PreToolUse Write | Blocks recreation of `eod_manager.py`, per-service `generated/` dirs |
+| Doc sprawl guard | PreToolUse Write | Blocks new `.md` files in `docs/design/` — update existing docs instead |
 | Ruff auto-fix | PostToolUse Edit/Write | Auto-runs `ruff check --fix` on edited `.py` files |
 
 ## Documentation Tracking
@@ -316,6 +317,20 @@ Skills are auto-discovered by Claude Code. Use `/help` to see available skills i
 Quick commands:
 - ADR template: `docs/adr/_TEMPLATE.md`
 - Enhancement template: `docs/enhancements/_TEMPLATE.md`
+
+## Documentation Hygiene — NEVER Create Duplicate Docs
+
+**UPDATE existing docs. Do NOT create new architecture/design documents.** The authoritative references are:
+- `docs/TECHNICAL_SPEC.md` — module reference (update this for any structural change)
+- `docs/DATA_FLOWS.md` — inter-service communication (update this for any wiring change)
+- `services/*/CLAUDE.md` — per-service gotchas and patterns
+
+Before creating any new `.md` file in `docs/design/`, verify:
+1. No existing doc already covers the same topic (grep `docs/design/` for keywords)
+2. The information can't be added to TECHNICAL_SPEC.md or DATA_FLOWS.md instead
+3. The new doc has a clear owner and won't become stale
+
+**Allowed new doc types**: ADRs (`docs/adr/`), enhancements (`docs/enhancements/`), progress logs (`docs/progress/`). These are append-only records, not living references.
 
 ## Documentation Sync Policy
 

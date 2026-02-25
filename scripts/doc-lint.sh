@@ -87,6 +87,18 @@ if [ "$LEAKED" -eq 0 ]; then
   echo "  OK: No archived docs leaked back"
 fi
 
+# 6. Check design doc count hasn't grown (sprawl detection)
+echo "Checking design doc count..."
+DESIGN_COUNT=$(find docs/design/ -maxdepth 1 -name "*.md" | wc -l | tr -d ' ')
+MAX_DESIGN_DOCS=20
+if [ "$DESIGN_COUNT" -gt "$MAX_DESIGN_DOCS" ]; then
+  echo "  WARNING: docs/design/ has $DESIGN_COUNT files (max $MAX_DESIGN_DOCS)"
+  echo "  Docs sprawl detected. Update TECHNICAL_SPEC.md or DATA_FLOWS.md instead of creating new files."
+  WARNINGS=$((WARNINGS + 1))
+else
+  echo "  OK: docs/design/ has $DESIGN_COUNT files (max $MAX_DESIGN_DOCS)"
+fi
+
 echo ""
 echo "=== Results ==="
 echo "  Errors:   $ERRORS"
