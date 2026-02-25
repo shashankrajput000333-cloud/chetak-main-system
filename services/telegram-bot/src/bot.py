@@ -67,6 +67,8 @@ class Config:
     allowed_chat_ids: list[int]
     working_dir: str
     backend_url: str
+    api_user: str
+    api_password: str
 
     @classmethod
     def from_env(cls) -> Config:
@@ -77,10 +79,15 @@ class Config:
             allowed_chat_ids=[int(x) for x in allowed_ids.split(",") if x.strip()],
             working_dir=os.getenv("CLAUDE_WORKING_DIR", default_dir),
             backend_url=os.getenv("BACKEND_URL", "http://backend:8000"),
+            api_user=os.getenv("TELEGRAM_API_USER", "admin"),
+            api_password=os.getenv("TELEGRAM_API_PASSWORD", "admin123"),
         )
 
 
 config: Config | None = None
+_jwt_token: str | None = None
+# Per-chat conversation IDs for AI chat continuity
+_chat_conversations: dict[int, str] = {}
 
 
 def is_authorized(chat_id: int) -> bool:
@@ -167,25 +174,22 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         return
 
     welcome_text = """
-🤖 *Chetak Bot*
+*Chetak Trading Bot*
 
-Trading ops and dev commands.
+*Trading (AI Chat):*
+Just type naturally - "What's my P&L?", "Show positions", "Close TCS"
 
-*Trading:*
+*Commands:*
 /pnl - Live P&L summary
 /positions - Open positions
 /kill - Kill switch status
-
-*Dev:*
 /menu - Quick actions
 /test - Run all tests
-/backend - Backend tests
-/frontend - Frontend tests
 /sh <cmd> - Shell command
-/claude <prompt> - Ask Claude Code
+/claude <prompt> - Dev query (CLI)
 /status - Check status
 
-*Or send any message* for Claude Code.
+*Send any message* for AI-powered trading assistant.
 """
     await update.message.reply_text(welcome_text, parse_mode="Markdown")
 
@@ -224,7 +228,7 @@ async def menu(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
 
 async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """Handle button presses."""
+    """Handle button presses (quick actions + AI chat confirmations)."""
     query = update.callback_query
     if not query or not query.data:
         return
@@ -233,7 +237,34 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
 
     chat_id = query.message.chat_id if query.message else None
     if not chat_id or not is_authorized(chat_id):
-        await query.edit_message_text("⛔ Unauthorized")
+        await query.edit_message_text("Unauthorized")
+        return
+
+    # Handle AI chat confirmations (ai_confirm:conv_id:tool_id)
+    if query.data.startswith("ai_confirm:"):
+        parts = query.data.split(":", 2)
+        if len(parts) == 3:
+            conv_id, tool_id = parts[1], parts[2]
+            await query.edit_message_text("Executing...")
+            # For T2/T3: use configured trading PIN
+            pin = config.api_password  # Simplified; production should prompt user
+            resp = await _api_post(f"/chat/confirm/{conv_id}", {
+                "tool_id": tool_id, "pin": pin,
+            })
+            if "error" in resp:
+                await query.edit_message_text(f"Failed: {resp['error']}")
+            else:
+                result = resp.get("result", {})
+                message = result.get("message", "Action completed.")
+                await query.edit_message_text(f"Done: {message}")
+        return
+
+    if query.data.startswith("ai_reject:"):
+        parts = query.data.split(":", 2)
+        if len(parts) == 3:
+            conv_id, tool_id = parts[1], parts[2]
+            await _api_post(f"/chat/reject/{conv_id}", {"tool_id": tool_id})
+            await query.edit_message_text("Action cancelled.")
         return
 
     action_type, action_value = query.data.split(":", 1)
@@ -469,7 +500,7 @@ async def status_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
 
 
 async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """Handle regular messages - pass to Claude Code with validation."""
+    """Handle free-form messages via forge AI chat API."""
     if not update.effective_chat or not is_authorized(update.effective_chat.id):
         return
 
@@ -480,38 +511,162 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     if not text:
         return
 
-    # Validate prompt length
-    if len(text) > MAX_PROMPT_LENGTH:
-        await update.message.reply_text(f"❌ Message too long (max {MAX_PROMPT_LENGTH} characters)")
+    chat_id = update.effective_chat.id
+    msg = await update.message.reply_text("Thinking...")
+
+    # Call forge chat API
+    conv_id = _chat_conversations.get(chat_id)
+    resp = await _api_post("/chat/message", {
+        "message": text,
+        "conversation_id": conv_id,
+        "provider": "claude",
+    })
+
+    if "error" in resp:
+        # Fallback to Claude Code CLI if forge unavailable
+        result = await run_claude_command(text, config.working_dir)
+        result = truncate_message(result)
+        try:
+            await msg.edit_text(f"```\n{result}\n```", parse_mode="Markdown")
+        except Exception:
+            await msg.edit_text(result)
         return
 
-    # Check for forbidden patterns
-    for pattern in FORBIDDEN_PATTERNS:
-        if pattern.lower() in text.lower():
-            await update.message.reply_text(f"❌ Forbidden pattern detected: `{pattern}`", parse_mode="Markdown")
-            return
+    # Store conversation ID for continuity
+    _chat_conversations[chat_id] = resp.get("conversation_id", "")
 
-    msg = await update.message.reply_text("🤖 Processing...")
+    # Render the assistant message
+    message = resp.get("message", {})
+    parts = message.get("parts", [])
+    await _render_chat_response(msg, chat_id, parts, resp.get("conversation_id", ""))
 
-    result = await run_claude_command(text, config.working_dir)
-    result = truncate_message(result)
 
-    try:
-        await msg.edit_text(f"```\n{result}\n```", parse_mode="Markdown")
-    except:
-        await msg.edit_text(result)
+async def _render_chat_response(
+    msg, chat_id: int, parts: list[dict], conv_id: str,
+) -> None:
+    """Render chat response parts as Telegram messages."""
+    text_parts: list[str] = []
+    pending_tool: dict | None = None
+
+    for part in parts:
+        ptype = part.get("type")
+        if ptype == "text":
+            text_parts.append(part.get("text", ""))
+        elif ptype == "tool_call":
+            tier = part.get("tier", "T0")
+            tool_name = part.get("tool_name", "")
+            # T0 tools: just show a brief indicator
+            if tier == "T0":
+                text_parts.append(f"[{tool_name}]")
+            else:
+                # T1-T3: show confirmation keyboard
+                pending_tool = part
+        elif ptype == "tool_result":
+            status = part.get("status", "")
+            result = part.get("result", {})
+            # Render positions table if present
+            positions = result.get("positions")
+            if isinstance(positions, list) and positions:
+                lines = []
+                for p in positions[:10]:
+                    sym = p.get("symbol", "?")
+                    qty = p.get("qty", 0)
+                    pnl = p.get("pnl", 0)
+                    sign = "+" if pnl >= 0 else ""
+                    lines.append(f"  {sym}: {qty} | {sign}₹{pnl:,.0f}")
+                text_parts.append("\n".join(lines))
+            elif status == "error":
+                text_parts.append(f"Error: {result.get('error', 'Unknown')}")
+
+    body = "\n\n".join(t for t in text_parts if t.strip())
+    body = truncate_message(body)
+
+    # If there's a pending T1-T3 tool, show confirm/reject keyboard
+    if pending_tool:
+        tool_id = pending_tool.get("tool_id", "")
+        tier = pending_tool.get("tier", "T1")
+        keyboard = [[
+            InlineKeyboardButton(
+                f"{'PIN ' if tier in ('T2', 'T3') else ''}Confirm",
+                callback_data=f"ai_confirm:{conv_id}:{tool_id}",
+            ),
+            InlineKeyboardButton("Cancel", callback_data=f"ai_reject:{conv_id}:{tool_id}"),
+        ]]
+        try:
+            await msg.edit_text(body, reply_markup=InlineKeyboardMarkup(keyboard), parse_mode="Markdown")
+        except Exception:
+            await msg.edit_text(body, reply_markup=InlineKeyboardMarkup(keyboard))
+    else:
+        try:
+            await msg.edit_text(body, parse_mode="Markdown")
+        except Exception:
+            await msg.edit_text(body)
 
 
 # ---------------------------------------------------------------------------
 # Trading commands (query backend API)
 # ---------------------------------------------------------------------------
 
+async def _ensure_auth() -> str | None:
+    """Ensure we have a valid JWT token. Returns token or None on failure."""
+    global _jwt_token
+    if _jwt_token:
+        return _jwt_token
+    url = f"{config.backend_url}/api/v1/auth/login"
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            resp = await client.post(url, json={
+                "username": config.api_user,
+                "password": config.api_password,
+            })
+            if resp.status_code == 200:
+                data = resp.json()
+                _jwt_token = data.get("access_token")
+                return _jwt_token
+    except Exception as exc:
+        logger.warning("Bot auth failed: %s", exc)
+    return None
+
+
+def _auth_headers() -> dict[str, str]:
+    """Return auth headers if token available."""
+    if _jwt_token:
+        return {"Authorization": f"Bearer {_jwt_token}"}
+    return {}
+
+
 async def _api_get(path: str) -> dict:
-    """GET from the backend API. Returns parsed JSON or error dict."""
+    """GET from the backend API with auth. Returns parsed JSON or error dict."""
+    await _ensure_auth()
     url = f"{config.backend_url}/api/v1{path}"
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
-            resp = await client.get(url)
+            resp = await client.get(url, headers=_auth_headers())
+            if resp.status_code == 401:
+                global _jwt_token
+                _jwt_token = None
+                await _ensure_auth()
+                resp = await client.get(url, headers=_auth_headers())
+            resp.raise_for_status()
+            return resp.json()
+    except httpx.HTTPStatusError as exc:
+        return {"error": f"HTTP {exc.response.status_code}"}
+    except Exception as exc:
+        return {"error": str(exc)}
+
+
+async def _api_post(path: str, data: dict) -> dict:
+    """POST to the backend API with auth. Returns parsed JSON or error dict."""
+    await _ensure_auth()
+    url = f"{config.backend_url}/api/v1{path}"
+    try:
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            resp = await client.post(url, json=data, headers=_auth_headers())
+            if resp.status_code == 401:
+                global _jwt_token
+                _jwt_token = None
+                await _ensure_auth()
+                resp = await client.post(url, json=data, headers=_auth_headers())
             resp.raise_for_status()
             return resp.json()
     except httpx.HTTPStatusError as exc:

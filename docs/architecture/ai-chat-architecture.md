@@ -1,6 +1,6 @@
 # AI Chat Architecture
 
-> **Status**: Frontend built + backend wired | Date: 2026-02-26
+> **Status**: Frontend built + backend wired + Telegram wired | Date: 2026-02-26
 
 ## Overview
 
@@ -125,8 +125,21 @@ location /api/v1/chat {
 }
 ```
 
+## Telegram Integration (BUILT)
+
+**File**: `services/telegram-bot/src/bot.py`
+
+The Telegram bot routes free-form messages through the same forge `/api/v1/chat` endpoints. Shares tool definitions, safety tiers, and audit logging with the web frontend.
+
+- **Auth**: JWT-based via `_ensure_auth()` (lazy login with `TELEGRAM_API_USER`/`TELEGRAM_API_PASSWORD`)
+- **Conversation tracking**: `_chat_conversations[chat_id]` maps Telegram chat → forge conversation ID
+- **Rendering**: `_render_chat_response()` formats multi-part messages for Telegram (text + tool results)
+- **Confirmations**: T1-T3 tools show inline keyboard (`Confirm`/`Cancel`). Callbacks: `ai_confirm:conv_id:tool_id`, `ai_reject:conv_id:tool_id`
+- **Fallback**: If forge API is unavailable, falls back to Claude Code CLI
+
 ## Related
 
 - [ADR-009: Frontend UI Rewrite](../adr/ADR-009-frontend-ui-rewrite.md) — includes AI Chat as Phase 6
 - `services/frontend/src/config.ts` — `AI_CHAT_ENABLED` runtime flag
 - `services/frontend/src/pages/chat/ChatPage.tsx` — frontend implementation
+- `services/telegram-bot/src/bot.py` — Telegram AI chat integration

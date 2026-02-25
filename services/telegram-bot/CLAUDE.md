@@ -14,7 +14,7 @@ docker compose -f infrastructure/docker/docker-compose.yml --profile telegram up
 
 ## Architecture
 
-Single-file bot (`src/bot.py`, ~677 lines) using `python-telegram-bot` v20.7. Queries forge REST API for trading data. Runs Claude Code CLI for dev commands.
+Single-file bot (`src/bot.py`, ~850 lines) using `python-telegram-bot` v20.7. AI chat via forge `/api/v1/chat` endpoints. Queries forge REST API for trading data. Falls back to Claude Code CLI for dev commands.
 
 ```
 src/
@@ -46,7 +46,7 @@ src/
 | `/claude <prompt>` | `claude_command()` | Claude Code CLI (`claude --print -p`) |
 | `/status` | `status_command()` | Claude CLI version + backend test count |
 
-**Free-form messages**: Any non-command text is passed to Claude Code CLI.
+**Free-form messages**: Any non-command text is routed to forge AI chat API (`POST /api/v1/chat/message`). Falls back to Claude Code CLI if forge is unavailable.
 
 ## Configuration
 
@@ -55,15 +55,27 @@ src/
 | `TELEGRAM_BOT_TOKEN` | Yes | — | BotFather token |
 | `TELEGRAM_ALLOWED_CHAT_IDS` | No | _(all allowed)_ | Comma-separated whitelist of chat IDs |
 | `BACKEND_URL` | No | `http://backend:8000` | Forge API base URL (Docker: `http://forge:8000`) |
+| `TELEGRAM_API_USER` | No | `admin` | Forge API username for JWT auth |
+| `TELEGRAM_API_PASSWORD` | No | `admin123` | Forge API password for JWT auth |
 | `CLAUDE_WORKING_DIR` | No | repo root | Working directory for shell/Claude commands |
 
 ## API Integration
 
-`_api_get(path)` queries forge REST API via httpx:
-- Base URL: `{BACKEND_URL}/api/v1{path}`
-- Timeout: 10s
-- No auth (bot runs in trusted Docker network)
-- Returns parsed JSON or `{"error": "..."}` on failure
+### Auth
+Bot authenticates to forge via JWT. `_ensure_auth()` calls `POST /api/v1/auth/login` with configured credentials (`TELEGRAM_API_USER` / `TELEGRAM_API_PASSWORD`). Token cached in `_jwt_token` global, auto-retries on 401.
+
+### HTTP Helpers
+- `_api_get(path)` — GET with auth headers, 10s timeout, 401 retry
+- `_api_post(path, data)` — POST with auth headers, 30s timeout, 401 retry
+- Both return parsed JSON or `{"error": "..."}` on failure
+
+### AI Chat Flow
+1. Free-form message → `handle_message()` → `POST /api/v1/chat/message`
+2. Conversation ID stored per-chat in `_chat_conversations[chat_id]`
+3. Response rendered via `_render_chat_response()`: text parts joined, tool results formatted, T1-T3 tools show inline confirm/cancel keyboard
+4. Confirm callback → `POST /api/v1/chat/confirm/{conv_id}` with tool_id + PIN
+5. Reject callback → `POST /api/v1/chat/reject/{conv_id}`
+6. Falls back to Claude Code CLI if forge API is unavailable
 
 ## Safety
 
@@ -76,10 +88,11 @@ src/
 ## Gotchas
 
 - **`BACKEND_URL` default is `http://backend:8000`**: Docker service name is `forge` not `backend`. Docker compose sets `BACKEND_URL=http://forge:8000` explicitly. Local dev needs `http://localhost:8000`.
-- **No authentication to forge API**: Bot assumes trusted network. If forge is exposed publicly, bot requests would bypass JWT auth. Only deploy in Docker internal network.
+- **JWT auth for forge API**: Bot authenticates via `_ensure_auth()` (lazy login with configured creds). Token cached in module global `_jwt_token`. On 401, token is cleared and re-login attempted once.
 - **Claude CLI must be available**: `/claude` and free-form messages call `claude --print -p`. In Docker, Claude CLI is NOT installed — these commands return "Not found". Only works when bot runs locally.
 - **Bare `except:` clauses**: Several handlers have bare `except:` for Telegram markdown parse errors (fallback to plain text). These swallow all exceptions — don't add business logic inside try blocks that use this pattern.
 - **`avg_price_paisa` division**: `/positions` handler divides `avg_price_paisa` by 100 for display. If backend response format changes (paisa→rupees), this will double-convert.
-- **No conversation memory**: Each message is independent. Bot does not maintain chat history or session state.
-- **Inline keyboard callback parsing**: `button_callback()` splits on `:` — callback data format is `type:value`. New actions must follow this convention.
+- **AI chat conversation memory**: `_chat_conversations[chat_id]` maps Telegram chat → forge conversation ID. In-memory only — lost on restart. Forge stores actual message history.
+- **Inline keyboard callback parsing**: `button_callback()` splits on `:`. Quick actions: `type:value`. AI chat: `ai_confirm:conv_id:tool_id` and `ai_reject:conv_id:tool_id`. New actions must follow these conventions.
+- **AI chat PIN handling**: T2/T3 confirm uses configured `api_password` as PIN (simplified). Production should prompt user for actual trading PIN via Telegram message.
 - **Docker profile**: Bot only starts with `--profile telegram`. Not in default compose up.
