@@ -1,6 +1,6 @@
 # AI Chat Architecture
 
-> **Status**: Frontend built (demo mode) | Backend SSE endpoint NOT BUILT | Date: 2026-02-26
+> **Status**: Frontend built + backend wired | Date: 2026-02-26
 
 ## Overview
 
@@ -87,22 +87,16 @@ type MessagePart =
 - Simple markdown rendering (bold, italic, code, lists)
 - "Thinking..." indicator during AI response
 
-## Backend Implementation (NOT BUILT)
+## Backend Implementation (BUILT)
 
-**Planned files**:
-- `services/backend/src/api/v1/endpoints/chat.py` — SSE endpoint
-- `services/backend/src/core/ai_providers.py` — `AIProvider` ABC + `ClaudeProvider` + `OpenAIProvider`
-- `services/backend/src/api/v1/router.py` — mount chat router
-- `services/backend/requirements/base.txt` — add `anthropic>=0.40.0`, `openai>=1.50.0`
+**Files**:
+- `services/backend/src/api/v1/endpoints/chat.py` — 4 REST endpoints (message, history, confirm, reject)
+- `services/backend/src/core/chat_tools.py` — Tool registry, keyword intent detection, tool execution
+- `services/backend/src/api/v1/router.py` — chat router mounted at `/chat`
 
-**Provider abstraction**:
-```python
-class AIProvider(ABC):
-    async def stream_chat(self, messages, tools, system_prompt) -> AsyncIterator[StreamEvent]: ...
+**Current approach**: Keyword-based intent detection (no external AI SDK deps). Tools execute against real backend services (repos, Redis, OMS gateway). T0 tools return real data immediately; T1-T3 tools return proposals awaiting confirmation.
 
-class ClaudeProvider(AIProvider): ...    # anthropic SDK
-class OpenAIProvider(AIProvider): ...    # openai SDK
-```
+**Provider interface**: Ready for AI SDK integration — replace `detect_intent()` with Claude/OpenAI tool calling. The `AIProvider` ABC and `ClaudeProvider`/`OpenAIProvider` implementations are deferred until API keys are configured.
 
 ## Safety Guardrails
 

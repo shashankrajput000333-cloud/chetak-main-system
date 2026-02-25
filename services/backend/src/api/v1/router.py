@@ -8,6 +8,7 @@ from .endpoints import (
     auth,
     backtest,
     brokers,
+    chat,
     dashboard,
     instruments,
     journal,
@@ -49,4 +50,5 @@ api_router.include_router(audit.router, prefix="/audit-log", tags=["audit"])
 api_router.include_router(instruments.router, prefix="/instruments", tags=["instruments"])
 api_router.include_router(dashboard.router, prefix="/dashboard", tags=["dashboard"])
 api_router.include_router(ml.router, prefix="/ml", tags=["ml"])
+api_router.include_router(chat.router, prefix="/chat", tags=["chat"])
 api_router.include_router(risk.admin_router, prefix="/admin", tags=["admin"])

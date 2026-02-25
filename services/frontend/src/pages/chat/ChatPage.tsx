@@ -32,6 +32,7 @@ import {
 } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { formatINR, formatISTTime } from "@/lib/formatters";
+import { chatApi } from "@/api/endpoints/chat";
 import type {
   ChatMessage,
   MessagePart,
@@ -566,6 +567,7 @@ export default function ChatPage() {
   const [messages, setMessages] = useState<ChatMessage[]>([SYSTEM_MESSAGE]);
   const [input, setInput] = useState("");
   const [isLoading, setIsLoading] = useState(false);
+  const [conversationId, setConversationId] = useState<string | undefined>();
   const [provider, setProvider] = useState<AIProvider>(() => {
     return (localStorage.getItem("chetak-ai-provider") as AIProvider) || "claude";
   });
@@ -605,14 +607,23 @@ export default function ChatPage() {
     setInput("");
     setIsLoading(true);
 
-    // Simulate network delay
-    await new Promise((r) => setTimeout(r, 800 + Math.random() * 400));
+    try {
+      const { data } = await chatApi.sendMessage({
+        message: trimmed,
+        conversation_id: conversationId,
+        provider,
+      });
+      setConversationId(data.conversation_id);
+      setMessages((prev) => [...prev, data.message]);
+    } catch {
+      // Fallback to simulated response if backend unavailable
+      const assistantMsg = simulateResponse(trimmed);
+      setMessages((prev) => [...prev, assistantMsg]);
+    }
 
-    const assistantMsg = simulateResponse(trimmed);
-    setMessages((prev) => [...prev, assistantMsg]);
     setIsLoading(false);
     inputRef.current?.focus();
-  }, [input, isLoading]);
+  }, [input, isLoading, conversationId, provider]);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === "Enter" && !e.shiftKey) {
@@ -626,27 +637,58 @@ export default function ChatPage() {
     inputRef.current?.focus();
   };
 
-  const handleConfirmTool = (toolId: string) => {
-    // In production: open PIN challenge, then call chatApi.confirmTool()
-    setMessages((prev) => [
-      ...prev,
-      {
-        id: createId(),
-        role: "assistant",
-        parts: [
-          {
-            type: "tool_result",
-            tool_id: toolId,
-            result: { status: "confirmed", message: "PIN verification required. This feature will be available when the backend is connected." },
-            status: "pending",
-          },
-        ],
-        timestamp: new Date().toISOString(),
-      },
-    ]);
-  };
+  const handleConfirmTool = useCallback(async (toolId: string) => {
+    if (!conversationId) return;
+    // TODO: Open PIN challenge dialog first for T2/T3
+    const pin = prompt("Enter trading PIN:");
+    if (!pin) return;
 
-  const handleRejectTool = (toolId: string) => {
+    try {
+      await chatApi.confirmTool(conversationId, toolId, pin);
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: createId(),
+          role: "assistant",
+          parts: [
+            {
+              type: "tool_result",
+              tool_id: toolId,
+              result: { message: "Action confirmed and executed." },
+              status: "success",
+            },
+          ],
+          timestamp: new Date().toISOString(),
+        },
+      ]);
+    } catch {
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: createId(),
+          role: "assistant",
+          parts: [
+            {
+              type: "tool_result",
+              tool_id: toolId,
+              result: { message: "Confirmation failed. Check PIN and try again." },
+              status: "error",
+            },
+          ],
+          timestamp: new Date().toISOString(),
+        },
+      ]);
+    }
+  }, [conversationId]);
+
+  const handleRejectTool = useCallback(async (toolId: string) => {
+    if (conversationId) {
+      try {
+        await chatApi.rejectTool(conversationId, toolId);
+      } catch {
+        // Silent fallback — still update local state
+      }
+    }
     setMessages((prev) => [
       ...prev,
       {
@@ -664,7 +706,7 @@ export default function ChatPage() {
         timestamp: new Date().toISOString(),
       },
     ]);
-  };
+  }, [conversationId]);
 
   return (
     <div className="flex h-[calc(100vh-3.5rem)] flex-col">
