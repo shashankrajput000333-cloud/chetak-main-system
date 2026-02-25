@@ -1,23 +1,17 @@
 // ──────────────────────────────────────────────────────────────
-// Compat wrappers — backward-compatible APIs for existing pages.
-// These map old prop shapes (loading, label, title, columns) to shadcn.
-// New code should import directly: import { Button } from "@/components/ui/button"
+// shadcn/ui barrel exports
+// Import directly: import { Button } from "@/components/ui/button"
+// This barrel is for convenience only.
 // ──────────────────────────────────────────────────────────────
-export { LegacyButton as Button } from "../compat/legacy-button";
-export { LegacyInput as Input } from "../compat/legacy-input";
-export { LegacyCard as Card } from "../compat/legacy-card";
-export { LegacyBadge as Badge, type LegacyBadgeVariant as BadgeVariant } from "../compat/legacy-badge";
-export { LegacyTable as Table } from "../compat/legacy-table";
-export { type LegacyTableColumn as TableColumn } from "../compat/legacy-table";
-export { LegacySelect as Select } from "../compat/legacy-select";
-
-// ──────────────────────────────────────────────────────────────
-// shadcn/ui compositional exports (no conflict with compat wrappers)
-// ──────────────────────────────────────────────────────────────
-export { CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "./card";
-export { SelectContent, SelectGroup, SelectItem, SelectLabel, SelectSeparator, SelectTrigger, SelectValue } from "./select";
+export { Button, buttonVariants } from "./button";
+export { Badge, badgeVariants } from "./badge";
+export { Input } from "./input";
+export { Label } from "./label";
+export { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "./card";
+export { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectSeparator, SelectTrigger, SelectValue } from "./select";
 export { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogOverlay, DialogPortal, DialogTitle, DialogTrigger } from "./dialog";
 export { Tabs, TabsContent, TabsList, TabsTrigger } from "./tabs";
+export { Table, TableBody, TableCaption, TableCell, TableFooter, TableHead, TableHeader, TableRow } from "./table";
 export { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./tooltip";
 export { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "./dropdown-menu";
 export { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle, SheetTrigger } from "./sheet";
@@ -33,18 +27,14 @@ export { ToggleGroup, ToggleGroupItem } from "./toggle-group";
 export { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "./accordion";
 export { Alert, AlertDescription, AlertTitle } from "./alert";
 export { Checkbox } from "./checkbox";
-export { Label } from "./label";
 export {
   Command, CommandDialog, CommandEmpty, CommandGroup,
   CommandInput, CommandItem, CommandList, CommandSeparator, CommandShortcut,
 } from "./command";
 export { Toaster } from "./sonner";
-export { TableBody, TableCaption, TableCell, TableFooter, TableHead, TableHeader, TableRow } from "./table";
-export { buttonVariants } from "./button";
-export { badgeVariants } from "./badge";
 
 // ──────────────────────────────────────────────────────────────
-// Legacy components (kept during migration)
+// Legacy components (kept during migration — will be removed)
 // ──────────────────────────────────────────────────────────────
 export { default as Modal } from "./Modal";
 export type { ModalProps, ModalSize } from "./Modal";
