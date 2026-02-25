@@ -5,10 +5,13 @@
 ## Quick Start
 
 ```bash
-celery -A src.celery_app worker -l info         # rider (general tasks)
-celery -A src.celery_app beat -l info            # Beat scheduler
+celery -A src.celery_app worker -l info         # rider (general tasks, default queue only)
+celery -A src.celery_app beat -l info            # Beat scheduler (standalone)
 pytest tests/ -v                                  # Tests
 ruff check src/ tests/
+
+# Docker (rider) — must use -B for Beat + -Q for ALL routed queues:
+celery -A src.celery_app worker -B -l info -Q celery,data,orders,maintenance,notifications,simulation,compliance
 ```
 
 ## 4-Container Architecture
@@ -82,6 +85,8 @@ rider worker process
 - **BaseTaskWithRetry**: All tasks inherit from it. Provides `autoretry_for=(Exception,)`, exponential backoff (`retry_backoff=True`), max 3 retries. Override per-task via `max_retries` attribute.
 - **`task_reject_on_worker_lost=True`**: Tasks requeue on worker crash (OOM kill, SIGKILL). Without this, killed tasks are silently lost.
 - **Beat timezone**: `timezone = "Asia/Kolkata"` in `celery_app.py`. Crontabs use IST. If you see UTC in logs, the timezone config was overridden.
+- **Docker command MUST include `-B` and `-Q`**: Without `-B`, Beat scheduler doesn't run (no scheduled tasks). Without `-Q celery,data,orders,...`, worker only consumes the default `celery` queue — all routed tasks (data, ML, compliance) are silently ignored. This was a production bug found 2026-02-24.
+- **`asyncio.run()` not `get_event_loop()`**: Celery fork pool workers have no event loop. ALL async task functions must use `asyncio.run()`. Affected 5 files: `data_tasks.py`, `order_tasks.py`, `historical_data.py`, `notification_tasks.py`, `simulation_tasks.py`.
 - **Worker prefetch**: `worker_prefetch_multiplier = 1` — one task at a time per worker process. Prevents long-running ML tasks from starving short tasks.
 
 ### HistoricalWriter

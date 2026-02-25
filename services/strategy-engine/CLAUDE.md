@@ -14,13 +14,93 @@ ruff check src/ tests/
 
 Engine facade `engine.py` (~480 lines) delegates to 5 services in `src/services/`:
 
-| Service | Responsibility |
-|---------|---------------|
-| `tick_evaluation.py` | Tick loop: regime -> ML safety -> correlation -> strategy eval |
-| `signal_service.py` | Signal -> order: sizing, algo_id, correlation penalty |
-| `fill_processing.py` | Fill loop, DLQ, PnL recording |
-| `strategy_lifecycle.py` | Deploy/undeploy strategies |
-| `position_recovery.py` | Redis snapshot restore on boot |
+```
+src/
+├── engine.py                       # Facade: startup, tick loop, shutdown
+├── main.py                         # Entry point: config, tracing, run()
+├── config.py                       # EngineConfig (pydantic, ENGINE_ prefix)
+├── health.py                       # /health, /ready endpoints
+├── metrics.py                      # Prometheus collectors (engine_*)
+├── models.py                       # Internal DTOs
+├── services/
+│   ├── tick_evaluation.py          # Tick loop: regime → ML → correlation → strategy
+│   ├── signal_service.py           # Signal → order: sizing, algo_id, penalties
+│   ├── fill_processing.py          # Fill loop, DLQ, PnL recording
+│   ├── strategy_lifecycle.py       # Deploy/undeploy strategies
+│   └── position_recovery.py        # Redis snapshot restore on boot
+├── communication/                  # Q-Adapter layer (Redis, gRPC, Kafka)
+│   ├── order_publisher.py          # Redis pub/sub orders:new + ack queue
+│   ├── kill_switch_sync.py         # Bidirectional kill switch (Redis pub/sub)
+│   ├── grpc_tick_consumer.py       # gRPC TickService client (from scout)
+│   ├── kafka_producer.py           # Kafka signals + risk events
+│   ├── position_reporter.py        # Redis position snapshots
+│   ├── db_reader.py                # TimescaleDB strategy/instrument reads
+│   └── control_plane.py            # Config hot-reload subscriber
+├── lifecycle/
+│   ├── daily_orchestrator.py       # 4-phase daily lifecycle (see below)
+│   ├── warmup.py                   # Historical data warmup for indicators
+│   ├── health_monitor.py           # OMS heartbeat + connectivity checks
+│   ├── strategy_scheduler.py       # Scheduled strategy enable/disable
+│   └── ab_tester.py                # Strategy A/B testing framework
+├── ml/                             # ML pipeline components
+│   ├── model_server.py             # Champion/challenger model inference
+│   ├── drift_monitor.py            # PSI-based feature drift detection
+│   ├── feature_computer.py         # Tick → feature vector (18 features)
+│   └── signal_scorer.py            # ML confidence scoring
+├── analytics/
+│   ├── performance_store.py        # Redis-backed daily PnL persistence
+│   ├── performance_tracker.py      # In-memory PnL/win-rate tracking
+│   ├── trade_journal.py            # Trade logging for analysis
+│   └── correlation_monitor.py      # CorrelationRiskMonitor adapter
+├── positions/
+│   ├── adaptive_sizer.py           # ML-adjusted position sizing
+│   └── position_manager.py         # Position state + P&L computation
+├── risk/
+│   ├── pre_trade_validator.py      # Risk checks before order submission
+│   ├── anomaly_detector.py         # Mahalanobis distance anomaly detection
+│   ├── realtime_monitor.py         # Runtime risk metrics
+│   └── stop_manager.py             # Stop-loss/take-profit management
+├── signal_pipeline/
+│   ├── indicator_engine.py         # Re-export (edit packages/chetak-strategies)
+│   ├── signal_aggregator.py        # Multi-signal combination
+│   └── condition_evaluator.py      # Rule-based signal conditions
+├── strategies/                     # Local strategy copies (imported from registry)
+├── execution/                      # Execution adapters (paper/live mode)
+├── optimization/                   # Parameter optimization
+├── external/                       # External data (Chartink scanner)
+└── data/                           # Fundamental data provider
+```
+
+## DailyOrchestrator Lifecycle (4 Phases)
+
+`lifecycle/daily_orchestrator.py` manages the daily trading cycle:
+
+| Phase | IST Time | Key Actions |
+|-------|----------|-------------|
+| `_pre_market()` | ~09:00 | Reload strategies from DB, reset regime_detector, reset correlation_monitor, reset trade_journal, warm up indicators |
+| `_market_open()` | 09:15 | Start gRPC tick consumer, begin tick evaluation loop |
+| `_eod()` | 15:15 | Record PnL (BEFORE squareoff), execute squareoff, snapshot positions, save performance |
+| `_post_market()` | 15:30 | Stop gRPC consumer, flush performance_store, persist trade_journal |
+
+**Wiring rule**: New modules need reset in `_pre_market()`, save/snapshot in `_eod()`, flush/persist in `_post_market()`. Each step is individually wrapped in try/except — one failure must NOT cascade.
+
+## Cross-Service Wiring
+
+| Channel | Direction | Purpose |
+|---------|-----------|---------|
+| `orders:new` (Redis DB 5) | Brain → Forge | Order submission |
+| `orders:ack` (Redis DB 5) | Forge → Brain | Order accept/reject feedback |
+| `orders:fill` (Redis DB 5) | Forge → Brain | Fill notifications |
+| `orders:cancel` (Redis DB 5) | Brain → Forge | EOD cancel all |
+| `orders:cancel_ack` (Redis DB 5) | Forge → Brain | Cancel result counts |
+| `killswitch:state` (Redis) | Bidirectional | Kill switch sync (filters by `source`) |
+| `config:strategy_updated` (Redis DB 2) | Forge → Brain | Strategy param hot-reload |
+| `identity:token_refreshed` (Redis DB 2) | Scout → Brain | Broker token refresh |
+| gRPC `StreamTicks` | Scout → Brain | Live tick stream |
+| Kafka `strategy.signals` | Brain → * | Published signals |
+| Kafka `risk.events` | Brain → * | Risk events |
+| `engine:positions:snapshot` (Redis DB 2) | Brain read/write | Position recovery on restart |
+| `oms:heartbeat` (Redis DB 5) | Forge → Brain (read) | OMS availability check (3s/8s TTL) |
 
 ## Strategy DI Pattern
 
@@ -39,6 +119,11 @@ Available DI deps: `model_server` (ML inference), `fundamental_provider` (compan
 - **RegimeDetector** (`chetak_strategies/regime/detector.py`): Pure math (QCLAW Logic). Wired into `tick_evaluation.py:_evaluate_tick()` before strategy eval. Strategies access `self._current_regime`. Reset daily in `_pre_market()`. Sizing: crisis -> 50%, high_vol -> 75% position reduction.
 - **CorrelationRiskMonitor** (`chetak_strategies/risk/correlation_monitor.py`): Pure math. Penalty (0.3-1.0 multiplier) applied in `signal_service.py:handle_signal()`. Cache invalidated on every `update()`. Reset daily.
 - **PerformanceStore** (`analytics/performance_store.py`): Redis DB 2. Keys: `perf:{strategy_id}:daily_returns` (list), `perf:{strategy_id}:{date}` (hash). 90-day TTL. Restore on boot, save at EOD/post-market.
+- **AnomalyDetector** (`risk/anomaly_detector.py`): Mahalanobis distance on feature vectors. Threshold 4.5 (8D chi-squared 99th). Needs 200-tick warmup. Uses normalized relative features (not raw prices).
+- **DriftMonitor** (`ml/drift_monitor.py`): PSI per feature vs reference distribution. Needs `set_reference()` from training data — currently inactive (returns 1.0). Needs 2000+ reference samples.
+- **AdaptiveSizer** (`positions/adaptive_sizer.py`): Adjusts quantity based on combined ML/regime/correlation penalty. `on_signal()` returns `OrderRequest(quantity=0)` — sizer picks final qty.
+- **ModelServer** (`ml/model_server.py`): Champion/challenger model serving. In-memory accuracy tracking (not persisted — resets on restart).
+- **OrderPublisher** (`communication/order_publisher.py`): Redis pub/sub to `orders:new`. Paper mode simulates fills locally. `publish_order()` returns `bool` — ALL callers must check return value.
 
 ## Gotchas
 
@@ -59,7 +144,6 @@ Available DI deps: `model_server` (ML inference), `fundamental_provider` (compan
 - **`on_signal()` default returns OrderRequest(quantity=0)**: Per bf2e03b fix, `BaseStrategy.on_signal()` returns `OrderRequest(quantity=0)` by default (adaptive sizer picks qty). Previously returned `None` which silently dropped ALL signals for 9 days. No builtin strategy overrides `on_signal()` — they all rely on the default.
 - **Signal sizing combined penalty**: `signal_service.py:handle_signal()` multiplies ML, regime, and correlation penalties into `combined_penalty`, then applies a single `max(1, int(qty * combined_penalty))`. Never apply sequential `int()` truncation per penalty — it cascades to zero.
 - **Engine tick loop ordering** (`_evaluate_tick`): regime detection -> ML safety (drift/anomaly) -> correlation update -> strategy eval. New pre-strategy checks must respect this order.
-- **DailyOrchestrator lifecycle wiring**: New modules need: reset in `_pre_market()`, save/snapshot in `_eod()`, flush/persist in `_post_market()`. Currently wired: regime_detector, correlation_monitor, trade_journal, performance_store.
 - **DailyOrchestrator pre_market isolation**: Each step individually wrapped in try/except. One failure must NOT cascade. New steps must follow this pattern.
 - **PreTradeValidator attribute path**: Duplicate tracker is at `_pre_trade._dup_check._recent_keys`, NOT `_pre_trade._recent_orders` (never existed).
 - **Strategy shared indicators**: All 8 builtin strategies MUST use `self._indicator_state or self._indicator_engine.on_tick(tick)`. Engine sets `strategy._indicator_state = shared_indicators` per tick.

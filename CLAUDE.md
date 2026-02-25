@@ -1,7 +1,7 @@
 # Chetak Trading Platform - Claude Code Agent Context
 
 > **Purpose**: Master context file for Claude Code agents. Auto-loaded on session start.
-> Service-specific context: `services/backend/CLAUDE.md` | `services/strategy-engine/CLAUDE.md` | `services/feed-processor/CLAUDE.md`
+> Service-specific context: `services/backend/CLAUDE.md` | `services/strategy-engine/CLAUDE.md` | `services/feed-processor/CLAUDE.md` | `services/frontend/CLAUDE.md` | `services/simulation/CLAUDE.md` | `services/worker/CLAUDE.md` | `services/telegram-bot/CLAUDE.md` | `infrastructure/CLAUDE.md`
 
 ## Tech Stack
 
@@ -66,7 +66,7 @@ Q-Worker   → Projections & Compliance (EventConsumer, OTRCalculator)
 3. Fyers broker vars (leave empty for paper mode): `FYERS_CLIENT_ID`, `FYERS_SECRET_KEY`, `FYERS_ACCESS_TOKEN`, `FYERS_FY_ID`, `FYERS_TOTP_KEY`, `FYERS_PIN`, `FYERS_APP_ID`
 4. Monitoring: `GRAFANA_ADMIN_PASSWORD` (default: `change-me-local`)
 
-**Required tools:** Python 3.12+, Node.js 18+, Docker + Docker Compose, `ruff`, `mypy`
+**Required tools:** Python 3.12+, Node.js 20+, Docker + Docker Compose, `ruff`, `mypy`
 
 ## Key Commands
 
@@ -207,8 +207,10 @@ mypy services/backend/src/
 | Config Common | 51 | `cd packages/chetak-config-common && pytest tests/ -v` |
 | Infra Common | 17 | `cd packages/chetak-infra-common && pytest tests/ -v` |
 | Analytics Common | 53 | `cd packages/chetak-analytics-common && pytest tests/ -v` |
+| Features | 12 | `cd packages/chetak-features && pytest tests/ -v` |
+| Broker Common | 7 | `cd packages/chetak-broker-common && pytest tests/ -v` |
 | Frontend (visor) | 163 | `cd services/frontend && npm test` |
-| **Total** | **995** | |
+| **Total** | **1,014** | |
 
 ## Redis Pub/Sub Channels
 
