@@ -1,6 +1,6 @@
 # Chetak Trading Platform -- Implementation Status
 
-> **Last Updated:** 2026-02-26 | **Version:** QCLAW v2.2 Cavalry Edition | **M2 Paper Trading Ready + Frontend v2**
+> **Last Updated:** 2026-02-26 | **Version:** QCLAW v2.2 Cavalry Edition | **M2 Paper Trading Ready + Frontend v2 + ML + AI Chat + Local CI**
 
 ---
 
@@ -10,8 +10,9 @@
 |--------|-------|
 | **Version** | v2.2.0 (QCLAW Cavalry Edition) |
 | **Service Tests** | 569 (unit) + 69 (integration) = 638 (services only) |
-| **Frontend Tests** | 163 (vitest) — post-UI-rewrite baseline |
-| **Package Tests** | 263 (strategies, config-common, analytics-common, infra-common, projections, events, risk-common, models) |
+| **Frontend Tests** | 249 (vitest) — post-ML/Chat test round |
+| **Package Tests** | 282 (10 packages: strategies, config-common, analytics-common, infra-common, projections, events, risk-common, models, features, broker-common) |
+| **Total Unit Tests** | 1,100 (verified by `scripts/ci-local.sh` in ~60s) |
 | **Docker Containers** | 15 (all healthy) |
 | **Shared Packages** | 11 |
 | **Registered Strategies** | 8 |
@@ -77,9 +78,21 @@ Complete UI rewrite of the visor frontend — surgical approach keeping data lay
 - Dark-only trading theme with CSS custom properties
 - nginx SSE proxy block for AI chat streaming
 
-**Backend endpoints needed** (frontend ready, backend not yet built):
-- `GET/POST /api/v1/ml/status`, `/ml/drift/{id}`, `/ml/inference/{id}` — ML Dashboard
-- `POST /api/v1/chat/message`, `/chat/confirm/{id}`, `/chat/reject/{id}` — AI Chat
+**Backend endpoints — all built and wired:**
+- `GET/POST /api/v1/ml/status`, `/ml/drift/{id}`, `/ml/inference/{id}` — ML Dashboard (3 endpoints)
+- `POST /api/v1/chat/message`, `/chat/confirm/{id}`, `/chat/reject/{id}` — AI Chat SSE (multi-provider Claude/GPT)
+- Telegram bot (`messenger`) wired to forge AI chat API
+
+### Local CI Pipeline + Agent Productivity (2026-02-26)
+
+Replaced GitHub Actions as primary gate with a local pre-push pipeline:
+
+- **`scripts/ci-local.sh`**: 8-stage pipeline (lint, QCLAW audit, 4 services, 10 packages, frontend) — runs 1,100 tests in ~60s
+- **`.githooks/pre-push`**: Runs `ci-local.sh` before every `git push` (setup: `git config core.hooksPath .githooks`)
+- **Makefile overhaul**: Fixed stale test counts, added 4 missing packages to `test-packages`, new `test-all`/`test-frontend`/`ci` targets
+- **GitHub CI `|| true` bug fixed**: `test-packages` job silently swallowed failures — now properly fails on any broken package
+- **Cleanup**: Fixed corrupt UTF-16 `.gitignore` entry, deleted empty `nul` file, removed 6 stale `gh run watch` permission entries
+- **Lint fixes**: Removed unused imports in `chat.py` and `ml.py` (caught by pipeline)
 
 ### M2 Paper Trading Readiness (2026-02-24)
 
@@ -362,7 +375,7 @@ Production infrastructure modules following the antigravity pattern: standalone 
 
 ---
 
-## Test Summary
+## Test Summary (verified 2026-02-26 by `scripts/ci-local.sh`)
 
 | Service | Tests | Status |
 |---------|-------|--------|
@@ -370,8 +383,8 @@ Production infrastructure modules following the antigravity pattern: standalone 
 | Strategy Engine (brain) | 300 | PASS |
 | Feed Processor (scout) | 42 | PASS |
 | Simulation (arena) | 25 | PASS |
-| Frontend (visor) | 163 | PASS (post-UI-rewrite baseline) |
-| **Service Total** | **792** | **ALL PASS** |
+| Frontend (visor) | 249 | PASS |
+| **Service Total** | **818** | **ALL PASS** |
 
 | Package | Tests | Status |
 |---------|-------|--------|
@@ -383,7 +396,9 @@ Production infrastructure modules following the antigravity pattern: standalone 
 | chetak-events | 7 | PASS |
 | chetak-risk-common | 23 | PASS |
 | chetak-models | 5 | PASS |
-| **Package Total** | **263** | **ALL PASS** |
+| chetak-features | 12 | PASS |
+| chetak-broker-common | 7 | PASS |
+| **Package Total** | **282** | **ALL PASS** |
 
 | Additional Suite | Tests | Status |
 |------------------|-------|--------|
@@ -391,7 +406,8 @@ Production infrastructure modules following the antigravity pattern: standalone 
 
 | | | |
 |---|---|---|
-| **Grand Total** | **1124** | **ALL PASS** |
+| **Unit Total** | **1,100** | **ALL PASS** |
+| **Grand Total (incl. integration)** | **1,169** | **ALL PASS** |
 
 ---
 
@@ -407,15 +423,16 @@ Production infrastructure modules following the antigravity pattern: standalone 
 
 ## Remaining Work
 
-| Item | Scope | Priority |
-|------|-------|----------|
-| Backend ML endpoints | 3 endpoints for ML Dashboard (status, drift, inference) | High |
-| Backend AI chat SSE endpoint | Multi-provider (Claude/GPT) SSE endpoint + tool definitions | High |
-| Telegram AI chat | Bot rewrite to use forge SSE for AI conversations | Medium |
-| Frontend test coverage | Restore tests for new components (163/223 currently passing) | Medium |
-| @nivo/heatmap integration | Correlation matrix + monthly returns heatmap | Low |
-| Production deployment guide | Docker Swarm / K8s manifests, TLS, secrets management | Medium |
-| Storybook component catalog | Visual testing for 25+ shadcn components + trading widgets | Low |
+| Item | Scope | Priority | Status |
+|------|-------|----------|--------|
+| ~~Backend ML endpoints~~ | ~~3 endpoints for ML Dashboard~~ | ~~High~~ | DONE |
+| ~~Backend AI chat SSE endpoint~~ | ~~Multi-provider Claude/GPT SSE~~ | ~~High~~ | DONE |
+| ~~Telegram AI chat~~ | ~~Bot wired to forge chat API~~ | ~~Medium~~ | DONE |
+| ~~Frontend test coverage~~ | ~~249/249 tests passing~~ | ~~Medium~~ | DONE |
+| ~~Local CI pipeline~~ | ~~`scripts/ci-local.sh` + pre-push hook~~ | ~~High~~ | DONE |
+| @nivo/heatmap integration | Correlation matrix + monthly returns heatmap | Low | PENDING |
+| Production deployment guide | Docker Swarm / K8s manifests, TLS, secrets management | Medium | PENDING |
+| Storybook component catalog | Visual testing for 25+ shadcn components + trading widgets | Low | PENDING |
 
 ---
 
@@ -445,7 +462,7 @@ Production infrastructure modules following the antigravity pattern: standalone 
               │  Pod 7:     │                        │ Pod 9:       │
               │  Worker     │                        │ Frontend UI  │
               │  Celery +   │                        │ React/Vite   │
-              │  :9100 met. │                        │ 223 tests    │
+              │  :9100 met. │                        │ 249 tests    │
               └──────┬──────┘                        └───────▲──────┘
                      │                                       │
               ┌──────▼──────┐                               │
@@ -464,9 +481,9 @@ Production infrastructure modules following the antigravity pattern: standalone 
               │  Testing Infrastructure                        │
               │  Backend Unit: 202  |  Strategy Engine: 300    │
               │  Strategies: 92     |  Simulation: 25          │
-              │  Frontend: 223      |  Feed Processor: 42      │
-              │  Integration: 69    |  Packages: 263           │
-              │  Total: 1124 tests (verified 2026-02-23)       │
+              │  Frontend: 249      |  Feed Processor: 42      │
+              │  Integration: 69    |  Packages: 282           │
+              │  Total: 1,100 unit (verified 2026-02-26)       │
               └────────────────────────────────────────────────┘
 ```
 
@@ -475,12 +492,17 @@ Production infrastructure modules following the antigravity pattern: standalone 
 ## How to Run
 
 ```bash
+# Local CI — runs all 1,100 tests in ~60s
+bash scripts/ci-local.sh                    # Full pipeline (8 stages)
+bash scripts/ci-local.sh --skip-frontend    # Python-only (~43s)
+bash scripts/ci-local.sh --lint-only        # Lint + QCLAW only (~2s)
+
 # Service tests
 cd services/backend && pytest tests/ -v --ignore=tests/integration   # 202 tests
 cd services/strategy-engine && pytest tests/ -v                       # 300 tests
 cd services/feed-processor && pytest tests/ -v                        # 42 tests
 cd services/simulation && pytest tests/ -v                            # 25 tests
-cd services/frontend && npm test                                      # 223 tests
+cd services/frontend && npm test                                      # 249 tests
 
 # Package tests
 cd packages/chetak-strategies && pytest tests/ -v                     # 92 tests
@@ -491,6 +513,8 @@ cd packages/chetak-config-common && pytest tests/ -v                  # 51 tests
 cd packages/chetak-infra-common && pytest tests/ -v                   # 17 tests
 cd packages/chetak-analytics-common && pytest tests/ -v               # 53 tests
 cd packages/chetak-models && pytest tests/ -v                         # 5 tests
+cd packages/chetak-features && pytest tests/ -v                       # 12 tests
+cd packages/chetak-broker-common && pytest tests/ -v                  # 7 tests
 
 # Integration tests (requires Docker DB)
 # Windows:

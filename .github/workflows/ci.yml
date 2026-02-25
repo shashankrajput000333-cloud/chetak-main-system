@@ -91,12 +91,14 @@ jobs:
         run: pip install pytest pytest-asyncio
       - name: Run package tests
         run: |
+          FAILED=0
           for pkg in packages/chetak-*/; do
             if [ -d "$pkg/tests" ]; then
               echo "Testing $pkg..."
-              python -m pytest "$pkg/tests/" -v || true
+              python -m pytest "$pkg/tests/" -v || FAILED=1
             fi
           done
+          exit $FAILED
 
   test-frontend:
     runs-on: ubuntu-latest

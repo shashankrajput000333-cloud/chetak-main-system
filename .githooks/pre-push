@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# =============================================================================
+# .githooks/pre-push — Runs local CI before every push
+# =============================================================================
+# Setup (one-time): git config core.hooksPath .githooks
+#
+# To bypass (emergency only): git push --no-verify
+# =============================================================================
+set -euo pipefail
+
+echo "Running local CI pipeline before push..."
+echo ""
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+bash "$REPO_ROOT/scripts/ci-local.sh"

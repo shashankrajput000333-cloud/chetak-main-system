@@ -1,10 +1,9 @@
 """ML Dashboard endpoints -- read ML pipeline state from Redis (published by brain)."""
 from __future__ import annotations
 
+import orjson
 from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel
-
-import orjson
 
 from ....core.auth import require_roles
 from ....core.rate_limit import rate_limiter

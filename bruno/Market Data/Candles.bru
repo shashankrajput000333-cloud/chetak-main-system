@@ -5,18 +5,18 @@ meta {
 }
 
 get {
-  url: {{base_url}}/market-data/candles
+  url: {{base_url}}/market-data/candles?symbol=NSE:RELIANCE&timeframe=1m&start=2026-02-24T09:15:00&end=2026-02-24T15:30:00
   body: none
   auth: bearer
 }
 
-auth:bearer {
-  token: {{access_token}}
-}
-
 params:query {
   symbol: NSE:RELIANCE
-  ~timeframe: 1m
-  ~start: 2026-02-24T09:15:00
-  ~end: 2026-02-24T15:30:00
+  timeframe: 1m
+  start: 2026-02-24T09:15:00
+  end: 2026-02-24T15:30:00
+}
+
+auth:bearer {
+  token: {{access_token}}
 }

@@ -106,11 +106,22 @@
       "mcp__claude_ai_Figma__whoami",
       "mcp__claude_ai_Figma__generate_diagram",
       "mcp__plugin_context7_context7__resolve-library-id",
-      "mcp__plugin_context7_context7__query-docs"
+      "mcp__plugin_context7_context7__query-docs",
+      "Bash(echo No files in alerts directory:*)",
+      "mcp__claude_ai_Context7__resolve-library-id",
+      "mcp__claude_ai_Context7__query-docs",
+      "WebFetch(domain:docs.github.com)",
+      "Bash(cd C:\\\\Users\\\\shash\\\\Documents\\\\Algo\\\\shashank-active-algo-24feb\\\\shashank-algo-3-cursor\\\\chetak-main-system:*)",
+      "Bash(claude update:*)",
+      "Bash(claude:*)",
+      "Bash(which python:*)",
+      "Bash(mv:*)",
+      "Bash(cd /c/Users/shash/Documents/Algo/shashank-active-algo-24feb/shashank-algo-3-cursor/chetak-main-system && make ci --dry-run 2>&1)"
     ]
   },
   "enableAllProjectMcpServers": true,
   "enabledMcpjsonServers": [
     "postgres"
-  ]
+  ],
+  "outputStyle": "Explanatory"
 }

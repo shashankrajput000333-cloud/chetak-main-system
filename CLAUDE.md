@@ -65,6 +65,7 @@ Q-Worker   → Projections & Compliance (EventConsumer, OTRCalculator)
 2. Required env vars for Docker: `POSTGRES_*`, `REDIS_URL`, `KAFKA_BOOTSTRAP_SERVERS`
 3. Fyers broker vars (leave empty for paper mode): `FYERS_CLIENT_ID`, `FYERS_SECRET_KEY`, `FYERS_ACCESS_TOKEN`, `FYERS_FY_ID`, `FYERS_TOTP_KEY`, `FYERS_PIN`, `FYERS_APP_ID`
 4. Monitoring: `GRAFANA_ADMIN_PASSWORD` (default: `change-me-local`)
+5. `git config core.hooksPath .githooks` (enables pre-push CI gate — runs lint + all 1,100 tests before every push)
 
 **Required tools:** Python 3.12+, Node.js 20+, Docker + Docker Compose, `ruff`, `mypy`
 
@@ -77,8 +78,14 @@ cd services/backend && uvicorn src.main:app --reload --port 8000
 # Frontend
 cd services/frontend && npm run dev
 
-# Tests — see "Test Count Baseline" table below for all 13 suites (1055 total)
+# Tests — see "Test Count Baseline" table below for all 15 suites (1100 total)
 # Example: cd services/backend && pytest tests/ -v
+
+# Local CI (runs lint + QCLAW + all 1100 tests in ~35s)
+bash scripts/ci-local.sh              # Full pipeline
+bash scripts/ci-local.sh --lint-only  # Lint + QCLAW only
+bash scripts/ci-local.sh --skip-frontend  # Python-only
+make ci                               # Same via Makefile
 
 # Integration tests (requires Docker DB)
 ./scripts/run-integration-tests.ps1   # Windows

@@ -16,9 +16,8 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
-from ....core.auth import require_roles, verify_trading_pin
+from ....core.auth import require_roles
 from ....core.chat_tools import (
-    TOOL_DEFS,
     detect_intent,
     execute_tool,
     format_text,

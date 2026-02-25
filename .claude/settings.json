@@ -1,22 +1,4 @@
 {
-  "enabledPlugins": {
-    "claude-code-setup@claude-plugins-official": true,
-    "claude-md-management@claude-plugins-official": true,
-    "code-review@claude-plugins-official": true,
-    "code-simplifier@claude-plugins-official": true,
-    "commit-commands@claude-plugins-official": true,
-    "context7@claude-plugins-official": true,
-    "feature-dev@claude-plugins-official": true,
-    "frontend-design@claude-plugins-official": false,
-    "greptile@claude-plugins-official": false,
-    "hookify@claude-plugins-official": false,
-    "playwright@claude-plugins-official": false,
-    "ralph-loop@claude-plugins-official": false,
-    "security-guidance@claude-plugins-official": true,
-    "superpowers@claude-plugins-official": false,
-    "typescript-lsp@claude-plugins-official": false,
-    "Notion@claude-plugins-official": false
-  },
   "permissions": {
     "deny": [
       "Bash(chmod 777:*)",
@@ -78,5 +60,24 @@
         ]
       }
     ]
+  },
+  "enabledPlugins": {
+    "claude-code-setup@claude-plugins-official": true,
+    "claude-md-management@claude-plugins-official": true,
+    "code-review@claude-plugins-official": true,
+    "code-simplifier@claude-plugins-official": true,
+    "commit-commands@claude-plugins-official": true,
+    "context7@claude-plugins-official": true,
+    "feature-dev@claude-plugins-official": true,
+    "frontend-design@claude-plugins-official": false,
+    "greptile@claude-plugins-official": false,
+    "hookify@claude-plugins-official": false,
+    "playwright@claude-plugins-official": false,
+    "ralph-loop@claude-plugins-official": false,
+    "security-guidance@claude-plugins-official": true,
+    "superpowers@claude-plugins-official": false,
+    "typescript-lsp@claude-plugins-official": false,
+    "Notion@claude-plugins-official": false,
+    "vercel@claude-plugins-official": true
   }
 }

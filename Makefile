@@ -6,7 +6,7 @@ COMPOSE := docker compose -f infrastructure/docker/docker-compose.yml
 COMPOSE_DEV := $(COMPOSE) -f infrastructure/docker/docker-compose.dev.yml
 COMPOSE_PROD := $(COMPOSE) -f infrastructure/docker/docker-compose.prod.yml
 
-.PHONY: help up down dev infra-up infra-down test lint proto migrate clean
+.PHONY: help up down dev infra-up infra-down test lint proto migrate clean ci test-all test-frontend
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-15s\033[0m %s\n", $$1, $$2}'
@@ -47,56 +47,72 @@ build-no-cache: ## Build without cache
 
 # ---- Testing ----
 
-test: ## Run all tests (122 tests across 4 services)
-	cd services/feed-processor && python -m pytest tests/ -v
+test: ## Run service tests (569 tests across 4 services)
+	cd services/backend && python -m pytest tests/ -v --ignore=tests/integration
 	cd services/strategy-engine && python -m pytest tests/ -v
-	cd services/backend && python -m pytest tests/ -v
+	cd services/feed-processor && python -m pytest tests/ -v
 	cd services/simulation && python -m pytest tests/ -v
+
+test-backend: ## Run backend tests (202 tests)
+	cd services/backend && python -m pytest tests/ -v --ignore=tests/integration
+
+test-engine: ## Run strategy-engine tests (300 tests)
+	cd services/strategy-engine && python -m pytest tests/ -v
 
 test-feed: ## Run feed-processor tests (42 tests)
 	cd services/feed-processor && python -m pytest tests/ -v
 
-test-engine: ## Run strategy-engine tests (42 tests)
-	cd services/strategy-engine && python -m pytest tests/ -v
-
-test-backend: ## Run backend tests (29 tests)
-	cd services/backend && python -m pytest tests/ -v
-
-test-simulation: ## Run simulation tests (9 tests)
+test-simulation: ## Run simulation tests (25 tests)
 	cd services/simulation && python -m pytest tests/ -v
 
-test-packages: ## Run shared package tests (32 tests)
+test-packages: ## Run shared package tests (282 tests across 10 packages)
 	cd packages/chetak-models && python -m pytest tests/ -v
 	cd packages/chetak-config-common && python -m pytest tests/ -v
 	cd packages/chetak-features && python -m pytest tests/ -v
 	cd packages/chetak-strategies && python -m pytest tests/ -v
 	cd packages/chetak-broker-common && python -m pytest tests/ -v
 	cd packages/chetak-risk-common && python -m pytest tests/ -v
+	cd packages/chetak-analytics-common && python -m pytest tests/ -v
+	cd packages/chetak-events && python -m pytest tests/ -v
+	cd packages/chetak-infra-common && python -m pytest tests/ -v
+	cd packages/chetak-projections && python -m pytest tests/ -v
+
+test-frontend: ## Run frontend tests (249 tests)
+	cd services/frontend && npx vitest run
+
+test-all: test test-packages test-frontend ## Run ALL tests (1100 across 15 suites)
+	@echo "All test suites complete."
 
 test-quick: ## Run all tests in quiet mode
-	cd services/feed-processor && python -m pytest tests/ -q
+	cd services/backend && python -m pytest tests/ -q --ignore=tests/integration
 	cd services/strategy-engine && python -m pytest tests/ -q
-	cd services/backend && python -m pytest tests/ -q
+	cd services/feed-processor && python -m pytest tests/ -q
 	cd services/simulation && python -m pytest tests/ -q
+	cd packages/chetak-models && python -m pytest tests/ -q
+	cd packages/chetak-config-common && python -m pytest tests/ -q
+	cd packages/chetak-features && python -m pytest tests/ -q
+	cd packages/chetak-strategies && python -m pytest tests/ -q
+	cd packages/chetak-broker-common && python -m pytest tests/ -q
+	cd packages/chetak-risk-common && python -m pytest tests/ -q
+	cd packages/chetak-analytics-common && python -m pytest tests/ -q
+	cd packages/chetak-events && python -m pytest tests/ -q
+	cd packages/chetak-infra-common && python -m pytest tests/ -q
+	cd packages/chetak-projections && python -m pytest tests/ -q
+	cd services/frontend && npx vitest run
 
-test-integration: ## Run integration tests
+test-integration: ## Run integration tests (requires Docker DB)
 	python -m pytest tests/integration/ -v
+
+ci: ## Run full local CI pipeline (lint + QCLAW + all 1100 tests)
+	bash scripts/ci-local.sh
 
 # ---- Code Quality ----
 
 lint: ## Run all linters
-	cd services/feed-processor && ruff check src/ tests/
-	cd services/strategy-engine && ruff check src/ tests/
-	cd services/backend && ruff check src/ tests/
-	cd services/worker && ruff check src/ tests/
-	cd services/simulation && ruff check src/ tests/
+	ruff check --config pyproject.toml services/ packages/
 
 lint-fix: ## Auto-fix lint errors
-	cd services/feed-processor && ruff check --fix src/ tests/
-	cd services/strategy-engine && ruff check --fix src/ tests/
-	cd services/backend && ruff check --fix src/ tests/
-	cd services/worker && ruff check --fix src/ tests/
-	cd services/simulation && ruff check --fix src/ tests/
+	ruff check --fix --config pyproject.toml services/ packages/
 
 typecheck: ## Run mypy type checking
 	cd services/feed-processor && mypy src/
