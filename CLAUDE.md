@@ -209,8 +209,8 @@ mypy services/backend/src/
 | Analytics Common | 53 | `cd packages/chetak-analytics-common && pytest tests/ -v` |
 | Features | 12 | `cd packages/chetak-features && pytest tests/ -v` |
 | Broker Common | 7 | `cd packages/chetak-broker-common && pytest tests/ -v` |
-| Frontend (visor) | 163 | `cd services/frontend && npm test` |
-| **Total** | **1,014** | |
+| Frontend (visor) | 249 | `cd services/frontend && npm test` |
+| **Total** | **1,100** | |
 
 ## Redis Pub/Sub Channels
 

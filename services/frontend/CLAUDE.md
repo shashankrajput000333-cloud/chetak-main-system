@@ -6,7 +6,7 @@
 
 ```bash
 npm run dev                          # Vite dev server on :5173
-npm test                             # 163 tests expected (vitest)
+npm test                             # 249 tests expected (vitest)
 npm run build                        # Production build (~7s)
 npm run lint                         # ESLint
 ```
@@ -139,7 +139,7 @@ Destructive actions require trading PIN via `PinChallenge` dialog → `/api/v1/a
 
 ### Testing
 - **vitest + RTL**: Tests in `*.test.ts(x)` alongside source.
-- **163 tests** passing (post-UI-rewrite baseline).
+- **249 tests** passing (post-UI-rewrite baseline).
 - **Store tests**: Fresh store instances per test.
 - **Mock API**: `vi.mock()` for Axios. Never real HTTP in unit tests.
 
