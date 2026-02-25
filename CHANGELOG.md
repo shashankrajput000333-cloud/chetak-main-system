@@ -35,6 +35,47 @@ Complete UI layer rewrite — keeps data layer (stores, API, WebSocket), replace
 - 7 dead compat wrapper components (`legacy-button.tsx`, etc.)
 - Old `src/layouts/AppShell.tsx` (replaced by `src/components/layout/app-shell.tsx`)
 
+### Local CI Pipeline + Agent Productivity (2026-02-26)
+
+Replace GitHub Actions as the primary validation gate with a local pre-push pipeline.
+
+#### Added
+- **`scripts/ci-local.sh`**: 8-stage local CI pipeline — lint, QCLAW audit, 4 services, 10 packages, frontend — runs all 1,100 tests in ~60s
+- **`.githooks/pre-push`**: Git hook that runs `ci-local.sh` before every push (setup: `git config core.hooksPath .githooks`)
+- **Makefile targets**: `test-all` (all 15 suites), `test-frontend` (vitest), `ci` (full pipeline)
+
+#### Fixed
+- **GitHub CI `|| true` bug**: `test-packages` job silently swallowed failures via `python -m pytest ... || true` — now uses `FAILED=0` / `|| FAILED=1` / `exit $FAILED` pattern
+- **`.gitignore` corrupt entry**: Last line was UTF-16 LE encoded (`n\0u\0l\0`) — replaced with clean ASCII `nul`
+- **Unused imports**: Removed `verify_trading_pin` and `TOOL_DEFS` from `chat.py`, fixed unsorted imports in `ml.py`
+
+#### Changed
+- **Makefile**: Fixed stale test counts (122→569, 42→300, 29→202, 9→25, 32→282), added 4 missing packages (`chetak-analytics-common`, `chetak-events`, `chetak-infra-common`, `chetak-projections`), streamlined lint targets
+- **CLAUDE.md**: Added hookspath setup instruction and local CI commands to Key Commands section
+- **IMPLEMENTATION_STATUS.md**: Updated frontend tests (163→249), package tests (263→282), total (1124→1100 unit), marked ML/Chat/Telegram as DONE
+
+#### Removed
+- Empty `nul` file (0-byte Windows artifact)
+- 6 stale `gh run watch` entries with hardcoded run IDs from `.claude/settings.local.json`
+
+### ML Dashboard + AI Chat + Telegram Bot (2026-02-26)
+
+Backend APIs for ML Dashboard and AI Chat, Telegram bot integration, and 86 new frontend tests.
+
+#### Added
+- **ML Dashboard endpoints**: `GET /ml/status`, `GET /ml/drift/{strategy_id}`, `GET /ml/inference/{strategy_id}` — reads pipeline state from Redis (published by brain)
+- **AI Chat SSE endpoint**: `POST /chat/message` with Server-Sent Events streaming, multi-provider support (Claude/GPT-4o/GPT-4o-mini), tool-tier safety system (T0-T3)
+- **Chat tool definitions**: Intent detection, tool execution with confirmation flow, 9 trading tools across 4 safety tiers
+- **Chat history + confirmation**: `GET /chat/history/{id}`, `POST /chat/confirm/{id}`, `POST /chat/reject/{id}`
+- **Telegram bot**: Wired `messenger` service to forge AI chat API for conversational trading via Telegram
+- **86 new frontend tests**: Page-level tests for ML Dashboard (17), AI Chat (13), Dashboard (9), Risk (14), Analytics (4), Strategies (6), plus store tests for risk (4), options (5), ML (5), chat (9)
+
+### Frontend Test Coverage Restoration (2026-02-26)
+
+#### Changed
+- Frontend test count: 163 → 249 (86 new tests across 12 test files)
+- All 24 test files passing, all 249 tests green
+
 ### M2 Paper Trading Readiness (2026-02-24)
 
 Minimum changes needed for a full paper trading day with no crashes.
