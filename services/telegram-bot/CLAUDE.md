@@ -56,7 +56,7 @@ src/
 | `TELEGRAM_ALLOWED_CHAT_IDS` | No | _(all allowed)_ | Comma-separated whitelist of chat IDs |
 | `BACKEND_URL` | No | `http://backend:8000` | Forge API base URL (Docker: `http://forge:8000`) |
 | `TELEGRAM_API_USER` | No | `admin` | Forge API username for JWT auth |
-| `TELEGRAM_API_PASSWORD` | No | `admin123` | Forge API password for JWT auth |
+| `TELEGRAM_API_PASSWORD` | No | `admin123` | Forge API password for JWT auth. **Change in production** — matches bootstrap `--password` arg |
 | `CLAUDE_WORKING_DIR` | No | repo root | Working directory for shell/Claude commands |
 
 ## API Integration

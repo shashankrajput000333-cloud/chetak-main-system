@@ -14,6 +14,8 @@ ruff check src/ tests/
 
 FastAPI server on :8003 providing backtesting, paper trading, and stock scanning. Proxied through forge (backend API) for frontend access.
 
+**Frontend access**: Visor calls forge `/api/v1/backtest/*` and `/api/v1/paper/*` endpoints, which proxy to `arena:8003`. Arena is NOT directly exposed to the frontend.
+
 ```
 src/
 ├── main.py                    # FastAPI app factory

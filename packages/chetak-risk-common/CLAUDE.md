@@ -93,6 +93,17 @@ result = pipeline.evaluate(context)  # runs all checks, first failure stops
 
 Checks run in order added. First failure short-circuits (remaining checks skipped).
 
+## Check Deployment Matrix
+
+| Check | PreTradeValidator (brain) | RiskLayer3 (forge) | RiskPipelineGuard (forge) |
+|-------|:------------------------:|:------------------:|:------------------------:|
+| `DuplicateOrderCheck` | Yes | Yes | — |
+| `MaxOrderValueCheck` | — | Yes | — |
+| `DailyOrderLimitCheck` | — | Yes | — |
+| `PositionConcentrationCheck` | — | — | Yes |
+| `LotSizeCheck` | Yes | Yes | — |
+| `CircuitLimitCheck` | Yes | Yes | — |
+
 ## Gotchas
 
 - **Decimal throughout**: `MaxOrderValueCheck` uses `Decimal` comparison. Pass `Decimal(str(value))` not `Decimal(float_value)` (floating point).

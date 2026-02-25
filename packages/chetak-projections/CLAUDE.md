@@ -15,6 +15,8 @@ CQRS read-side projections. Q-Worker layer. Consumes events from Kafka `trading.
 
 **Status**: BUILT, NOT LIVE — wired but not actively consuming from live topics.
 
+**To activate**: (1) Ensure forge EventPublisher is emitting to `trading.events.*` topics (already active). (2) Start scribe container: `docker compose up -d worker-projection`. (3) Verify consumer group `scribe-projections` is consuming via `kafka-consumer-groups --bootstrap-server herald:9092 --describe --group scribe-projections`.
+
 ## Projection Types
 
 | Projection | Source Topic | Storage | Key Pattern |

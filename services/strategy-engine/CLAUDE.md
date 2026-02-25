@@ -127,6 +127,10 @@ Available DI deps: `model_server` (ML inference), `fundamental_provider` (compan
 
 ## Gotchas
 
+### CRITICAL — Signal Pipeline
+- **`on_signal()` default returns OrderRequest(quantity=0)**: Per bf2e03b fix, `BaseStrategy.on_signal()` returns `OrderRequest(quantity=0)` by default (adaptive sizer picks qty). Previously returned `None` which silently dropped ALL signals for 9 days. No builtin strategy overrides `on_signal()` — they all rely on the default.
+- **Signal sizing combined penalty**: `signal_service.py:handle_signal()` multiplies ML, regime, and correlation penalties into `combined_penalty`, then applies a single `max(1, int(qty * combined_penalty))`. Never apply sequential `int()` truncation per penalty — it cascades to zero.
+
 ### Engine & Fill Processing
 - **DailyOrchestrator phase order matters**: `_pre_market()` reloads strategies from DB. `_post_market()` sets `_grpc_consumer = None` -- subsequent phases must handle None. `_eod()` records PnL BEFORE squareoff (position state changes after).
 - **`_process_fills` resilience**: `run()` is a supervisor that restarts `_fill_loop()` on crash (1s cooldown). Inner loop catches exceptions and routes to DLQ. Never remove the supervisor wrapper.
@@ -141,8 +145,6 @@ Available DI deps: `model_server` (ML inference), `fundamental_provider` (compan
 - **Position snapshot v2**: `engine:positions:snapshot` Redis key has `"version": 2` with per-position entries. `_recover_positions()` handles v1 (logs warning) and v2 (full restore). Keep backward compat.
 - **Position recovery PnL warning**: If `daily_realized_pnl` is missing from a v2 snapshot with open positions, a WARNING is logged. Daily loss limits default to 0 (too permissive) until the next PnL event arrives.
 - **`publish_order()` return value**: Returns `bool`. ALL callers must check the return value -- unchecked returns silently drop failed orders.
-- **`on_signal()` default returns OrderRequest(quantity=0)**: Per bf2e03b fix, `BaseStrategy.on_signal()` returns `OrderRequest(quantity=0)` by default (adaptive sizer picks qty). Previously returned `None` which silently dropped ALL signals for 9 days. No builtin strategy overrides `on_signal()` — they all rely on the default.
-- **Signal sizing combined penalty**: `signal_service.py:handle_signal()` multiplies ML, regime, and correlation penalties into `combined_penalty`, then applies a single `max(1, int(qty * combined_penalty))`. Never apply sequential `int()` truncation per penalty — it cascades to zero.
 - **Engine tick loop ordering** (`_evaluate_tick`): regime detection -> ML safety (drift/anomaly) -> correlation update -> strategy eval. New pre-strategy checks must respect this order.
 - **DailyOrchestrator pre_market isolation**: Each step individually wrapped in try/except. One failure must NOT cascade. New steps must follow this pattern.
 - **PreTradeValidator attribute path**: Duplicate tracker is at `_pre_trade._dup_check._recent_keys`, NOT `_pre_trade._recent_orders` (never existed).
