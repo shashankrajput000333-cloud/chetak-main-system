@@ -29,6 +29,7 @@ from .analytics.performance_tracker import PerformanceTracker
 from .analytics.trade_journal import TradeJournal
 from .communication.grpc_tick_consumer import GrpcTickConsumer
 from .communication.kafka_producer import KafkaEventProducer
+from .communication.ml_state_publisher import MlStatePublisher
 from .communication.order_publisher import OrderPublisher
 from .communication.position_reporter import PositionReporter
 from .config import EngineConfig
@@ -156,6 +157,7 @@ class StrategyExecutionEngine:
         self._grpc_consumer: GrpcTickConsumer | None = None
         self._order_publisher: OrderPublisher | None = None
         self._position_reporter: PositionReporter | None = None
+        self._ml_state_publisher: MlStatePublisher | None = None
 
         # Control
         self._shutdown_event = asyncio.Event()
@@ -355,6 +357,17 @@ class StrategyExecutionEngine:
         )
         await self._position_reporter.start()
 
+        # ML state publisher (Redis DB 2 for forge ML endpoints)
+        self._ml_state_publisher = MlStatePublisher(
+            redis_manager=self._redis_manager,
+            redis_db=self._config.redis_session_db,
+            anomaly_detector=self._anomaly_detector,
+            drift_monitor=self._drift_monitor,
+            model_server=self._model_server,
+        )
+        await self._ml_state_publisher.start()
+        self._signal_service.set_ml_publisher(self._ml_state_publisher)
+
         # Recover position state from previous session
         await self._recovery_service.recover()
 
@@ -480,6 +493,10 @@ class StrategyExecutionEngine:
         # Stop all strategies
         for sid in list(self._strategies.keys()):
             await self.undeploy_strategy(sid)
+
+        # Stop ML state publisher
+        if self._ml_state_publisher:
+            await self._ml_state_publisher.stop()
 
         # Stop position reporter
         if self._position_reporter:

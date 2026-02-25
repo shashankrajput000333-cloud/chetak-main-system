@@ -12,6 +12,7 @@ from .endpoints import (
     instruments,
     journal,
     market_data,
+    ml,
     monte_carlo,
     options,
     orchestrator,
@@ -47,4 +48,5 @@ api_router.include_router(journal.router, prefix="/journal", tags=["journal"])
 api_router.include_router(audit.router, prefix="/audit-log", tags=["audit"])
 api_router.include_router(instruments.router, prefix="/instruments", tags=["instruments"])
 api_router.include_router(dashboard.router, prefix="/dashboard", tags=["dashboard"])
+api_router.include_router(ml.router, prefix="/ml", tags=["ml"])
 api_router.include_router(risk.admin_router, prefix="/admin", tags=["admin"])

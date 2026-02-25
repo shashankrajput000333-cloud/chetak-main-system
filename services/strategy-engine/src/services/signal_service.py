@@ -18,6 +18,7 @@ if TYPE_CHECKING:
 
     from ..analytics.performance_tracker import PerformanceTracker
     from ..analytics.trade_journal import TradeJournal
+    from ..communication.ml_state_publisher import MlStatePublisher
     from ..communication.order_publisher import OrderPublisher
     from ..positions.adaptive_sizer import AdaptiveSizer
     from ..positions.portfolio_state import PortfolioState
@@ -61,10 +62,15 @@ class SignalService:
         self._trade_journal = trade_journal
         self._indicator_cache = indicator_cache
         self._order_publisher: OrderPublisher | None = None
+        self._ml_publisher: MlStatePublisher | None = None
 
     def set_order_publisher(self, publisher: OrderPublisher) -> None:
         """Late-bind the order publisher (created in engine.start())."""
         self._order_publisher = publisher
+
+    def set_ml_publisher(self, publisher: MlStatePublisher) -> None:
+        """Late-bind the ML state publisher (created in engine.start())."""
+        self._ml_publisher = publisher
 
     async def handle_signal(
         self, signal, strategy_id: str, *, ml_penalty: float = 1.0,
@@ -100,6 +106,11 @@ class SignalService:
             config = self._strategy_configs.get(strategy_id)
             order = self._stamp_algo_id(order, config)
 
+            # Track penalty components for inference recording
+            _regime_penalty = 1.0
+            _corr_penalty = 1.0
+            _combined_penalty = ml_penalty
+
             pm = self._position_managers.get(strategy_id)
             if pm and order.quantity == 0:
                 cached = self._indicator_cache.get(signal.symbol, {})
@@ -131,8 +142,10 @@ class SignalService:
                 signal_regime = self._regime_detector.get_regime(signal.symbol)
                 if signal_regime == MarketRegime.CRISIS:
                     combined_penalty *= 0.5
+                    _regime_penalty = 0.5
                 elif signal_regime == MarketRegime.HIGH_VOL_RANGE:
                     combined_penalty *= 0.75
+                    _regime_penalty = 0.75
 
                 current_positions = {
                     sid: [pos.symbol for pos in pm_.open_positions]
@@ -142,8 +155,10 @@ class SignalService:
                 corr_penalty = self._correlation_monitor.get_penalty(
                     signal.symbol, current_positions,
                 )
+                _corr_penalty = corr_penalty
                 if corr_penalty < 1.0:
                     combined_penalty *= corr_penalty
+                _combined_penalty = combined_penalty
 
                 if combined_penalty < 1.0:
                     qty = max(1, int(qty * combined_penalty))
@@ -190,6 +205,24 @@ class SignalService:
                 confidence=getattr(signal, "confidence", 0.0),
                 metadata={"regime": self._regime_detector.get_regime(signal.symbol).value},
             )
+
+            # Publish inference record for ML Dashboard
+            if self._ml_publisher:
+                try:
+                    await self._ml_publisher.record_inference(
+                        strategy_id=strategy_id,
+                        symbol=signal.symbol,
+                        signal_type=signal.signal_type.value if hasattr(signal.signal_type, "value") else str(signal.signal_type),
+                        model_score=getattr(signal, "confidence", 0.0),
+                        anomaly_penalty=ml_penalty,
+                        drift_penalty=ml_penalty,
+                        regime_penalty=_regime_penalty,
+                        correlation_penalty=_corr_penalty,
+                        final_confidence=_combined_penalty,
+                        quantity=order.quantity,
+                    )
+                except Exception:
+                    logger.debug("ML inference record publish failed", exc_info=True)
 
             if self._order_publisher:
                 published = await self._order_publisher.publish_order(order)
