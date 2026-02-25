@@ -3,17 +3,31 @@ import { useParams, useNavigate } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { strategiesApi, orchestratorApi, tradingApi } from "@/lib/api";
 import type { Strategy, Position } from "@/lib/types";
-import { Button, Card, Badge, Table } from "@/components/ui";
-import { ArrowLeft, Play, Square, Pause, RotateCcw, Activity } from "lucide-react";
-import PinChallenge from "@/components/forms/PinChallenge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import { Separator } from "@/components/ui/separator";
+import { Skeleton } from "@/components/ui/skeleton";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import {
+  ArrowLeft, Play, Square, Pause, RotateCcw, Activity, Loader2,
+} from "lucide-react";
+import { cn } from "@/lib/utils";
+import { formatINR } from "@/lib/formatters";
 import EquityCurve from "@/components/charts/EquityCurve";
+import PinChallenge from "@/components/forms/PinChallenge";
 
 export default function StrategyDetailPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-
-  // PIN challenge state
   const [pinOpen, setPinOpen] = useState(false);
   const [pinAction, setPinAction] = useState<"deploy" | "undeploy" | null>(null);
 
@@ -22,7 +36,6 @@ export default function StrategyDetailPage() {
     queryFn: () => strategiesApi.get(id!),
     enabled: !!id,
   });
-
   const { data: positionsRes } = useQuery({
     queryKey: ["positions"],
     queryFn: () => tradingApi.listPositions(),
@@ -34,21 +47,17 @@ export default function StrategyDetailPage() {
   };
 
   const deployMutation = useMutation({
-    mutationFn: (pin: string) =>
-      orchestratorApi.deploy({ strategy_id: id! }, pin),
+    mutationFn: (pin: string) => orchestratorApi.deploy({ strategy_id: id! }, pin),
     onSuccess: invalidateStrategy,
   });
-
   const undeployMutation = useMutation({
     mutationFn: (pin: string) => orchestratorApi.undeploy(id!, pin),
     onSuccess: invalidateStrategy,
   });
-
   const pauseMutation = useMutation({
     mutationFn: () => orchestratorApi.pause(id!),
     onSuccess: invalidateStrategy,
   });
-
   const resumeMutation = useMutation({
     mutationFn: () => orchestratorApi.resume(id!),
     onSuccess: invalidateStrategy,
@@ -59,245 +68,218 @@ export default function StrategyDetailPage() {
     setPinOpen(true);
   }, []);
 
-  const handlePinSubmit = useCallback(
-    (pin: string) => {
-      setPinOpen(false);
-      if (pinAction === "deploy") deployMutation.mutate(pin);
-      if (pinAction === "undeploy") undeployMutation.mutate(pin);
-      setPinAction(null);
-    },
-    [pinAction, deployMutation, undeployMutation],
-  );
+  const handlePinSubmit = useCallback((pin: string) => {
+    setPinOpen(false);
+    if (pinAction === "deploy") deployMutation.mutate(pin);
+    if (pinAction === "undeploy") undeployMutation.mutate(pin);
+    setPinAction(null);
+  }, [pinAction, deployMutation, undeployMutation]);
 
   const strategy: Strategy | null = strategyRes?.data ?? null;
   const positions: Position[] = positionsRes?.data ?? [];
-
   const strategyPositions = strategy
-    ? positions.filter(
-        (p) =>
-          Array.isArray(strategy.symbols) &&
-          strategy.symbols.includes(p.symbol)
-      )
+    ? positions.filter((p) => Array.isArray(strategy.symbols) && strategy.symbols.includes(p.symbol))
     : [];
 
   if (!id) {
     return (
       <div className="p-6">
-        <p className="text-red-500">Invalid strategy ID</p>
-        <Button variant="secondary" onClick={() => navigate("/strategies")}>
+        <p className="text-destructive">Invalid strategy ID</p>
+        <Button variant="outline" onClick={() => navigate("/strategies")} className="mt-4">
           Back to Strategies
         </Button>
       </div>
     );
   }
 
-  if (isLoading || !strategy) {
+  if (isLoading) {
     return (
-      <div className="min-h-screen bg-surface-900 p-6">
-        <p className="text-slate-400">
-          {isLoading ? "Loading…" : "Strategy not found"}
-        </p>
-        <Button
-          variant="secondary"
-          className="mt-4"
-          onClick={() => navigate("/strategies")}
-        >
-          <ArrowLeft className="h-4 w-4" aria-hidden />
+      <div className="space-y-4">
+        <Skeleton className="h-10 w-80" />
+        <Skeleton className="h-48 w-full" />
+        <Skeleton className="h-60 w-full" />
+      </div>
+    );
+  }
+
+  if (!strategy) {
+    return (
+      <div className="space-y-4">
+        <p className="text-muted-foreground">Strategy not found</p>
+        <Button variant="outline" onClick={() => navigate("/strategies")}>
+          <ArrowLeft className="mr-2 h-4 w-4" />
           Back to Strategies
         </Button>
       </div>
     );
   }
-
-  const positionColumns = [
-    { key: "symbol", label: "Symbol", render: (r: Position) => r.symbol },
-    {
-      key: "side",
-      label: "Side",
-      render: (r: Position) => (
-        <span
-          className={
-            r.side === "long" ? "text-emerald-500" : "text-red-500"
-          }
-        >
-          {r.side}
-        </span>
-      ),
-    },
-    { key: "quantity", label: "Qty", render: (r: Position) => r.quantity },
-    {
-      key: "avg_price",
-      label: "Avg Entry",
-      render: (r: Position) => (
-        <span className="font-mono-price">{r.avg_price}</span>
-      ),
-    },
-    {
-      key: "ltp",
-      label: "LTP",
-      render: (r: Position) => (
-        <span className="font-mono-price">{r.ltp ?? "—"}</span>
-      ),
-    },
-    {
-      key: "pnl",
-      label: "P&L",
-      render: (r: Position) => {
-        const pnl = r.pnl ?? 0;
-        const cls = pnl >= 0 ? "text-emerald-500" : "text-red-500";
-        return (
-          <span className={`font-mono-price ${cls}`}>
-            {pnl >= 0 ? `+${pnl.toFixed(2)}` : pnl.toFixed(2)}
-          </span>
-        );
-      },
-    },
-  ];
 
   return (
-    <div className="min-h-screen bg-surface-900">
-      <header className="flex items-center justify-between border-b border-slate-700/50 px-6 py-4">
-        <div className="flex items-center gap-4">
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => navigate("/strategies")}
-            aria-label="Back"
-          >
+    <div className="space-y-6">
+      {/* Header */}
+      <div className="flex items-center justify-between">
+        <div className="flex items-center gap-3">
+          <Button variant="ghost" size="icon" onClick={() => navigate("/strategies")}>
             <ArrowLeft className="h-5 w-5" />
           </Button>
-          <h1 className="text-xl font-semibold text-slate-100">{strategy.name}</h1>
-          <Badge variant={strategy.enabled ? "active" : "stopped"}>
+          <div>
+            <h1 className="text-xl font-semibold">{strategy.name}</h1>
+            <p className="text-sm text-muted-foreground capitalize">
+              {(strategy.strategy_type ?? strategy.type ?? "—").replace(/_/g, " ")}
+            </p>
+          </div>
+          <Badge variant={strategy.enabled ? "default" : "secondary"}>
             {strategy.enabled ? "Active" : "Stopped"}
           </Badge>
         </div>
         <div className="flex items-center gap-2">
-          <Button
-            variant="primary"
-            size="sm"
-            onClick={() => requestPin("deploy")}
-            loading={deployMutation.isPending}
-          >
-            <Play className="h-4 w-4" aria-hidden />
+          <Button size="sm" onClick={() => requestPin("deploy")} disabled={deployMutation.isPending}>
+            {deployMutation.isPending ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : <Play className="mr-1 h-3.5 w-3.5" />}
             Deploy
           </Button>
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => pauseMutation.mutate()}
-            loading={pauseMutation.isPending}
-          >
-            <Pause className="h-4 w-4" aria-hidden />
+          <Button variant="outline" size="sm" onClick={() => pauseMutation.mutate()} disabled={pauseMutation.isPending}>
+            <Pause className="mr-1 h-3.5 w-3.5" />
             Pause
           </Button>
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => resumeMutation.mutate()}
-            loading={resumeMutation.isPending}
-          >
-            <RotateCcw className="h-4 w-4" aria-hidden />
+          <Button variant="outline" size="sm" onClick={() => resumeMutation.mutate()} disabled={resumeMutation.isPending}>
+            <RotateCcw className="mr-1 h-3.5 w-3.5" />
             Resume
           </Button>
-          <Button
-            variant="danger"
-            size="sm"
-            onClick={() => requestPin("undeploy")}
-            loading={undeployMutation.isPending}
-          >
-            <Square className="h-4 w-4" aria-hidden />
+          <Button variant="destructive" size="sm" onClick={() => requestPin("undeploy")} disabled={undeployMutation.isPending}>
+            {undeployMutation.isPending ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : <Square className="mr-1 h-3.5 w-3.5" />}
             Undeploy
           </Button>
         </div>
-      </header>
+      </div>
 
-      <main className="p-6 space-y-6">
-        <Card title="Config">
-          <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+      <Separator />
+
+      {/* Config */}
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-sm font-medium">Configuration</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <dl className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
-              <dt className="text-xs font-medium uppercase text-slate-400">
-                Type
-              </dt>
-              <dd className="mt-0.5 text-slate-200 capitalize">
-                {strategy.strategy_type?.replace(/_/g, " ") ?? "—"}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-xs font-medium uppercase text-slate-400">
-                Symbols
-              </dt>
-              <dd className="mt-0.5 text-slate-200">
-                {Array.isArray(strategy.symbols)
-                  ? strategy.symbols.join(", ")
-                  : "—"}
+              <dt className="text-xs font-medium uppercase text-muted-foreground">Symbols</dt>
+              <dd className="mt-1 flex flex-wrap gap-1">
+                {Array.isArray(strategy.symbols) ? strategy.symbols.map((sym) => (
+                  <Badge key={sym} variant="secondary">{sym}</Badge>
+                )) : <span className="text-muted-foreground">—</span>}
               </dd>
             </div>
             <div className="sm:col-span-2">
-              <dt className="text-xs font-medium uppercase text-slate-400">
-                Parameters
-              </dt>
-              <dd className="mt-0.5">
-                <pre className="overflow-x-auto rounded-lg bg-surface-700/50 p-3 text-sm text-slate-300">
-                  {JSON.stringify(strategy.params ?? {}, null, 2)}
+              <dt className="text-xs font-medium uppercase text-muted-foreground">Parameters</dt>
+              <dd className="mt-1">
+                <pre className="overflow-x-auto rounded-lg bg-muted/50 p-3 text-sm">
+                  {JSON.stringify(strategy.params ?? strategy.parameters ?? {}, null, 2)}
                 </pre>
               </dd>
             </div>
           </dl>
-        </Card>
+        </CardContent>
+      </Card>
 
-        <Card title="P&L Curve">
+      {/* Equity Curve */}
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-sm font-medium">P&L Curve</CardTitle>
+        </CardHeader>
+        <CardContent>
           {strategyPositions.length > 0 ? (
             <EquityCurve
               data={strategyPositions.map((p, i) => ({
                 time: new Date(Date.now() - (strategyPositions.length - i) * 86400000)
                   .toISOString()
                   .slice(0, 10),
-                value: (p.pnl ?? 0),
+                value: p.pnl ?? 0,
               }))}
               height={240}
             />
           ) : (
-            <div className="flex h-60 flex-col items-center justify-center gap-2 rounded-lg bg-surface-700/30 text-slate-500">
+            <div className="flex h-48 flex-col items-center justify-center gap-2 rounded-lg bg-muted/30 text-muted-foreground">
               <Activity className="h-8 w-8 opacity-40" />
-              <span>Deploy the strategy to see P&L data</span>
+              <span className="text-sm">Deploy the strategy to see P&L data</span>
             </div>
           )}
-        </Card>
+        </CardContent>
+      </Card>
 
-        <Card title="Active Positions">
-          <Table
-            columns={positionColumns}
-            data={strategyPositions}
-            emptyMessage="No active positions for this strategy"
-          />
-        </Card>
+      {/* Positions */}
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-sm font-medium">Active Positions</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Symbol</TableHead>
+                <TableHead>Side</TableHead>
+                <TableHead className="text-right">Qty</TableHead>
+                <TableHead className="text-right">Avg Entry</TableHead>
+                <TableHead className="text-right">LTP</TableHead>
+                <TableHead className="text-right">P&L</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {strategyPositions.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={6} className="py-8 text-center text-muted-foreground">
+                    No active positions
+                  </TableCell>
+                </TableRow>
+              ) : strategyPositions.map((p) => {
+                const pnl = p.pnl ?? 0;
+                return (
+                  <TableRow key={p.symbol}>
+                    <TableCell className="font-medium">{p.symbol}</TableCell>
+                    <TableCell>
+                      <span className={p.side === "long" ? "text-profit font-medium" : "text-loss font-medium"}>
+                        {p.side}
+                      </span>
+                    </TableCell>
+                    <TableCell className="text-right font-mono">{p.quantity}</TableCell>
+                    <TableCell className="text-right font-mono">{p.avg_price ?? "—"}</TableCell>
+                    <TableCell className="text-right font-mono">{p.ltp ?? "—"}</TableCell>
+                    <TableCell className={cn("text-right font-mono font-medium", pnl >= 0 ? "text-profit" : "text-loss")}>
+                      {pnl >= 0 ? "+" : ""}{formatINR(pnl)}
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
+            </TableBody>
+          </Table>
+        </CardContent>
+      </Card>
 
-        <Card title="Signal Log">
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="border-b border-slate-700/50 text-left text-xs font-medium uppercase text-slate-400">
-                  <th className="px-3 py-2">Time</th>
-                  <th className="px-3 py-2">Symbol</th>
-                  <th className="px-3 py-2">Signal</th>
-                  <th className="px-3 py-2">Confidence</th>
-                  <th className="px-3 py-2">Price</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr>
-                  <td
-                    colSpan={5}
-                    className="px-3 py-8 text-center text-slate-500"
-                  >
-                    Signals will appear here once the strategy is deployed and generating signals
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        </Card>
-      </main>
+      {/* Signal Log placeholder */}
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-sm font-medium">Signal Log</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Time</TableHead>
+                <TableHead>Symbol</TableHead>
+                <TableHead>Signal</TableHead>
+                <TableHead className="text-right">Confidence</TableHead>
+                <TableHead className="text-right">Price</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              <TableRow>
+                <TableCell colSpan={5} className="py-8 text-center text-muted-foreground">
+                  Signals will appear once the strategy is deployed
+                </TableCell>
+              </TableRow>
+            </TableBody>
+          </Table>
+        </CardContent>
+      </Card>
 
       <PinChallenge
         open={pinOpen}

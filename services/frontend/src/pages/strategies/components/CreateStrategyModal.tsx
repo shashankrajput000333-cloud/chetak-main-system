@@ -1,7 +1,25 @@
-import { useState, FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { strategiesApi } from "@/lib/api";
-import { Button, Modal, Input, Select } from "@/components/ui";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Loader2 } from "lucide-react";
 
 const STRATEGY_TYPES = [
   { value: "momentum", label: "Momentum" },
@@ -15,10 +33,7 @@ export interface CreateStrategyModalProps {
   onClose: () => void;
 }
 
-export default function CreateStrategyModal({
-  open,
-  onClose,
-}: CreateStrategyModalProps) {
+export default function CreateStrategyModal({ open, onClose }: CreateStrategyModalProps) {
   const queryClient = useQueryClient();
   const [name, setName] = useState("");
   const [strategyType, setStrategyType] = useState("momentum");
@@ -37,9 +52,7 @@ export default function CreateStrategyModal({
       resetForm();
     },
     onError: (err: { response?: { data?: { detail?: string } } }) => {
-      setError(
-        err?.response?.data?.detail ?? "Failed to create strategy"
-      );
+      setError(err?.response?.data?.detail ?? "Failed to create strategy");
     },
   });
 
@@ -57,10 +70,7 @@ export default function CreateStrategyModal({
     e.preventDefault();
     setError("");
 
-    const symbols = symbolsStr
-      .split(",")
-      .map((s) => s.trim())
-      .filter(Boolean);
+    const symbols = symbolsStr.split(",").map((s) => s.trim()).filter(Boolean);
     if (symbols.length === 0) {
       setError("At least one symbol is required");
       return;
@@ -83,99 +93,121 @@ export default function CreateStrategyModal({
       if (!Number.isNaN(risk)) params.max_risk_per_trade_pct = risk;
     }
 
-    const riskBudget = initialCapital
-      ? parseFloat(initialCapital)
-      : 50_000;
-
     createMutation.mutate({
       name,
       strategy_type: strategyType,
       symbols,
       params,
-      risk_budget: riskBudget,
+      risk_budget: initialCapital ? parseFloat(initialCapital) : 50_000,
     });
   }
 
   return (
-    <Modal
-      open={open}
-      onClose={onClose}
-      title="Create Strategy"
-      size="lg"
-      actions={
-        <>
-          <Button variant="secondary" onClick={onClose}>
+    <Dialog open={open} onOpenChange={(isOpen) => { if (!isOpen) { onClose(); resetForm(); } }}>
+      <DialogContent className="sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle>Create Strategy</DialogTitle>
+          <DialogDescription>
+            Configure a new trading strategy with symbols and parameters.
+          </DialogDescription>
+        </DialogHeader>
+
+        <form id="create-strategy-form" onSubmit={handleSubmit} className="space-y-4">
+          <div className="space-y-1.5">
+            <Label htmlFor="strat-name">Name</Label>
+            <Input
+              id="strat-name"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="Strategy name"
+              required
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <Label>Type</Label>
+            <Select value={strategyType} onValueChange={setStrategyType}>
+              <SelectTrigger>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {STRATEGY_TYPES.map((t) => (
+                  <SelectItem key={t.value} value={t.value}>{t.label}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="symbols">Symbols</Label>
+            <Input
+              id="symbols"
+              value={symbolsStr}
+              onChange={(e) => setSymbolsStr(e.target.value)}
+              placeholder="NIFTY, RELIANCE, TCS (comma-separated)"
+              required
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="params">Parameters (JSON)</Label>
+            <textarea
+              id="params"
+              value={paramsJson}
+              onChange={(e) => setParamsJson(e.target.value)}
+              placeholder='{"ema_fast": 9, "ema_slow": 21}'
+              rows={3}
+              className="flex w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm shadow-sm placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-1.5">
+              <Label htmlFor="capital">Initial Capital</Label>
+              <Input
+                id="capital"
+                type="number"
+                value={initialCapital}
+                onChange={(e) => setInitialCapital(e.target.value)}
+                placeholder="100000"
+                min={1}
+                step={1000}
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="risk-pct">Max Risk/Trade %</Label>
+              <Input
+                id="risk-pct"
+                type="number"
+                value={maxRiskPerTrade}
+                onChange={(e) => setMaxRiskPerTrade(e.target.value)}
+                placeholder="2"
+                min={0}
+                max={100}
+                step={0.1}
+              />
+            </div>
+          </div>
+
+          {error && (
+            <p className="text-sm text-destructive" role="alert">{error}</p>
+          )}
+        </form>
+
+        <DialogFooter>
+          <Button variant="outline" onClick={() => { onClose(); resetForm(); }}>
             Cancel
           </Button>
           <Button
-            onClick={handleSubmit}
-            loading={createMutation.isPending}
             type="submit"
             form="create-strategy-form"
+            disabled={createMutation.isPending}
           >
+            {createMutation.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
             Create
           </Button>
-        </>
-      }
-    >
-      <form id="create-strategy-form" onSubmit={handleSubmit} className="space-y-4">
-        <Input
-          label="Name"
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          placeholder="Strategy name"
-          required
-        />
-        <Select
-          label="Type"
-          options={STRATEGY_TYPES}
-          value={strategyType}
-          onChange={(e) => setStrategyType(e.target.value)}
-        />
-        <Input
-          label="Symbols"
-          value={symbolsStr}
-          onChange={(e) => setSymbolsStr(e.target.value)}
-          placeholder="NIFTY, RELIANCE, TCS (comma-separated)"
-          required
-        />
-        <div>
-          <label className="mb-1.5 block text-sm font-medium text-slate-200">
-            Parameters (JSON)
-          </label>
-          <textarea
-            value={paramsJson}
-            onChange={(e) => setParamsJson(e.target.value)}
-            placeholder='{"ema_fast": 9, "ema_slow": 21}'
-            rows={4}
-            className="w-full rounded-lg border border-slate-700 bg-surface-800 px-3 py-2.5 text-slate-200 placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-          />
-        </div>
-        <Input
-          label="Initial Capital"
-          type="number"
-          value={initialCapital}
-          onChange={(e) => setInitialCapital(e.target.value)}
-          placeholder="100000"
-          min={1}
-          step={1000}
-        />
-        <Input
-          label="Max Risk Per Trade %"
-          type="number"
-          value={maxRiskPerTrade}
-          onChange={(e) => setMaxRiskPerTrade(e.target.value)}
-          placeholder="2"
-          min={0}
-          max={100}
-          step={0.1}
-        />
-        {error && (
-          <p className="text-sm text-red-500" role="alert">
-            {error}
-          </p>
-        )}
-      </form>
-    </Modal>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }

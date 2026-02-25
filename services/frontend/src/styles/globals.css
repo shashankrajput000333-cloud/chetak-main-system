@@ -1,0 +1,98 @@
+@import url("https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap");
+
+@import "tailwindcss";
+
+@import "tw-animate-css";
+
+@import "shadcn/tailwind.css";
+
+@config "../../tailwind.config.js";
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+  --color-background: #0a0a0f;
+  --color-foreground: #e4e4ec;
+  --color-card: #111118;
+  --color-card-foreground: #e4e4ec;
+  --color-popover: #111118;
+  --color-popover-foreground: #e4e4ec;
+  --color-primary: #6366f1;
+  --color-primary-foreground: #ffffff;
+  --color-secondary: #1a1a24;
+  --color-secondary-foreground: #e4e4ec;
+  --color-muted: #1a1a24;
+  --color-muted-foreground: #a0a0b0;
+  --color-accent: #1a1a24;
+  --color-accent-foreground: #e4e4ec;
+  --color-destructive: #ff1744;
+  --color-destructive-foreground: #ffffff;
+  --color-border: #2a2a38;
+  --color-input: #2a2a38;
+  --color-ring: #6366f1;
+  --color-chart-1: #6366f1;
+  --color-chart-2: #00c853;
+  --color-chart-3: #ff1744;
+  --color-chart-4: #f59e0b;
+  --color-chart-5: #0ea5e9;
+  --radius: 0.5rem;
+
+  /* Trading-specific tokens */
+  --color-profit: #00c853;
+  --color-profit-foreground: #ffffff;
+  --color-loss: #ff1744;
+  --color-loss-foreground: #ffffff;
+  --color-warn: #f59e0b;
+  --color-info: #0ea5e9;
+
+  /* Sidebar */
+  --color-sidebar: #0d0d14;
+  --color-sidebar-foreground: #a0a0b0;
+  --color-sidebar-primary: #6366f1;
+  --color-sidebar-primary-foreground: #ffffff;
+  --color-sidebar-accent: #1a1a24;
+  --color-sidebar-accent-foreground: #e4e4ec;
+  --color-sidebar-border: #2a2a38;
+  --color-sidebar-ring: #6366f1;
+
+  /* Radius scale */
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --radius-2xl: calc(var(--radius) + 8px);
+  --radius-3xl: calc(var(--radius) + 12px);
+  --radius-4xl: calc(var(--radius) + 16px);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+
+  body {
+    @apply bg-background text-foreground antialiased;
+    font-family: "Inter", system-ui, sans-serif;
+  }
+
+  /* Scrollbar styling for dark theme */
+  ::-webkit-scrollbar {
+    @apply w-2 h-2;
+  }
+  ::-webkit-scrollbar-track {
+    @apply bg-background;
+  }
+  ::-webkit-scrollbar-thumb {
+    @apply bg-muted-foreground/20 rounded-full;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    @apply bg-muted-foreground/30;
+  }
+}
+
+@layer components {
+  .font-mono-price {
+    font-family: "JetBrains Mono", "Fira Code", monospace;
+    font-variant-numeric: tabular-nums;
+  }
+}

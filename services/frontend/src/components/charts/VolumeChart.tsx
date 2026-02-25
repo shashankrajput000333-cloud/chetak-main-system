@@ -1,10 +1,10 @@
 import { useEffect, useRef } from "react";
 import {
   createChart,
-  IChartApi,
-  ISeriesApi,
-  HistogramData,
-  ColorType,
+  HistogramSeries,
+  type IChartApi,
+  type ISeriesApi,
+  type HistogramData,
 } from "lightweight-charts";
 import { useMarketStore } from "@/stores/marketStore";
 
@@ -19,127 +19,80 @@ export default function VolumeChart({ symbol, height = 150 }: VolumeChartProps) 
   const seriesRef = useRef<ISeriesApi<"Histogram"> | null>(null);
   const resizeObserverRef = useRef<ResizeObserver | null>(null);
 
-  // Initialize chart
   useEffect(() => {
     if (!containerRef.current) return;
 
-    // Create chart with dark theme
     const chart = createChart(containerRef.current, {
       layout: {
-        background: { type: ColorType.Solid, color: "#0f172a" },
-        textColor: "#e2e8f0",
+        background: { color: "#0a0a0f" },
+        textColor: "#a0a0b0",
       },
       grid: {
-        vertLines: { color: "#1e293b" },
-        horzLines: { color: "#1e293b" },
+        vertLines: { color: "#2a2a38" },
+        horzLines: { color: "#2a2a38" },
       },
       width: containerRef.current.clientWidth,
-      height: height,
+      height,
       timeScale: {
         timeVisible: true,
         secondsVisible: false,
-        borderColor: "#1e293b",
+        borderColor: "#2a2a38",
       },
-      rightPriceScale: {
-        borderColor: "#1e293b",
-      },
+      rightPriceScale: { borderColor: "#2a2a38" },
       crosshair: {
-        vertLine: {
-          color: "#64748b",
-          width: 1,
-          style: 3, // Dashed
-          labelBackgroundColor: "#475569",
-        },
-        horzLine: {
-          color: "#64748b",
-          width: 1,
-          style: 3,
-          labelBackgroundColor: "#475569",
-        },
+        vertLine: { color: "#606070", width: 1, style: 3, labelBackgroundColor: "#1a1a24" },
+        horzLine: { color: "#606070", width: 1, style: 3, labelBackgroundColor: "#1a1a24" },
       },
     });
 
     chartRef.current = chart;
 
-    // Add histogram series for volume
-    const histogramSeries = chart.addHistogramSeries({
-      priceFormat: {
-        type: "volume",
-      },
-      priceScaleId: "", // Use default price scale
+    const histogramSeries = chart.addSeries(HistogramSeries, {
+      priceFormat: { type: "volume" },
+      priceScaleId: "",
     });
 
     seriesRef.current = histogramSeries;
 
-    // Setup resize observer for responsive sizing
     resizeObserverRef.current = new ResizeObserver((entries) => {
       if (entries.length === 0 || !chartRef.current) return;
-      const { width } = entries[0].contentRect;
-      chartRef.current.applyOptions({ width });
+      chartRef.current.applyOptions({ width: entries[0].contentRect.width });
     });
-
     resizeObserverRef.current.observe(containerRef.current);
 
-    // Subscribe to market store for live updates (imperative pattern)
+    const toVolumeData = (candles: ReturnType<typeof useMarketStore.getState>["candles"] extends Map<string, infer V> ? V : never) =>
+      (candles as { time: unknown; open: number; close: number; volume?: number }[]).map((c) => ({
+        time: c.time as HistogramData["time"],
+        value: c.volume ?? 0,
+        color: c.close >= c.open ? "#00c85340" : "#ff174440",
+      }));
+
     const unsubscribe = useMarketStore.subscribe((state) => {
       if (!seriesRef.current) return;
-
       const symbolCandles = state.candles.get(symbol);
       if (!symbolCandles || symbolCandles.length === 0) return;
-
-      // Convert candles to volume histogram data
-      const volumeData = symbolCandles.map((candle) => {
-        // Determine color based on price movement (up/down)
-        const isUp = candle.close >= candle.open;
-        const color = isUp ? "#10b981" : "#ef4444"; // Profit green / Loss red
-
-        return {
-          time: candle.time as HistogramData["time"],
-          value: candle.volume || 0,
-          color: color,
-        };
-      });
-
-      seriesRef.current.setData(volumeData);
+      seriesRef.current.setData(toVolumeData(symbolCandles));
     });
 
-    // Load initial data from store
     const initialCandles = useMarketStore.getState().getCandles(symbol);
     if (initialCandles.length > 0) {
-      const volumeData = initialCandles.map((candle) => {
-        const isUp = candle.close >= candle.open;
-        const color = isUp ? "#10b981" : "#ef4444";
-
-        return {
-          time: candle.time as HistogramData["time"],
-          value: candle.volume || 0,
-          color: color,
-        };
-      });
-
-      histogramSeries.setData(volumeData);
+      histogramSeries.setData(toVolumeData(initialCandles));
     }
 
-    // Cleanup
     return () => {
       unsubscribe();
-      if (resizeObserverRef.current && containerRef.current) {
-        resizeObserverRef.current.unobserve(containerRef.current);
-        resizeObserverRef.current.disconnect();
-      }
-      if (chartRef.current) {
-        chartRef.current.remove();
-      }
+      resizeObserverRef.current?.disconnect();
+      chartRef.current?.remove();
       chartRef.current = null;
       seriesRef.current = null;
       resizeObserverRef.current = null;
     };
-  }, [symbol, height]); // Re-initialize if symbol or height changes
+  }, [symbol, height]);
 
   return (
     <div
       ref={containerRef}
-      className="rounded-lg bg-slate-800"
+      className="rounded-lg bg-card"
       style={{ height: `${height}px` }}
     />
   );

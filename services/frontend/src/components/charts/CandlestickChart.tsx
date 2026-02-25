@@ -1,10 +1,10 @@
 import { useEffect, useRef } from "react";
 import {
   createChart,
-  IChartApi,
-  ISeriesApi,
-  CandlestickData,
-  ColorType,
+  CandlestickSeries,
+  type IChartApi,
+  type ISeriesApi,
+  type CandlestickData,
 } from "lightweight-charts";
 import { useMarketStore, type CandleData } from "@/stores/marketStore";
 
@@ -24,129 +24,101 @@ export default function CandlestickChart({
   const seriesRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
   const resizeObserverRef = useRef<ResizeObserver | null>(null);
 
-  // Initialize chart
   useEffect(() => {
     if (!containerRef.current) return;
 
-    // Create chart with dark theme
     const chart = createChart(containerRef.current, {
       layout: {
-        background: { type: ColorType.Solid, color: "#0f172a" },
-        textColor: "#e2e8f0",
+        background: { color: "#0a0a0f" },
+        textColor: "#a0a0b0",
       },
       grid: {
-        vertLines: { color: "#1e293b" },
-        horzLines: { color: "#1e293b" },
+        vertLines: { color: "#2a2a38" },
+        horzLines: { color: "#2a2a38" },
       },
       width: containerRef.current.clientWidth,
-      height: height,
+      height,
       timeScale: {
         timeVisible: true,
         secondsVisible: false,
-        borderColor: "#1e293b",
+        borderColor: "#2a2a38",
       },
-      rightPriceScale: {
-        borderColor: "#1e293b",
-      },
+      rightPriceScale: { borderColor: "#2a2a38" },
       crosshair: {
-        vertLine: {
-          color: "#64748b",
-          width: 1,
-          style: 3, // Dashed
-          labelBackgroundColor: "#475569",
-        },
-        horzLine: {
-          color: "#64748b",
-          width: 1,
-          style: 3,
-          labelBackgroundColor: "#475569",
-        },
+        vertLine: { color: "#606070", width: 1, style: 3, labelBackgroundColor: "#1a1a24" },
+        horzLine: { color: "#606070", width: 1, style: 3, labelBackgroundColor: "#1a1a24" },
       },
     });
 
     chartRef.current = chart;
 
-    // Add candlestick series
-    const candlestickSeries = chart.addCandlestickSeries({
-      upColor: "#10b981",
-      downColor: "#ef4444",
-      borderUpColor: "#10b981",
-      borderDownColor: "#ef4444",
-      wickUpColor: "#10b981",
-      wickDownColor: "#ef4444",
+    const candlestickSeries = chart.addSeries(CandlestickSeries, {
+      upColor: "#00c853",
+      downColor: "#ff1744",
+      borderUpColor: "#00c853",
+      borderDownColor: "#ff1744",
+      wickUpColor: "#00c853",
+      wickDownColor: "#ff1744",
     });
 
     seriesRef.current = candlestickSeries;
 
-    // Set initial data if provided
     if (initialData.length > 0) {
-      const formattedData = initialData.map((candle) => ({
-        time: candle.time as CandlestickData["time"],
-        open: candle.open,
-        high: candle.high,
-        low: candle.low,
-        close: candle.close,
-      }));
-      candlestickSeries.setData(formattedData);
+      candlestickSeries.setData(
+        initialData.map((c) => ({
+          time: c.time as CandlestickData["time"],
+          open: c.open,
+          high: c.high,
+          low: c.low,
+          close: c.close,
+        })),
+      );
     }
 
-    // Setup resize observer for responsive sizing
     resizeObserverRef.current = new ResizeObserver((entries) => {
       if (entries.length === 0 || !chartRef.current) return;
-      const { width } = entries[0].contentRect;
-      chartRef.current.applyOptions({ width });
+      chartRef.current.applyOptions({ width: entries[0].contentRect.width });
     });
-
     resizeObserverRef.current.observe(containerRef.current);
 
-    // Subscribe to market store for live updates (imperative pattern)
     const unsubscribe = useMarketStore.subscribe((state) => {
       if (!seriesRef.current) return;
-      
       const symbolCandles = state.candles.get(symbol);
       if (!symbolCandles || symbolCandles.length === 0) return;
-
-      // Update with latest candle data
-      const formattedData = symbolCandles.map((candle) => ({
-        time: candle.time as CandlestickData["time"],
-        open: candle.open,
-        high: candle.high,
-        low: candle.low,
-        close: candle.close,
-      }));
-
-      seriesRef.current.setData(formattedData);
+      seriesRef.current.setData(
+        symbolCandles.map((c) => ({
+          time: c.time as CandlestickData["time"],
+          open: c.open,
+          high: c.high,
+          low: c.low,
+          close: c.close,
+        })),
+      );
     });
 
-    // Cleanup
     return () => {
       unsubscribe();
-      if (resizeObserverRef.current && containerRef.current) {
-        resizeObserverRef.current.unobserve(containerRef.current);
-        resizeObserverRef.current.disconnect();
-      }
-      if (chartRef.current) {
-        chartRef.current.remove();
-      }
+      resizeObserverRef.current?.disconnect();
+      chartRef.current?.remove();
       chartRef.current = null;
       seriesRef.current = null;
       resizeObserverRef.current = null;
     };
-  }, [symbol, height]); // Re-initialize if symbol or height changes
+  }, [symbol, height, initialData]);
 
-  // Set initial data from store if not provided
   useEffect(() => {
     if (initialData.length === 0 && seriesRef.current) {
       const candles = useMarketStore.getState().getCandles(symbol);
       if (candles.length > 0) {
-        const formattedData = candles.map((candle) => ({
-          time: candle.time as CandlestickData["time"],
-          open: candle.open,
-          high: candle.high,
-          low: candle.low,
-          close: candle.close,
-        }));
-        seriesRef.current.setData(formattedData);
+        seriesRef.current.setData(
+          candles.map((c) => ({
+            time: c.time as CandlestickData["time"],
+            open: c.open,
+            high: c.high,
+            low: c.low,
+            close: c.close,
+          })),
+        );
       }
     }
   }, [symbol, initialData]);
@@ -154,7 +126,7 @@ export default function CandlestickChart({
   return (
     <div
       ref={containerRef}
-      className="rounded-lg bg-slate-800"
+      className="rounded-lg bg-card"
       style={{ height: `${height}px` }}
     />
   );

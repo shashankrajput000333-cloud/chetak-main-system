@@ -1,10 +1,12 @@
 import { Suspense, lazy } from "react";
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import { useAuthStore, type UserRole } from "@/stores/authStore";
+import { Skeleton } from "@/components/ui/skeleton";
 
-// Layouts
-const AppShell = lazy(() => import("@/layouts/AppShell"));
+// Layout
+const AppShell = lazy(() => import("@/components/layout/app-shell"));
 
 // Auth pages (no sidebar)
 const LoginPage = lazy(() => import("@/pages/auth/LoginPage"));
@@ -13,19 +15,27 @@ const RegisterPage = lazy(() => import("@/pages/auth/RegisterPage"));
 // App pages (with sidebar)
 const DashboardPage = lazy(() => import("@/pages/dashboard/DashboardPage"));
 const StrategiesPage = lazy(() => import("@/pages/strategies/StrategiesPage"));
-const StrategyDetailPage = lazy(() => import("@/pages/strategies/StrategyDetailPage"));
+const StrategyDetailPage = lazy(
+  () => import("@/pages/strategies/StrategyDetailPage"),
+);
 const TradingPage = lazy(() => import("@/pages/trading/TradingPage"));
 const BrokersPage = lazy(() => import("@/pages/brokers/BrokersPage"));
-const SimulationPage = lazy(() => import("@/pages/simulation/SimulationPage"));
-const OrchestratorPage = lazy(() => import("@/pages/orchestrator/OrchestratorPage"));
-
-// Stream 4: New pages (lazy-loaded)
+const SimulationPage = lazy(
+  () => import("@/pages/simulation/SimulationPage"),
+);
+const OrchestratorPage = lazy(
+  () => import("@/pages/orchestrator/OrchestratorPage"),
+);
 const OptionsPage = lazy(() => import("@/pages/options/OptionsPage"));
 const RiskPage = lazy(() => import("@/pages/risk/RiskPage"));
 const AnalyticsPage = lazy(() => import("@/pages/analytics/AnalyticsPage"));
-const MonteCarloPage = lazy(() => import("@/pages/montecarlo/MonteCarloPage"));
+const MonteCarloPage = lazy(
+  () => import("@/pages/montecarlo/MonteCarloPage"),
+);
 const ReportsPage = lazy(() => import("@/pages/reports/ReportsPage"));
-const WalkForwardPage = lazy(() => import("@/pages/walkforward/WalkForwardPage"));
+const WalkForwardPage = lazy(
+  () => import("@/pages/walkforward/WalkForwardPage"),
+);
 const AuditPage = lazy(() => import("@/pages/audit/AuditPage"));
 
 const queryClient = new QueryClient({
@@ -67,158 +77,163 @@ function RequireRole({
   return <>{children}</>;
 }
 
+function PageLoading() {
+  return (
+    <div className="flex min-h-screen items-center justify-center bg-background">
+      <div className="flex flex-col items-center gap-4">
+        <Skeleton className="h-8 w-48" />
+        <Skeleton className="h-4 w-32" />
+      </div>
+    </div>
+  );
+}
+
 export default function App() {
   return (
     <QueryClientProvider client={queryClient}>
-      <BrowserRouter>
-        <Suspense
-          fallback={
-            <div className="flex min-h-screen items-center justify-center bg-surface-900 text-slate-300">
-              Loading...
-            </div>
-          }
-        >
-          <Routes>
-            {/* Public auth routes — no sidebar */}
-            <Route
-              path="/login"
-              element={
-                <PublicRoute>
-                  <LoginPage />
-                </PublicRoute>
-              }
-            />
-            <Route
-              path="/register"
-              element={
-                <PublicRoute>
-                  <RegisterPage />
-                </PublicRoute>
-              }
-            />
-
-            {/* Protected app routes — with sidebar shell */}
-            <Route
-              element={
-                <ProtectedRoute>
-                  <AppShell />
-                </ProtectedRoute>
-              }
-            >
-              <Route index element={<DashboardPage />} />
+      <TooltipProvider delayDuration={300}>
+        <BrowserRouter>
+          <Suspense fallback={<PageLoading />}>
+            <Routes>
+              {/* Public auth routes — no sidebar */}
               <Route
-                path="strategies"
+                path="/login"
                 element={
-                  <RequireRole roles={["admin", "trader"]}>
-                    <StrategiesPage />
-                  </RequireRole>
+                  <PublicRoute>
+                    <LoginPage />
+                  </PublicRoute>
                 }
               />
               <Route
-                path="strategies/:id"
+                path="/register"
                 element={
-                  <RequireRole roles={["admin", "trader"]}>
-                    <StrategyDetailPage />
-                  </RequireRole>
-                }
-              />
-              <Route
-                path="trading"
-                element={
-                  <RequireRole roles={["admin", "trader"]}>
-                    <TradingPage />
-                  </RequireRole>
-                }
-              />
-              <Route
-                path="brokers"
-                element={
-                  <RequireRole roles={["admin"]}>
-                    <BrokersPage />
-                  </RequireRole>
-                }
-              />
-              <Route
-                path="simulation"
-                element={
-                  <RequireRole roles={["admin", "trader"]}>
-                    <SimulationPage />
-                  </RequireRole>
-                }
-              />
-              <Route
-                path="orchestrator"
-                element={
-                  <RequireRole roles={["admin"]}>
-                    <OrchestratorPage />
-                  </RequireRole>
+                  <PublicRoute>
+                    <RegisterPage />
+                  </PublicRoute>
                 }
               />
 
-              {/* Stream 4: New feature routes */}
+              {/* Protected app routes — with sidebar shell */}
               <Route
-                path="options"
                 element={
-                  <RequireRole roles={["admin", "trader"]}>
-                    <OptionsPage />
-                  </RequireRole>
+                  <ProtectedRoute>
+                    <AppShell />
+                  </ProtectedRoute>
                 }
-              />
-              <Route
-                path="risk"
-                element={
-                  <RequireRole roles={["admin", "trader"]}>
-                    <RiskPage />
-                  </RequireRole>
-                }
-              />
-              <Route
-                path="analytics"
-                element={
-                  <RequireRole roles={["admin", "trader"]}>
-                    <AnalyticsPage />
-                  </RequireRole>
-                }
-              />
-              <Route
-                path="monte-carlo"
-                element={
-                  <RequireRole roles={["admin", "trader"]}>
-                    <MonteCarloPage />
-                  </RequireRole>
-                }
-              />
-              <Route
-                path="reports"
-                element={
-                  <RequireRole roles={["admin"]}>
-                    <ReportsPage />
-                  </RequireRole>
-                }
-              />
-              <Route
-                path="walk-forward"
-                element={
-                  <RequireRole roles={["admin", "trader"]}>
-                    <WalkForwardPage />
-                  </RequireRole>
-                }
-              />
-              <Route
-                path="audit"
-                element={
-                  <RequireRole roles={["admin"]}>
-                    <AuditPage />
-                  </RequireRole>
-                }
-              />
-            </Route>
+              >
+                <Route index element={<DashboardPage />} />
+                <Route
+                  path="strategies"
+                  element={
+                    <RequireRole roles={["admin", "trader"]}>
+                      <StrategiesPage />
+                    </RequireRole>
+                  }
+                />
+                <Route
+                  path="strategies/:id"
+                  element={
+                    <RequireRole roles={["admin", "trader"]}>
+                      <StrategyDetailPage />
+                    </RequireRole>
+                  }
+                />
+                <Route
+                  path="trading"
+                  element={
+                    <RequireRole roles={["admin", "trader"]}>
+                      <TradingPage />
+                    </RequireRole>
+                  }
+                />
+                <Route
+                  path="brokers"
+                  element={
+                    <RequireRole roles={["admin"]}>
+                      <BrokersPage />
+                    </RequireRole>
+                  }
+                />
+                <Route
+                  path="simulation"
+                  element={
+                    <RequireRole roles={["admin", "trader"]}>
+                      <SimulationPage />
+                    </RequireRole>
+                  }
+                />
+                <Route
+                  path="orchestrator"
+                  element={
+                    <RequireRole roles={["admin"]}>
+                      <OrchestratorPage />
+                    </RequireRole>
+                  }
+                />
+                <Route
+                  path="options"
+                  element={
+                    <RequireRole roles={["admin", "trader"]}>
+                      <OptionsPage />
+                    </RequireRole>
+                  }
+                />
+                <Route
+                  path="risk"
+                  element={
+                    <RequireRole roles={["admin", "trader"]}>
+                      <RiskPage />
+                    </RequireRole>
+                  }
+                />
+                <Route
+                  path="analytics"
+                  element={
+                    <RequireRole roles={["admin", "trader"]}>
+                      <AnalyticsPage />
+                    </RequireRole>
+                  }
+                />
+                <Route
+                  path="monte-carlo"
+                  element={
+                    <RequireRole roles={["admin", "trader"]}>
+                      <MonteCarloPage />
+                    </RequireRole>
+                  }
+                />
+                <Route
+                  path="reports"
+                  element={
+                    <RequireRole roles={["admin"]}>
+                      <ReportsPage />
+                    </RequireRole>
+                  }
+                />
+                <Route
+                  path="walk-forward"
+                  element={
+                    <RequireRole roles={["admin", "trader"]}>
+                      <WalkForwardPage />
+                    </RequireRole>
+                  }
+                />
+                <Route
+                  path="audit"
+                  element={
+                    <RequireRole roles={["admin"]}>
+                      <AuditPage />
+                    </RequireRole>
+                  }
+                />
+              </Route>
 
-            {/* Catch-all */}
-            <Route path="*" element={<Navigate to="/" replace />} />
-          </Routes>
-        </Suspense>
-      </BrowserRouter>
+              {/* Catch-all */}
+              <Route path="*" element={<Navigate to="/" replace />} />
+            </Routes>
+          </Suspense>
+        </BrowserRouter>
+      </TooltipProvider>
     </QueryClientProvider>
   );
 }

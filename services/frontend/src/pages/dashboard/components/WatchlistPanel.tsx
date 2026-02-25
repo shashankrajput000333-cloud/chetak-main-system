@@ -1,45 +1,39 @@
 import { useState, useMemo } from "react";
-import { Card, Input, Button } from "@/components/ui";
-import { Plus, X } from "lucide-react";
-import { clsx } from "clsx";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Button } from "@/components/ui/button";
+import { ScrollArea } from "@/components/ui/scroll-area";
+import { Plus, X, Eye } from "lucide-react";
+import { cn } from "@/lib/utils";
 import { useMarketData } from "@/hooks/useMarketData";
 import { useMarketStore } from "@/stores/marketStore";
 
 const DEFAULT_SYMBOLS = [
-  "RELIANCE",
-  "TCS",
-  "INFY",
-  "HDFCBANK",
-  "ICICIBANK",
-  "SBIN",
-  "WIPRO",
-  "BAJFINANCE",
+  "RELIANCE", "TCS", "INFY", "HDFCBANK",
+  "ICICIBANK", "SBIN", "WIPRO", "BAJFINANCE",
 ];
 
 export default function WatchlistPanel() {
   const [symbols, setSymbols] = useState<string[]>(DEFAULT_SYMBOLS);
   const [newSymbol, setNewSymbol] = useState("");
 
-  // Subscribe to live ticks for all watchlist symbols
   useMarketData(symbols);
-
   const ticks = useMarketStore((s) => s.ticks);
 
   const watchlistItems = useMemo(
-    () =>
-      symbols.map((sym) => {
-        const tick = ticks.get(sym);
-        return {
-          symbol: sym,
-          ltp: tick?.ltp ?? 0,
-          change: 0, // change % is derived from tick stream; 0 when no history
-          hasLiveData: !!tick,
-        };
-      }),
+    () => symbols.map((sym) => {
+      const tick = ticks.get(sym);
+      return {
+        symbol: sym,
+        ltp: tick?.ltp ?? 0,
+        change: 0,
+        hasLiveData: !!tick,
+      };
+    }),
     [symbols, ticks],
   );
 
-  const handleAddSymbol = () => {
+  const handleAdd = () => {
     const sym = newSymbol.trim().toUpperCase();
     if (sym && !symbols.includes(sym)) {
       setSymbols((prev) => [...prev, sym]);
@@ -47,86 +41,80 @@ export default function WatchlistPanel() {
     setNewSymbol("");
   };
 
-  const handleRemoveSymbol = (sym: string) => {
-    setSymbols((prev) => prev.filter((s) => s !== sym));
-  };
-
   return (
-    <Card title="Watchlist">
-      {/* Add symbol input */}
-      <div className="mb-3 flex gap-2">
-        <Input
-          value={newSymbol}
-          onChange={(e) => setNewSymbol(e.target.value.toUpperCase())}
-          placeholder="Add symbol..."
-          className="text-sm"
-          onKeyDown={(e) => e.key === "Enter" && handleAddSymbol()}
-        />
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={handleAddSymbol}
-          disabled={!newSymbol.trim()}
-          aria-label="Add symbol"
-        >
-          <Plus className="h-4 w-4" />
-        </Button>
-      </div>
-
-      <div className="max-h-[400px] overflow-y-auto">
-        {watchlistItems.map((item) => (
-          <div
-            key={item.symbol}
-            className="group flex items-center justify-between border-b border-slate-700/50 py-2.5 last:border-0"
+    <Card className="flex h-full flex-col">
+      <CardHeader className="flex flex-row items-center justify-between pb-2">
+        <CardTitle className="text-sm font-medium text-muted-foreground">
+          <Eye className="mr-1.5 inline h-3.5 w-3.5" />
+          Watchlist
+        </CardTitle>
+        <span className="text-xs font-mono text-muted-foreground">{symbols.length}</span>
+      </CardHeader>
+      <CardContent className="flex flex-1 flex-col gap-2 pt-0">
+        {/* Add symbol */}
+        <div className="flex gap-1.5">
+          <Input
+            value={newSymbol}
+            onChange={(e) => setNewSymbol(e.target.value.toUpperCase())}
+            placeholder="Add symbol..."
+            className="h-8 text-sm"
+            onKeyDown={(e) => e.key === "Enter" && handleAdd()}
+          />
+          <Button
+            variant="ghost"
+            size="icon"
+            className="h-8 w-8 shrink-0"
+            onClick={handleAdd}
+            disabled={!newSymbol.trim()}
           >
-            <div className="flex items-center gap-2">
-              <span className="font-medium text-slate-200 text-sm">
-                {item.symbol}
-              </span>
-              {!item.hasLiveData && (
-                <span className="text-[10px] text-slate-500">offline</span>
-              )}
-            </div>
-            <div className="flex items-center gap-3">
-              <span className="font-mono-price text-sm text-slate-300">
-                {item.ltp > 0
-                  ? item.ltp.toLocaleString("en-IN", {
-                      minimumFractionDigits: 2,
-                      maximumFractionDigits: 2,
-                    })
-                  : "—"}
-              </span>
-              <span
-                className={clsx(
-                  "font-mono-price text-sm font-medium min-w-[52px] text-right",
-                  item.change > 0
-                    ? "text-emerald-500"
-                    : item.change < 0
-                      ? "text-red-500"
-                      : "text-slate-500",
-                )}
-              >
-                {item.change !== 0
-                  ? `${item.change >= 0 ? "+" : ""}${item.change.toFixed(2)}%`
-                  : "—"}
-              </span>
-              <button
-                className="opacity-0 group-hover:opacity-100 transition-opacity text-slate-500 hover:text-red-400"
-                onClick={() => handleRemoveSymbol(item.symbol)}
-                aria-label={`Remove ${item.symbol}`}
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          </div>
-        ))}
+            <Plus className="h-3.5 w-3.5" />
+          </Button>
+        </div>
 
-        {watchlistItems.length === 0 && (
-          <p className="py-6 text-center text-sm text-slate-500">
-            Add symbols to your watchlist
-          </p>
-        )}
-      </div>
+        {/* Symbol list */}
+        <ScrollArea className="flex-1">
+          {watchlistItems.map((item) => (
+            <div
+              key={item.symbol}
+              className="group flex items-center justify-between border-b border-border/30 py-2 last:border-0"
+            >
+              <div className="flex items-center gap-2">
+                <span className="text-sm font-medium">{item.symbol}</span>
+                {!item.hasLiveData && (
+                  <span className="text-[10px] text-muted-foreground">offline</span>
+                )}
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="font-mono text-sm tabular-nums">
+                  {item.ltp > 0
+                    ? item.ltp.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+                    : "—"}
+                </span>
+                <span className={cn(
+                  "min-w-[44px] text-right font-mono text-xs tabular-nums",
+                  item.change > 0 ? "text-profit" : item.change < 0 ? "text-loss" : "text-muted-foreground",
+                )}>
+                  {item.change !== 0
+                    ? `${item.change >= 0 ? "+" : ""}${item.change.toFixed(2)}%`
+                    : "—"}
+                </span>
+                <button
+                  className="opacity-0 group-hover:opacity-100 transition-opacity text-muted-foreground hover:text-loss"
+                  onClick={() => setSymbols((prev) => prev.filter((s) => s !== item.symbol))}
+                  aria-label={`Remove ${item.symbol}`}
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </div>
+            </div>
+          ))}
+          {watchlistItems.length === 0 && (
+            <p className="py-6 text-center text-sm text-muted-foreground">
+              Add symbols to your watchlist
+            </p>
+          )}
+        </ScrollArea>
+      </CardContent>
     </Card>
   );
 }
