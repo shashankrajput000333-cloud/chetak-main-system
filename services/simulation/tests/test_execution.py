@@ -4,16 +4,13 @@ from __future__ import annotations
 import pytest
 
 from src.execution.market_impact import (
-    ImpactEstimate,
     SquareRootImpactModel,
     VolumeProfileImpact,
 )
 from src.execution.smart_executor import (
     ExecutionAlgo,
-    ExecutionPlan,
     SmartExecutor,
 )
-
 
 # ── Market Impact Model ─────────────────────────────────────
 
