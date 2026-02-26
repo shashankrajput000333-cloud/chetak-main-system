@@ -134,21 +134,20 @@ export interface BacktestConfig {
 }
 
 export interface BacktestResult {
-  id?: string;
+  backtest_id?: string;
+  strategy_name?: string;
   status?: string;
-  sharpe_ratio?: number;
-  max_drawdown?: number;
-  win_rate?: number;
-  num_trades?: number;
-  total_return?: number;
   metrics?: {
-    sharpe_ratio?: number;
-    max_drawdown_pct?: number;
-    win_rate_pct?: number;
+    total_pnl?: number;
     total_trades?: number;
-    net_pnl?: number;
-    total_return_pct?: number;
+    win_rate?: number;
+    sharpe_ratio?: number;
+    sortino_ratio?: number;
+    max_drawdown?: number;
+    profit_factor?: number;
+    elapsed_ms?: number;
   };
+  message?: string;
   equity_curve?: { timestamp: string; equity: number }[];
 }
 

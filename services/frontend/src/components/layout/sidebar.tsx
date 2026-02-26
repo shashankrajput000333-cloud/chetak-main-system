@@ -24,6 +24,7 @@ import {
   FileText,
   ScrollText,
   BrainCircuit,
+  BookOpen,
   MessageSquareMore,
   PanelLeftClose,
   PanelLeft,
@@ -62,6 +63,7 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       { icon: ShieldAlert, label: "Risk", path: "/risk" },
       { icon: BarChart3, label: "Analytics", path: "/analytics" },
+      { icon: BookOpen, label: "Trade Journal", path: "/journal" },
       { icon: Calculator, label: "Options", path: "/options" },
       { icon: BrainCircuit, label: "ML Dashboard", path: "/ml" },
     ],

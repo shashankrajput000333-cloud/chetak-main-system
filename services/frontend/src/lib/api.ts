@@ -206,11 +206,50 @@ export const simulationApi = {
   runBacktest: (data: Record<string, unknown>) =>
     api.post<BacktestResult>("/backtest/run", data),
   startPaperTrading: (data: Record<string, unknown>) =>
-    api.post<{ session_id: string }>("/paper-trading/start", data),
+    api.post<{
+      session_id: string;
+      status: string;
+      strategy: string;
+      symbols: string[];
+    }>("/paper-trading/start", data),
   stopPaperTrading: (sessionId: string) =>
-    api.post<{ status: string }>("/paper-trading/stop", { session_id: sessionId }),
-  listPaperSessions: (status?: string) =>
-    api.get<Array<Record<string, unknown>>>("/paper-trading/", { params: status ? { status } : undefined }),
+    api.post<{
+      session_id: string;
+      status: string;
+      total_pnl: number;
+      total_fees: number;
+      trade_count: number;
+      max_drawdown_pct: number;
+      final_equity: number;
+    }>(`/paper-trading/${sessionId}/stop`),
+  getPaperStatus: (sessionId: string) =>
+    api.get<{
+      session_id: string;
+      running: boolean;
+      equity: number;
+      available_capital: number;
+      total_pnl: number;
+      total_fees: number;
+      trade_count: number;
+      open_positions: number;
+      max_drawdown_pct: number;
+      tick_count: number;
+      signal_count: number;
+    }>(`/paper-trading/${sessionId}/status`),
+  getPaperPortfolio: (sessionId: string) =>
+    api.get<{
+      session_id: string;
+      positions: Array<{
+        symbol: string;
+        side: string;
+        quantity: number;
+        avg_price: number;
+        unrealized_pnl: number;
+        realized_pnl: number;
+      }>;
+    }>(`/paper-trading/${sessionId}/portfolio`),
+  listPaperSessions: () =>
+    api.get<Array<Record<string, unknown>>>("/paper-trading/sessions"),
   runScan: (data: Record<string, unknown>) =>
     api.post<{ results: Array<Record<string, unknown>> }>("/scanner/run", data),
 };

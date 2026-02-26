@@ -17,6 +17,7 @@ import {
   Clock,
   Gauge,
   CalendarDays,
+  Globe,
 } from "lucide-react";
 
 export type WidgetCategory = "overview" | "trading" | "analytics" | "risk" | "market";
@@ -262,6 +263,23 @@ export const widgetRegistry = new Map<string, WidgetDefinition>([
       component: lazy(() =>
         import("./widgets/pnl-calendar").then((m) => ({
           default: m.PnlCalendar,
+        })),
+      ),
+    },
+  ],
+  [
+    "market-overview",
+    {
+      id: "market-overview",
+      title: "Market Overview",
+      icon: Globe,
+      category: "market",
+      defaultSize: { w: 24, h: 2 },
+      minSize: { w: 12, h: 2 },
+      supportsLinking: false,
+      component: lazy(() =>
+        import("./widgets/market-overview").then((m) => ({
+          default: m.MarketOverview,
         })),
       ),
     },

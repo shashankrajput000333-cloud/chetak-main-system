@@ -8,6 +8,7 @@ interface RuntimeEnv {
   WS_BASE_URL: string;
   ENVIRONMENT: string;
   AI_CHAT_ENABLED: string;
+  DISABLE_AUTH: string;
 }
 
 declare global {
@@ -21,6 +22,7 @@ const env: RuntimeEnv = {
   WS_BASE_URL: window.__ENV__?.WS_BASE_URL || "",
   ENVIRONMENT: window.__ENV__?.ENVIRONMENT || "development",
   AI_CHAT_ENABLED: window.__ENV__?.AI_CHAT_ENABLED || "true",
+  DISABLE_AUTH: window.__ENV__?.DISABLE_AUTH || "false",
 };
 
 /** API base URL. Empty string means relative (works with reverse proxy). */
@@ -41,3 +43,6 @@ export const IS_PRODUCTION = env.ENVIRONMENT === "production";
 
 /** Whether AI chat feature is available (backend has API keys configured). */
 export const AI_CHAT_ENABLED = env.AI_CHAT_ENABLED === "true";
+
+/** Skip auth gates — set DISABLE_AUTH=true in Docker env or use dev mode. */
+export const AUTH_DISABLED = env.DISABLE_AUTH === "true" || import.meta.env.DEV;

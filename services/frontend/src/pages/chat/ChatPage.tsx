@@ -563,11 +563,14 @@ function FormattedText({ text }: { text: string }) {
 
 // ── Main Page ──────────────────────────────────────────
 
+type ConnectionStatus = "connected" | "demo" | "checking";
+
 export default function ChatPage() {
   const [messages, setMessages] = useState<ChatMessage[]>([SYSTEM_MESSAGE]);
   const [input, setInput] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [conversationId, setConversationId] = useState<string | undefined>();
+  const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>("checking");
   const [provider, setProvider] = useState<AIProvider>(() => {
     return (localStorage.getItem("chetak-ai-provider") as AIProvider) || "claude";
   });
@@ -585,6 +588,24 @@ export default function ChatPage() {
   // Focus input on mount
   useEffect(() => {
     inputRef.current?.focus();
+  }, []);
+
+  // Check backend connectivity on mount
+  useEffect(() => {
+    let cancelled = false;
+    async function check() {
+      try {
+        const { data } = await chatApi.sendMessage({
+          message: "__ping__",
+          provider: "claude",
+        });
+        if (!cancelled) setConnectionStatus(data ? "connected" : "demo");
+      } catch {
+        if (!cancelled) setConnectionStatus("demo");
+      }
+    }
+    check();
+    return () => { cancelled = true; };
   }, []);
 
   // Save provider preference
@@ -615,8 +636,10 @@ export default function ChatPage() {
       });
       setConversationId(data.conversation_id);
       setMessages((prev) => [...prev, data.message]);
+      if (connectionStatus !== "connected") setConnectionStatus("connected");
     } catch {
       // Fallback to simulated response if backend unavailable
+      if (connectionStatus !== "demo") setConnectionStatus("demo");
       const assistantMsg = simulateResponse(trimmed);
       setMessages((prev) => [...prev, assistantMsg]);
     }
@@ -725,6 +748,31 @@ export default function ChatPage() {
         </div>
 
         <div className="flex items-center gap-3">
+          {/* Connection status indicator */}
+          <Badge
+            variant="outline"
+            className={cn(
+              "gap-1.5 text-[10px] font-normal",
+              connectionStatus === "connected"
+                ? "border-profit/30 text-profit"
+                : connectionStatus === "demo"
+                  ? "border-warn/30 text-warn"
+                  : "border-muted-foreground/30 text-muted-foreground",
+            )}
+          >
+            <span
+              className={cn(
+                "h-1.5 w-1.5 rounded-full",
+                connectionStatus === "connected"
+                  ? "bg-profit"
+                  : connectionStatus === "demo"
+                    ? "bg-warn animate-pulse"
+                    : "bg-muted-foreground animate-pulse",
+              )}
+            />
+            {connectionStatus === "connected" ? "Connected" : connectionStatus === "demo" ? "Demo Mode" : "Checking..."}
+          </Badge>
+
           <Tooltip>
             <TooltipTrigger asChild>
               <div className="flex items-center gap-1.5">

@@ -1,8 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
-import { BarChart3, Calendar, TrendingUp, Award, Target, Activity } from "lucide-react";
+import { BarChart3, Calendar, TrendingUp, Award, Target, Activity, ArrowDown, Scale } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import { Progress } from "@/components/ui/progress";
 import { cn } from "@/lib/utils";
-import { formatINR } from "@/lib/formatters";
+import { formatINR, formatPercent } from "@/lib/formatters";
 import { analyticsApi } from "@/api/endpoints/analytics";
 
 function StatsRow({ data }: { data: { total_pnl: number; total_trades: number; win_rate: number; sharpe_ratio: number } }) {
@@ -145,6 +147,135 @@ function MonthlyHeatmap() {
   );
 }
 
+function StrategyComparison() {
+  const { data, isLoading } = useQuery({
+    queryKey: ["analytics", "by-strategy"],
+    queryFn: () => analyticsApi.getByStrategy(),
+  });
+
+  if (isLoading) return <Card><CardContent className="py-8 text-center text-sm text-muted-foreground">Loading strategy comparison...</CardContent></Card>;
+  if (!data || data.strategies.length === 0) return null;
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2 text-sm font-medium">
+          <Scale className="h-4 w-4" /> Strategy Comparison
+        </CardTitle>
+      </CardHeader>
+      <CardContent>
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="border-b text-muted-foreground">
+                <th className="py-2 text-left font-medium text-xs">Strategy</th>
+                <th className="py-2 text-right font-medium text-xs">P&L</th>
+                <th className="py-2 text-right font-medium text-xs">Trades</th>
+                <th className="py-2 text-right font-medium text-xs">Win Rate</th>
+                <th className="py-2 text-right font-medium text-xs">Sharpe</th>
+                <th className="py-2 text-right font-medium text-xs">Max DD</th>
+                <th className="py-2 text-center font-medium text-xs">Grade</th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.strategies.map((s) => {
+                const grade = s.sharpe >= 2 ? "A" : s.sharpe >= 1 ? "B" : s.sharpe >= 0.5 ? "C" : "D";
+                const gradeColor = grade === "A" ? "text-profit" : grade === "B" ? "text-primary" : grade === "C" ? "text-warn" : "text-loss";
+                return (
+                  <tr key={s.strategy_id} className="border-b border-border/40 last:border-0">
+                    <td className="py-2 font-medium">{s.strategy_id}</td>
+                    <td className={cn("py-2 text-right font-mono tabular-nums", s.total_pnl >= 0 ? "text-profit" : "text-loss")}>
+                      {formatINR(s.total_pnl)}
+                    </td>
+                    <td className="py-2 text-right font-mono tabular-nums text-muted-foreground">
+                      {s.trade_count}
+                    </td>
+                    <td className="py-2 text-right">
+                      <div className="flex items-center justify-end gap-1.5">
+                        <Progress
+                          value={s.win_rate * 100}
+                          className={cn("h-1.5 w-12", s.win_rate >= 0.5 ? "[&>div]:bg-profit" : "[&>div]:bg-loss")}
+                        />
+                        <span className="font-mono text-xs tabular-nums">{formatPercent(s.win_rate * 100)}</span>
+                      </div>
+                    </td>
+                    <td className="py-2 text-right font-mono tabular-nums">{s.sharpe.toFixed(2)}</td>
+                    <td className="py-2 text-right font-mono tabular-nums text-loss">
+                      {s.max_drawdown_pct.toFixed(1)}%
+                    </td>
+                    <td className="py-2 text-center">
+                      <Badge variant="outline" className={cn("text-[10px] px-1.5", gradeColor)}>
+                        {grade}
+                      </Badge>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
+function DrawdownPanel() {
+  const { data, isLoading } = useQuery({
+    queryKey: ["analytics", "attribution"],
+    queryFn: () => analyticsApi.getAttribution(),
+  });
+
+  if (isLoading || !data) return null;
+
+  // Compute simple drawdown metrics from strategy data
+  const bestStrategy = data.by_strategy.length > 0
+    ? data.by_strategy.reduce((a, b) => (a.pnl > b.pnl ? a : b))
+    : null;
+  const worstStrategy = data.by_strategy.length > 0
+    ? data.by_strategy.reduce((a, b) => (a.pnl < b.pnl ? a : b))
+    : null;
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2 text-sm font-medium">
+          <ArrowDown className="h-4 w-4 text-loss" /> Drawdown & Extremes
+        </CardTitle>
+      </CardHeader>
+      <CardContent>
+        <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
+          <div className="rounded-lg bg-muted/50 p-3 text-center">
+            <div className="text-xs text-muted-foreground">Total P&L</div>
+            <div className={cn("text-lg font-mono tabular-nums font-semibold", data.total_pnl >= 0 ? "text-profit" : "text-loss")}>
+              {formatINR(data.total_pnl)}
+            </div>
+          </div>
+          <div className="rounded-lg bg-muted/50 p-3 text-center">
+            <div className="text-xs text-muted-foreground">Sharpe Ratio</div>
+            <div className="text-lg font-mono tabular-nums font-semibold">
+              {data.sharpe_ratio.toFixed(2)}
+            </div>
+          </div>
+          {bestStrategy && (
+            <div className="rounded-lg bg-profit/5 border border-profit/20 p-3 text-center">
+              <div className="text-xs text-muted-foreground">Best Strategy</div>
+              <div className="text-sm font-medium text-profit">{bestStrategy.strategy_id}</div>
+              <div className="text-xs font-mono text-profit">{formatINR(bestStrategy.pnl)}</div>
+            </div>
+          )}
+          {worstStrategy && (
+            <div className="rounded-lg bg-loss/5 border border-loss/20 p-3 text-center">
+              <div className="text-xs text-muted-foreground">Worst Strategy</div>
+              <div className="text-sm font-medium text-loss">{worstStrategy.strategy_id}</div>
+              <div className="text-xs font-mono text-loss">{formatINR(worstStrategy.pnl)}</div>
+            </div>
+          )}
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
 export default function AnalyticsPage() {
   return (
     <div className="space-y-6">
@@ -152,6 +283,8 @@ export default function AnalyticsPage() {
         <BarChart3 className="h-6 w-6" /> Performance Analytics
       </h1>
       <AttributionPanel />
+      <DrawdownPanel />
+      <StrategyComparison />
       <MonthlyHeatmap />
     </div>
   );

@@ -44,7 +44,7 @@ export default function BacktestTab() {
 
   const handleRunBacktest = () => {
     runBacktestMutation.mutate({
-      strategy_id: strategyId,
+      strategy_name: strategyId,
       symbols: symbols.split(",").map((s) => s.trim()).filter(Boolean),
       start_date: startDate,
       end_date: endDate,
@@ -52,13 +52,16 @@ export default function BacktestTab() {
     });
   };
 
+  const m = result?.metrics;
   const metrics = result
     ? [
-        { label: "Sharpe Ratio", value: result.sharpe_ratio?.toFixed(2) ?? "—" },
-        { label: "Max Drawdown %", value: result.max_drawdown != null ? `${result.max_drawdown.toFixed(2)}%` : "—" },
-        { label: "Win Rate %", value: result.win_rate != null ? `${result.win_rate.toFixed(2)}%` : "—" },
-        { label: "Total Trades", value: String(result.num_trades ?? "—") },
-        { label: "Net P&L", value: result.total_return != null ? `₹${result.total_return.toFixed(2)}` : "—", pnl: result.total_return },
+        { label: "Sharpe Ratio", value: m?.sharpe_ratio?.toFixed(2) ?? "—" },
+        { label: "Sortino Ratio", value: m?.sortino_ratio?.toFixed(2) ?? "—" },
+        { label: "Max Drawdown %", value: m?.max_drawdown != null ? `${m.max_drawdown.toFixed(2)}%` : "—" },
+        { label: "Win Rate %", value: m?.win_rate != null ? `${(m.win_rate * 100).toFixed(1)}%` : "—" },
+        { label: "Total Trades", value: String(m?.total_trades ?? "—") },
+        { label: "Profit Factor", value: m?.profit_factor?.toFixed(2) ?? "—" },
+        { label: "Net P&L", value: m?.total_pnl != null ? `₹${m.total_pnl.toFixed(2)}` : "—", pnl: m?.total_pnl },
       ]
     : [];
 

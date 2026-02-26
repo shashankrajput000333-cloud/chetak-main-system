@@ -20,6 +20,7 @@ from .endpoints import (
     paper_trading,
     reporting,
     risk,
+    scanner,
     strategies,
     trading,
     walk_forward,
@@ -42,6 +43,7 @@ api_router.include_router(options.router, prefix="/options", tags=["options"])
 api_router.include_router(risk.router, prefix="/risk", tags=["risk"])
 api_router.include_router(analytics.router, prefix="/analytics", tags=["analytics"])
 api_router.include_router(monte_carlo.router, prefix="/monte-carlo", tags=["monte-carlo"])
+api_router.include_router(scanner.router, prefix="/scanner", tags=["scanner"])
 api_router.include_router(reporting.router, prefix="/reports", tags=["reports"])
 api_router.include_router(advanced_orders.router, prefix="/advanced-orders", tags=["advanced-orders"])
 api_router.include_router(market_data.router, prefix="/market-data", tags=["market-data"])

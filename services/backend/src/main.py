@@ -18,6 +18,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from prometheus_client import make_asgi_app
 
+import httpx
 from chetak_events import EventPublisher
 from chetak_infra_common import BrokerSession, IdentityService, KafkaProducerManager
 
@@ -98,7 +99,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     config = BackendConfig()
     logger.info("Backend API starting (env=%s)...", config.environment)
 
-    # 1. Database connection pool (asyncpg)
+    # 1. Database connection pool (asyncpg) with exponential backoff
     db = Database(
         dsn=config.database_url,
         min_size=config.db_pool_min,
@@ -106,22 +107,52 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         command_timeout=config.db_command_timeout,
         statement_cache_size=config.db_statement_cache_size,
     )
-    try:
-        await db.connect()
-    except Exception:
-        logger.warning("Database not available -- running in degraded mode")
-        db = None
+    _db_max_retries = 5
+    for _db_attempt in range(1, _db_max_retries + 1):
+        try:
+            await db.connect()
+            logger.info("Database connected (attempt %d/%d)", _db_attempt, _db_max_retries)
+            break
+        except Exception:
+            if _db_attempt < _db_max_retries:
+                _db_delay = min(2 ** _db_attempt, 16)
+                logger.warning(
+                    "Database connect attempt %d/%d failed, retrying in %ds...",
+                    _db_attempt, _db_max_retries, _db_delay,
+                )
+                await asyncio.sleep(_db_delay)
+            else:
+                logger.error(
+                    "Database unavailable after %d attempts -- running in degraded mode",
+                    _db_max_retries,
+                )
+                db = None
 
-    # 2. Redis connections
+    # 2. Redis connections with exponential backoff
     redis = RedisManager(base_url=config.redis_url)
-    try:
-        await redis.get(0)   # Celery
-        await redis.get(2)   # Sessions
-        await redis.get(5)   # OMS
-        await redis.get(3)   # Cache
-    except Exception:
-        logger.warning("Redis not available -- running in degraded mode")
-        redis = None
+    _redis_max_retries = 5
+    for _redis_attempt in range(1, _redis_max_retries + 1):
+        try:
+            await redis.get(0)   # Celery
+            await redis.get(2)   # Sessions
+            await redis.get(5)   # OMS
+            await redis.get(3)   # Cache
+            logger.info("Redis connected (attempt %d/%d)", _redis_attempt, _redis_max_retries)
+            break
+        except Exception:
+            if _redis_attempt < _redis_max_retries:
+                _redis_delay = min(2 ** _redis_attempt, 16)
+                logger.warning(
+                    "Redis connect attempt %d/%d failed, retrying in %ds...",
+                    _redis_attempt, _redis_max_retries, _redis_delay,
+                )
+                await asyncio.sleep(_redis_delay)
+            else:
+                logger.error(
+                    "Redis unavailable after %d attempts -- running in degraded mode",
+                    _redis_max_retries,
+                )
+                redis = None
 
     # 3. JWT auth configuration
     async def refresh_is_revoked(jti: str) -> bool:
@@ -611,6 +642,13 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
             _relay_fills_to_positions(), name="fill-relay-to-positions",
         )
 
+    # 11. Arena HTTP client for paper trading proxy (forge → arena:8003)
+    arena_client = httpx.AsyncClient(
+        base_url=config.arena_url,
+        timeout=httpx.Timeout(30.0, connect=5.0),
+    )
+    application.state.arena_client = arena_client
+
     logger.info("Backend API ready on :%d", config.api_port)
     yield
 
@@ -683,15 +721,19 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     if kafka_manager is not None:
         await kafka_manager.stop()
 
-    # 7. Close Redis connections
+    # 7. Close arena HTTP client
+    if arena_client is not None:
+        await arena_client.aclose()
+
+    # 8. Close Redis connections
     if redis is not None:
         await redis.close_all()
 
-    # 8. Close database pool (after Redis so any pending DB-backed ops complete)
+    # 9. Close database pool (after Redis so any pending DB-backed ops complete)
     if db is not None:
         await db.close()
 
-    # 9. Flush remaining OTel spans
+    # 10. Flush remaining OTel spans
     shutdown_tracing()
 
     logger.info("Backend API stopped")

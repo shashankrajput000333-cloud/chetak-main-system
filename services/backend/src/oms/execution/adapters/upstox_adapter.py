@@ -5,6 +5,7 @@ Docs: https://upstox.com/developer/api-documentation/
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 
@@ -22,6 +23,42 @@ from ..base import (
 logger = logging.getLogger(__name__)
 
 _UPSTOX_BASE = "https://api.upstox.com/v2"
+_MAX_RETRIES = 3
+_RETRYABLE_STATUS = {429, 500, 502, 503, 504}
+
+
+async def _request_with_retry(
+    client: httpx.AsyncClient,
+    method: str,
+    url: str,
+    **kwargs,
+) -> httpx.Response:
+    """Execute HTTP request with exponential backoff on transient errors."""
+    last_exc: Exception | None = None
+    for attempt in range(1, _MAX_RETRIES + 1):
+        try:
+            resp = await client.request(method, url, **kwargs)
+            if resp.status_code not in _RETRYABLE_STATUS:
+                return resp
+            if attempt < _MAX_RETRIES:
+                delay = min(0.5 * (2 ** (attempt - 1)), 4.0)
+                logger.warning(
+                    "Upstox %s %s returned %d, retrying in %.1fs (%d/%d)",
+                    method, url, resp.status_code, delay, attempt, _MAX_RETRIES,
+                )
+                await asyncio.sleep(delay)
+            else:
+                return resp
+        except (httpx.ConnectError, httpx.ReadTimeout, httpx.WriteTimeout) as exc:
+            last_exc = exc
+            if attempt < _MAX_RETRIES:
+                delay = min(0.5 * (2 ** (attempt - 1)), 4.0)
+                logger.warning(
+                    "Upstox %s %s transient error: %s, retrying in %.1fs (%d/%d)",
+                    method, url, type(exc).__name__, delay, attempt, _MAX_RETRIES,
+                )
+                await asyncio.sleep(delay)
+    raise last_exc or httpx.HTTPError("All retries exhausted")
 
 
 def _map_side(side: str) -> str:
@@ -113,7 +150,7 @@ class UpstoxExecution(BrokerExecutionBase):
     async def get_order_status(self, broker_order_id: str) -> str:
         assert self._client is not None
         try:
-            resp = await self._client.get("/order/details", params={"order_id": broker_order_id})
+            resp = await _request_with_retry(self._client, "GET", "/order/details", params={"order_id": broker_order_id})
             data = resp.json()
             order_info = data.get("data", {})
             return _map_status(order_info.get("status", "open"))
@@ -124,7 +161,7 @@ class UpstoxExecution(BrokerExecutionBase):
     async def get_positions(self) -> list[BrokerPosition]:
         assert self._client is not None
         try:
-            resp = await self._client.get("/portfolio/short-term-positions")
+            resp = await _request_with_retry(self._client, "GET", "/portfolio/short-term-positions")
             data = resp.json()
             positions = []
             for p in data.get("data", []):
@@ -143,7 +180,7 @@ class UpstoxExecution(BrokerExecutionBase):
     async def get_fills(self, broker_order_id: str) -> list[FillRecord]:
         assert self._client is not None
         try:
-            resp = await self._client.get("/order/trades/get-trades-for-order", params={"order_id": broker_order_id})
+            resp = await _request_with_retry(self._client, "GET", "/order/trades/get-trades-for-order", params={"order_id": broker_order_id})
             data = resp.json()
             fills = []
             for t in data.get("data", []):
@@ -186,7 +223,7 @@ class UpstoxExecution(BrokerExecutionBase):
     async def get_holdings(self) -> list[BrokerPosition]:
         assert self._client is not None
         try:
-            resp = await self._client.get("/portfolio/long-term-holdings")
+            resp = await _request_with_retry(self._client, "GET", "/portfolio/long-term-holdings")
             data = resp.json()
             holdings = []
             for h in data.get("data", []):
@@ -205,7 +242,7 @@ class UpstoxExecution(BrokerExecutionBase):
     async def get_funds(self) -> BrokerFunds:
         assert self._client is not None
         try:
-            resp = await self._client.get("/user/fund-margin")
+            resp = await _request_with_retry(self._client, "GET", "/user/fund-margin")
             data = resp.json()
             equity = data.get("data", {}).get("equity", {})
             available = float(equity.get("available_margin", 0))
@@ -222,7 +259,7 @@ class UpstoxExecution(BrokerExecutionBase):
     async def get_order_book(self) -> list[dict]:
         assert self._client is not None
         try:
-            resp = await self._client.get("/order/retrieve-all")
+            resp = await _request_with_retry(self._client, "GET", "/order/retrieve-all")
             data = resp.json()
             return data.get("data", [])
         except httpx.HTTPError:
@@ -250,8 +287,8 @@ class UpstoxExecution(BrokerExecutionBase):
     async def get_option_chain(self, symbol: str, expiry: str) -> list[dict]:
         assert self._client is not None
         try:
-            resp = await self._client.get(
-                "/option/chain",
+            resp = await _request_with_retry(
+                self._client, "GET", "/option/chain",
                 params={"instrument_key": symbol, "expiry_date": expiry},
             )
             data = resp.json()

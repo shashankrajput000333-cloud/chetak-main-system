@@ -15,6 +15,13 @@ describe("MarketSessionTimer", () => {
 
   it("should show next transition time", () => {
     render(<MarketSessionTimer />);
-    expect(screen.getByText(/Next:/)).toBeInTheDocument();
+    // Timer shows "→ HH:MM" for next phase boundary
+    expect(screen.getByText(/→/)).toBeInTheDocument();
+  });
+
+  it("should show a countdown timer", () => {
+    render(<MarketSessionTimer />);
+    // Countdown format: HH:MM:SS or --:--:--
+    expect(screen.getByText(/\d{2}:\d{2}:\d{2}|--:--:--/)).toBeInTheDocument();
   });
 });

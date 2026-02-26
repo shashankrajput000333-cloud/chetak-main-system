@@ -1,6 +1,6 @@
-import { useState, useMemo } from "react";
+import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { Activity, Play, Square, Loader2 } from "lucide-react";
+import { Activity, Play, Square, Loader2, TrendingUp, BarChart3, AlertTriangle } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -24,7 +24,7 @@ import {
 import { cn } from "@/lib/utils";
 import { formatINR } from "@/lib/formatters";
 import { simulationApi, strategiesApi } from "@/lib/api";
-import type { Position, Strategy } from "@/lib/types";
+import type { Strategy } from "@/lib/types";
 
 const STRATEGY_TYPES = [
   { value: "ema_crossover", label: "EMA Crossover" },
@@ -49,20 +49,30 @@ export default function PaperTradingTab() {
 
   const strategies: Strategy[] = strategiesRes?.data ?? [];
 
-  useQuery({
+  // Poll real status from arena every 3s while session is active
+  const { data: statusRes } = useQuery({
     queryKey: ["paper-status", sessionId],
-    queryFn: async () => {
-      if (!sessionId) return null;
-      return { session_id: sessionId };
-    },
+    queryFn: () => simulationApi.getPaperStatus(sessionId!),
     enabled: sessionActive && !!sessionId,
     refetchInterval: sessionActive ? 3000 : false,
   });
 
+  const status = statusRes?.data;
+
+  // Poll real positions from arena every 5s while session is active
+  const { data: portfolioRes } = useQuery({
+    queryKey: ["paper-portfolio", sessionId],
+    queryFn: () => simulationApi.getPaperPortfolio(sessionId!),
+    enabled: sessionActive && !!sessionId,
+    refetchInterval: sessionActive ? 5000 : false,
+  });
+
+  const positions = portfolioRes?.data?.positions ?? [];
+
   const startMutation = useMutation({
     mutationFn: () =>
       simulationApi.startPaperTrading({
-        strategy_type: strategyType,
+        strategy_name: strategyType,
         symbols: symbols.split(",").map((s) => s.trim()).filter(Boolean),
         initial_capital: parseFloat(initialCapital) || 100000,
       }),
@@ -81,15 +91,13 @@ export default function PaperTradingTab() {
       setSessionActive(false);
       setSessionId(null);
       queryClient.invalidateQueries({ queryKey: ["paper-status"] });
+      queryClient.invalidateQueries({ queryKey: ["paper-portfolio"] });
     },
   });
 
-  const positions: Position[] = useMemo(() => {
-    if (!sessionActive) return [];
-    return [];
-  }, [sessionActive]);
-
-  const virtualPnl = positions.reduce((sum, p) => sum + (p.pnl ?? 0), 0);
+  const totalPnl = status?.total_pnl ?? 0;
+  const equity = status?.equity ?? parseFloat(initialCapital || "100000");
+  const maxDrawdown = status?.max_drawdown_pct ?? 0;
 
   return (
     <div className="space-y-6">
@@ -154,32 +162,51 @@ export default function PaperTradingTab() {
                 ID: {sessionId.slice(0, 12)}...
               </span>
             )}
+            {status && sessionActive && (
+              <span className="text-xs text-muted-foreground">
+                {status.tick_count.toLocaleString()} ticks | {status.signal_count} signals | {status.trade_count} trades
+              </span>
+            )}
           </div>
         </CardContent>
       </Card>
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-4">
         <Card>
           <CardContent className="py-4">
             <div className="flex items-center gap-2 text-sm text-muted-foreground">
-              <Activity className="h-4 w-4" /> Virtual P&L
+              <Activity className="h-4 w-4" /> Total P&L
             </div>
-            <p className={cn("mt-1 text-2xl font-semibold font-mono tabular-nums", virtualPnl >= 0 ? "text-profit" : "text-loss")}>
-              {formatINR(virtualPnl)}
+            <p className={cn("mt-1 text-2xl font-semibold font-mono tabular-nums", totalPnl >= 0 ? "text-profit" : "text-loss")}>
+              {formatINR(totalPnl)}
             </p>
           </CardContent>
         </Card>
         <Card>
           <CardContent className="py-4">
-            <div className="text-sm text-muted-foreground">Open Positions</div>
-            <p className="mt-1 text-2xl font-semibold">{positions.length}</p>
+            <div className="flex items-center gap-2 text-sm text-muted-foreground">
+              <TrendingUp className="h-4 w-4" /> Equity
+            </div>
+            <p className="mt-1 text-2xl font-semibold font-mono tabular-nums">
+              {formatINR(equity)}
+            </p>
           </CardContent>
         </Card>
         <Card>
           <CardContent className="py-4">
-            <div className="text-sm text-muted-foreground">Capital</div>
-            <p className="mt-1 text-2xl font-semibold font-mono tabular-nums">
-              ₹{parseFloat(initialCapital || "100000").toLocaleString("en-IN")}
+            <div className="flex items-center gap-2 text-sm text-muted-foreground">
+              <BarChart3 className="h-4 w-4" /> Open Positions
+            </div>
+            <p className="mt-1 text-2xl font-semibold">{status?.open_positions ?? positions.length}</p>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardContent className="py-4">
+            <div className="flex items-center gap-2 text-sm text-muted-foreground">
+              <AlertTriangle className="h-4 w-4" /> Max Drawdown
+            </div>
+            <p className={cn("mt-1 text-2xl font-semibold font-mono tabular-nums", maxDrawdown > 5 ? "text-loss" : "text-muted-foreground")}>
+              {maxDrawdown.toFixed(2)}%
             </p>
           </CardContent>
         </Card>
@@ -197,8 +224,8 @@ export default function PaperTradingTab() {
                 <TableHead>Side</TableHead>
                 <TableHead className="text-right">Qty</TableHead>
                 <TableHead className="text-right">Avg Price</TableHead>
-                <TableHead className="text-right">LTP</TableHead>
-                <TableHead className="text-right">P&L</TableHead>
+                <TableHead className="text-right">Unrealized P&L</TableHead>
+                <TableHead className="text-right">Realized P&L</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -212,13 +239,17 @@ export default function PaperTradingTab() {
                 <TableRow key={p.symbol}>
                   <TableCell className="font-medium">{p.symbol}</TableCell>
                   <TableCell>
-                    <span className={p.side === "long" ? "text-profit" : "text-loss"}>{p.side}</span>
+                    <Badge variant={p.side === "BUY" ? "default" : "destructive"} className="text-xs">
+                      {p.side}
+                    </Badge>
                   </TableCell>
                   <TableCell className="text-right font-mono">{p.quantity}</TableCell>
-                  <TableCell className="text-right font-mono">{p.avg_price != null ? formatINR(p.avg_price) : "—"}</TableCell>
-                  <TableCell className="text-right font-mono">{p.ltp != null ? formatINR(p.ltp) : "—"}</TableCell>
-                  <TableCell className={cn("text-right font-mono", (p.pnl ?? 0) >= 0 ? "text-profit" : "text-loss")}>
-                    {p.pnl != null ? formatINR(p.pnl) : "—"}
+                  <TableCell className="text-right font-mono">{formatINR(p.avg_price)}</TableCell>
+                  <TableCell className={cn("text-right font-mono", p.unrealized_pnl >= 0 ? "text-profit" : "text-loss")}>
+                    {formatINR(p.unrealized_pnl)}
+                  </TableCell>
+                  <TableCell className={cn("text-right font-mono", p.realized_pnl >= 0 ? "text-profit" : "text-loss")}>
+                    {formatINR(p.realized_pnl)}
                   </TableCell>
                 </TableRow>
               ))}

@@ -14,6 +14,7 @@ from chetak_config_common.tracing import configure_tracing, instrument_fastapi, 
 
 from . import metrics as _metrics  # noqa: F401 - register Prometheus collectors
 from .api.backtest_routes import router as backtest_router
+from .api.monte_carlo_routes import router as mc_router
 from .api.paper_trading_routes import router as paper_router
 from .api.scanner_routes import router as scanner_router
 from .config import SimulationConfig
@@ -39,6 +40,7 @@ def create_app():
     app.description = "Backtesting, Paper Trading, and Scanner (Pod 8)"
 
     app.include_router(backtest_router)
+    app.include_router(mc_router)
     app.include_router(paper_router)
     app.include_router(scanner_router)
 

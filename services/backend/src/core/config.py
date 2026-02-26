@@ -45,6 +45,8 @@ class BackendConfig(ChetakBaseSettings):
     event_publishing_enabled: bool = True
     # Engine
     engine_redis_channel: str = "orders:new"
+    # Simulation service (arena) URL for paper trading proxy
+    arena_url: str = "http://arena:8003"
     # Environment
     environment: str = "development"
     log_level: str = "INFO"

@@ -5,6 +5,7 @@ Docs: https://myapi.fyers.in/docs/
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 
@@ -22,6 +23,42 @@ from ..base import (
 logger = logging.getLogger(__name__)
 
 _FYERS_BASE = "https://api-t1.fyers.in/api/v3"
+_MAX_RETRIES = 3
+_RETRYABLE_STATUS = {429, 500, 502, 503, 504}
+
+
+async def _request_with_retry(
+    client: httpx.AsyncClient,
+    method: str,
+    url: str,
+    **kwargs,
+) -> httpx.Response:
+    """Execute HTTP request with exponential backoff on transient errors."""
+    last_exc: Exception | None = None
+    for attempt in range(1, _MAX_RETRIES + 1):
+        try:
+            resp = await client.request(method, url, **kwargs)
+            if resp.status_code not in _RETRYABLE_STATUS:
+                return resp
+            if attempt < _MAX_RETRIES:
+                delay = min(0.5 * (2 ** (attempt - 1)), 4.0)
+                logger.warning(
+                    "Fyers %s %s returned %d, retrying in %.1fs (%d/%d)",
+                    method, url, resp.status_code, delay, attempt, _MAX_RETRIES,
+                )
+                await asyncio.sleep(delay)
+            else:
+                return resp
+        except (httpx.ConnectError, httpx.ReadTimeout, httpx.WriteTimeout) as exc:
+            last_exc = exc
+            if attempt < _MAX_RETRIES:
+                delay = min(0.5 * (2 ** (attempt - 1)), 4.0)
+                logger.warning(
+                    "Fyers %s %s transient error: %s, retrying in %.1fs (%d/%d)",
+                    method, url, type(exc).__name__, delay, attempt, _MAX_RETRIES,
+                )
+                await asyncio.sleep(delay)
+    raise last_exc or httpx.HTTPError("All retries exhausted")
 
 
 def _map_side(side: str) -> int:
@@ -109,7 +146,7 @@ class FyersExecution(BrokerExecutionBase):
     async def get_order_status(self, broker_order_id: str) -> str:
         assert self._client is not None
         try:
-            resp = await self._client.get("/orders", params={"id": broker_order_id})
+            resp = await _request_with_retry(self._client, "GET", "/orders", params={"id": broker_order_id})
             data = resp.json()
             order_data = data.get("orderBook", [{}])
             if isinstance(order_data, list) and order_data:
@@ -122,7 +159,7 @@ class FyersExecution(BrokerExecutionBase):
     async def get_positions(self) -> list[BrokerPosition]:
         assert self._client is not None
         try:
-            resp = await self._client.get("/positions")
+            resp = await _request_with_retry(self._client, "GET", "/positions")
             data = resp.json()
             positions = []
             for p in data.get("netPositions", []):
@@ -141,7 +178,7 @@ class FyersExecution(BrokerExecutionBase):
     async def get_fills(self, broker_order_id: str) -> list[FillRecord]:
         assert self._client is not None
         try:
-            resp = await self._client.get("/tradebook")
+            resp = await _request_with_retry(self._client, "GET", "/tradebook")
             data = resp.json()
             fills = []
             for t in data.get("tradeBook", []):
@@ -185,7 +222,7 @@ class FyersExecution(BrokerExecutionBase):
     async def get_holdings(self) -> list[BrokerPosition]:
         assert self._client is not None
         try:
-            resp = await self._client.get("/holdings")
+            resp = await _request_with_retry(self._client, "GET", "/holdings")
             data = resp.json()
             holdings = []
             for h in data.get("holdings", []):
@@ -204,7 +241,7 @@ class FyersExecution(BrokerExecutionBase):
     async def get_funds(self) -> BrokerFunds:
         assert self._client is not None
         try:
-            resp = await self._client.get("/funds")
+            resp = await _request_with_retry(self._client, "GET", "/funds")
             data = resp.json()
             limits = data.get("fund_limit", [])
             available = 0.0
@@ -229,7 +266,7 @@ class FyersExecution(BrokerExecutionBase):
     async def get_order_book(self) -> list[dict]:
         assert self._client is not None
         try:
-            resp = await self._client.get("/orders")
+            resp = await _request_with_retry(self._client, "GET", "/orders")
             data = resp.json()
             return data.get("orderBook", [])
         except httpx.HTTPError:
@@ -256,8 +293,8 @@ class FyersExecution(BrokerExecutionBase):
     async def get_option_chain(self, symbol: str, expiry: str) -> list[dict]:
         assert self._client is not None
         try:
-            resp = await self._client.get(
-                "/data/options",
+            resp = await _request_with_retry(
+                self._client, "GET", "/data/options",
                 params={"symbol": symbol, "strikecount": 10, "timestamp": expiry},
             )
             data = resp.json()

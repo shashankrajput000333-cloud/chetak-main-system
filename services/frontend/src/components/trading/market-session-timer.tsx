@@ -47,32 +47,53 @@ function getISTTime(): { hours: number; minutes: number; seconds: number; isWeek
   };
 }
 
-function getCurrentPhase(): { phase: SessionPhase; progress: number; nextTransition: string } {
+function formatCountdown(totalSeconds: number): string {
+  if (totalSeconds <= 0) return "00:00:00";
+  const h = Math.floor(totalSeconds / 3600);
+  const m = Math.floor((totalSeconds % 3600) / 60);
+  const s = Math.floor(totalSeconds % 60);
+  return `${h.toString().padStart(2, "0")}:${m.toString().padStart(2, "0")}:${s.toString().padStart(2, "0")}`;
+}
+
+function getCurrentPhase(): { phase: SessionPhase; progress: number; nextTransition: string; countdown: string } {
   const { hours, minutes, seconds, isWeekend } = getISTTime();
   if (isWeekend) {
-    return { phase: "closed", progress: 0, nextTransition: "Mon 09:00" };
+    return { phase: "closed", progress: 0, nextTransition: "Mon 09:00", countdown: "--:--:--" };
   }
 
-  const totalMins = hours * 60 + minutes + seconds / 60;
+  const totalSecs = hours * 3600 + minutes * 60 + seconds;
 
   for (const session of SESSIONS) {
-    const startMins = session.start[0] * 60 + session.start[1];
-    const endMins = session.end[0] * 60 + session.end[1];
+    const startSecs = session.start[0] * 3600 + session.start[1] * 60;
+    const endSecs = session.end[0] * 3600 + session.end[1] * 60;
 
-    if (totalMins >= startMins && totalMins < endMins) {
-      const elapsed = totalMins - startMins;
-      const duration = endMins - startMins;
-      const nextH = Math.floor(endMins / 60);
-      const nextM = Math.round(endMins % 60);
+    if (totalSecs >= startSecs && totalSecs < endSecs) {
+      const elapsed = totalSecs - startSecs;
+      const duration = endSecs - startSecs;
+      const remaining = endSecs - totalSecs;
+      const nextH = Math.floor(endSecs / 3600);
+      const nextM = Math.floor((endSecs % 3600) / 60);
       return {
         phase: session.phase,
         progress: (elapsed / duration) * 100,
         nextTransition: `${nextH.toString().padStart(2, "0")}:${nextM.toString().padStart(2, "0")}`,
+        countdown: formatCountdown(remaining),
       };
     }
   }
 
-  return { phase: "closed", progress: 0, nextTransition: "09:00" };
+  // Before market opens — countdown to 09:00
+  const preMarketSecs = 9 * 3600;
+  if (totalSecs < preMarketSecs) {
+    return {
+      phase: "closed",
+      progress: 0,
+      nextTransition: "09:00",
+      countdown: formatCountdown(preMarketSecs - totalSecs),
+    };
+  }
+
+  return { phase: "closed", progress: 0, nextTransition: "09:00", countdown: "--:--:--" };
 }
 
 export function MarketSessionTimer({ className }: { className?: string }) {
@@ -100,9 +121,14 @@ export function MarketSessionTimer({ className }: { className?: string }) {
             {config.label}
           </span>
         </div>
-        <span className="font-mono text-[10px] text-muted-foreground">
-          Next: {state.nextTransition}
-        </span>
+        <div className="flex items-center gap-2">
+          <span className="font-mono text-xs font-semibold tabular-nums text-foreground">
+            {state.countdown}
+          </span>
+          <span className="font-mono text-[10px] text-muted-foreground">
+            → {state.nextTransition}
+          </span>
+        </div>
       </div>
       {state.phase !== "closed" && (
         <Progress value={state.progress} className="h-1" />

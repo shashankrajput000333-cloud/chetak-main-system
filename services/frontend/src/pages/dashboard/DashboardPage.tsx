@@ -13,6 +13,8 @@ import {
   ClipboardList,
   Activity,
   TrendingUp,
+  Globe,
+  Clock,
 } from "lucide-react";
 import { tradingApi, strategiesApi, orchestratorApi } from "@/lib/api";
 import { dashboardApi, type DashboardSummary } from "@/api/endpoints/dashboard";
@@ -36,11 +38,12 @@ import { OrdersWidget } from "./widgets/orders-widget";
 import { EquityCurveHero } from "./widgets/equity-curve-hero";
 import { ActivityFeed } from "./widgets/activity-feed";
 import WatchlistPanel from "./components/WatchlistPanel";
+import { MarketOverview } from "./widgets/market-overview";
 import "react-grid-layout/css/styles.css";
 import "react-resizable/css/styles.css";
 
 const DEFAULT_ACTIVE_WIDGETS = [
-  "equity", "strategies", "pnl", "risk", "activity",
+  "market-overview", "session-timer", "equity", "strategies", "pnl", "risk", "activity",
   "chart", "watchlist", "positions", "orders",
 ];
 
@@ -54,16 +57,18 @@ const WIDGET_ICONS: Record<string, typeof Wallet> = {
   positions: BarChart3,
   orders: ClipboardList,
   activity: List,
+  "market-overview": Globe,
+  "session-timer": Clock,
 };
 
 export default function DashboardPage() {
   const containerRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(1200);
-  const { layouts, onLayoutChange, resetLayout } = useLayoutPersist();
+  const { layouts, onLayoutChange, resetLayout, loadWorkspace, saveWorkspace } = useLayoutPersist();
   const [activeWidgets, setActiveWidgets] = useState(DEFAULT_ACTIVE_WIDGETS);
 
   // Dashboard keyboard shortcuts (Ctrl+1-4 workspaces, Ctrl+Shift+D density, Esc delink)
-  useDashboardShortcuts();
+  useDashboardShortcuts(loadWorkspace);
 
   // Measure container width
   useEffect(() => {
@@ -158,6 +163,8 @@ export default function DashboardPage() {
           );
         case "activity":
           return <ActivityFeed />;
+        case "market-overview":
+          return <MarketOverview />;
         case "chart":
           return <LiveChart />;
         case "watchlist":
@@ -199,8 +206,8 @@ export default function DashboardPage() {
         <h1 className="text-2xl font-semibold">Command Center</h1>
         <div className="flex items-center gap-2">
           <WorkspaceSelector
-            onWorkspaceChange={() => {}}
-            onSaveCurrent={() => {}}
+            onWorkspaceChange={loadWorkspace}
+            onSaveCurrent={saveWorkspace}
           />
           <DensityToggle />
           <WidgetLibrary

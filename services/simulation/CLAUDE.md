@@ -6,7 +6,7 @@
 
 ```bash
 uvicorn src.main:app --reload --port 8003
-pytest tests/ -v                     # 25 tests expected
+pytest tests/ -v                     # 56 tests expected
 ruff check src/ tests/
 ```
 
@@ -24,17 +24,22 @@ src/
 ├── metrics.py                 # Prometheus collectors
 ├── api/
 │   ├── backtest_routes.py     # POST /backtest/run, GET /backtest/{id}
+│   ├── monte_carlo_routes.py  # POST /monte-carlo/run
 │   ├── paper_trading_routes.py # POST /paper/start, GET /paper/{id}
 │   └── scanner_routes.py     # POST /scanner/scan, GET /scanner/results
 ├── backtesting/
 │   ├── engine.py              # BacktestEngine — event-driven replay
 │   ├── data_loader.py         # DataLoader — TimescaleDB historical candles
-│   ├── simulated_execution.py # SimulatedExecution — fill simulation
+│   ├── simulated_execution.py # SimulatedExecution — fill simulation (random + impact model)
 │   ├── transaction_costs.py   # IndianTransactionCostModel
 │   ├── performance.py         # PerformanceCalculator
 │   ├── report_generator.py    # HTML/JSON report output
 │   ├── monte_carlo.py         # Monte Carlo simulation
 │   └── walk_forward.py        # Walk-forward optimization
+├── execution/                 # Smart execution algorithms
+│   ├── __init__.py            # Exports: SmartExecutor, ExecutionAlgo, SquareRootImpactModel
+│   ├── market_impact.py       # Square-root impact model + NSE volume profile
+│   └── smart_executor.py      # TWAP, VWAP, Iceberg, Adaptive algorithms
 ├── paper_trading/
 │   ├── engine.py              # PaperTradingEngine
 │   ├── simulated_oms.py       # SimulatedOMS (virtual order matching)
@@ -93,6 +98,41 @@ result = await engine.run(BacktestConfig(
 ```
 
 **Config defaults**: `initial_capital=₹10L`, `slippage_bps=5.0`, `use_indian_cost_model=True`, `flat_commission_pct=0.03` (fallback).
+
+## Smart Execution Module
+
+`execution/` provides realistic order slicing algorithms for backtesting large orders.
+
+### Market Impact Model
+
+`market_impact.py:SquareRootImpactModel` — industry-standard price impact model:
+- Formula: `impact_bps = η × σ × √(Q/ADV) × 10,000`
+- Defaults: `eta=0.5`, `gamma=0.6` (60% temporary / 40% permanent split)
+- `VolumeProfileImpact` extends with NSE intraday U-shaped volume profile (12 half-hour buckets)
+
+### Smart Executor Algorithms
+
+`smart_executor.py:SmartExecutor` — auto-selects algorithm based on participation rate:
+
+| Participation Rate | Algorithm | Description |
+|-------------------|-----------|-------------|
+| < 0.5% ADV | MARKET | Single fill, negligible impact |
+| 0.5-2% ADV | TWAP | Equal-sized time slices (12 buckets) |
+| 2-5% ADV | VWAP | Volume-weighted slices matching NSE profile |
+| > 5% ADV | ICEBERG | Hidden order, 10% visible clips |
+
+```python
+executor = SmartExecutor()
+plan = executor.plan(quantity=30_000, daily_volume=1_000_000)  # auto-selects VWAP
+result = executor.simulate_fill(plan, price=2000.0, side="buy", daily_volume=1_000_000)
+# result.vwap_fill_price, result.total_impact_bps, result.fills
+```
+
+### SimulatedExecution Integration
+
+`simulated_execution.py` supports two modes:
+- **Random slippage** (default): `SimulatedExecution(slippage_bps=5.0)`
+- **Impact-based**: `SimulatedExecution(use_impact_model=True)` — uses `SquareRootImpactModel` when `daily_volume` is passed to `execute()`
 
 ## Gotchas
 
