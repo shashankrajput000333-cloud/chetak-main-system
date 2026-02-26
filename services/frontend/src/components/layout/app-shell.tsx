@@ -8,6 +8,7 @@ import { CommandPalette } from "@/components/layout/command-palette";
 import { KillSwitchBanner } from "@/components/trading/kill-switch-banner";
 import ErrorBoundary from "@/components/feedback/ErrorBoundary";
 import { Toaster } from "@/components/ui/sonner";
+import { useUIStore } from "@/stores/uiStore";
 import api from "@/api/client";
 import { toast } from "sonner";
 
@@ -23,6 +24,7 @@ export default function AppShell() {
   const [cmdOpen, setCmdOpen] = useState(false);
   const queryClient = useQueryClient();
   const location = useLocation();
+  const density = useUIStore((s) => s.density);
 
   // Ctrl+K keyboard shortcut
   useEffect(() => {
@@ -79,7 +81,7 @@ export default function AppShell() {
   }, [toggleMutation]);
 
   return (
-    <div className="flex min-h-screen bg-background">
+    <div className="flex min-h-screen bg-background" data-density={density}>
       <Sidebar />
 
       {/* Main content — margin matches sidebar width via CSS var or fixed value */}

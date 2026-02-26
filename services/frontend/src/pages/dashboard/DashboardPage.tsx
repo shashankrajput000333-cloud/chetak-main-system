@@ -1,26 +1,68 @@
-import { useRef, useState, useEffect } from "react";
+import { useRef, useState, useEffect, useCallback, Suspense } from "react";
 import { Responsive } from "react-grid-layout";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
-import { GripVertical, RotateCcw } from "lucide-react";
+import { Skeleton } from "@/components/ui/skeleton";
+import {
+  RotateCcw,
+  Wallet,
+  ShieldAlert,
+  LineChart,
+  List,
+  BarChart3,
+  ClipboardList,
+  Activity,
+  TrendingUp,
+} from "lucide-react";
 import { tradingApi, strategiesApi, orchestratorApi } from "@/lib/api";
 import api from "@/api/client";
 import type { Order, Position, Strategy } from "@/lib/types";
 import { useLayoutPersist } from "@/hooks/useLayoutPersist";
+import { useDashboardShortcuts } from "@/hooks/useDashboardShortcuts";
+import { KpiStrip } from "@/components/trading/kpi-strip";
+import { DensityToggle } from "@/components/layout/density-toggle";
+import { AlgoOverview } from "./widgets/algo-overview";
+import { WidgetShell } from "@/components/layout/widget-shell";
+import { WidgetLibrary } from "./components/widget-library";
+import { WorkspaceSelector } from "./components/workspace-selector";
+import { widgetRegistry } from "./widget-registry";
 import { PnlSummary } from "./widgets/pnl-summary";
 import { StrategyCards } from "./widgets/strategy-cards";
 import { RiskSummary } from "./widgets/risk-summary";
 import { LiveChart } from "./widgets/live-chart";
 import { PositionsWidget } from "./widgets/positions-widget";
 import { OrdersWidget } from "./widgets/orders-widget";
+import { EquityCurveHero } from "./widgets/equity-curve-hero";
+import { ActivityFeed } from "./widgets/activity-feed";
 import WatchlistPanel from "./components/WatchlistPanel";
 import "react-grid-layout/css/styles.css";
 import "react-resizable/css/styles.css";
+
+const DEFAULT_ACTIVE_WIDGETS = [
+  "equity", "strategies", "pnl", "risk", "activity",
+  "chart", "watchlist", "positions", "orders",
+];
+
+const WIDGET_ICONS: Record<string, typeof Wallet> = {
+  equity: TrendingUp,
+  pnl: Wallet,
+  strategies: Activity,
+  risk: ShieldAlert,
+  chart: LineChart,
+  watchlist: BarChart3,
+  positions: BarChart3,
+  orders: ClipboardList,
+  activity: List,
+};
 
 export default function DashboardPage() {
   const containerRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(1200);
   const { layouts, onLayoutChange, resetLayout } = useLayoutPersist();
+  const [activeWidgets, setActiveWidgets] = useState(DEFAULT_ACTIVE_WIDGETS);
+
+  // Dashboard keyboard shortcuts (Ctrl+1-4 workspaces, Ctrl+Shift+D density, Esc delink)
+  useDashboardShortcuts();
 
   // Measure container width
   useEffect(() => {
@@ -63,22 +105,120 @@ export default function DashboardPage() {
   const killSwitchActive = killSwitch?.active ?? false;
 
   const totalPnl = positions.reduce((s, p) => s + (p.pnl ?? 0), 0);
-  const realizedPnl = totalPnl * 0.6; // approximation until API provides
+  const realizedPnl = totalPnl * 0.6;
   const unrealizedPnl = totalPnl * 0.4;
-  const maxDrawdownPct = positions.length > 0
-    ? Math.abs(Math.min(0, ...positions.map((p) => p.pnl ?? 0)) / Math.max(1, totalPnl + 100000)) * 100
-    : 0;
+  const maxDrawdownPct =
+    positions.length > 0
+      ? Math.abs(
+          Math.min(0, ...positions.map((p) => p.pnl ?? 0)) /
+            Math.max(1, totalPnl + 100000),
+        ) * 100
+      : 0;
+
+  const handleAddWidget = useCallback((widgetId: string) => {
+    setActiveWidgets((prev) =>
+      prev.includes(widgetId) ? prev : [...prev, widgetId],
+    );
+  }, []);
+
+  const handleRemoveWidget = useCallback((widgetId: string) => {
+    setActiveWidgets((prev) => prev.filter((id) => id !== widgetId));
+  }, []);
+
+  /** Render a widget by key — inline for direct-prop widgets, Suspense for lazy */
+  function renderWidget(key: string) {
+    const def = widgetRegistry.get(key);
+    const Icon = WIDGET_ICONS[key] ?? Activity;
+    const title = def?.title ?? key;
+
+    const inner = (() => {
+      switch (key) {
+        case "equity":
+          return <EquityCurveHero />;
+        case "pnl":
+          return (
+            <PnlSummary
+              totalPnl={totalPnl}
+              realizedPnl={realizedPnl}
+              unrealizedPnl={unrealizedPnl}
+              openPositions={positions.length}
+            />
+          );
+        case "strategies":
+          return <StrategyCards strategies={strategies} />;
+        case "risk":
+          return (
+            <RiskSummary
+              killSwitchActive={killSwitchActive}
+              maxDrawdownPct={maxDrawdownPct}
+              dailyOrderCount={orders.length}
+            />
+          );
+        case "activity":
+          return <ActivityFeed />;
+        case "chart":
+          return <LiveChart />;
+        case "watchlist":
+          return <WatchlistPanel />;
+        case "positions":
+          return <PositionsWidget positions={positions} />;
+        case "orders":
+          return <OrdersWidget orders={orders} />;
+        default: {
+          // Unknown widget — try lazy from registry
+          if (def) {
+            const LazyComponent = def.component;
+            return (
+              <Suspense fallback={<Skeleton className="h-full w-full" />}>
+                <LazyComponent />
+              </Suspense>
+            );
+          }
+          return <p className="text-sm text-muted-foreground">Unknown widget</p>;
+        }
+      }
+    })();
+
+    return (
+      <WidgetShell
+        title={title}
+        icon={<Icon className="h-3.5 w-3.5" />}
+        onRemove={() => handleRemoveWidget(key)}
+      >
+        {inner}
+      </WidgetShell>
+    );
+  }
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
+      {/* Header */}
       <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-semibold">Dashboard</h1>
-        <Button variant="ghost" size="sm" onClick={resetLayout}>
-          <RotateCcw className="mr-1 h-3.5 w-3.5" />
-          Reset Layout
-        </Button>
+        <h1 className="text-2xl font-semibold">Command Center</h1>
+        <div className="flex items-center gap-2">
+          <WorkspaceSelector
+            onWorkspaceChange={() => {}}
+            onSaveCurrent={() => {}}
+          />
+          <DensityToggle />
+          <WidgetLibrary
+            activeWidgets={activeWidgets}
+            onAddWidget={handleAddWidget}
+          />
+          <Button variant="ghost" size="sm" onClick={resetLayout}>
+            <RotateCcw className="mr-1 h-3.5 w-3.5" />
+            Reset Layout
+          </Button>
+        </div>
       </div>
 
+      {/* KPI Hero Strip */}
+      <KpiStrip />
+
+      {/* Algo Overview — strategy stats, signals, regime, system health */}
+      <AlgoOverview />
+
+      {/* Widget Grid — 24-column professional layout */}
       <div ref={containerRef}>
         {width > 0 && (
           <Responsive
@@ -86,69 +226,17 @@ export default function DashboardPage() {
             onLayoutChange={onLayoutChange}
             width={width}
             breakpoints={{ lg: 1200, md: 996, sm: 768 }}
-            cols={{ lg: 12, md: 10, sm: 6 }}
-            rowHeight={80}
+            cols={{ lg: 24, md: 16, sm: 8 }}
+            rowHeight={60}
             dragConfig={{ handle: ".drag-handle" }}
-            margin={[12, 12]}
+            margin={[8, 8]}
           >
-            <div key="pnl">
-              <WidgetWrapper title="P&L">
-                <PnlSummary
-                  totalPnl={totalPnl}
-                  realizedPnl={realizedPnl}
-                  unrealizedPnl={unrealizedPnl}
-                  openPositions={positions.length}
-                />
-              </WidgetWrapper>
-            </div>
-            <div key="strategies">
-              <WidgetWrapper title="Strategies">
-                <StrategyCards strategies={strategies} />
-              </WidgetWrapper>
-            </div>
-            <div key="risk">
-              <WidgetWrapper title="Risk">
-                <RiskSummary
-                  killSwitchActive={killSwitchActive}
-                  maxDrawdownPct={maxDrawdownPct}
-                  dailyOrderCount={orders.length}
-                />
-              </WidgetWrapper>
-            </div>
-            <div key="chart">
-              <WidgetWrapper title="Chart">
-                <LiveChart />
-              </WidgetWrapper>
-            </div>
-            <div key="watchlist">
-              <WidgetWrapper title="Watchlist">
-                <WatchlistPanel />
-              </WidgetWrapper>
-            </div>
-            <div key="positions">
-              <WidgetWrapper title="Positions">
-                <PositionsWidget positions={positions} />
-              </WidgetWrapper>
-            </div>
-            <div key="orders">
-              <WidgetWrapper title="Orders">
-                <OrdersWidget orders={orders} />
-              </WidgetWrapper>
-            </div>
+            {activeWidgets.map((key) => (
+              <div key={key}>{renderWidget(key)}</div>
+            ))}
           </Responsive>
         )}
       </div>
-    </div>
-  );
-}
-
-function WidgetWrapper({ children }: { title: string; children: React.ReactNode }) {
-  return (
-    <div className="relative h-full group">
-      <div className="drag-handle absolute left-1 top-1 z-10 cursor-grab rounded p-0.5 text-muted-foreground opacity-0 transition-opacity hover:bg-muted group-hover:opacity-100">
-        <GripVertical className="h-3.5 w-3.5" />
-      </div>
-      {children}
     </div>
   );
 }

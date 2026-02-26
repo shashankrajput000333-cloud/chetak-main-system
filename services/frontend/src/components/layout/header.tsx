@@ -11,6 +11,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Search, LogOut, User, Settings } from "lucide-react";
 import { MarketStatus } from "@/components/trading/market-status";
+import { MarketTicker } from "@/components/trading/market-ticker";
 import { ConnectionBadge } from "@/components/trading/connection-badge";
 import { KillSwitchButton } from "@/components/trading/kill-switch-button";
 
@@ -54,6 +55,11 @@ export function Header({
           Ctrl+K
         </Badge>
       </Button>
+
+      {/* Center: market indices ticker */}
+      <div className="hidden lg:flex">
+        <MarketTicker />
+      </div>
 
       {/* Right: status indicators + kill switch + user */}
       <div className="flex items-center gap-3">

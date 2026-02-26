@@ -1,4 +1,4 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useRef, useEffect } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -7,6 +7,7 @@ import { Plus, X, Eye } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useMarketData } from "@/hooks/useMarketData";
 import { useMarketStore } from "@/stores/marketStore";
+import { useUIStore } from "@/stores/uiStore";
 
 const DEFAULT_SYMBOLS = [
   "RELIANCE", "TCS", "INFY", "HDFCBANK",
@@ -16,6 +17,11 @@ const DEFAULT_SYMBOLS = [
 export default function WatchlistPanel() {
   const [symbols, setSymbols] = useState<string[]>(DEFAULT_SYMBOLS);
   const [newSymbol, setNewSymbol] = useState("");
+  const setLinkedSymbol = useUIStore((s) => s.setLinkedSymbol);
+
+  // Flash-on-change tracking
+  const prevLtpRef = useRef<Map<string, number>>(new Map());
+  const [flashMap, setFlashMap] = useState<Map<string, "up" | "down">>(new Map());
 
   useMarketData(symbols);
   const ticks = useMarketStore((s) => s.ticks);
@@ -32,6 +38,24 @@ export default function WatchlistPanel() {
     }),
     [symbols, ticks],
   );
+
+  // Detect LTP changes and trigger flash
+  useEffect(() => {
+    const prev = prevLtpRef.current;
+    const newFlashes = new Map<string, "up" | "down">();
+    for (const item of watchlistItems) {
+      const oldLtp = prev.get(item.symbol);
+      if (oldLtp !== undefined && oldLtp !== item.ltp && item.ltp > 0) {
+        newFlashes.set(item.symbol, item.ltp > oldLtp ? "up" : "down");
+      }
+      if (item.ltp > 0) prev.set(item.symbol, item.ltp);
+    }
+    if (newFlashes.size > 0) {
+      setFlashMap(newFlashes);
+      const timer = setTimeout(() => setFlashMap(new Map()), 600);
+      return () => clearTimeout(timer);
+    }
+  }, [watchlistItems]);
 
   const handleAdd = () => {
     const sym = newSymbol.trim().toUpperCase();
@@ -76,7 +100,12 @@ export default function WatchlistPanel() {
           {watchlistItems.map((item) => (
             <div
               key={item.symbol}
-              className="group flex items-center justify-between border-b border-border/30 py-2 last:border-0"
+              className={cn(
+                "group flex cursor-pointer items-center justify-between border-b border-border/30 py-1.5 last:border-0 transition-colors hover:bg-muted/50",
+                flashMap.get(item.symbol) === "up" && "flash-up",
+                flashMap.get(item.symbol) === "down" && "flash-down",
+              )}
+              onClick={() => setLinkedSymbol(item.symbol)}
             >
               <div className="flex items-center gap-2">
                 <span className="text-sm font-medium">{item.symbol}</span>

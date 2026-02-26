@@ -29,6 +29,49 @@ vi.mock("lightweight-charts", () => ({
   HistogramSeries: {},
 }));
 
+// Mock recharts ResponsiveContainer to avoid resize observer issues in jsdom
+vi.mock("recharts", async () => {
+  const actual = await vi.importActual("recharts");
+  return {
+    ...actual,
+    ResponsiveContainer: ({ children }: { children: React.ReactNode }) => (
+      <div data-testid="responsive-container" style={{ width: 200, height: 100 }}>{children}</div>
+    ),
+  };
+});
+
+// Mock the dashboard API endpoint
+vi.mock("@/api/endpoints/dashboard", () => ({
+  dashboardApi: {
+    getSummary: vi.fn().mockResolvedValue({
+      portfolio_value: 2000000,
+      day_pnl: 15000,
+      total_pnl: 75000,
+      open_positions: 3,
+      win_rate: 62.5,
+      sharpe_ratio: 1.45,
+      max_drawdown_pct: 4.2,
+      todays_orders: 12,
+      realized_pnl: 45000,
+      unrealized_pnl: 30000,
+    }),
+  },
+}));
+
+// Mock analytics API
+vi.mock("@/api/endpoints/analytics", () => ({
+  analyticsApi: {
+    getAttribution: vi.fn().mockResolvedValue({
+      total_pnl: 75000,
+      total_trades: 50,
+      win_rate: 62.5,
+      sharpe_ratio: 1.45,
+      by_strategy: [],
+      by_symbol: [],
+    }),
+  },
+}));
+
 // Override ResizeObserver to actually fire callback so width > 0
 let resizeTimers: ReturnType<typeof setTimeout>[] = [];
 beforeEach(() => {
@@ -67,9 +110,9 @@ describe("DashboardPage", () => {
   });
 
   describe("rendering", () => {
-    it("should render the dashboard heading", () => {
+    it("should render the command center heading", () => {
       render(<DashboardPage />);
-      expect(screen.getByText("Dashboard")).toBeInTheDocument();
+      expect(screen.getByText("Command Center")).toBeInTheDocument();
     });
 
     it("should render reset layout button", () => {

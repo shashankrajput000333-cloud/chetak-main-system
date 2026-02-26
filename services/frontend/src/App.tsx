@@ -57,6 +57,8 @@ const queryClient = new QueryClient({
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
+  // Skip auth gate in dev mode (no backend needed for UI preview)
+  if (import.meta.env.DEV) return <>{children}</>;
   if (!isAuthenticated) return <Navigate to="/login" replace />;
   return <>{children}</>;
 }
@@ -75,6 +77,7 @@ function RequireRole({
   roles: UserRole[];
 }) {
   const role = useAuthStore((s) => s.role);
+  if (import.meta.env.DEV) return <>{children}</>;
   if (!roles.includes(role)) return <Navigate to="/" replace />;
   return <>{children}</>;
 }

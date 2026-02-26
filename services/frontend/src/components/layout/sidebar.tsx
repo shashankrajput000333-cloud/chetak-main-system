@@ -91,11 +91,22 @@ export function Sidebar() {
   const navigate = useNavigate();
   const [collapsed, setCollapsed] = useState(() => {
     if (typeof window === "undefined") return false;
-    return localStorage.getItem(STORAGE_KEY) === "true";
+    const val = localStorage.getItem(STORAGE_KEY) === "true";
+    // Set CSS var immediately so first paint has correct margin
+    document.documentElement.style.setProperty(
+      "--sidebar-width",
+      val ? "60px" : "240px",
+    );
+    return val;
   });
 
   useEffect(() => {
     localStorage.setItem(STORAGE_KEY, String(collapsed));
+    // Sync sidebar width to CSS variable so main content offsets correctly
+    document.documentElement.style.setProperty(
+      "--sidebar-width",
+      collapsed ? "60px" : "240px",
+    );
   }, [collapsed]);
 
   const isActive = (path: string) => {

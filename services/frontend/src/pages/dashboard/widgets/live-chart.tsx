@@ -1,13 +1,23 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { CandlestickChart, VolumeChart } from "@/components/charts";
 import { useMarketData } from "@/hooks/useMarketData";
+import { useUIStore } from "@/stores/uiStore";
 
 const SYMBOLS = ["NIFTY", "BANKNIFTY", "RELIANCE", "TCS", "INFY", "HDFCBANK"];
 
 export function LiveChart() {
   const [symbol, setSymbol] = useState("NIFTY");
+  const linkedSymbol = useUIStore((s) => s.linkedSymbol);
+
+  // Respond to security-group linking
+  useEffect(() => {
+    if (linkedSymbol && SYMBOLS.includes(linkedSymbol)) {
+      setSymbol(linkedSymbol);
+    }
+  }, [linkedSymbol]);
+
   useMarketData([symbol]);
 
   return (

@@ -3,33 +3,47 @@ import type { ResponsiveLayouts } from "react-grid-layout";
 
 const STORAGE_KEY = "chetak-dashboard-layout";
 
+/**
+ * 24-column grid layout — professional trading terminal density.
+ * Widget keys: pnl, strategies, risk, chart, watchlist, positions, orders, equity, activity
+ */
 const DEFAULT_LAYOUTS: ResponsiveLayouts = {
   lg: [
-    { i: "pnl", x: 0, y: 0, w: 4, h: 3, minW: 3, minH: 2 },
-    { i: "strategies", x: 4, y: 0, w: 5, h: 3, minW: 3, minH: 2 },
-    { i: "risk", x: 9, y: 0, w: 3, h: 3, minW: 2, minH: 2 },
-    { i: "chart", x: 0, y: 3, w: 8, h: 5, minW: 4, minH: 3 },
-    { i: "watchlist", x: 8, y: 3, w: 4, h: 5, minW: 3, minH: 3 },
-    { i: "positions", x: 0, y: 8, w: 6, h: 4, minW: 4, minH: 3 },
-    { i: "orders", x: 6, y: 8, w: 6, h: 4, minW: 4, minH: 3 },
+    // Row 1: Equity curve hero (left 16 cols) + Strategies (right 8 cols)
+    { i: "equity", x: 0, y: 0, w: 16, h: 5, minW: 8, minH: 3 },
+    { i: "strategies", x: 16, y: 0, w: 8, h: 5, minW: 6, minH: 3 },
+    // Row 2: P&L + Risk + Activity
+    { i: "pnl", x: 0, y: 5, w: 6, h: 4, minW: 4, minH: 3 },
+    { i: "risk", x: 6, y: 5, w: 6, h: 4, minW: 4, minH: 3 },
+    { i: "activity", x: 12, y: 5, w: 12, h: 4, minW: 6, minH: 3 },
+    // Row 3: Chart + Watchlist
+    { i: "chart", x: 0, y: 9, w: 16, h: 6, minW: 8, minH: 4 },
+    { i: "watchlist", x: 16, y: 9, w: 8, h: 6, minW: 5, minH: 4 },
+    // Row 4: Positions + Orders
+    { i: "positions", x: 0, y: 15, w: 12, h: 5, minW: 6, minH: 3 },
+    { i: "orders", x: 12, y: 15, w: 12, h: 5, minW: 6, minH: 3 },
   ],
   md: [
-    { i: "pnl", x: 0, y: 0, w: 5, h: 3 },
-    { i: "strategies", x: 5, y: 0, w: 5, h: 3 },
-    { i: "risk", x: 0, y: 3, w: 10, h: 2 },
-    { i: "chart", x: 0, y: 5, w: 10, h: 5 },
-    { i: "watchlist", x: 0, y: 10, w: 10, h: 4 },
-    { i: "positions", x: 0, y: 14, w: 10, h: 4 },
-    { i: "orders", x: 0, y: 18, w: 10, h: 4 },
+    { i: "equity", x: 0, y: 0, w: 16, h: 5 },
+    { i: "strategies", x: 0, y: 5, w: 16, h: 4 },
+    { i: "pnl", x: 0, y: 9, w: 8, h: 4 },
+    { i: "risk", x: 8, y: 9, w: 8, h: 4 },
+    { i: "activity", x: 0, y: 13, w: 16, h: 4 },
+    { i: "chart", x: 0, y: 17, w: 16, h: 6 },
+    { i: "watchlist", x: 0, y: 23, w: 16, h: 4 },
+    { i: "positions", x: 0, y: 27, w: 16, h: 5 },
+    { i: "orders", x: 0, y: 32, w: 16, h: 5 },
   ],
   sm: [
-    { i: "pnl", x: 0, y: 0, w: 6, h: 3 },
-    { i: "risk", x: 0, y: 3, w: 6, h: 2 },
-    { i: "strategies", x: 0, y: 5, w: 6, h: 3 },
-    { i: "chart", x: 0, y: 8, w: 6, h: 5 },
-    { i: "watchlist", x: 0, y: 13, w: 6, h: 4 },
-    { i: "positions", x: 0, y: 17, w: 6, h: 4 },
-    { i: "orders", x: 0, y: 21, w: 6, h: 4 },
+    { i: "equity", x: 0, y: 0, w: 8, h: 4 },
+    { i: "pnl", x: 0, y: 4, w: 8, h: 3 },
+    { i: "risk", x: 0, y: 7, w: 8, h: 3 },
+    { i: "strategies", x: 0, y: 10, w: 8, h: 4 },
+    { i: "activity", x: 0, y: 14, w: 8, h: 4 },
+    { i: "chart", x: 0, y: 18, w: 8, h: 5 },
+    { i: "watchlist", x: 0, y: 23, w: 8, h: 4 },
+    { i: "positions", x: 0, y: 27, w: 8, h: 5 },
+    { i: "orders", x: 0, y: 32, w: 8, h: 5 },
   ],
 };
 

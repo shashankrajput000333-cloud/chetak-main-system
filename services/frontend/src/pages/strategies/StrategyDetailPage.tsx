@@ -18,11 +18,15 @@ import {
 } from "@/components/ui/table";
 import {
   ArrowLeft, Play, Square, Pause, RotateCcw, Activity, Loader2,
+  Brain, Gauge, TrendingUp,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { formatINR } from "@/lib/formatters";
 import EquityCurve from "@/components/charts/EquityCurve";
 import PinChallenge from "@/components/forms/PinChallenge";
+import { SparkChart } from "@/components/ui/spark-chart";
+import { Progress } from "@/components/ui/progress";
+import { SignalReasoning, type SignalData } from "@/components/trading/signal-reasoning";
 
 export default function StrategyDetailPage() {
   const { id } = useParams<{ id: string }>();
@@ -131,6 +135,27 @@ export default function StrategyDetailPage() {
           <Badge variant={strategy.enabled ? "default" : "secondary"}>
             {strategy.enabled ? "Active" : "Stopped"}
           </Badge>
+          {/* Conviction score */}
+          <div className="flex items-center gap-1.5 ml-2" title="Average signal confidence">
+            <Gauge className="h-3.5 w-3.5 text-muted-foreground" />
+            <Progress value={72} className="h-1.5 w-16" />
+            <span className="text-xs font-mono text-muted-foreground">72%</span>
+          </div>
+          {/* Regime badge */}
+          <Badge variant="outline" className="gap-1 text-[10px]">
+            <Brain className="h-3 w-3" />
+            Trending
+          </Badge>
+          {/* 7-day P&L sparkline */}
+          <div className="flex items-center gap-1" title="7-day P&L trend">
+            <TrendingUp className="h-3 w-3 text-muted-foreground" />
+            <SparkChart
+              data={[0, 120, -50, 230, 180, 340, 290]}
+              width={60}
+              height={20}
+              color="auto"
+            />
+          </div>
         </div>
         <div className="flex items-center gap-2">
           <Button size="sm" onClick={() => requestPin("deploy")} disabled={deployMutation.isPending}>
@@ -254,30 +279,58 @@ export default function StrategyDetailPage() {
         </CardContent>
       </Card>
 
-      {/* Signal Log placeholder */}
+      {/* Signal History with AI Reasoning */}
       <Card>
         <CardHeader>
-          <CardTitle className="text-sm font-medium">Signal Log</CardTitle>
+          <CardTitle className="flex items-center gap-2 text-sm font-medium">
+            <Brain className="h-4 w-4 text-muted-foreground" />
+            Signal History
+          </CardTitle>
         </CardHeader>
-        <CardContent>
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Time</TableHead>
-                <TableHead>Symbol</TableHead>
-                <TableHead>Signal</TableHead>
-                <TableHead className="text-right">Confidence</TableHead>
-                <TableHead className="text-right">Price</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              <TableRow>
-                <TableCell colSpan={5} className="py-8 text-center text-muted-foreground">
-                  Signals will appear once the strategy is deployed
-                </TableCell>
-              </TableRow>
-            </TableBody>
-          </Table>
+        <CardContent className="space-y-2">
+          {strategy.enabled ? (
+            // Demo signals — in production, these come from a signals API
+            [
+              {
+                id: `sig-${id}-1`,
+                symbol: strategy.symbols?.[0] ?? "NIFTY",
+                direction: "BUY" as const,
+                confidence: 0.85,
+                timestamp: Date.now() - 3600_000,
+                strategy: strategy.name,
+                acted: true,
+                indicators: [
+                  { name: "EMA(9)", value: 2850, weight: 0.35 },
+                  { name: "RSI(14)", value: 62.1, weight: 0.2 },
+                ],
+                regime: "trending" as const,
+                anomalyScore: 1.8,
+                mlPenalty: 0.95,
+              },
+              {
+                id: `sig-${id}-2`,
+                symbol: strategy.symbols?.[1] ?? strategy.symbols?.[0] ?? "BANKNIFTY",
+                direction: "SELL" as const,
+                confidence: 0.52,
+                timestamp: Date.now() - 7200_000,
+                strategy: strategy.name,
+                acted: false,
+                indicators: [
+                  { name: "MACD", value: -12.5, weight: 0.3 },
+                  { name: "ATR(14)", value: 1.2, weight: 0.15 },
+                ],
+                regime: "mean-reverting" as const,
+                anomalyScore: 4.2,
+                mlPenalty: 0.48,
+              },
+            ].map((sig: SignalData) => (
+              <SignalReasoning key={sig.id} signal={sig} />
+            ))
+          ) : (
+            <div className="flex h-24 items-center justify-center text-sm text-muted-foreground">
+              Deploy the strategy to see signal history
+            </div>
+          )}
         </CardContent>
       </Card>
 

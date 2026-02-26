@@ -38,7 +38,8 @@ api.interceptors.response.use(
     const status = error?.response?.status as number | undefined;
     const isAuthRoute = String(originalRequest?.url ?? "").includes("/auth/");
 
-    if (status === 401 && originalRequest && !originalRequest._retry && !isAuthRoute) {
+    // Only handle real 401s from the server — not network errors (backend down)
+    if (status === 401 && error?.response && originalRequest && !originalRequest._retry && !isAuthRoute) {
       originalRequest._retry = true;
 
       if (isRefreshing) {
