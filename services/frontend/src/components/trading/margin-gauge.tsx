@@ -35,7 +35,7 @@ export function MarginGauge({ used, total, className }: MarginGaugeProps) {
             fill="none"
             stroke="currentColor"
             strokeWidth="8"
-            className="text-surface-700"
+            className="text-[var(--color-surface-700)]"
           />
           <circle
             cx="50"

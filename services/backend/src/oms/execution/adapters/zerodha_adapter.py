@@ -5,6 +5,7 @@ Docs: https://kite.trade/docs/connect/v3/
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 
@@ -22,6 +23,42 @@ from ..base import (
 logger = logging.getLogger(__name__)
 
 _KITE_BASE = "https://api.kite.trade"
+_MAX_RETRIES = 3
+_RETRYABLE_STATUS = {429, 500, 502, 503, 504}
+
+
+async def _request_with_retry(
+    client: httpx.AsyncClient,
+    method: str,
+    url: str,
+    **kwargs,
+) -> httpx.Response:
+    """Execute HTTP request with exponential backoff on transient errors."""
+    last_exc: Exception | None = None
+    for attempt in range(1, _MAX_RETRIES + 1):
+        try:
+            resp = await client.request(method, url, **kwargs)
+            if resp.status_code not in _RETRYABLE_STATUS:
+                return resp
+            if attempt < _MAX_RETRIES:
+                delay = min(0.5 * (2 ** (attempt - 1)), 4.0)
+                logger.warning(
+                    "Zerodha %s %s returned %d, retrying in %.1fs (%d/%d)",
+                    method, url, resp.status_code, delay, attempt, _MAX_RETRIES,
+                )
+                await asyncio.sleep(delay)
+            else:
+                return resp
+        except (httpx.ConnectError, httpx.ReadTimeout, httpx.WriteTimeout) as exc:
+            last_exc = exc
+            if attempt < _MAX_RETRIES:
+                delay = min(0.5 * (2 ** (attempt - 1)), 4.0)
+                logger.warning(
+                    "Zerodha %s %s transient error: %s, retrying in %.1fs (%d/%d)",
+                    method, url, type(exc).__name__, delay, attempt, _MAX_RETRIES,
+                )
+                await asyncio.sleep(delay)
+    raise last_exc or httpx.HTTPError("All retries exhausted")
 
 
 def _map_side(side: str) -> str:
@@ -114,7 +151,7 @@ class ZerodhaExecution(BrokerExecutionBase):
     async def get_order_status(self, broker_order_id: str) -> str:
         assert self._client is not None
         try:
-            resp = await self._client.get(f"/orders/{broker_order_id}")
+            resp = await _request_with_retry(self._client, "GET", f"/orders/{broker_order_id}")
             data = resp.json()
             order_info = data.get("data", [])
             if isinstance(order_info, list) and order_info:
@@ -127,7 +164,7 @@ class ZerodhaExecution(BrokerExecutionBase):
     async def get_positions(self) -> list[BrokerPosition]:
         assert self._client is not None
         try:
-            resp = await self._client.get("/portfolio/positions")
+            resp = await _request_with_retry(self._client, "GET", "/portfolio/positions")
             data = resp.json()
             positions = []
             for p in data.get("data", {}).get("net", []):
@@ -146,7 +183,7 @@ class ZerodhaExecution(BrokerExecutionBase):
     async def get_fills(self, broker_order_id: str) -> list[FillRecord]:
         assert self._client is not None
         try:
-            resp = await self._client.get("/trades")
+            resp = await _request_with_retry(self._client, "GET", "/trades")
             data = resp.json()
             fills = []
             for t in data.get("data", []):
@@ -190,7 +227,7 @@ class ZerodhaExecution(BrokerExecutionBase):
     async def get_holdings(self) -> list[BrokerPosition]:
         assert self._client is not None
         try:
-            resp = await self._client.get("/portfolio/holdings")
+            resp = await _request_with_retry(self._client, "GET", "/portfolio/holdings")
             data = resp.json()
             holdings = []
             for h in data.get("data", []):
@@ -209,7 +246,7 @@ class ZerodhaExecution(BrokerExecutionBase):
     async def get_funds(self) -> BrokerFunds:
         assert self._client is not None
         try:
-            resp = await self._client.get("/user/margins")
+            resp = await _request_with_retry(self._client, "GET", "/user/margins")
             data = resp.json()
             equity = data.get("data", {}).get("equity", {})
             available = float(equity.get("available", {}).get("cash", 0))
@@ -226,7 +263,7 @@ class ZerodhaExecution(BrokerExecutionBase):
     async def get_order_book(self) -> list[dict]:
         assert self._client is not None
         try:
-            resp = await self._client.get("/orders")
+            resp = await _request_with_retry(self._client, "GET", "/orders")
             data = resp.json()
             return data.get("data", [])
         except httpx.HTTPError:

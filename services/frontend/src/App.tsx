@@ -3,6 +3,7 @@ import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { useAuthStore, type UserRole } from "@/stores/authStore";
+import { AUTH_DISABLED } from "@/config";
 import { Skeleton } from "@/components/ui/skeleton";
 
 // Layout
@@ -38,6 +39,7 @@ const WalkForwardPage = lazy(
 );
 const AuditPage = lazy(() => import("@/pages/audit/AuditPage"));
 const MlDashboardPage = lazy(() => import("@/pages/ml/MlDashboardPage"));
+const JournalPage = lazy(() => import("@/pages/journal/JournalPage"));
 const ChatPage = lazy(() => import("@/pages/chat/ChatPage"));
 
 const queryClient = new QueryClient({
@@ -57,8 +59,8 @@ const queryClient = new QueryClient({
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
-  // Skip auth gate in dev mode (no backend needed for UI preview)
-  if (import.meta.env.DEV) return <>{children}</>;
+  // Skip auth gate when DISABLE_AUTH=true or in dev mode
+  if (AUTH_DISABLED) return <>{children}</>;
   if (!isAuthenticated) return <Navigate to="/login" replace />;
   return <>{children}</>;
 }
@@ -77,7 +79,7 @@ function RequireRole({
   roles: UserRole[];
 }) {
   const role = useAuthStore((s) => s.role);
-  if (import.meta.env.DEV) return <>{children}</>;
+  if (AUTH_DISABLED) return <>{children}</>;
   if (!roles.includes(role)) return <Navigate to="/" replace />;
   return <>{children}</>;
 }
@@ -196,6 +198,14 @@ export default function App() {
                   element={
                     <RequireRole roles={["admin", "trader"]}>
                       <AnalyticsPage />
+                    </RequireRole>
+                  }
+                />
+                <Route
+                  path="journal"
+                  element={
+                    <RequireRole roles={["admin", "trader"]}>
+                      <JournalPage />
                     </RequireRole>
                   }
                 />

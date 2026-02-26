@@ -37,4 +37,11 @@ describe("widgetRegistry", () => {
       expect(widgets.length).toBeGreaterThan(0);
     }
   });
+
+  it("should have market-overview widget registered with correct metadata", () => {
+    expect(widgetRegistry.has("market-overview")).toBe(true);
+    const def = widgetRegistry.get("market-overview")!;
+    expect(def.category).toBe("market");
+    expect(def.icon).toBeDefined();
+  });
 });

@@ -265,6 +265,7 @@ services:
       BACKEND_TRADING_PIN: ${BACKEND_TRADING_PIN:-1234}
       BACKEND_CORS_ORIGINS: http://localhost:3000,http://localhost:5173
       BACKEND_KAFKA_BOOTSTRAP_SERVERS: herald:9092
+      BACKEND_ARENA_URL: http://arena:8003
       # OTLP tracing: only active with --profile monitoring-full (tracer container)
       BACKEND_OTLP_ENDPOINT: ""
       BACKEND_TRACING_ENABLED: "false"
@@ -560,6 +561,7 @@ services:
     environment:
       VITE_API_URL: http://localhost:8000
       VITE_WS_URL: ws://localhost:8000/ws
+      DISABLE_AUTH: "true"
     depends_on:
       forge:
         condition: service_healthy

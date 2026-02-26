@@ -17,7 +17,8 @@ describe("AnalyticsPage", () => {
     it("should display total P&L after loading", async () => {
       render(<AnalyticsPage />);
       await waitFor(() => {
-        expect(screen.getByText("Total P&L")).toBeInTheDocument();
+        // Multiple panels show Total P&L (StatsRow + DrawdownPanel)
+        expect(screen.getAllByText("Total P&L").length).toBeGreaterThanOrEqual(1);
       });
     });
 
@@ -38,7 +39,8 @@ describe("AnalyticsPage", () => {
     it("should display Sharpe ratio", async () => {
       render(<AnalyticsPage />);
       await waitFor(() => {
-        expect(screen.getByText("Sharpe Ratio")).toBeInTheDocument();
+        // Multiple panels show Sharpe Ratio (StatsRow + DrawdownPanel)
+        expect(screen.getAllByText("Sharpe Ratio").length).toBeGreaterThanOrEqual(1);
       });
     });
   });
@@ -54,9 +56,10 @@ describe("AnalyticsPage", () => {
     it("should display strategy names in attribution", async () => {
       render(<AnalyticsPage />);
       await waitFor(() => {
-        expect(screen.getByText("momentum_rsi")).toBeInTheDocument();
-        expect(screen.getByText("breakout_vol")).toBeInTheDocument();
-        expect(screen.getByText("mean_reversion")).toBeInTheDocument();
+        // Strategy names appear in both Attribution and StrategyComparison panels
+        expect(screen.getAllByText("momentum_rsi").length).toBeGreaterThanOrEqual(1);
+        expect(screen.getAllByText("breakout_vol").length).toBeGreaterThanOrEqual(1);
+        expect(screen.getAllByText("mean_reversion").length).toBeGreaterThanOrEqual(1);
       });
     });
   });

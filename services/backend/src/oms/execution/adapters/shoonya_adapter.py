@@ -5,6 +5,7 @@ Docs: https://www.shoonya.com/api-documentation
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 
@@ -22,6 +23,42 @@ from ..base import (
 logger = logging.getLogger(__name__)
 
 _SHOONYA_BASE = "https://api.shoonya.com/NorenWClientTP"
+_MAX_RETRIES = 3
+_RETRYABLE_STATUS = {429, 500, 502, 503, 504}
+
+
+async def _request_with_retry(
+    client: httpx.AsyncClient,
+    method: str,
+    url: str,
+    **kwargs,
+) -> httpx.Response:
+    """Execute HTTP request with exponential backoff on transient errors."""
+    last_exc: Exception | None = None
+    for attempt in range(1, _MAX_RETRIES + 1):
+        try:
+            resp = await client.request(method, url, **kwargs)
+            if resp.status_code not in _RETRYABLE_STATUS:
+                return resp
+            if attempt < _MAX_RETRIES:
+                delay = min(0.5 * (2 ** (attempt - 1)), 4.0)
+                logger.warning(
+                    "Shoonya %s %s returned %d, retrying in %.1fs (%d/%d)",
+                    method, url, resp.status_code, delay, attempt, _MAX_RETRIES,
+                )
+                await asyncio.sleep(delay)
+            else:
+                return resp
+        except (httpx.ConnectError, httpx.ReadTimeout, httpx.WriteTimeout) as exc:
+            last_exc = exc
+            if attempt < _MAX_RETRIES:
+                delay = min(0.5 * (2 ** (attempt - 1)), 4.0)
+                logger.warning(
+                    "Shoonya %s %s transient error: %s, retrying in %.1fs (%d/%d)",
+                    method, url, type(exc).__name__, delay, attempt, _MAX_RETRIES,
+                )
+                await asyncio.sleep(delay)
+    raise last_exc or httpx.HTTPError("All retries exhausted")
 
 
 def _map_side(side: str) -> str:
@@ -120,7 +157,7 @@ class ShoonyaExecution(BrokerExecutionBase):
         assert self._client is not None
         try:
             payload = {"norenordno": broker_order_id}
-            resp = await self._client.post("/SingleOrderHistory", data=self._jdata(payload))
+            resp = await _request_with_retry(self._client, "POST", "/SingleOrderHistory", data=self._jdata(payload))
             data = resp.json()
             if isinstance(data, list) and data:
                 return _map_status(data[-1].get("status", "OPEN"))
@@ -132,7 +169,7 @@ class ShoonyaExecution(BrokerExecutionBase):
     async def get_positions(self) -> list[BrokerPosition]:
         assert self._client is not None
         try:
-            resp = await self._client.post("/PositionBook", data=self._jdata({}))
+            resp = await _request_with_retry(self._client, "POST", "/PositionBook", data=self._jdata({}))
             data = resp.json()
             if not isinstance(data, list):
                 return []
@@ -153,7 +190,7 @@ class ShoonyaExecution(BrokerExecutionBase):
     async def get_fills(self, broker_order_id: str) -> list[FillRecord]:
         assert self._client is not None
         try:
-            resp = await self._client.post("/TradeBook", data=self._jdata({}))
+            resp = await _request_with_retry(self._client, "POST", "/TradeBook", data=self._jdata({}))
             data = resp.json()
             if not isinstance(data, list):
                 return []
@@ -199,7 +236,7 @@ class ShoonyaExecution(BrokerExecutionBase):
     async def get_holdings(self) -> list[BrokerPosition]:
         assert self._client is not None
         try:
-            resp = await self._client.post("/Holdings", data=self._jdata({"prd": "C"}))
+            resp = await _request_with_retry(self._client, "POST", "/Holdings", data=self._jdata({"prd": "C"}))
             data = resp.json()
             if not isinstance(data, list):
                 return []
@@ -220,7 +257,7 @@ class ShoonyaExecution(BrokerExecutionBase):
     async def get_funds(self) -> BrokerFunds:
         assert self._client is not None
         try:
-            resp = await self._client.post("/Limits", data=self._jdata({}))
+            resp = await _request_with_retry(self._client, "POST", "/Limits", data=self._jdata({}))
             data = resp.json()
             cash = float(data.get("cash", 0))
             used = float(data.get("marginused", 0))
@@ -236,7 +273,7 @@ class ShoonyaExecution(BrokerExecutionBase):
     async def get_order_book(self) -> list[dict]:
         assert self._client is not None
         try:
-            resp = await self._client.post("/OrderBook", data=self._jdata({}))
+            resp = await _request_with_retry(self._client, "POST", "/OrderBook", data=self._jdata({}))
             data = resp.json()
             if isinstance(data, list):
                 return data

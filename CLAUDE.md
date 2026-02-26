@@ -209,10 +209,10 @@ bash scripts/doc-lint.sh
 
 | Suite | Expected | Command |
 |-------|----------|---------|
-| Backend (forge) | 202 | `cd services/backend && pytest tests/ -v` |
+| Backend (forge) | 209 | `cd services/backend && pytest tests/ -v` |
 | Strategy Engine (brain) | 300 | `cd services/strategy-engine && pytest tests/ -v` |
 | Feed Processor (scout) | 42 | `cd services/feed-processor && pytest tests/ -v` |
-| Simulation (arena) | 25 | `cd services/simulation && pytest tests/ -v` |
+| Simulation (arena) | 56 | `cd services/simulation && pytest tests/ -v` |
 | Strategies | 92 | `cd packages/chetak-strategies && pytest tests/ -v` |
 | Events | 7 | `cd packages/chetak-events && pytest tests/ -v` |
 | Projections | 15 | `cd packages/chetak-projections && pytest tests/ -v` |
@@ -223,8 +223,8 @@ bash scripts/doc-lint.sh
 | Analytics Common | 53 | `cd packages/chetak-analytics-common && pytest tests/ -v` |
 | Features | 12 | `cd packages/chetak-features && pytest tests/ -v` |
 | Broker Common | 7 | `cd packages/chetak-broker-common && pytest tests/ -v` |
-| Frontend (visor) | 249 | `cd services/frontend && npm test` |
-| **Total** | **1,100** | |
+| Frontend (visor) | 467 | `cd services/frontend && npm test` |
+| **Total** | **1,349** | |
 
 ## Redis Pub/Sub Channels
 
