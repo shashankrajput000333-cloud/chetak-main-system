@@ -103,6 +103,12 @@ export const strategiesApi = {
   get: (id: string) => api.get<Strategy>(`/strategies/${id}`),
   update: (id: string, data: Record<string, unknown>) => api.patch<Strategy>(`/strategies/${id}`, data),
   delete: (id: string) => api.delete(`/strategies/${id}`),
+  enable: (id: string) => api.post<Strategy>(`/strategies/${id}/enable`),
+  disable: (id: string) => api.post<Strategy>(`/strategies/${id}/disable`),
+  getMetrics: (id: string) =>
+    api.get<{ total_pnl: number; win_rate: number; total_trades: number; active_positions: number }>(
+      `/strategies/${id}/metrics`,
+    ),
 };
 
 export const tradingApi = {
@@ -138,6 +144,15 @@ export const tradingApi = {
       pin ? { headers: { "X-Trading-PIN": pin } } : undefined,
     ),
   listPositions: () => api.get<Position[]>("/trading/positions"),
+  livePnl: () =>
+    api.get<{
+      total_realized: number;
+      total_unrealized: number;
+      net_pnl: number;
+      positions: Position[];
+      open_count: number;
+      filled_count: number;
+    }>("/trading/live-pnl"),
   closePosition: (symbol: string, pin?: string) =>
     api.post<{ status: string }>(
       `/trading/positions/${symbol}/close`,

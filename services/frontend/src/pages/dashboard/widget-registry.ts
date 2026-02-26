@@ -227,11 +227,23 @@ export const widgetRegistry = new Map<string, WidgetDefinition>([
       minSize: { w: 4, h: 3 },
       supportsLinking: false,
       component: lazy(() =>
-        import("../../components/trading/margin-gauge").then((m) => ({
-          // MarginGauge requires props — wrap with defaults
+        Promise.all([
+          import("../../components/trading/margin-gauge"),
+          import("@tanstack/react-query"),
+          import("../../api/endpoints/reporting"),
+        ]).then(([m, rq, rep]) => ({
           default: () => {
-            const { MarginGauge } = m;
-            return MarginGauge({ used: 0, total: 2_000_000 });
+            const { data } = rq.useQuery({
+              queryKey: ["reports-margin"],
+              queryFn: () => rep.reportingApi.getMargin(),
+              staleTime: 30_000,
+            });
+            const snapshots = data?.snapshots ?? [];
+            const latest = snapshots.length > 0 ? snapshots[snapshots.length - 1] : null;
+            return m.MarginGauge({
+              used: latest?.used_margin ?? 0,
+              total: latest ? latest.used_margin + latest.available_margin : 2_000_000,
+            });
           },
         })),
       ),

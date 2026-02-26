@@ -15,6 +15,7 @@ import {
   TrendingUp,
 } from "lucide-react";
 import { tradingApi, strategiesApi, orchestratorApi } from "@/lib/api";
+import { dashboardApi, type DashboardSummary } from "@/api/endpoints/dashboard";
 import api from "@/api/client";
 import type { Order, Position, Strategy } from "@/lib/types";
 import { useLayoutPersist } from "@/hooks/useLayoutPersist";
@@ -98,22 +99,23 @@ export default function DashboardPage() {
     refetchInterval: 3000,
     staleTime: 2000,
   });
+  // Dashboard summary — single API call for aggregate metrics
+  const { data: summary } = useQuery<DashboardSummary>({
+    queryKey: ["dashboard-summary"],
+    queryFn: () => dashboardApi.getSummary(),
+    staleTime: 10_000,
+    refetchInterval: 15_000,
+  });
 
   const orders: Order[] = ordersRes?.data ?? [];
   const positions: Position[] = positionsRes?.data ?? [];
   const strategies: Strategy[] = strategiesRes?.data ?? [];
   const killSwitchActive = killSwitch?.active ?? false;
 
-  const totalPnl = positions.reduce((s, p) => s + (p.pnl ?? 0), 0);
-  const realizedPnl = totalPnl * 0.6;
-  const unrealizedPnl = totalPnl * 0.4;
-  const maxDrawdownPct =
-    positions.length > 0
-      ? Math.abs(
-          Math.min(0, ...positions.map((p) => p.pnl ?? 0)) /
-            Math.max(1, totalPnl + 100000),
-        ) * 100
-      : 0;
+  const totalPnl = summary?.total_pnl ?? positions.reduce((s, p) => s + (p.pnl ?? 0), 0);
+  const realizedPnl = summary?.realized_pnl ?? 0;
+  const unrealizedPnl = summary?.unrealized_pnl ?? 0;
+  const maxDrawdownPct = summary?.max_drawdown_pct ?? 0;
 
   const handleAddWidget = useCallback((widgetId: string) => {
     setActiveWidgets((prev) =>

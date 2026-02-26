@@ -235,8 +235,10 @@ class WebSocketClient {
           break;
 
         case "strategy_status":
-          // Could dispatch to a strategy store if needed
-          if (import.meta.env.DEV) console.log("Strategy status:", message.data);
+          useTradingStore.getState().addActivity({
+            type: "signal",
+            message: `Strategy ${message.data.status}: ${message.data.strategy_id}${message.data.message ? ` — ${message.data.message}` : ""}`,
+          });
           break;
 
         default:
@@ -248,29 +250,51 @@ class WebSocketClient {
   }
 
   private handleOrderUpdate(order: Order): void {
-    const currentOrders = useTradingStore.getState().orders;
+    const store = useTradingStore.getState();
+    const currentOrders = store.orders;
     const index = currentOrders.findIndex((o) => o.id === order.id || o.order_id === order.order_id);
-    
+
     if (index >= 0) {
       const updatedOrders = [...currentOrders];
       updatedOrders[index] = order;
-      useTradingStore.getState().setOrders(updatedOrders);
+      store.setOrders(updatedOrders);
     } else {
-      useTradingStore.getState().setOrders([...currentOrders, order]);
+      store.setOrders([...currentOrders, order]);
+    }
+
+    // Populate activity feed from WebSocket order events
+    const status = (order.status ?? "").toLowerCase();
+    const symbol = order.symbol ?? "";
+    if (status.includes("fill")) {
+      store.addActivity({ type: "order_filled", message: `Order filled: ${order.side} ${order.quantity} ${symbol}`, symbol });
+    } else if (status.includes("cancel")) {
+      store.addActivity({ type: "order_cancelled", message: `Order cancelled: ${symbol}`, symbol });
+    } else if (status.includes("reject")) {
+      store.addActivity({ type: "order_rejected", message: `Order rejected: ${symbol}`, symbol });
+    } else {
+      store.addActivity({ type: "order_placed", message: `Order placed: ${order.side} ${order.quantity} ${symbol}`, symbol });
     }
   }
 
   private handlePositionUpdate(position: Position): void {
-    const currentPositions = useTradingStore.getState().positions;
+    const store = useTradingStore.getState();
+    const currentPositions = store.positions;
     const index = currentPositions.findIndex((p) => p.symbol === position.symbol);
-    
+
     if (index >= 0) {
       const updatedPositions = [...currentPositions];
       updatedPositions[index] = position;
-      useTradingStore.getState().setPositions(updatedPositions);
+      store.setPositions(updatedPositions);
     } else {
-      useTradingStore.getState().setPositions([...currentPositions, position]);
+      store.setPositions([...currentPositions, position]);
     }
+
+    // Populate activity feed from position updates
+    store.addActivity({
+      type: "order_filled",
+      message: `Position updated: ${position.side} ${position.quantity} ${position.symbol}`,
+      symbol: position.symbol,
+    });
   }
 
   private startHeartbeat(): void {

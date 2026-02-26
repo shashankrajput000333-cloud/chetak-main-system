@@ -1,8 +1,9 @@
 /**
  * Signal Feed Widget — real-time feed of AI trading signals with reasoning.
- * Each signal shows direction, confidence, and can be expanded for full reasoning.
+ * Uses ML inference API for real signal data.
  */
-import { useState } from "react";
+import { useState, useMemo } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -12,50 +13,58 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
 import { SignalReasoning, type SignalData } from "@/components/trading/signal-reasoning";
+import { mlApi, type InferenceRecord } from "@/api/endpoints/ml";
+import { strategiesApi } from "@/lib/api";
 
-// Demo signals — in production these come from WebSocket or API
-const DEMO_SIGNALS: SignalData[] = [
-  {
-    id: "sig-1",
-    symbol: "RELIANCE",
-    direction: "BUY",
-    confidence: 0.82,
-    timestamp: Date.now() - 120_000,
-    strategy: "EMA Crossover",
-    acted: true,
+/** Convert ML inference record to SignalData for rendering */
+function inferenceToSignal(rec: InferenceRecord, idx: number, strategyName: string): SignalData {
+  return {
+    id: `inf-${idx}-${rec.timestamp}`,
+    symbol: rec.symbol,
+    direction: rec.signal === "HOLD" ? "BUY" : rec.signal,
+    confidence: rec.final_confidence,
+    timestamp: new Date(rec.timestamp).getTime(),
+    strategy: strategyName,
+    acted: rec.quantity > 0,
     indicators: [
-      { name: "EMA(9)", value: 2850.5, weight: 0.35 },
-      { name: "EMA(21)", value: 2840.2, weight: 0.35 },
-      { name: "RSI(14)", value: 58.3, weight: 0.15 },
-      { name: "MACD Hist", value: 3.2, weight: 0.15 },
+      { name: "Model Score", value: rec.model_score, weight: 0.4 },
+      { name: "Anomaly", value: rec.anomaly_penalty, weight: 0.15 },
+      { name: "Drift", value: rec.drift_penalty, weight: 0.15 },
+      { name: "Regime", value: rec.regime_penalty, weight: 0.15 },
+      { name: "Correlation", value: rec.correlation_penalty, weight: 0.15 },
     ],
-    regime: "trending",
-    anomalyScore: 2.1,
-    mlPenalty: 0.95,
-  },
-  {
-    id: "sig-2",
-    symbol: "TCS",
-    direction: "SELL",
-    confidence: 0.45,
-    timestamp: Date.now() - 300_000,
-    strategy: "Mean Reversion",
-    acted: false,
-    indicators: [
-      { name: "Bollinger %B", value: 0.92, weight: 0.4 },
-      { name: "RSI(14)", value: 72.1, weight: 0.3 },
-      { name: "ATR%", value: 1.8, weight: 0.3 },
-    ],
-    regime: "ranging",
-    anomalyScore: 3.8,
-    mlPenalty: 0.42,
-  },
-];
+    regime: rec.regime_penalty < 0.3 ? "trending" : rec.regime_penalty < 0.7 ? "ranging" : "mean-reverting",
+    anomalyScore: rec.anomaly_penalty * 5, // scale to 0-5 range
+    mlPenalty: rec.final_confidence,
+  };
+}
 
 export function SignalFeed() {
   const [filter, setFilter] = useState<string>("all");
-  const signals = DEMO_SIGNALS;
+
+  // Get first active strategy to fetch its inferences
+  const { data: strategiesRes } = useQuery({
+    queryKey: ["strategies"],
+    queryFn: () => strategiesApi.list(),
+    staleTime: 30_000,
+  });
+  const activeStrategy = (strategiesRes?.data ?? []).find((s) => s.enabled);
+
+  const { data: inferenceRes, isLoading } = useQuery({
+    queryKey: ["ml-inference", activeStrategy?.id],
+    queryFn: () => mlApi.getInferences(activeStrategy!.id, 20),
+    enabled: !!activeStrategy?.id,
+    staleTime: 15_000,
+    refetchInterval: 30_000,
+  });
+
+  const signals: SignalData[] = useMemo(() => {
+    const records = inferenceRes?.data?.records ?? [];
+    const name = activeStrategy?.name ?? "Strategy";
+    return records.map((rec, i) => inferenceToSignal(rec, i, name));
+  }, [inferenceRes?.data?.records, activeStrategy?.name]);
 
   const filtered = filter === "all"
     ? signals
@@ -84,13 +93,19 @@ export function SignalFeed() {
       </div>
       <ScrollArea className="flex-1">
         <div className="space-y-1">
-          {filtered.map((signal) => (
-            <SignalReasoning key={signal.id} signal={signal} />
-          ))}
-          {filtered.length === 0 && (
+          {isLoading ? (
+            <div className="space-y-2 py-2">
+              <Skeleton className="h-12 w-full" />
+              <Skeleton className="h-12 w-full" />
+            </div>
+          ) : filtered.length === 0 ? (
             <p className="py-4 text-center text-sm text-muted-foreground">
-              No signals match filter
+              {signals.length === 0 ? "No signals yet — deploy a strategy to generate signals" : "No signals match filter"}
             </p>
+          ) : (
+            filtered.map((signal) => (
+              <SignalReasoning key={signal.id} signal={signal} />
+            ))
           )}
         </div>
       </ScrollArea>

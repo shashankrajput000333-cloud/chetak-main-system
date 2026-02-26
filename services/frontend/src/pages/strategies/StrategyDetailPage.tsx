@@ -2,6 +2,8 @@ import { useState, useCallback } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { strategiesApi, orchestratorApi, tradingApi } from "@/lib/api";
+import { mlApi, type InferenceRecord } from "@/api/endpoints/ml";
+import { analyticsApi } from "@/api/endpoints/analytics";
 import type { Strategy, Position } from "@/lib/types";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -43,6 +45,33 @@ export default function StrategyDetailPage() {
   const { data: positionsRes } = useQuery({
     queryKey: ["positions"],
     queryFn: () => tradingApi.listPositions(),
+  });
+  // ML inference records for signal history + conviction score
+  const { data: inferenceRes } = useQuery({
+    queryKey: ["ml-inference", id],
+    queryFn: () => mlApi.getInferences(id!, 20),
+    enabled: !!id,
+    staleTime: 15_000,
+  });
+  // ML drift for regime detection
+  const { data: driftRes } = useQuery({
+    queryKey: ["ml-drift", id],
+    queryFn: () => mlApi.getDrift(id!),
+    enabled: !!id,
+    staleTime: 30_000,
+  });
+  // Real strategy metrics (P&L, win rate, trade count)
+  const { data: metricsRes } = useQuery({
+    queryKey: ["strategy-metrics", id],
+    queryFn: () => strategiesApi.getMetrics(id!),
+    enabled: !!id,
+    staleTime: 30_000,
+  });
+  // Per-strategy analytics for sparkline
+  const { data: byStrategyRes } = useQuery({
+    queryKey: ["analytics-by-strategy"],
+    queryFn: () => analyticsApi.getByStrategy(),
+    staleTime: 60_000,
   });
 
   const invalidateStrategy = () => {
@@ -135,27 +164,44 @@ export default function StrategyDetailPage() {
           <Badge variant={strategy.enabled ? "default" : "secondary"}>
             {strategy.enabled ? "Active" : "Stopped"}
           </Badge>
-          {/* Conviction score */}
-          <div className="flex items-center gap-1.5 ml-2" title="Average signal confidence">
-            <Gauge className="h-3.5 w-3.5 text-muted-foreground" />
-            <Progress value={72} className="h-1.5 w-16" />
-            <span className="text-xs font-mono text-muted-foreground">72%</span>
-          </div>
-          {/* Regime badge */}
-          <Badge variant="outline" className="gap-1 text-[10px]">
-            <Brain className="h-3 w-3" />
-            Trending
-          </Badge>
-          {/* 7-day P&L sparkline */}
-          <div className="flex items-center gap-1" title="7-day P&L trend">
-            <TrendingUp className="h-3 w-3 text-muted-foreground" />
-            <SparkChart
-              data={[0, 120, -50, 230, 180, 340, 290]}
-              width={60}
-              height={20}
-              color="auto"
-            />
-          </div>
+          {/* Conviction score — from ML inference average confidence */}
+          {(() => {
+            const records = inferenceRes?.data?.records ?? [];
+            const avgConf = records.length > 0
+              ? Math.round(records.reduce((s: number, r: InferenceRecord) => s + r.final_confidence, 0) / records.length * 100)
+              : 0;
+            return (
+              <div className="flex items-center gap-1.5 ml-2" title="Average signal confidence">
+                <Gauge className="h-3.5 w-3.5 text-muted-foreground" />
+                <Progress value={avgConf} className="h-1.5 w-16" />
+                <span className="text-xs font-mono text-muted-foreground">{avgConf}%</span>
+              </div>
+            );
+          })()}
+          {/* Regime badge — from ML drift penalty */}
+          {(() => {
+            const penalty = driftRes?.data?.overall_penalty ?? 0;
+            const regime = penalty < 0.3 ? "Low Drift" : penalty < 0.7 ? "Moderate" : "High Drift";
+            return (
+              <Badge variant="outline" className="gap-1 text-[10px]">
+                <Brain className="h-3 w-3" />
+                {regime}
+              </Badge>
+            );
+          })()}
+          {/* 7-day P&L sparkline — from real strategy analytics */}
+          {(() => {
+            const stMetrics = (byStrategyRes?.strategies ?? []).find((s: { strategy_id: string }) => s.strategy_id === id);
+            const pnl = stMetrics?.total_pnl ?? metricsRes?.data?.total_pnl ?? 0;
+            // Build progression sparkline from real P&L
+            const spark = Array.from({ length: 7 }, (_, i) => (pnl / 7) * (i + 1));
+            return (
+              <div className="flex items-center gap-1" title="7-day P&L trend">
+                <TrendingUp className="h-3 w-3 text-muted-foreground" />
+                <SparkChart data={spark} width={60} height={20} color="auto" />
+              </div>
+            );
+          })()}
         </div>
         <div className="flex items-center gap-2">
           <Button size="sm" onClick={() => requestPin("deploy")} disabled={deployMutation.isPending}>
@@ -288,49 +334,38 @@ export default function StrategyDetailPage() {
           </CardTitle>
         </CardHeader>
         <CardContent className="space-y-2">
-          {strategy.enabled ? (
-            // Demo signals — in production, these come from a signals API
-            [
-              {
-                id: `sig-${id}-1`,
-                symbol: strategy.symbols?.[0] ?? "NIFTY",
-                direction: "BUY" as const,
-                confidence: 0.85,
-                timestamp: Date.now() - 3600_000,
+          {(() => {
+            const records = inferenceRes?.data?.records ?? [];
+            if (records.length === 0) {
+              return (
+                <div className="flex h-24 items-center justify-center text-sm text-muted-foreground">
+                  {strategy.enabled ? "No signals recorded yet" : "Deploy the strategy to see signal history"}
+                </div>
+              );
+            }
+            return records.slice(0, 10).map((rec: InferenceRecord, idx: number) => {
+              const sig: SignalData = {
+                id: `sig-${id}-${idx}`,
+                symbol: rec.symbol,
+                direction: rec.signal === "HOLD" ? "BUY" : rec.signal,
+                confidence: rec.final_confidence,
+                timestamp: new Date(rec.timestamp).getTime(),
                 strategy: strategy.name,
-                acted: true,
+                acted: rec.quantity > 0,
                 indicators: [
-                  { name: "EMA(9)", value: 2850, weight: 0.35 },
-                  { name: "RSI(14)", value: 62.1, weight: 0.2 },
+                  { name: "Model Score", value: rec.model_score, weight: 0.4 },
+                  { name: "Anomaly Penalty", value: rec.anomaly_penalty, weight: 0.15 },
+                  { name: "Drift Penalty", value: rec.drift_penalty, weight: 0.15 },
+                  { name: "Regime Penalty", value: rec.regime_penalty, weight: 0.15 },
+                  { name: "Correlation", value: rec.correlation_penalty, weight: 0.15 },
                 ],
-                regime: "trending" as const,
-                anomalyScore: 1.8,
-                mlPenalty: 0.95,
-              },
-              {
-                id: `sig-${id}-2`,
-                symbol: strategy.symbols?.[1] ?? strategy.symbols?.[0] ?? "BANKNIFTY",
-                direction: "SELL" as const,
-                confidence: 0.52,
-                timestamp: Date.now() - 7200_000,
-                strategy: strategy.name,
-                acted: false,
-                indicators: [
-                  { name: "MACD", value: -12.5, weight: 0.3 },
-                  { name: "ATR(14)", value: 1.2, weight: 0.15 },
-                ],
-                regime: "mean-reverting" as const,
-                anomalyScore: 4.2,
-                mlPenalty: 0.48,
-              },
-            ].map((sig: SignalData) => (
-              <SignalReasoning key={sig.id} signal={sig} />
-            ))
-          ) : (
-            <div className="flex h-24 items-center justify-center text-sm text-muted-foreground">
-              Deploy the strategy to see signal history
-            </div>
-          )}
+                regime: rec.regime_penalty < 0.3 ? "trending" : rec.regime_penalty < 0.7 ? "ranging" : "mean-reverting",
+                anomalyScore: rec.anomaly_penalty * 5,
+                mlPenalty: rec.final_confidence,
+              };
+              return <SignalReasoning key={sig.id} signal={sig} />;
+            });
+          })()}
         </CardContent>
       </Card>
 

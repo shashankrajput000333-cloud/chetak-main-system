@@ -1,6 +1,6 @@
 /**
  * Equity Curve Hero Widget — large area chart showing portfolio value over time.
- * Uses recharts AreaChart with green/red gradient fill.
+ * Uses real monthly P&L data from analytics API + attribution for current total.
  */
 import { useState, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -15,39 +15,14 @@ import {
 } from "recharts";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { analyticsApi } from "@/api/endpoints/analytics";
+import { dashboardApi } from "@/api/endpoints/dashboard";
 import { formatINR, formatCompact } from "@/lib/formatters";
 import { cn } from "@/lib/utils";
 
 type TimeRange = "1D" | "1W" | "1M" | "3M" | "6M" | "1Y" | "ALL";
 const RANGES: TimeRange[] = ["1D", "1W", "1M", "3M", "6M", "1Y", "ALL"];
 
-/** Generate sample equity curve from attribution data */
-function buildEquityCurve(
-  totalPnl: number,
-  _range: TimeRange,
-): { date: string; value: number }[] {
-  // Build a synthetic equity curve based on current total PnL
-  // In production this would come from daily snapshot API
-  const points = 30;
-  const base = 2_000_000; // ₹20L starting capital
-  const data: { date: string; value: number }[] = [];
-  const now = new Date();
-
-  for (let i = points; i >= 0; i--) {
-    const d = new Date(now);
-    d.setDate(d.getDate() - i);
-    // Simulate walk towards current PnL
-    const progress = (points - i) / points;
-    const noise = (Math.random() - 0.5) * Math.abs(totalPnl) * 0.15;
-    const value = base + totalPnl * progress + noise;
-    data.push({
-      date: d.toLocaleDateString("en-IN", { day: "2-digit", month: "short" }),
-      value: Math.max(0, value),
-    });
-  }
-
-  return data;
-}
+const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 function CustomTooltip({
   active,
@@ -70,21 +45,70 @@ function CustomTooltip({
 }
 
 export function EquityCurveHero() {
-  const [range, setRange] = useState<TimeRange>("1M");
+  const [range, setRange] = useState<TimeRange>("ALL");
 
   const { data: attribution } = useQuery({
     queryKey: ["analytics-attribution"],
     queryFn: () => analyticsApi.getAttribution(),
     staleTime: 30_000,
   });
+  // Real monthly P&L data for building equity curve
+  const { data: monthly } = useQuery({
+    queryKey: ["analytics-monthly"],
+    queryFn: () => analyticsApi.getMonthly(),
+    staleTime: 60_000,
+  });
+  // Dashboard summary for portfolio base value
+  const { data: summary } = useQuery({
+    queryKey: ["dashboard-summary"],
+    queryFn: () => dashboardApi.getSummary(),
+    staleTime: 10_000,
+  });
 
   const totalPnl = attribution?.total_pnl ?? 0;
   const isProfit = totalPnl >= 0;
+  const baseCapital = summary?.portfolio_value
+    ? summary.portfolio_value - totalPnl
+    : 2_000_000; // fallback ₹20L
 
-  const chartData = useMemo(
-    () => buildEquityCurve(totalPnl, range),
-    [totalPnl, range],
-  );
+  // Build equity curve from real monthly entries
+  const chartData = useMemo(() => {
+    const entries = monthly?.entries ?? [];
+    if (entries.length === 0) {
+      // Fallback: show current value as single point
+      return [{ date: "Now", value: baseCapital + totalPnl }];
+    }
+
+    // Sort chronologically
+    const sorted = [...entries].sort((a, b) => a.year - b.year || a.month - b.month);
+
+    // Filter by time range
+    const now = new Date();
+    const cutoff = new Date(now);
+    switch (range) {
+      case "1D": case "1W": cutoff.setMonth(cutoff.getMonth() - 1); break;
+      case "1M": cutoff.setMonth(cutoff.getMonth() - 1); break;
+      case "3M": cutoff.setMonth(cutoff.getMonth() - 3); break;
+      case "6M": cutoff.setMonth(cutoff.getMonth() - 6); break;
+      case "1Y": cutoff.setFullYear(cutoff.getFullYear() - 1); break;
+      default: cutoff.setFullYear(2000); break; // ALL
+    }
+
+    const filtered = sorted.filter(
+      (e) => new Date(e.year, e.month - 1) >= cutoff,
+    );
+    const data = filtered.length > 0 ? filtered : sorted;
+
+    // Accumulate P&L on top of base capital
+    let cumPnl = 0;
+    return data.map((e) => {
+      cumPnl += e.pnl;
+      return {
+        date: `${MONTH_NAMES[e.month - 1]} ${e.year % 100}`,
+        value: baseCapital + cumPnl,
+      };
+    });
+  }, [monthly?.entries, range, baseCapital, totalPnl]);
 
   const currentValue = chartData.length > 0 ? chartData[chartData.length - 1].value : 0;
   const startValue = chartData.length > 0 ? chartData[0].value : 0;
