@@ -104,11 +104,18 @@ Sub-minute data: 1-day chunks. Daily data: 1-month chunks. Compression enabled a
 
 | Container | CPU | Memory | Why |
 |-----------|-----|--------|-----|
-| vault | 2.0 | 4G | TimescaleDB needs memory for shared_buffers |
+| vault | 2.0 | 4G | TimescaleDB shared_buffers + work_mem |
 | pulse | 1.0 | 1G | Redis maxmemory 1gb + AOF |
-| herald | 1.0 | 2G | Kafka JVM heap |
+| herald | 2.0 | 4G | Kafka JVM heap (KRaft mode) |
+| scout | 3.0 | 4G | 4 broker WS + tick normalization + Kafka writes |
+| forge | 2.0 | 2G | OMS guard chain + REST API |
+| brain | 2.0 | 2G | Strategy eval + ML inference |
+| rider | 2.0 | 2G | Celery worker + HistoricalWriter + Beat |
 | guru | 2.0 | 4G | ML training (GPU not configured in dev) |
-| Others | 1.0 | 1G | Standard service containers |
+| arena | 2.0 | 2G | Backtesting + Monte Carlo |
+| scribe | 1.0 | 1G | Kafka projection consumer |
+| sentinel | 0.5 | 512M | OTR compliance loop |
+| visor | 0.5 | 512M | nginx + static frontend |
 
 ## Gotchas
 
@@ -116,6 +123,7 @@ Sub-minute data: 1-day chunks. Daily data: 1-month chunks. Compression enabled a
 - **OTLP endpoints disabled by default**: `*_OTLP_ENDPOINT` env vars are empty unless `monitoring-full` profile is active. Services degrade gracefully (tracing disabled).
 - **`kafka-topics` not `kafka-topics.sh`**: Confluent Kafka image uses `kafka-topics` binary directly. Using `.sh` suffix fails silently.
 - **Scribe depends on forge-init**: `worker-projection` has `forge-init: condition: service_completed_successfully`. Removing this causes table-not-found crashes.
+- **Rider and guru depend on forge-init**: Both need DB tables created by Alembic migrations. Without `forge-init: condition: service_completed_successfully`, cold boot races cause "relation does not exist" errors.
 - **nginx.conf hostnames baked in**: `services/frontend/nginx.conf` has `proxy_pass http://forge:8000`. Must rebuild visor image after hostname changes.
 - **Monitoring config hostnames**: 6 files in `monitoring/` contain Docker hostnames. Check all when renaming services.
 - **Project name**: `name: chetak` in docker-compose.yml. All volume/network names are prefixed `chetak_`.
