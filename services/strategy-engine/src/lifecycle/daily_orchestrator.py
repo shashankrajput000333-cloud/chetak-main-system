@@ -245,6 +245,22 @@ class DailyOrchestrator:
         except Exception:
             logger.exception("PRE-MARKET: Failed to reset regime/correlation monitors")
 
+        # 5c. Load drift reference for DriftMonitor activation
+        try:
+            from ..ml.drift_reference_loader import DriftReferenceLoader
+            loader = DriftReferenceLoader()
+            ref = await loader.load(engine._redis_manager, db=engine._config.redis_session_db)
+            if ref is not None and ref.shape[0] >= DriftReferenceLoader.MIN_SAMPLES:
+                engine._drift_monitor.set_reference(ref)
+                logger.info("DriftMonitor activated: reference=%s", ref.shape)
+            else:
+                logger.info(
+                    "DriftMonitor inactive: insufficient reference data (%s)",
+                    ref.shape if ref is not None else "None",
+                )
+        except Exception:
+            logger.exception("PRE-MARKET: DriftMonitor reference load failed")
+
         # 6. Clear stale indicator cache
         try:
             engine._indicator_cache.clear()
@@ -493,6 +509,24 @@ class DailyOrchestrator:
             await engine._performance_store.save_all(engine.performance_tracker)
         except Exception:
             logger.exception("POST-MARKET: Failed to save performance data")
+
+        # 5b. Save drift reference for next trading day
+        try:
+            from ..ml.drift_reference_loader import DriftReferenceLoader
+            loader = DriftReferenceLoader()
+            buf = engine._drift_monitor._buffer
+            if buf and len(buf) >= DriftReferenceLoader.MIN_SAMPLES:
+                import numpy as np
+                features = np.array(buf, dtype=np.float32)
+                await loader.save(engine._redis_manager, features, db=engine._config.redis_session_db)
+                logger.info("POST-MARKET: Saved drift reference (%d samples)", len(buf))
+            else:
+                logger.info(
+                    "POST-MARKET: Skipped drift reference save (buffer=%d, min=%d)",
+                    len(buf) if buf else 0, DriftReferenceLoader.MIN_SAMPLES,
+                )
+        except Exception:
+            logger.exception("POST-MARKET: Drift reference save failed")
 
         # 5. Run position reconciliation + auto-rectification
         try:
