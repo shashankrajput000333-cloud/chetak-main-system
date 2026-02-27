@@ -118,14 +118,18 @@ class FillTracker:
         if broker_fill_id:
             self._seen_broker_fill_ids.add(broker_fill_id)
 
-        # Overfill guard — warn if total fills exceed ordered quantity
+        # Overfill guard — reject if total fills would exceed ordered quantity (M-05)
         if managed_order:
             existing_filled = sum(f.fill_qty for f in self._fills.get(order_id, []))
             if existing_filled + fill_qty > managed_order.request.quantity:
                 logger.error(
-                    "OVERFILL: order=%s existing=%d + new=%d > ordered=%d",
+                    "OVERFILL REJECTED: order=%s existing=%d + new=%d > ordered=%d",
                     order_id, existing_filled, fill_qty,
                     managed_order.request.quantity,
+                )
+                return FillRecord(
+                    order_id=order_id, fill_price=Decimal("0"),
+                    fill_qty=0, timestamp=int(time.time() * 1000),
                 )
 
         # Ensure Decimal at system boundary (accepts both float and Decimal)
