@@ -8,6 +8,7 @@
 #   bash scripts/ci-local.sh              # Full pipeline (all 8 stages)
 #   bash scripts/ci-local.sh --lint-only  # Lint + QCLAW only (stages 1-2)
 #   bash scripts/ci-local.sh --skip-frontend  # Python-only (stages 1-7)
+#   bash scripts/ci-local.sh --docker     # All 8 stages + Docker verification (Stage 9)
 #   bash scripts/ci-local.sh --help       # Show usage
 # =============================================================================
 set -euo pipefail
@@ -28,17 +29,20 @@ cd "$REPO_ROOT"
 # ---- Flags -----------------------------------------------------------------
 LINT_ONLY=false
 SKIP_FRONTEND=false
+RUN_DOCKER=false
 
 for arg in "$@"; do
     case "$arg" in
         --lint-only)    LINT_ONLY=true ;;
         --skip-frontend) SKIP_FRONTEND=true ;;
+        --docker)       RUN_DOCKER=true ;;
         --help|-h)
             echo "Usage: bash scripts/ci-local.sh [OPTIONS]"
             echo ""
             echo "Options:"
             echo "  --lint-only       Run lint + QCLAW audit only (stages 1-2)"
             echo "  --skip-frontend   Skip frontend tests (Python-only, stages 1-7)"
+            echo "  --docker          Run Docker full-stack verification as Stage 9"
             echo "  --help, -h        Show this help"
             exit 0
             ;;
@@ -263,6 +267,14 @@ else
         skip_stage "Frontend Tests"
     else
         run_stage 8 "Frontend Tests" stage_frontend
+    fi
+
+    # Stage 9: Docker verification (optional)
+    if $RUN_DOCKER; then
+        stage_docker() {
+            bash "$REPO_ROOT/scripts/docker-verify.sh" --skip-build --teardown --password "${CHETAK_ADMIN_PASSWORD:-admin123}" --timeout 180
+        }
+        run_stage 9 "Docker Verification" stage_docker
     fi
 fi
 
