@@ -85,3 +85,6 @@ docs/broker-documentation/shoonya/ShonnyAIO/
 docs/broker-documentation/zerodha/kiteconnect-sdk/
 docs/broker-documentation/zerodha/github-repo/
 nul
+
+# Git worktrees
+.worktrees/
