@@ -79,6 +79,7 @@ class LocalOMSGateway(OMSGateway):
         self._broker_rate_limiter: BrokerRateLimiter = BrokerRateLimiter()
         self._kill_switch_lock = asyncio.Lock()
         self._submit_lock = asyncio.Lock()
+        self._fill_lock = asyncio.Lock()
         self._update_listener_task: asyncio.Task | None = None
 
         # Phase 12: Margin Simulator (lazy import to avoid crash if scipy missing)
@@ -412,60 +413,65 @@ class LocalOMSGateway(OMSGateway):
         self, order_id: str, fill_qty: int, fill_price: float | Decimal,
         broker_fill_id: str = "", fees: float | Decimal = 0.0,
     ) -> None:
-        """Record a fill event and delegate to FillTracker."""
-        # Ensure Decimal at system boundary (accepts both float and Decimal)
-        d_fill_price = fill_price if isinstance(fill_price, Decimal) else Decimal(str(fill_price))
-        d_fees = fees if isinstance(fees, Decimal) else Decimal(str(fees))
+        """Record a fill event and delegate to FillTracker.
 
-        if self._fill_tracker:
-            await self._fill_tracker.record_fill(
-                order_id=order_id,
-                fill_qty=fill_qty,
-                fill_price=d_fill_price,
-                broker_fill_id=broker_fill_id,
-                fees=d_fees,
-                managed_order=self._orders.get(order_id),
-            )
+        Protected by ``_fill_lock`` to prevent concurrent fills from racing
+        on ``filled_qty`` updates (C-05 fix).
+        """
+        async with self._fill_lock:
+            # Ensure Decimal at system boundary (accepts both float and Decimal)
+            d_fill_price = fill_price if isinstance(fill_price, Decimal) else Decimal(str(fill_price))
+            d_fees = fees if isinstance(fees, Decimal) else Decimal(str(fees))
 
-        # Update local order state using Decimal arithmetic
-        managed = self._orders.get(order_id)
-        if managed:
-            managed.latency_waterfall["fill_received"] = int(_time.time() * 1000)
-            record_waterfall_phase(managed.latency_waterfall)
-            prev_status = managed.status
-            managed.filled_qty += fill_qty
-            prev_qty = managed.filled_qty - fill_qty
-            total_cost = managed.avg_fill_price * Decimal(str(prev_qty)) + d_fill_price * Decimal(str(fill_qty))
-            managed.avg_fill_price = total_cost / Decimal(str(managed.filled_qty)) if managed.filled_qty else Decimal("0")
-
-            # Phase 12: Update Shadow Portfolio Margin Simulator
-            if self._margin_simulator is not None:
-                qty_multiplier = 1 if managed.request.side.value.lower() == "buy" else -1
-                self._margin_simulator.update_position(
-                    managed.request.symbol,
-                    managed.filled_qty * qty_multiplier,
-                    float(managed.avg_fill_price)
+            if self._fill_tracker:
+                await self._fill_tracker.record_fill(
+                    order_id=order_id,
+                    fill_qty=fill_qty,
+                    fill_price=d_fill_price,
+                    broker_fill_id=broker_fill_id,
+                    fees=d_fees,
+                    managed_order=self._orders.get(order_id),
                 )
 
-            if managed.filled_qty >= managed.request.quantity:
-                # Use actual previous state for correct audit trail
-                from_state = (
-                    OrderStatus.PARTIAL if prev_status == OrderStatus.PARTIAL
-                    else OrderStatus.SUBMITTED
-                )
-                managed.status = OrderStatus.FILLED
-                if self._lifecycle:
-                    await self._lifecycle.transition(
-                        order_id, from_state, OrderStatus.FILLED,
-                        symbol=managed.request.symbol,
+            # Update local order state using Decimal arithmetic
+            managed = self._orders.get(order_id)
+            if managed:
+                managed.latency_waterfall["fill_received"] = int(_time.time() * 1000)
+                record_waterfall_phase(managed.latency_waterfall)
+                prev_status = managed.status
+                managed.filled_qty += fill_qty
+                prev_qty = managed.filled_qty - fill_qty
+                total_cost = managed.avg_fill_price * Decimal(str(prev_qty)) + d_fill_price * Decimal(str(fill_qty))
+                managed.avg_fill_price = total_cost / Decimal(str(managed.filled_qty)) if managed.filled_qty else Decimal("0")
+
+                # Phase 12: Update Shadow Portfolio Margin Simulator
+                if self._margin_simulator is not None:
+                    qty_multiplier = 1 if managed.request.side.value.lower() == "buy" else -1
+                    self._margin_simulator.update_position(
+                        managed.request.symbol,
+                        managed.filled_qty * qty_multiplier,
+                        float(managed.avg_fill_price)
                     )
-            elif managed.status != OrderStatus.PARTIAL:
-                managed.status = OrderStatus.PARTIAL
-                if self._lifecycle:
-                    await self._lifecycle.transition(
-                        order_id, OrderStatus.SUBMITTED, OrderStatus.PARTIAL,
-                        symbol=managed.request.symbol,
+
+                if managed.filled_qty >= managed.request.quantity:
+                    # Use actual previous state for correct audit trail
+                    from_state = (
+                        OrderStatus.PARTIAL if prev_status == OrderStatus.PARTIAL
+                        else OrderStatus.SUBMITTED
                     )
+                    managed.status = OrderStatus.FILLED
+                    if self._lifecycle:
+                        await self._lifecycle.transition(
+                            order_id, from_state, OrderStatus.FILLED,
+                            symbol=managed.request.symbol,
+                        )
+                elif managed.status != OrderStatus.PARTIAL:
+                    managed.status = OrderStatus.PARTIAL
+                    if self._lifecycle:
+                        await self._lifecycle.transition(
+                            order_id, prev_status, OrderStatus.PARTIAL,
+                            symbol=managed.request.symbol,
+                        )
 
     # ── Queries ───────────────────────────────────────────────────
 
