@@ -34,8 +34,8 @@ async def search_instruments(
     if not q or len(q) < 1:
         return []
 
-    from .. import deps as _deps
-    pool = _deps._pool(request)
+    from ...deps import _pool
+    pool = _pool(request)
 
     query = """
         SELECT symbol, exchange, segment, lot_size, tick_size
