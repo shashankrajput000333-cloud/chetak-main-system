@@ -160,7 +160,7 @@ class SignalService:
                     combined_penalty *= corr_penalty
                 _combined_penalty = combined_penalty
 
-                if combined_penalty < 1.0:
+                if combined_penalty < 1.0 and qty > 0:
                     qty = max(1, int(qty * combined_penalty))
 
                 if qty <= 0:
