@@ -24,7 +24,8 @@ from .guards.algo_registry_validator import AlgoRegistryValidator
 from .guards.broker_rate_limiter import BrokerRateLimiter
 from .guards.kill_switch import KillSwitch
 from .guards.risk_layer3 import RiskLayer3
-from .guards.risk_pipeline_guard import RiskPipelineGuard
+from .funds_cache import FundsCache
+from .guards.risk_pipeline_guard import RiskContextBuilder, RiskPipelineGuard
 from .lifecycle.fill_tracker import FillTracker
 from .lifecycle.order_lifecycle import OrderLifecycle
 from .lifecycle.order_router import OrderRouter
@@ -73,7 +74,9 @@ class LocalOMSGateway(OMSGateway):
         self._algo_validator: AlgoRegistryValidator | None = None
         self._event_publisher: EventPublisher | None = None
         self._risk_layer3: RiskLayer3 = RiskLayer3()
+        self._funds_cache: FundsCache = FundsCache()
         self._risk_pipeline: RiskPipelineGuard = RiskPipelineGuard()
+        self._risk_context_builder: RiskContextBuilder = RiskContextBuilder(funds_cache=self._funds_cache)
         self._kill_switch: KillSwitch = KillSwitch()
         self._reconciliation: ReconciliationEngine = ReconciliationEngine()
         self._broker_rate_limiter: BrokerRateLimiter = BrokerRateLimiter()

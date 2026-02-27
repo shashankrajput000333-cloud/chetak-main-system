@@ -18,6 +18,7 @@ from chetak_risk_common import (
     RiskPipeline,
 )
 
+from ..funds_cache import FundsCache
 from ..models import OrderAckFactory
 
 logger = logging.getLogger(__name__)
@@ -90,15 +91,20 @@ class RiskContextBuilder:
     Receives pre-computed values (daily_order_count, capital) from the
     gateway or DI layer.  No infrastructure imports here — the caller is
     responsible for reading from Redis / DB and passing values in.
+
+    If a ``FundsCache`` is provided, live broker capital is used instead
+    of the hardcoded default.
     """
 
     def __init__(
         self,
         capital: float = 2_000_000.0,
         max_capital_per_order_pct: float = 5.0,
+        funds_cache: FundsCache | None = None,
     ) -> None:
-        self._capital = capital
+        self._default_capital = capital
         self._max_pct = max_capital_per_order_pct
+        self._funds_cache = funds_cache
 
     def build(
         self,
@@ -106,10 +112,11 @@ class RiskContextBuilder:
         daily_pnl: float = 0.0,
         open_positions: dict[str, int] | None = None,
     ) -> RiskContext:
+        capital = self._funds_cache.available_capital if self._funds_cache else self._default_capital
         return RiskContext(
             daily_order_count=daily_order_count,
             daily_pnl=daily_pnl,
-            capital=self._capital,
+            capital=capital,
             max_capital_per_order_pct=self._max_pct,
             open_positions=open_positions or {},
         )
