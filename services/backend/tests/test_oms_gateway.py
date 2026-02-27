@@ -333,3 +333,52 @@ class TestCancelOrder:
         second = await gateway.cancel_order(ack.order_id)
         # Second cancel: implementation may return cancelled or rejected
         assert second.status in ("cancelled", "rejected")
+
+
+class TestIdempotencyTTL:
+    """C-04: Idempotency key TTL and exception cleanup."""
+
+    async def test_stale_key_evicted_after_ttl(self, gateway):
+        """Keys older than TTL are evicted — resubmit creates new order."""
+        import time as _time
+
+        order = OrderRequest(
+            strategy_id="s1", symbol="NSE:SBIN-EQ", side=OrderSide.BUY,
+            quantity=5, price=D("500"), order_type=OrderType.MARKET,
+            idempotency_key="ttl-test-key",
+        )
+        ack = await gateway.submit_order(order)
+        assert ack.status == "accepted"
+
+        # Backdate key by 1000s. With new 900s TTL this is stale.
+        # With old 86400s TTL this would NOT be stale (test fails).
+        gateway._idempotency_map["ttl-test-key"] = (
+            ack.order_id, _time.time() - 1000,
+        )
+        # Resubmit — stale key should be evicted, creating a new order
+        order2 = OrderRequest(
+            strategy_id="s1", symbol="NSE:SBIN-EQ", side=OrderSide.BUY,
+            quantity=5, price=D("500"), order_type=OrderType.MARKET,
+            idempotency_key="ttl-test-key",
+        )
+        ack2 = await gateway.submit_order(order2)
+        assert ack2.order_id != ack.order_id  # New order (key was evicted)
+
+    async def test_fresh_key_still_blocks_duplicate(self, gateway):
+        """Keys within TTL correctly return the existing order."""
+        order = OrderRequest(
+            strategy_id="s1", symbol="NSE:SBIN-EQ", side=OrderSide.BUY,
+            quantity=5, price=D("500"), order_type=OrderType.MARKET,
+            idempotency_key="fresh-key",
+        )
+        ack1 = await gateway.submit_order(order)
+        assert ack1.status == "accepted"
+
+        order2 = OrderRequest(
+            strategy_id="s1", symbol="NSE:SBIN-EQ", side=OrderSide.BUY,
+            quantity=5, price=D("500"), order_type=OrderType.MARKET,
+            idempotency_key="fresh-key",
+        )
+        ack2 = await gateway.submit_order(order2)
+        # Duplicate returns same order_id (status is the existing order's current state)
+        assert ack2.order_id == ack1.order_id
