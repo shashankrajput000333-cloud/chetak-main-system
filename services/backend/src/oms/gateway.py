@@ -63,8 +63,8 @@ class LocalOMSGateway(OMSGateway):
         self._broker_map: dict[str, str] = {}  # order_id -> broker_name
 
         # Idempotency: map idempotency_key -> (order_id, timestamp) with TTL eviction.
-        # Keys older than 24h are auto-evicted to prevent memory leaks and
-        # cross-session collisions (audit fix #9).
+        # Keys older than 15 min are auto-evicted to ensure engine retries
+        # are not permanently blocked (C-04 fix).
         self._idempotency_map: OrderedDict[str, tuple[str, float]] = OrderedDict()
 
         # Components (wired in configure)
@@ -144,8 +144,8 @@ class LocalOMSGateway(OMSGateway):
             if not evicted:
                 break  # all remaining orders are open, stop evicting
 
-    def _evict_stale_idempotency_keys(self, max_age_s: float = 86400.0) -> None:
-        """Evict idempotency keys older than max_age_s (default 24h)."""
+    def _evict_stale_idempotency_keys(self, max_age_s: float = 900.0) -> None:
+        """Evict idempotency keys older than max_age_s (default 15 min)."""
         import time as _time
         now = _time.time()
         while self._idempotency_map:
@@ -342,7 +342,14 @@ class LocalOMSGateway(OMSGateway):
         # Route to broker if router is wired
         if self._router and self._router.connected_brokers:
             managed.latency_waterfall["sent_to_broker"] = int(_time.time() * 1000)
-            broker_ack = await self._route_with_retry(managed)
+            try:
+                broker_ack = await self._route_with_retry(managed)
+            except Exception:
+                # C-04: Clear idempotency key on unexpected broker errors
+                idem_key = getattr(request, "idempotency_key", None) or ""
+                if idem_key:
+                    self._idempotency_map.pop(idem_key, None)
+                raise
             if broker_ack.status == "accepted":
                 managed.latency_waterfall["broker_ack"] = int(_time.time() * 1000)
                 record_waterfall_phase(managed.latency_waterfall)
