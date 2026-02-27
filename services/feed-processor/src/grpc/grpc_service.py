@@ -192,7 +192,9 @@ class TickServicer:
         unnecessary protobuf object allocation.
         """
         # Short-circuit: skip protobuf creation when no subscribers
-        queues = list(self._subscribers.get(tick.symbol, []))
+        # C-01 fix: snapshot under lock to prevent TOCTOU race with StreamTicks cleanup
+        async with self._lock:
+            queues = list(self._subscribers.get(tick.symbol, []))
         if not queues:
             return
 
