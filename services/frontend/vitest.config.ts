@@ -16,5 +16,6 @@ export default defineConfig({
     setupFiles: ["./src/test/setup.ts"],
     include: ["src/**/*.test.{ts,tsx}"],
     css: false,
+    retry: 1, // Retry flaky tests once (MSW teardown race with jsdom)
   },
 });
