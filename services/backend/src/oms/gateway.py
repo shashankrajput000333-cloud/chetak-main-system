@@ -776,7 +776,7 @@ class LocalOMSGateway(OMSGateway):
             pass
         finally:
             await pubsub.unsubscribe("orders:updates")
-            await pubsub.close()
+            await pubsub.aclose()
 
     # ── Cancel request listener (Engine EOD squareoff) ───────────────
 
@@ -836,7 +836,7 @@ class LocalOMSGateway(OMSGateway):
             pass
         finally:
             await pubsub.unsubscribe("orders:cancel")
-            await pubsub.close()
+            await pubsub.aclose()
 
     # ── Event sourcing helpers ───────────────────────────────────────
 

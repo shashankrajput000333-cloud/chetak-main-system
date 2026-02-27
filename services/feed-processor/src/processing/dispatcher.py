@@ -242,7 +242,7 @@ class TieredDispatcher:
 
         # Close Redis (owned by RedisManager in processor.py -- skip if managed)
         if self._redis is not None and not self._redis_manager:
-            await self._redis.close()
+            await self._redis.aclose()
             logger.info("Redis connection closed")
 
     # -- Hot path (called per tick) --------------------------------------------

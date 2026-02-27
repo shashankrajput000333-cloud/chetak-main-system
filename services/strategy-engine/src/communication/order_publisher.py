@@ -157,9 +157,9 @@ class OrderPublisher:
             self._heartbeat_task.cancel()
         if self._pubsub:
             await self._pubsub.unsubscribe(self._fill_channel, self._ack_channel)
-            await self._pubsub.close()
+            await self._pubsub.aclose()
         if self._redis:
-            await self._redis.close()
+            await self._redis.aclose()
 
     async def publish_order(self, order: OrderRequest) -> bool:
         """Publish an order request to the OMS.

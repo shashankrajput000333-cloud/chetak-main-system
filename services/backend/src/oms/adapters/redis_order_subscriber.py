@@ -72,4 +72,4 @@ class RedisOrderSubscriber(OrderSubscriber):
         self._running = False
         if self._pubsub:
             await self._pubsub.unsubscribe(self._channel)
-            await self._pubsub.close()
+            await self._pubsub.aclose()

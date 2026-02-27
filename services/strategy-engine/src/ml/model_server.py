@@ -92,7 +92,7 @@ class ModelServer:
 
     async def close(self) -> None:
         if self._redis:
-            await self._redis.close()
+            await self._redis.aclose()
 
     async def load_models(self) -> None:
         """Load all available models from Redis DB 4."""
@@ -277,7 +277,7 @@ class ModelServer:
             finally:
                 if sub_redis is not None and not self._redis_manager:
                     try:
-                        await sub_redis.close()
+                        await sub_redis.aclose()
                     except Exception:
                         pass
 
@@ -325,7 +325,7 @@ class ModelServer:
             finally:
                 if sub_redis is not None and not self._redis_manager:
                     try:
-                        await sub_redis.close()
+                        await sub_redis.aclose()
                     except Exception:
                         pass
 

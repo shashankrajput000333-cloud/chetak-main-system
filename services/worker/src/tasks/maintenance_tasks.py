@@ -47,7 +47,7 @@ async def _async_trigger_compression() -> dict:
             for row in rows:
                 chunk_id = row["chunk_id"]
                 try:
-                    await conn.execute(f"SELECT compress_chunk('{chunk_id}')")
+                    await conn.execute("SELECT compress_chunk($1::regclass)", chunk_id)
                     chunks_compressed += 1
                 except Exception:
                     logger.warning("Failed to compress chunk: %s", chunk_id)

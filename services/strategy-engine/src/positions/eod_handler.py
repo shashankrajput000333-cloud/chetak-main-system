@@ -253,7 +253,7 @@ class EODHandler:
             )
         finally:
             await pubsub.unsubscribe("orders:cancel_ack")
-            await pubsub.close()
+            await pubsub.aclose()
 
     @staticmethod
     def _cleanup_session(engine) -> None:

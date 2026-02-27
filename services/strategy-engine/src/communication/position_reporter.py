@@ -63,7 +63,7 @@ class PositionReporter:
             except asyncio.CancelledError:
                 pass
         if self._redis:
-            await self._redis.close()
+            await self._redis.aclose()
 
     async def _report_loop(self) -> None:
         while not self._shutdown.is_set():

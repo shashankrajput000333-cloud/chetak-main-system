@@ -90,4 +90,4 @@ class ModelPublisher:
 
     async def close(self) -> None:
         if self._redis:
-            await self._redis.close()
+            await self._redis.aclose()

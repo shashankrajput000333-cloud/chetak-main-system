@@ -221,7 +221,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
             raise
         finally:
             await pubsub.unsubscribe(config.session_revoke_channel)
-            await pubsub.close()
+            await pubsub.aclose()
             logger.info("Session revoke listener stopped")
 
     auth_module.configure(
@@ -539,7 +539,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
                     pass
                 finally:
                     await pubsub.unsubscribe("identity:token_refreshed")
-                    await pubsub.close()
+                    await pubsub.aclose()
 
             token_listener_task = asyncio.create_task(
                 _listen_token_refreshes(application),
@@ -589,7 +589,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
                 pass
             finally:
                 await pubsub.punsubscribe("ticks:*")
-                await pubsub.close()
+                await pubsub.aclose()
                 logger.info("Tick relay stopped")
 
         tick_relay_task = asyncio.create_task(
@@ -635,7 +635,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
                 pass
             finally:
                 await pubsub.unsubscribe("orders:fill")
-                await pubsub.close()
+                await pubsub.aclose()
                 logger.info("Fill relay stopped")
 
         fill_relay_task = asyncio.create_task(
