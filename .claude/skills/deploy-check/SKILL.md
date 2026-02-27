@@ -1,63 +1,64 @@
 ---
 name: deploy-check
-description: Verify Docker stack health after rebuild — checks core containers (15 without profiles, 19 with monitoring-full+telegram), runs API smoke tests, and verifies test counts
+description: Verify Docker stack health after rebuild — runs docker-verify.sh which checks containers (15 default, 18 monitoring-full, 16 telegram), Kafka topics, bootstrap, API smoke tests, and container logs
 user-invocable: true
 ---
 
 # Deploy Check
 
-Run after `./scripts/build.sh` + `docker compose up -d` to verify the stack is healthy.
+Run the automated Docker full-stack verification script.
 
-## Steps
+## Quick Start
 
-1. **Check container health**:
 ```bash
-docker ps --format "table {{.Names}}\t{{.Status}}" | grep -c healthy
-# Core stack: 15 containers. With --profile monitoring-full: +3. With --profile telegram: +1.
+# Full verification (build + boot + verify + report)
+bash scripts/docker-verify.sh
+
+# Skip rebuild (faster — assume images exist)
+bash scripts/docker-verify.sh --skip-build
+
+# Skip rebuild + skip bootstrap (already seeded)
+bash scripts/docker-verify.sh --skip-build --skip-bootstrap
+
+# With monitoring stack
+bash scripts/docker-verify.sh --profile monitoring-full
+
+# Clean up after verification
+bash scripts/docker-verify.sh --teardown
+
+# Custom password + timeout
+bash scripts/docker-verify.sh --password mypass --timeout 300
 ```
 
-2. **Verify key services respond**:
+## What It Checks
+
+| Stage | Check | Pass Criteria |
+|-------|-------|---------------|
+| 1 | Build images | `build.sh` exits 0 |
+| 2 | Boot stack | `docker compose up -d` exits 0 |
+| 3 | Health wait | All expected containers healthy/running within timeout |
+| 4 | Kafka topics | All 11 topics exist in herald |
+| 5 | Bootstrap | `bootstrap.sh --skip-market-data` exits 0 |
+| 6 | Smoke test | All 31 API endpoints return HTTP 200 |
+| 7 | Log check | No CRITICAL/OOM/relation-not-found in container logs |
+
+## Expected Container Counts
+
+- Default profile: 15 containers (11 healthy + 4 running-only) + 2 one-shot
+- `--profile monitoring-full`: +3 (chronicle, tracker, tracer) = 18 + 2
+- `--profile telegram`: +1 (messenger) = 16 + 2
+
+## CI Integration
+
 ```bash
-# Backend (forge)
-curl -sf http://localhost:8000/health | python -m json.tool
-
-# Strategy engine (brain)
-curl -sf http://localhost:8002/health | python -m json.tool
-
-# Feed processor (scout)
-curl -sf http://localhost:8001/health | python -m json.tool
-
-# Frontend (visor)
-curl -sf http://localhost:3000/ -o /dev/null -w "%{http_code}"
+# Run full CI + Docker verification
+bash scripts/ci-local.sh --docker
 ```
 
-3. **Check gRPC health (scout)**:
-```bash
-# Requires grpcurl installed
-grpcurl -plaintext localhost:50051 grpc.health.v1.Health/Check
-```
+## Manual Checks (not automated)
 
-4. **Check Redis connectivity**:
-```bash
-docker exec chetak-pulse redis-cli ping
-# Expect: PONG
-```
+These require human judgment and are not in the script:
 
-5. **Check Kafka topics exist**:
-```bash
-docker exec chetak-herald kafka-topics --bootstrap-server localhost:9092 --list
-```
-
-6. **Check DB connectivity**:
-```bash
-docker exec chetak-vault psql -U chetak -d trading_db -c "SELECT count(*) FROM strategies;"
-```
-
-7. **Report summary**:
-- Total containers: X/15 (core) or X/19 (all profiles)
-- Healthy: X
-- API endpoints responding: X/3
-- gRPC health: pass/fail
-- Redis: pass/fail
-- Kafka topics: X
-- DB accessible: yes/no
+- **gRPC health** (requires grpcurl): `grpcurl -plaintext localhost:50051 grpc.health.v1.Health/Check`
+- **Broker SDK connections**: Require valid tokens in `.env`
+- **E2E pipeline test**: tick -> signal -> order -> fill flow
