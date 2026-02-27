@@ -32,6 +32,8 @@ class FillProcessingService:
     All dict parameters are references to the same objects owned by the engine.
     """
 
+    MAX_RESTARTS = 5  # After this many consecutive crashes, halt supervisor
+
     def __init__(
         self,
         *,
@@ -59,8 +61,8 @@ class FillProcessingService:
 
         If the inner loop exits due to an unhandled exception (not
         CancelledError), the supervisor restarts after a 1-second cooldown.
-        This prevents a single crash from making the engine permanently
-        deaf to fills.
+        Halts after ``MAX_RESTARTS`` consecutive crashes to avoid masking
+        underlying bugs with infinite restart loops (C-07 fix).
         """
         if self._order_publisher is None:
             return
@@ -74,9 +76,15 @@ class FillProcessingService:
                 break
             except Exception:
                 restarts += 1
+                if restarts >= self.MAX_RESTARTS:
+                    logger.critical(
+                        "Fill processing exceeded MAX_RESTARTS=%d — halting",
+                        self.MAX_RESTARTS,
+                    )
+                    break
                 logger.critical(
-                    "Fill processing loop crashed (restart #%d) — restarting in 1s",
-                    restarts,
+                    "Fill processing loop crashed (restart #%d/%d) — restarting in 1s",
+                    restarts, self.MAX_RESTARTS,
                     exc_info=True,
                 )
                 try:
