@@ -2,10 +2,7 @@
 from __future__ import annotations
 
 import asyncio
-from decimal import Decimal
 from unittest.mock import AsyncMock, MagicMock, patch
-
-import pytest
 
 from src.services.fill_processing import FillProcessingService
 
@@ -33,7 +30,7 @@ class TestFillSupervisor:
 
         crash_count = 0
 
-        async def crashing_loop(evt):
+        async def crashing_loop(_evt):
             nonlocal crash_count
             crash_count += 1
             raise RuntimeError("simulated crash")
@@ -51,7 +48,7 @@ class TestFillSupervisor:
 
         call_count = 0
 
-        async def clean_loop(evt):
+        async def clean_loop(_evt):
             nonlocal call_count
             call_count += 1
             # Clean exit — no exception
@@ -67,7 +64,7 @@ class TestFillSupervisor:
         fp.set_order_publisher(AsyncMock())
         shutdown = asyncio.Event()
 
-        async def cancel_loop(evt):
+        async def cancel_loop(_evt):
             raise asyncio.CancelledError()
 
         with patch.object(fp, "_fill_loop", side_effect=cancel_loop):
