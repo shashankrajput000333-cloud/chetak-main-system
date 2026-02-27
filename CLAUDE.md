@@ -98,6 +98,12 @@ cp .env.example .env                # First time only — then edit with your cr
 ./scripts/build.sh --no-deps        # Only rebuild service images (deps-base unchanged)
 docker compose -f infrastructure/docker/docker-compose.yml up -d
 
+# Docker verification (full lifecycle)
+bash scripts/docker-verify.sh                  # Build + boot + verify + report
+bash scripts/docker-verify.sh --skip-build     # Verify running stack
+bash scripts/docker-verify.sh --teardown       # Verify then bring down
+bash scripts/ci-local.sh --docker              # CI + Docker verification
+
 # First-run bootstrap (after docker compose up)
 bash scripts/bootstrap.sh --password <admin_pw>   # Full setup
 bash scripts/bootstrap.sh --skip-market-data       # Skip synthetic OHLCV
