@@ -142,8 +142,8 @@ class GrpcTickConsumer:
 
                 # Pre-load well-known protobuf types for protobuf 5.29+ compat
                 try:
-                    import google.protobuf.timestamp_pb2  # noqa: F401
                     import google.protobuf.empty_pb2  # noqa: F401
+                    import google.protobuf.timestamp_pb2  # noqa: F401
                 except Exception:
                     pass
 

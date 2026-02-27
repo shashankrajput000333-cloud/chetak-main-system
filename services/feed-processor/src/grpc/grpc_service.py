@@ -40,8 +40,8 @@ logger = logging.getLogger(__name__)
 # In protobuf 5.29+, these must be in the descriptor pool before
 # AddSerializedFile() is called for protos that reference them.
 try:
-    import google.protobuf.timestamp_pb2  # noqa: F401
     import google.protobuf.empty_pb2  # noqa: F401
+    import google.protobuf.timestamp_pb2  # noqa: F401
 except Exception:
     pass
 
