@@ -78,7 +78,7 @@ cd services/backend && uvicorn src.main:app --reload --port 8000
 # Frontend
 cd services/frontend && npm run dev
 
-# Tests — see "Test Count Baseline" table below for all 15 suites (1100 total)
+# Tests — see "Test Count Baseline" table below for all 15 suites (1386 total)
 # Example: cd services/backend && pytest tests/ -v
 
 # Local CI (runs lint + QCLAW + all 1100 tests in ~35s)
@@ -205,13 +205,13 @@ bash scripts/doc-lint.sh
 - **gRPC codegen**: Use `grpcio-tools>=1.68.0,<1.69`. Codegen deps in `scripts/requirements-codegen.txt`, NOT runtime requirements.
 - **Service file counts drift**: Service READMEs have file counts that silently become stale. Always verify with `Glob`.
 
-## Test Count Baseline (2026-02-26)
+## Test Count Baseline (2026-02-27)
 
 | Suite | Expected | Command |
 |-------|----------|---------|
-| Backend (forge) | 209 | `cd services/backend && pytest tests/ -v` |
-| Strategy Engine (brain) | 300 | `cd services/strategy-engine && pytest tests/ -v` |
-| Feed Processor (scout) | 42 | `cd services/feed-processor && pytest tests/ -v` |
+| Backend (forge) | 235 | `cd services/backend && pytest tests/ -v` |
+| Strategy Engine (brain) | 311 | `cd services/strategy-engine && pytest tests/ -v` |
+| Feed Processor (scout) | 44 | `cd services/feed-processor && pytest tests/ -v` |
 | Simulation (arena) | 56 | `cd services/simulation && pytest tests/ -v` |
 | Strategies | 92 | `cd packages/chetak-strategies && pytest tests/ -v` |
 | Events | 7 | `cd packages/chetak-events && pytest tests/ -v` |
@@ -224,7 +224,7 @@ bash scripts/doc-lint.sh
 | Features | 12 | `cd packages/chetak-features && pytest tests/ -v` |
 | Broker Common | 7 | `cd packages/chetak-broker-common && pytest tests/ -v` |
 | Frontend (visor) | 467 | `cd services/frontend && npm test` |
-| **Total** | **1,349** | |
+| **Total** | **1,386** | |
 
 ## Redis Pub/Sub Channels
 
