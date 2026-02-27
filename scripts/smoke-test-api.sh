@@ -93,6 +93,15 @@ ENDPOINTS=(
     "GET /backtest/|$BASE_URL/api/v1/backtest/"
     "GET /walk-forward/|$BASE_URL/api/v1/walk-forward/"
 
+    # Instruments
+    "GET /instruments/search?q=N|$BASE_URL/api/v1/instruments/search?q=N"
+
+    # Dashboard
+    "GET /dashboard/summary|$BASE_URL/api/v1/dashboard/summary"
+
+    # Admin
+    "GET /admin/kill-switch|$BASE_URL/api/v1/admin/kill-switch"
+
     # Market Data
     "GET /market-data/status|$BASE_URL/api/v1/market-data/status"
 
