@@ -274,6 +274,48 @@ class TestRecordFillDecimal:
         assert isinstance(managed.avg_fill_price, Decimal)
 
 
+class TestConcurrentFills:
+    """C-05: Verify concurrent fills don't overfill or corrupt state."""
+
+    async def test_concurrent_fills_do_not_overfill(self, gateway, sample_order):
+        """Two simultaneous partial fills must not exceed total quantity."""
+        import asyncio
+
+        ack = await gateway.submit_order(sample_order)
+        assert ack.status == "accepted"
+        await asyncio.gather(
+            gateway.record_fill(ack.order_id, 5, 2460.0),
+            gateway.record_fill(ack.order_id, 5, 2461.0),
+        )
+        managed = gateway.get_order(ack.order_id)
+        assert managed.filled_qty == 10
+
+    async def test_concurrent_submits_all_accepted(self, gateway):
+        """10 concurrent order submissions must all succeed."""
+        import asyncio
+
+        from src.oms.guards.broker_rate_limiter import BrokerRateLimit, BrokerRateLimiter
+
+        # Replace rate limiter with permissive limits for burst test
+        gateway._broker_rate_limiter = BrokerRateLimiter(
+            limits={"_default": BrokerRateLimit("_default", 100, 1000, 50)},
+        )
+        orders = [
+            OrderRequest(
+                strategy_id="strat-1",
+                symbol=f"NSE:SYM{i}-EQ",
+                side=OrderSide.BUY,
+                quantity=10,
+                price=D("100"),
+                order_type=OrderType.MARKET,
+            )
+            for i in range(10)
+        ]
+        acks = await asyncio.gather(*[gateway.submit_order(o) for o in orders])
+        accepted = [a for a in acks if a.status == "accepted"]
+        assert len(accepted) == 10
+
+
 class TestCancelOrder:
     async def test_cancel_existing(self, gateway, sample_order):
         ack = await gateway.submit_order(sample_order)
