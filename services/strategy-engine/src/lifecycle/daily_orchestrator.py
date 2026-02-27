@@ -319,7 +319,7 @@ class DailyOrchestrator:
         except Exception:
             logger.exception("PRE-MARKET: Instrument sync failed — using cached data")
 
-        # 10. Refresh fundamental data cache
+        # 12. Refresh fundamental data cache
         try:
             await engine._fundamental_provider.refresh()
         except Exception:

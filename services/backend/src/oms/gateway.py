@@ -85,6 +85,7 @@ class LocalOMSGateway(OMSGateway):
         self._fill_lock = asyncio.Lock()
         self._kill_switch_cancelling = False  # H-05: fence to reject fills during cancel
         self._update_listener_task: asyncio.Task | None = None
+        self._cancel_listener_task: asyncio.Task | None = None
 
         # Phase 12: Margin Simulator (lazy import to avoid crash if scipy missing)
         self._margin_simulator: Any = None
@@ -653,7 +654,7 @@ class LocalOMSGateway(OMSGateway):
 
     async def stop_update_listener(self) -> None:
         """Stop the background listeners."""
-        for task in (self._update_listener_task, getattr(self, "_cancel_listener_task", None)):
+        for task in (self._update_listener_task, self._cancel_listener_task):
             if task:
                 task.cancel()
                 try:
