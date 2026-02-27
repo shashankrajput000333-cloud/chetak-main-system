@@ -41,13 +41,20 @@ class GrpcFeedAdapter(FeedAdapter):
                     ("grpc.keepalive_timeout_ms", 5_000),
                 ],
             )
+            # Pre-load well-known protobuf types for protobuf 5.29+ compat
+            try:
+                import google.protobuf.timestamp_pb2  # noqa: F401
+                import google.protobuf.empty_pb2  # noqa: F401
+            except Exception:
+                pass
+
             # Try to import generated stubs
             try:
                 from chetak_stubs.marketdata.v1 import (
                     tick_service_pb2_grpc,
                 )
                 self._stub = tick_service_pb2_grpc.TickServiceStub(self._channel)
-            except ImportError:
+            except Exception:
                 logger.warning(
                     "gRPC stubs not available for FeedAdapter. "
                     "Feed subscriptions will be no-ops until stubs are generated."

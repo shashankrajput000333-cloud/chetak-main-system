@@ -90,7 +90,7 @@ ENDPOINTS=(
     "GET /audit-log/|$BASE_URL/api/v1/audit-log/"
 
     # Backtest & Walk-Forward
-    "GET /backtest/|$BASE_URL/api/v1/backtest/"
+    "GET /backtest/list|$BASE_URL/api/v1/backtest/list"
     "GET /walk-forward/|$BASE_URL/api/v1/walk-forward/"
 
     # Instruments

@@ -36,6 +36,15 @@ logger = logging.getLogger(__name__)
 # If the stubs haven't been generated yet (``python -m grpc_tools.protoc``),
 # we define lightweight stand-in classes so the rest of the module can load.
 
+# Pre-load well-known protobuf types needed by generated stubs.
+# In protobuf 5.29+, these must be in the descriptor pool before
+# AddSerializedFile() is called for protos that reference them.
+try:
+    import google.protobuf.timestamp_pb2  # noqa: F401
+    import google.protobuf.empty_pb2  # noqa: F401
+except Exception:
+    pass
+
 try:
     from chetak_stubs.marketdata.v1 import tick_service_pb2, tick_service_pb2_grpc
 

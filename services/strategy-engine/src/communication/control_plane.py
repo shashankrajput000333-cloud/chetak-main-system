@@ -19,13 +19,21 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+# Pre-load well-known protobuf types needed by generated stubs.
+# In protobuf 5.29+, these must be in the descriptor pool before
+# AddSerializedFile() is called for protos that reference them.
+try:
+    import google.protobuf.timestamp_pb2  # noqa: F401
+except Exception:
+    pass
+
 # Try to import generated stubs; gracefully degrade if not available
 try:
     from chetak_stubs.orchestrator.v1 import (
         orchestrator_service_pb2,
         orchestrator_service_pb2_grpc,
     )
-except ImportError:
+except Exception:
     orchestrator_service_pb2 = None
     orchestrator_service_pb2_grpc = None
 

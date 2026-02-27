@@ -140,6 +140,13 @@ class GrpcTickConsumer:
                     ],
                 )
 
+                # Pre-load well-known protobuf types for protobuf 5.29+ compat
+                try:
+                    import google.protobuf.timestamp_pb2  # noqa: F401
+                    import google.protobuf.empty_pb2  # noqa: F401
+                except Exception:
+                    pass
+
                 # Try to import generated stubs
                 try:
                     from chetak_stubs.marketdata.v1 import (
@@ -151,7 +158,7 @@ class GrpcTickConsumer:
                     request = tick_service_pb2.StreamTicksRequest(
                         symbols=sorted(self._symbols)
                     )
-                except ImportError:
+                except Exception:
                     logger.error(
                         "gRPC stubs not available. Cannot consume ticks. "
                         "Generate stubs first."
