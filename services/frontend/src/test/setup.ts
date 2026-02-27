@@ -90,5 +90,20 @@ global.IntersectionObserver = vi.fn().mockImplementation(() => ({
   disconnect: vi.fn(),
 }));
 
+// Polyfill ProgressEvent for MSW interceptors (jsdom doesn't provide it)
+if (typeof globalThis.ProgressEvent === "undefined") {
+  globalThis.ProgressEvent = class ProgressEvent extends Event {
+    readonly lengthComputable: boolean;
+    readonly loaded: number;
+    readonly total: number;
+    constructor(type: string, init?: ProgressEventInit) {
+      super(type, init);
+      this.lengthComputable = init?.lengthComputable ?? false;
+      this.loaded = init?.loaded ?? 0;
+      this.total = init?.total ?? 0;
+    }
+  } as typeof globalThis.ProgressEvent;
+}
+
 // Suppress console errors during tests (optional, comment out for debugging)
 // vi.spyOn(console, 'error').mockImplementation(() => {});

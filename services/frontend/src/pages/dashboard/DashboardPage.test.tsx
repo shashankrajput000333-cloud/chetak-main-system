@@ -58,7 +58,7 @@ vi.mock("@/api/endpoints/dashboard", () => ({
   },
 }));
 
-// Mock analytics API
+// Mock analytics API (must include ALL methods used by child widgets)
 vi.mock("@/api/endpoints/analytics", () => ({
   analyticsApi: {
     getAttribution: vi.fn().mockResolvedValue({
@@ -68,6 +68,9 @@ vi.mock("@/api/endpoints/analytics", () => ({
       sharpe_ratio: 1.45,
       by_strategy: [],
       by_symbol: [],
+    }),
+    getByStrategy: vi.fn().mockResolvedValue({
+      strategies: [],
     }),
   },
 }));
