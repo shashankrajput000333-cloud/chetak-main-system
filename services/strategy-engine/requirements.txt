@@ -15,7 +15,7 @@ aiokafka==0.10.0
 
 # ── Performance-critical ─────────────────────────────────────────
 lz4==4.3.3
-orjson==3.10.0
+orjson==3.11.7
 xxhash==3.4.0
 numpy>=2.0.0,<3
 numba>=0.60.0,<0.61

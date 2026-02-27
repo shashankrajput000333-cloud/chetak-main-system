@@ -5,7 +5,7 @@ pydantic>=2.10.0,<3.0
 pydantic-settings>=2.6.0
 
 # ── Performance-critical ─────────────────────────────────────────
-orjson==3.10.0
+orjson==3.11.7
 xxhash==3.4.0
 
 # ── gRPC (runtime only; grpcio-tools for codegen is in scripts/requirements-codegen.txt)
@@ -15,7 +15,7 @@ protobuf>=5.29.0,<6
 # ── Data stores ──────────────────────────────────────────────────
 redis[hiredis]==5.2.0
 aiokafka==0.10.0
-lz4==4.3.0
+lz4==4.3.3
 
 # ── Monitoring ───────────────────────────────────────────────────
 prometheus-client==0.21.0
