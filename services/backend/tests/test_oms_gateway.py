@@ -382,3 +382,66 @@ class TestIdempotencyTTL:
         ack2 = await gateway.submit_order(order2)
         # Duplicate returns same order_id (status is the existing order's current state)
         assert ack2.order_id == ack1.order_id
+
+
+class TestKillSwitchFence:
+    """H-05: Fills must be rejected while kill switch cancel is in progress."""
+
+    async def test_fill_rejected_during_active_kill_switch(self, gateway, sample_order):
+        """Fill arriving after kill switch activation must be ignored."""
+        ack = await gateway.submit_order(sample_order)
+        assert ack.status == "accepted"
+
+        # Activate kill switch — cancels all open orders
+        cancelled = await gateway.activate_kill_switch("test", "emergency")
+        assert cancelled >= 1
+
+        # Fill arriving after kill switch — order is already cancelled
+        await gateway.record_fill(ack.order_id, 5, 2460.0)
+        managed = gateway.get_order(ack.order_id)
+        # Order was cancelled by kill switch, fill should not have been recorded
+        assert managed.filled_qty == 0
+
+    async def test_fill_accepted_after_kill_switch_reset(self, gateway):
+        """After kill switch deactivation, fills work normally."""
+        order = OrderRequest(
+            strategy_id="s1", symbol="NSE:SBIN-EQ", side=OrderSide.BUY,
+            quantity=10, price=D("500"), order_type=OrderType.MARKET,
+        )
+        ack = await gateway.submit_order(order)
+        assert ack.status == "accepted"
+
+        await gateway.activate_kill_switch("test", "emergency")
+        await gateway.deactivate_kill_switch("test", "all clear")
+
+        # Submit new order after reset
+        order2 = OrderRequest(
+            strategy_id="s2", symbol="NSE:INFY-EQ", side=OrderSide.BUY,
+            quantity=10, price=D("1800"), order_type=OrderType.MARKET,
+        )
+        ack2 = await gateway.submit_order(order2)
+        assert ack2.status == "accepted"
+
+        # Fill should work normally after reset
+        await gateway.record_fill(ack2.order_id, 5, 1800.0)
+        managed2 = gateway.get_order(ack2.order_id)
+        assert managed2.filled_qty == 5
+
+    async def test_kill_switch_cancels_all_open_orders(self, gateway):
+        """All open orders must be cancelled when kill switch activates."""
+        orders = []
+        for i in range(3):
+            o = OrderRequest(
+                strategy_id="s1", symbol=f"NSE:SYM{i}-EQ", side=OrderSide.BUY,
+                quantity=10, price=D("100"), order_type=OrderType.MARKET,
+            )
+            ack = await gateway.submit_order(o)
+            orders.append(ack.order_id)
+
+        cancelled = await gateway.activate_kill_switch("test", "emergency")
+        assert cancelled == 3
+
+        # Verify all orders are in terminal state
+        for oid in orders:
+            managed = gateway.get_order(oid)
+            assert managed.status.value in ("cancelled", "rejected")

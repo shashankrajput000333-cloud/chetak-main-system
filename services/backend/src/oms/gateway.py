@@ -23,7 +23,7 @@ from .funds_cache import FundsCache
 from .gateway_abc import OMSGateway
 from .guards.algo_registry_validator import AlgoRegistryValidator
 from .guards.broker_rate_limiter import BrokerRateLimiter
-from .guards.kill_switch import KillSwitch
+from .guards.kill_switch import KillSwitch, KillSwitchState
 from .guards.risk_layer3 import RiskLayer3
 from .guards.risk_pipeline_guard import RiskContextBuilder, RiskPipelineGuard
 from .lifecycle.fill_tracker import FillTracker
@@ -83,6 +83,7 @@ class LocalOMSGateway(OMSGateway):
         self._kill_switch_lock = asyncio.Lock()
         self._submit_lock = asyncio.Lock()
         self._fill_lock = asyncio.Lock()
+        self._kill_switch_cancelling = False  # H-05: fence to reject fills during cancel
         self._update_listener_task: asyncio.Task | None = None
 
         # Phase 12: Margin Simulator (lazy import to avoid crash if scipy missing)
@@ -429,6 +430,14 @@ class LocalOMSGateway(OMSGateway):
         on ``filled_qty`` updates (C-05 fix).
         """
         async with self._fill_lock:
+            # H-05: Reject fills while kill switch cancel is in progress
+            if self._kill_switch_cancelling or self._kill_switch.state == KillSwitchState.TRIGGERED:
+                logger.warning(
+                    "Fill rejected: kill switch active — order=%s qty=%d",
+                    order_id, fill_qty,
+                )
+                return
+
             # Ensure Decimal at system boundary (accepts both float and Decimal)
             d_fill_price = fill_price if isinstance(fill_price, Decimal) else Decimal(str(fill_price))
             d_fees = fees if isinstance(fees, Decimal) else Decimal(str(fees))
@@ -515,6 +524,8 @@ class LocalOMSGateway(OMSGateway):
         async with self._kill_switch_lock:
             # Trigger first — blocks new submissions immediately
             self._kill_switch.trigger(triggered_by, reason, cancelled_orders=0)
+            # H-05: Set fill fence — rejects fills during cancel window
+            self._kill_switch_cancelling = True
 
             cancelled = 0
             # First pass: cancel all open orders
@@ -541,6 +552,8 @@ class LocalOMSGateway(OMSGateway):
                     "Kill switch sweep found %d additional open orders", len(remaining),
                 )
 
+            # H-05: Clear fill fence after cancel complete
+            self._kill_switch_cancelling = False
             logger.info("Kill switch activated: %d orders cancelled", cancelled)
             return cancelled
 
