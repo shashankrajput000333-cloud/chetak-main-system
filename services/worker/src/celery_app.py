@@ -155,6 +155,13 @@ app.conf.update(
             "kwargs": {"symbol": "__ALL__", "days": 7},
             "options": {"queue": "data"},
         },
+        # Daily reconciliation: 17:30 IST (after historical download at 16:30)
+        "reconcile-candles-daily": {
+            "task": "worker.reconcile_candles",
+            "schedule": crontab(hour=17, minute=30),
+            "kwargs": {"symbol": "__ALL__", "broker": "fyers"},
+            "options": {"queue": "data"},
+        },
         # Weekly corporate actions: Sunday 04:00 IST
         "apply-corp-actions-weekly": {
             "task": "worker.apply_corporate_actions",
@@ -222,6 +229,7 @@ app.conf.update(
         "worker.download_historical_data": {"queue": "data"},
         "worker.detect_data_gaps": {"queue": "data"},
         "worker.apply_corporate_actions": {"queue": "data"},
+        "worker.reconcile_candles": {"queue": "data"},
         "worker.train_model": {"queue": "ml"},
         "worker.train_models_batch": {"queue": "ml"},
         "worker.run_walk_forward": {"queue": "data"},

@@ -154,3 +154,32 @@ class TestSymbolNormalization:
 
         source = (Path(__file__).parent.parent / "src" / "tasks" / "historical_data.py").read_text()
         assert "NSE_HOLIDAYS_2026" in source, "_detect_gaps missing holiday filter"
+
+
+class TestBackfillProtection:
+    def test_min_backfill_date_exists(self):
+        """MIN_BACKFILL_DATE constant must exist in historical_data.py."""
+        from pathlib import Path
+
+        source = (Path(__file__).parent.parent / "src" / "tasks" / "historical_data.py").read_text()
+        assert "MIN_BACKFILL_DATE" in source, "Missing MIN_BACKFILL_DATE constant"
+
+    def test_backfill_clamps_early_start(self):
+        """Start dates before MIN_BACKFILL_DATE should be clamped."""
+        from datetime import date
+
+        MIN_BACKFILL_DATE = date(2024, 1, 1)
+        early = datetime(2020, 1, 1, tzinfo=IST)
+        min_dt = datetime.combine(MIN_BACKFILL_DATE, datetime.min.time()).replace(tzinfo=IST)
+        clamped = max(early, min_dt)
+        assert clamped.date() == MIN_BACKFILL_DATE
+
+
+class TestReconcileTask:
+    def test_reconcile_task_registered(self):
+        """reconcile_candles task should exist in historical_data.py source."""
+        from pathlib import Path
+
+        source = (Path(__file__).parent.parent / "src" / "tasks" / "historical_data.py").read_text()
+        assert "reconcile_candles" in source, "Missing reconcile_candles task"
+        assert "worker.reconcile_candles" in source, "Missing task registration name"

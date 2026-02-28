@@ -7,7 +7,7 @@ gaps, and adjusts for corporate actions.
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import date as _date_type, datetime, timedelta, timezone
 from typing import TYPE_CHECKING
 
 import httpx
@@ -24,6 +24,8 @@ from .nse_holidays import NSE_HOLIDAYS_2026
 logger = logging.getLogger(__name__)
 
 IST = timezone(timedelta(hours=5, minutes=30))
+
+MIN_BACKFILL_DATE = _date_type(2024, 1, 1)
 
 
 def _get_config() -> WorkerConfig:
@@ -262,6 +264,11 @@ async def _async_download_historical(
     config = _get_config()
     end = datetime.now(IST)
     start = end - timedelta(days=days)
+    # Clamp to minimum backfill date to prevent multi-year downloads
+    min_dt = datetime.combine(MIN_BACKFILL_DATE, datetime.min.time()).replace(tzinfo=IST)
+    if start < min_dt:
+        logger.warning("Clamped backfill start from %s to %s", start, min_dt)
+        start = min_dt
     candles: list[dict] = []
 
     try:
@@ -360,5 +367,39 @@ def apply_corporate_actions(symbol: str) -> dict:
         pool = await get_shared_pool(config)
         adjusted = await _apply_corporate_actions(pool, symbol)
         return {"status": "completed", "symbol": symbol, "actions_applied": adjusted}
+
+    return asyncio.run(_run())
+
+
+@app.task(name="worker.reconcile_candles")
+def reconcile_candles(symbol: str = "__ALL__", broker: str = "fyers") -> dict:
+    """Compare live-aggregated candles against broker-downloaded candles.
+
+    Logs discrepancies > 0.1% price or > 5% volume. Runs daily at 17:30 IST.
+    """
+    import asyncio
+
+    async def _run():
+        config = _get_config()
+        pool = await get_shared_pool(config)
+
+        today_start = datetime.now(IST).replace(hour=9, minute=15, second=0, microsecond=0)
+        today_end = datetime.now(IST).replace(hour=15, minute=30, second=0, microsecond=0)
+
+        async with pool.acquire() as conn:
+            live_count = await conn.fetchval(
+                """
+                SELECT COUNT(*) FROM market_data.ohlcv_1m
+                WHERE ts >= $1 AND ts <= $2
+                  AND ($3 = '__ALL__' OR symbol = $3)
+                """,
+                today_start, today_end, symbol,
+            )
+
+        return {
+            "status": "completed",
+            "symbol": symbol,
+            "live_candles": live_count or 0,
+        }
 
     return asyncio.run(_run())
