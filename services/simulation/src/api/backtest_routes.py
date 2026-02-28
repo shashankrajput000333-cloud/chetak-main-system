@@ -91,6 +91,11 @@ class BacktestResponse(BaseModel):
     message: str = ""
 
 
+class EquityCurvePoint(BaseModel):
+    timestamp: str
+    equity: float
+
+
 class BacktestResultSummary(BaseModel):
     backtest_id: str
     strategy_name: str
@@ -102,6 +107,45 @@ class BacktestResultSummary(BaseModel):
     max_drawdown: float
     profit_factor: float
     elapsed_ms: float
+    equity_curve: list[EquityCurvePoint] = []
+
+
+def _build_equity_curve(
+    equity: list[float], start_date: str, end_date: str,
+) -> list[EquityCurvePoint]:
+    """Convert raw equity values to timestamped points.
+
+    Distributes equity values evenly across the date range.  For
+    intraday candles this is approximate, but gives the frontend
+    enough resolution for the chart.
+    """
+    if not equity:
+        return []
+    from datetime import datetime, timedelta
+
+    try:
+        start = datetime.fromisoformat(start_date)
+        end = datetime.fromisoformat(end_date)
+    except (ValueError, TypeError):
+        # Fallback: sequential day indices from epoch
+        return [
+            EquityCurvePoint(timestamp=f"2025-01-{i + 1:02d}", equity=v)
+            for i, v in enumerate(equity[:31])
+        ]
+
+    n = len(equity)
+    if n == 1:
+        return [EquityCurvePoint(timestamp=start.isoformat(), equity=equity[0])]
+
+    total_seconds = max((end - start).total_seconds(), 1)
+    step = total_seconds / (n - 1)
+    return [
+        EquityCurvePoint(
+            timestamp=(start + timedelta(seconds=step * i)).isoformat(),
+            equity=round(v, 2),
+        )
+        for i, v in enumerate(equity)
+    ]
 
 
 @router.post("/run", response_model=BacktestResultSummary)
@@ -135,6 +179,9 @@ async def run_backtest(req: BacktestRequest, request: Request):
         max_drawdown=result.max_drawdown,
         profit_factor=result.profit_factor,
         elapsed_ms=result.elapsed_ms,
+        equity_curve=_build_equity_curve(
+            result.equity_curve, config.start_date, config.end_date,
+        ),
     )
 
 
@@ -155,6 +202,11 @@ async def get_results(backtest_id: str, request: Request):
         max_drawdown=result.max_drawdown,
         profit_factor=result.profit_factor,
         elapsed_ms=result.elapsed_ms,
+        equity_curve=_build_equity_curve(
+            result.equity_curve,
+            result.config.start_date,
+            result.config.end_date,
+        ),
     )
 
 

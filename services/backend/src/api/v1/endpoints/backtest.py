@@ -47,11 +47,17 @@ class BacktestMetrics(BaseModel):
     elapsed_ms: float = 0.0
 
 
+class EquityCurvePoint(BaseModel):
+    timestamp: str
+    equity: float
+
+
 class BacktestResponse(BaseModel):
     backtest_id: str = ""
     strategy_name: str = ""
     status: str = ""
     metrics: BacktestMetrics = Field(default_factory=BacktestMetrics)
+    equity_curve: list[EquityCurvePoint] = []
     message: str = ""
 
 
@@ -137,6 +143,17 @@ async def run_backtest(
         "params": req.params or {},
         "slippage_bps": req.slippage_bps,
     }, timeout=120.0)
+    # Build equity curve from arena response
+    raw_curve = data.get("equity_curve", [])
+    curve = [
+        EquityCurvePoint(
+            timestamp=pt.get("timestamp", ""),
+            equity=pt.get("equity", 0.0),
+        )
+        for pt in raw_curve
+        if isinstance(pt, dict)
+    ]
+
     return BacktestResponse(
         backtest_id=data.get("backtest_id", ""),
         strategy_name=data.get("strategy_name", req.strategy_name),
@@ -151,6 +168,7 @@ async def run_backtest(
             profit_factor=data.get("profit_factor", 0.0),
             elapsed_ms=data.get("elapsed_ms", 0.0),
         ),
+        equity_curve=curve,
     )
 
 
@@ -163,6 +181,16 @@ async def get_backtest(
     """Retrieve a specific backtest result (proxied to arena)."""
     client = _get_arena_client(request)
     data = await _arena_request(client, "GET", f"/backtest/results/{backtest_id}")
+    raw_curve = data.get("equity_curve", [])
+    curve = [
+        EquityCurvePoint(
+            timestamp=pt.get("timestamp", ""),
+            equity=pt.get("equity", 0.0),
+        )
+        for pt in raw_curve
+        if isinstance(pt, dict)
+    ]
+
     return BacktestResponse(
         backtest_id=data.get("backtest_id", backtest_id),
         strategy_name=data.get("strategy_name", ""),
@@ -177,6 +205,7 @@ async def get_backtest(
             profit_factor=data.get("profit_factor", 0.0),
             elapsed_ms=data.get("elapsed_ms", 0.0),
         ),
+        equity_curve=curve,
     )
 
 

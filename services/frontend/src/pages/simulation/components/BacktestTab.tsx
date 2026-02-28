@@ -80,7 +80,7 @@ export default function BacktestTab() {
               </SelectTrigger>
               <SelectContent>
                 {strategies.map((s) => (
-                  <SelectItem key={s.strategy_id ?? s.id} value={s.strategy_id ?? s.id}>
+                  <SelectItem key={s.strategy_id ?? s.id} value={s.type ?? s.strategy_type ?? s.name}>
                     {s.name}
                   </SelectItem>
                 ))}
