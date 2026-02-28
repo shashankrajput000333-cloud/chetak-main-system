@@ -15,7 +15,6 @@ from collections.abc import Awaitable, Callable
 from decimal import Decimal
 
 import orjson
-
 from chetak_models.enums import OrderSide, OrderType
 from chetak_models.order import OrderRequest
 
@@ -87,10 +86,7 @@ class StreamOrderSubscriber(OrderSubscriber):
                 logger.error("Stream message %s missing payload field", msg_id)
                 return
 
-            if isinstance(raw, bytes):
-                parsed = orjson.loads(raw)
-            else:
-                parsed = orjson.loads(raw.encode())
+            parsed = orjson.loads(raw) if isinstance(raw, bytes) else orjson.loads(raw.encode())
 
             missing = [f for f in ("strategy_id", "symbol", "side", "quantity", "price") if f not in parsed]
             if missing:
