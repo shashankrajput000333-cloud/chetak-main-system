@@ -66,6 +66,7 @@ desktop.ini
 secrets/
 data/
 !**/src/data/
+!scripts/data/
 
 # Claude Code local config (may contain API keys)
 .claude/mcp-config.json
