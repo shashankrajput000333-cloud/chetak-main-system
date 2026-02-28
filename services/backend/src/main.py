@@ -13,14 +13,13 @@ from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 
 import httpx
+from chetak_events import EventPublisher, OrderFilledEvent
+from chetak_infra_common import BrokerSession, IdentityService, KafkaProducerManager
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from prometheus_client import make_asgi_app
-
-from chetak_events import EventPublisher
-from chetak_infra_common import BrokerSession, IdentityService, KafkaProducerManager
 
 from .core import auth as auth_module
 from .core import rate_limit as rate_limit_module
@@ -45,6 +44,7 @@ from .oms.gateway import LocalOMSGateway
 from .oms.lifecycle.fill_tracker import FillTracker
 from .oms.lifecycle.order_lifecycle import OrderLifecycle
 from .oms.lifecycle.order_router import OrderRouter
+from .oms.lifecycle.outbox_publisher import OutboxPublisher
 from .oms.symbols.mapper import CanonicalSymbolMapper
 
 logger = logging.getLogger(__name__)
@@ -73,6 +73,25 @@ async def _periodic_funds_fetch(
         await asyncio.sleep(interval)
 
 
+async def _periodic_outbox_sweep(
+    outbox_publisher,
+    interval: float = 10.0,
+) -> None:
+    """Sweep pending outbox rows and publish to registered channels.
+
+    Runs every ``interval`` seconds. Errors are logged and swallowed
+    to prevent a single failed sweep from killing the task.
+    """
+    while True:
+        try:
+            published = await outbox_publisher.sweep()
+            if published > 0:
+                logger.info("Outbox sweep: published %d pending fill events", published)
+        except Exception:
+            logger.warning("Outbox sweep failed — will retry", exc_info=True)
+        await asyncio.sleep(interval)
+
+
 # Global instances (set during lifespan)
 config: BackendConfig | None = None
 db: Database | None = None
@@ -83,6 +102,7 @@ funds_fetch_task: asyncio.Task[None] | None = None
 order_subscriber_task: asyncio.Task[None] | None = None
 order_subscriber: RedisOrderSubscriber | None = None
 token_listener_task: asyncio.Task[None] | None = None
+outbox_sweep_task: asyncio.Task[None] | None = None
 
 
 def ws_envelope(
@@ -122,6 +142,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     global config, db, redis  # noqa: PLW0603
     global session_revoke_listener_task, oms_heartbeat_task, funds_fetch_task  # noqa: PLW0603
     global order_subscriber_task, order_subscriber, token_listener_task  # noqa: PLW0603
+    global outbox_sweep_task  # noqa: PLW0603
 
     config = BackendConfig()
     logger.info("Backend API starting (env=%s)...", config.environment)
@@ -492,6 +513,61 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
             name="periodic-funds-fetch",
         )
 
+        # 6c. Outbox sweep: publish pending fill events from fills_outbox table
+        # Channel handlers replicate what fill_tracker does directly — the outbox
+        # catches cases where the primary publish path failed (Redis/Kafka down).
+        outbox_publisher = OutboxPublisher()
+        if db is not None:
+            outbox_publisher.set_db_pool(db.pool)
+
+            # Redis channel: re-publish to orders:fill for engine fill processing
+            async def _outbox_redis_handler(payload: str) -> None:
+                assert oms_redis is not None
+                await oms_redis.publish("orders:fill", payload.encode())
+
+            outbox_publisher.register_channel("redis", _outbox_redis_handler)
+
+            # Kafka channel: re-publish to order-events topic
+            if kafka_manager is not None:
+                _km = kafka_manager
+
+                async def _outbox_kafka_handler(payload: str) -> None:
+                    import orjson as _orjson
+                    data = _orjson.loads(payload)
+                    await _km.publish("order-events", data, key=data.get("order_id", ""))
+
+                outbox_publisher.register_channel("kafka", _outbox_kafka_handler)
+
+            # EventPublisher channel: re-publish OrderFilledEvent
+            if event_publisher is not None:
+                _ep = event_publisher
+
+                async def _outbox_event_handler(payload: str) -> None:
+                    import orjson as _orjson
+                    data = _orjson.loads(payload)
+                    fill_event = OrderFilledEvent(
+                        event_id="",
+                        timestamp=0,
+                        order_id=data.get("order_id", ""),
+                        symbol=data.get("symbol", ""),
+                        user_id="",
+                        side=data.get("side", ""),
+                        fill_quantity=float(data.get("fill_qty", 0)),
+                        fill_price=float(data.get("fill_price", 0)),
+                        fill_id=data.get("broker_fill_id", ""),
+                        is_partial=False,
+                        remaining_quantity=0.0,
+                    )
+                    await _ep.publish(fill_event)
+
+                outbox_publisher.register_channel("event_publisher", _outbox_event_handler)
+
+            outbox_sweep_task = asyncio.create_task(
+                _periodic_outbox_sweep(outbox_publisher),
+                name="outbox-sweep",
+            )
+            logger.info("Outbox sweep task started (10s interval)")
+
         # 7. Order subscriber: listen on orders:new, submit to OMS, publish ack
         # Engine publishes orders to orders:new and waits for acks on orders:ack.
         # Redis pub/sub is global (cross-DB), so DB 5 works for both channels.
@@ -743,6 +819,11 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         with suppress(asyncio.CancelledError):
             await token_listener_task
         token_listener_task = None
+    if outbox_sweep_task is not None:
+        outbox_sweep_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await outbox_sweep_task
+        outbox_sweep_task = None
     if tick_relay_task is not None:
         tick_relay_task.cancel()
         with suppress(asyncio.CancelledError):

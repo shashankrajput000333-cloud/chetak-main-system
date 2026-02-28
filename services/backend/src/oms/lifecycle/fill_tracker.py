@@ -13,7 +13,6 @@ from decimal import Decimal
 from typing import Any
 
 import orjson
-
 from chetak_analytics_common.fill_math import slippage_bps, weighted_avg_price
 from chetak_events import EventPublisher, OrderFilledEvent
 
@@ -195,10 +194,9 @@ class FillTracker:
             was_filled=True,
         )
 
-        # ── DB persistence ────────────────────────────────────────────
-        await self._persist_fill(record, avg_price, total_qty, slip_bps)
-
         # ── Event payload (Decimal→str for exact precision at SEBI audit boundary) ──
+        # Built BEFORE _persist_fill so the outbox rows contain full context
+        # for channel handlers (strategy_id, symbol, side needed by engine).
         event = {
             "event": "order_fill",
             "order_id": order_id,
@@ -219,6 +217,9 @@ class FillTracker:
             event["side"] = managed_order.request.side.value
             event["requested_quantity"] = managed_order.request.quantity
 
+        # ── DB persistence (includes outbox rows in same transaction) ──
+        await self._persist_fill(record, avg_price, total_qty, slip_bps, event)
+
         # ── Redis pub/sub ─────────────────────────────────────────────
         await self._publish_redis(event)
 
@@ -238,6 +239,7 @@ class FillTracker:
         avg_price: Decimal,
         total_qty: int,
         slippage_bps: Decimal,
+        event_data: dict | None = None,
     ) -> None:
         if self._db_pool is None:
             return
@@ -287,7 +289,9 @@ class FillTracker:
                     )
 
                     # Insert outbox rows for at-least-once delivery (P0-2)
-                    outbox_payload = orjson.dumps({
+                    # Uses full event_data so channel handlers have strategy_id,
+                    # symbol, side for routing (falls back to minimal record data).
+                    outbox_payload = orjson.dumps(event_data if event_data else {
                         "event": "order_fill",
                         "order_id": record.order_id,
                         "fill_qty": record.fill_qty,
