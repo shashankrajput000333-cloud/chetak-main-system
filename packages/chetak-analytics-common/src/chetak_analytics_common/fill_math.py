@@ -92,6 +92,7 @@ def realized_pnl(
     close_price: Decimal,
     qty: int,
     is_long: bool,
+    fees: Decimal = _ZERO,
 ) -> Decimal:
     """Realized P&L when closing *qty* units of a position.
 
@@ -100,14 +101,16 @@ def realized_pnl(
         close_price: Fill price of the closing trade.
         qty: Number of units being closed (positive).
         is_long: ``True`` for long positions, ``False`` for short.
+        fees: Total transaction costs (STT, brokerage, etc.). Default zero
+              for backward compatibility.
 
     Returns:
-        Realized profit (positive) or loss (negative).
+        Realized profit (positive) or loss (negative), net of fees.
     """
     qty_d = Decimal(qty)
     if is_long:
-        return (close_price - avg_entry_price) * qty_d
-    return (avg_entry_price - close_price) * qty_d
+        return (close_price - avg_entry_price) * qty_d - fees
+    return (avg_entry_price - close_price) * qty_d - fees
 
 
 def unrealized_pnl(

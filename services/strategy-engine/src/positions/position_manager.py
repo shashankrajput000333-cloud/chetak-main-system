@@ -116,6 +116,7 @@ class PositionManager:
             realized = _realized_pnl(
                 pos.avg_entry_price, fill_price, close_qty,
                 is_long=(pos.side == OrderSide.BUY),
+                fees=getattr(fill, 'fees', _ZERO),
             )
 
             pos.realized_pnl += realized

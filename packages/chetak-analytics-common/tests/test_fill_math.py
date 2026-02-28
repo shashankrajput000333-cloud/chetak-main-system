@@ -137,6 +137,34 @@ class TestRealizedPnl:
         result = realized_pnl(Decimal("100"), Decimal("110"), 0, is_long=True)
         assert result == Decimal("0")
 
+    def test_long_profit_with_fees(self) -> None:
+        """Fees reduce realized PnL."""
+        result = realized_pnl(
+            Decimal("100"), Decimal("110"), 10, is_long=True,
+            fees=Decimal("15"),
+        )
+        assert result == Decimal("85")  # (110-100)*10 - 15
+
+    def test_short_profit_with_fees(self) -> None:
+        result = realized_pnl(
+            Decimal("100"), Decimal("90"), 10, is_long=False,
+            fees=Decimal("10"),
+        )
+        assert result == Decimal("90")  # (100-90)*10 - 10
+
+    def test_fees_default_zero_backward_compat(self) -> None:
+        """Existing callers without fees arg still work."""
+        result = realized_pnl(Decimal("100"), Decimal("110"), 10, is_long=True)
+        assert result == Decimal("100")  # no change
+
+    def test_fees_can_exceed_gross_pnl(self) -> None:
+        """Fees can turn a gross profit into a net loss."""
+        result = realized_pnl(
+            Decimal("100"), Decimal("101"), 10, is_long=True,
+            fees=Decimal("20"),
+        )
+        assert result == Decimal("-10")  # (101-100)*10 - 20
+
 
 # ── unrealized_pnl ───────────────────────────────────────────────────
 
