@@ -38,7 +38,7 @@ _PACKAGE_DIRS = [
     _ROOT / "packages" / "chetak-features" / "src",
     _ROOT / "packages" / "chetak-infra-common" / "src",
     _ROOT / "packages" / "chetak-events" / "src",
-    _ROOT / "services" / "simulation" / "src",
+    _ROOT / "services" / "simulation",
 ]
 for p in _PACKAGE_DIRS:
     ps = str(p)
@@ -73,7 +73,7 @@ def _build_dsn(args: argparse.Namespace) -> str:
 async def _run_backtest(dsn: str, strategy_name: str, symbols: list[str],
                         start: str, end: str, capital: float) -> dict:
     """Run a single backtest and return a result dict."""
-    from backtesting.engine import BacktestConfig, BacktestEngine
+    from src.backtesting.engine import BacktestConfig, BacktestEngine
 
     engine = BacktestEngine(dsn=dsn)
     config = BacktestConfig(
