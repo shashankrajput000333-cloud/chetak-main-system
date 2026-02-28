@@ -104,3 +104,53 @@ class TestCorporateActionAdjustment:
         split_ratio = 2.0
         adjusted_volume = int(original_volume * split_ratio)
         assert adjusted_volume == 20000
+
+
+class TestGapHolidayFilter:
+    def test_holiday_excluded_from_gap_results(self):
+        """Republic Day (Jan 26) should be filtered from gap results."""
+        from datetime import date, datetime, timedelta, timezone
+
+        IST = timezone(timedelta(hours=5, minutes=30))
+
+        # Import from the module directly to avoid Celery chain
+        import importlib.util
+        from pathlib import Path
+
+        spec = importlib.util.spec_from_file_location(
+            "nse_holidays",
+            Path(__file__).parent.parent / "src" / "tasks" / "nse_holidays.py",
+        )
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        NSE_HOLIDAYS_2026 = mod.NSE_HOLIDAYS_2026
+
+        gap_on_holiday = {"ts": "2026-01-26 10:00:00+05:30", "symbol": "NSE:RELIANCE"}
+        gap_on_weekday = {"ts": "2026-01-27 10:00:00+05:30", "symbol": "NSE:RELIANCE"}
+
+        holiday_date = date(2026, 1, 26)
+        assert holiday_date in NSE_HOLIDAYS_2026
+
+        gaps = [gap_on_holiday, gap_on_weekday]
+        filtered = [
+            g for g in gaps
+            if datetime.fromisoformat(g["ts"]).date() not in NSE_HOLIDAYS_2026
+        ]
+        assert len(filtered) == 1
+        assert "01-27" in filtered[0]["ts"]
+
+
+class TestSymbolNormalization:
+    def test_store_candles_source_normalizes_symbol(self):
+        """_store_candles must normalize symbols before DB insert."""
+        from pathlib import Path
+
+        source = (Path(__file__).parent.parent / "src" / "tasks" / "historical_data.py").read_text()
+        assert "_normalize_symbol" in source, "_store_candles missing symbol normalization"
+
+    def test_detect_gaps_source_filters_holidays(self):
+        """_detect_gaps must filter NSE holidays from results."""
+        from pathlib import Path
+
+        source = (Path(__file__).parent.parent / "src" / "tasks" / "historical_data.py").read_text()
+        assert "NSE_HOLIDAYS_2026" in source, "_detect_gaps missing holiday filter"

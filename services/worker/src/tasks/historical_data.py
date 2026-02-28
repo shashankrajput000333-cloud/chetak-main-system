@@ -18,6 +18,8 @@ if TYPE_CHECKING:
 from ..celery_app import app
 from ..config import WorkerConfig
 from ..db import get_shared_pool
+from .historical_writer import _normalize_symbol
+from .nse_holidays import NSE_HOLIDAYS_2026
 
 logger = logging.getLogger(__name__)
 
@@ -121,6 +123,7 @@ async def _store_candles(pool: asyncpg.Pool, symbol: str, candles: list[dict]) -
     """
     if not candles:
         return 0
+    symbol = _normalize_symbol(symbol)
     async with pool.acquire() as conn:
         inserted = 0
         for batch_start in range(0, len(candles), 500):
@@ -188,6 +191,11 @@ async def _detect_gaps(pool: asyncpg.Pool, symbol: str, start: datetime, end: da
             symbol,
         )
     gaps = [{"ts": str(r["ts"]), "symbol": symbol} for r in rows]
+    # Filter out NSE holidays (not actual data gaps)
+    gaps = [
+        g for g in gaps
+        if datetime.fromisoformat(g["ts"]).date() not in NSE_HOLIDAYS_2026
+    ]
     return gaps
 
 
