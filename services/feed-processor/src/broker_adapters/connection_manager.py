@@ -117,6 +117,27 @@ class BrokerConnectionManager:
 
             adapter.set_credential_refresher(_refresher_with_identity)
 
+            # Register async refresher for proactive IdentityService refresh loop
+            if self._identity is not None:
+                async def _async_refresher(broker_name: str = name) -> dict[str, str]:
+                    fresh = await self._loop.run_in_executor(
+                        None, self._load_credentials, broker_name,
+                    )
+                    token = fresh.get("access_token", "")
+                    if token and self._identity is not None:
+                        meta = self._build_broker_metadata(broker_name, fresh)
+                        session = BrokerSession(
+                            broker=broker_name,
+                            access_token=token,
+                            expires_at=time.time() + 86400,
+                            leased_by="scout",
+                            metadata=meta,
+                        )
+                        await self._identity.store_session(session)
+                    return {"access_token": token, "expires_at": str(time.time() + 86400)}
+
+                self._identity.register_refresher(name, _async_refresher)
+
             logger.info("Starting %s adapter...", name)
             # SDK connect() is blocking -- run in thread pool
             await self._loop.run_in_executor(None, adapter.connect, creds)

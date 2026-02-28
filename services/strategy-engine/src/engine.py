@@ -230,6 +230,8 @@ class StrategyExecutionEngine:
             regime_detector=self._regime_detector,
             correlation_monitor=self._correlation_monitor,
             signal_service=self._signal_service,
+            redis_manager=self._redis_manager,
+            redis_db=config.redis_session_db,
         )
 
         self._fill_service = FillProcessingService(

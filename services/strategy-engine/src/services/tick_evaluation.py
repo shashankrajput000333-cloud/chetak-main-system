@@ -60,6 +60,8 @@ class TickEvaluationService:
         regime_detector: RegimeDetector,
         correlation_monitor: CorrelationRiskMonitor,
         signal_service: SignalService,
+        redis_manager=None,
+        redis_db: int = 2,
     ) -> None:
         self._strategies = strategies
         self._strategy_states = strategy_states
@@ -77,6 +79,30 @@ class TickEvaluationService:
         self._regime_detector = regime_detector
         self._correlation_monitor = correlation_monitor
         self._signal_service = signal_service
+        self._redis_manager = redis_manager
+        self._redis_db = redis_db
+        self._last_pnl_publish: float = 0.0
+
+    async def _publish_daily_pnl(self) -> None:
+        """Publish aggregate daily P&L to Redis (throttled to every 5s).
+
+        OMS reads ``engine:daily_pnl`` key for defense-in-depth daily loss guard.
+        """
+        if self._redis_manager is None:
+            return
+        now = time.monotonic()
+        if now - self._last_pnl_publish < 5.0:
+            return
+        try:
+            total_pnl = sum(
+                pm.daily_realized_pnl + pm.total_unrealized_pnl
+                for pm in self._position_managers.values()
+            )
+            r = await self._redis_manager.get(self._redis_db)
+            await r.set("engine:daily_pnl", str(total_pnl), ex=30)
+            self._last_pnl_publish = now
+        except Exception:
+            logger.warning("Failed to publish daily P&L to Redis", exc_info=True)
 
     async def run(
         self,
@@ -123,6 +149,9 @@ class TickEvaluationService:
 
             if not self._realtime_monitor.check_portfolio():
                 continue
+
+            # Publish aggregate P&L to Redis for OMS daily loss guard
+            await self._publish_daily_pnl()
 
             try:
                 await self._evaluate_tick(tick)

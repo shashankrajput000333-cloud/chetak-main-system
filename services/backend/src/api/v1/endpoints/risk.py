@@ -331,3 +331,82 @@ async def admin_kill_switch_status(
 ):
     """Alias for GET /risk/kill-switch/status (convenience for frontend/Telegram)."""
     return await get_kill_switch_status(request, _)
+
+
+# ---------------------------------------------------------------------------
+# Per-Strategy Halt/Resume
+# ---------------------------------------------------------------------------
+
+
+def _get_redis_manager(request: Request):
+    """Resolve RedisManager from app state."""
+    rm = getattr(request.app.state, "redis_manager", None)
+    if rm is None:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=503, detail="Redis not available")
+    return rm
+
+
+class StrategyHaltRequest(BaseModel):
+    reason: str = "operator"
+
+
+class StrategyHaltResponse(BaseModel):
+    status: str
+    strategy_id: str
+
+
+@router.post(
+    "/strategies/{strategy_id}/halt",
+    response_model=StrategyHaltResponse,
+)
+async def halt_strategy(
+    request: Request,
+    strategy_id: str,
+    req: StrategyHaltRequest = StrategyHaltRequest(),
+    user: dict = Depends(require_roles("admin")),
+    _: None = Depends(verify_trading_pin),
+):
+    """Halt a specific strategy. Publishes to engine via Redis."""
+    import json as _json
+
+    rm = _get_redis_manager(request)
+    engine_redis = await rm.get(2)
+    username = user.get("sub", "unknown")
+    await engine_redis.publish(
+        "killswitch:strategy",
+        _json.dumps({
+            "action": "halt",
+            "strategy_id": strategy_id,
+            "reason": req.reason,
+            "triggered_by": f"api:{username}",
+        }),
+    )
+    return StrategyHaltResponse(status="halt_requested", strategy_id=strategy_id)
+
+
+@router.post(
+    "/strategies/{strategy_id}/resume",
+    response_model=StrategyHaltResponse,
+)
+async def resume_strategy(
+    request: Request,
+    strategy_id: str,
+    user: dict = Depends(require_roles("admin")),
+    _: None = Depends(verify_trading_pin),
+):
+    """Resume a halted strategy. Publishes to engine via Redis."""
+    import json as _json
+
+    rm = _get_redis_manager(request)
+    engine_redis = await rm.get(2)
+    username = user.get("sub", "unknown")
+    await engine_redis.publish(
+        "killswitch:strategy",
+        _json.dumps({
+            "action": "resume",
+            "strategy_id": strategy_id,
+            "triggered_by": f"api:{username}",
+        }),
+    )
+    return StrategyHaltResponse(status="resume_requested", strategy_id=strategy_id)

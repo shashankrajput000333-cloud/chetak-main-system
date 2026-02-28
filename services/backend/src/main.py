@@ -49,12 +49,37 @@ from .oms.symbols.mapper import CanonicalSymbolMapper
 
 logger = logging.getLogger(__name__)
 
+
+async def _periodic_funds_fetch(
+    funds_cache,
+    order_router,
+    interval: float = 900.0,
+) -> None:
+    """Fetch broker funds periodically and update FundsCache.
+
+    Tries each connected broker adapter until one succeeds.
+    Runs immediately on first call, then every ``interval`` seconds.
+    """
+    while True:
+        for broker_name, adapter in order_router._adapters.items():
+            try:
+                funds = await adapter.get_funds()
+                funds_cache.update(
+                    funds.available_cash, funds.used_margin, funds.total_balance,
+                )
+                break  # One broker is enough
+            except Exception:
+                logger.warning("Funds fetch failed for %s", broker_name, exc_info=True)
+        await asyncio.sleep(interval)
+
+
 # Global instances (set during lifespan)
 config: BackendConfig | None = None
 db: Database | None = None
 redis: RedisManager | None = None
 session_revoke_listener_task: asyncio.Task[None] | None = None
 oms_heartbeat_task: asyncio.Task[None] | None = None
+funds_fetch_task: asyncio.Task[None] | None = None
 order_subscriber_task: asyncio.Task[None] | None = None
 order_subscriber: RedisOrderSubscriber | None = None
 token_listener_task: asyncio.Task[None] | None = None
@@ -94,7 +119,7 @@ def _build_broker_creds(broker_name: str, session: BrokerSession) -> dict[str, s
 @asynccontextmanager
 async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     """Application startup/shutdown lifecycle."""
-    global config, db, redis, session_revoke_listener_task, oms_heartbeat_task, order_subscriber_task, order_subscriber, token_listener_task  # noqa: PLW0603
+    global config, db, redis, session_revoke_listener_task, oms_heartbeat_task, funds_fetch_task, order_subscriber_task, order_subscriber, token_listener_task  # noqa: PLW0603
 
     config = BackendConfig()
     logger.info("Backend API starting (env=%s)...", config.environment)
@@ -331,6 +356,8 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         event_publisher=event_publisher,
         algo_validator=algo_validator,
     )
+    if redis is not None:
+        oms_gateway.set_redis_manager(redis)
     application.state.order_router = order_router
     application.state.kafka_manager = kafka_manager
     application.state.event_publisher = event_publisher
@@ -455,6 +482,12 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
 
         oms_heartbeat_task = asyncio.create_task(
             _write_oms_heartbeat(), name="oms-heartbeat-writer",
+        )
+
+        # Periodic funds fetch: update FundsCache with real broker data every 15 min
+        funds_fetch_task = asyncio.create_task(
+            _periodic_funds_fetch(oms_gateway._funds_cache, order_router),
+            name="periodic-funds-fetch",
         )
 
         # 7. Order subscriber: listen on orders:new, submit to OMS, publish ack
@@ -691,6 +724,11 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         with suppress(asyncio.CancelledError):
             await oms_heartbeat_task
         oms_heartbeat_task = None
+    if funds_fetch_task is not None:
+        funds_fetch_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await funds_fetch_task
+        funds_fetch_task = None
     if order_subscriber is not None:
         await order_subscriber.stop()
     if order_subscriber_task is not None:
