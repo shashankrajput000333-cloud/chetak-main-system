@@ -67,6 +67,7 @@ secrets/
 data/
 !**/src/data/
 !scripts/data/
+reports/
 
 # Claude Code local config (may contain API keys)
 .claude/mcp-config.json
