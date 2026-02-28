@@ -9,13 +9,13 @@
 | Metric | Value |
 |--------|-------|
 | **Version** | v2.3.0 (QCLAW Cavalry Edition) |
-| **Service Tests** | 606 (unit) + 69 (integration) = 675 (services only) |
-| **Frontend Tests** | 467 (vitest) — full page coverage |
-| **Package Tests** | 282 (10 packages: strategies, config-common, analytics-common, infra-common, projections, events, risk-common, models, features, broker-common) |
-| **Total Unit Tests** | 1,402 (verified by `scripts/ci-local.sh` in ~35s) |
+| **Service Tests** | 760 unit (forge 246, brain 318, scout 46, arena 61, rider 89) + 69 integration = 829 |
+| **Frontend Tests** | 467 (vitest, 49 files) — full page coverage |
+| **Package Tests** | 302 (10 packages: strategies 112, config-common 51, analytics-common 53, infra-common 17, projections 15, events 7, risk-common 23, models 5, features 12, broker-common 7) |
+| **Total Unit Tests** | 1,529 (verified by `scripts/ci-local.sh` in ~75s) |
 | **Docker Containers** | 15 (all healthy) |
 | **Shared Packages** | 11 |
-| **Registered Strategies** | 8 |
+| **Registered Strategies** | 11 (8 seeded by bootstrap, 3 newer: bollinger_breakout, rsi_adx_trend, vwap_momentum) |
 | **Build Phases** | All complete (Phases 0-12 + Hardening Waves 1-5 + Enhancements E-I + Power E1-E6) |
 | **Live Verified** | 2026-02-17 14:50 IST (Fyers ticks ~34/s, gRPC ~12/s) |
 
@@ -96,14 +96,14 @@ Defense-in-depth hardening across 3 services for first real Fyers order. 5 tasks
 | Per-strategy halt/resume | forge | `POST /risk/strategies/{id}/halt\|resume` publishes to `killswitch:strategy` Redis channel | 2 |
 
 **New Redis key**: `engine:daily_pnl` (DB 2, 30s TTL) — brain writes, forge reads
-**New Redis channel**: `killswitch:strategy` — forge publishes halt/resume (brain listener pending M3+)
+**New Redis channel**: `killswitch:strategy` — forge publishes halt/resume, brain listens via `KillSwitchSync.start_strategy_listener()`
 **Guard chain**: Now 11 steps (added `daily_loss_guard` after `broker_rate_limit`)
 
 ### Local CI Pipeline + Agent Productivity (2026-02-26)
 
 Replaced GitHub Actions as primary gate with a local pre-push pipeline:
 
-- **`scripts/ci-local.sh`**: 8-stage pipeline (lint, QCLAW audit, 4 services, 10 packages, frontend) — runs 1,100 tests in ~60s
+- **`scripts/ci-local.sh`**: 8-stage pipeline (lint, QCLAW audit, 5 services, 10 packages, frontend) — runs ~1,440 tests in ~75s
 - **`.githooks/pre-push`**: Runs `ci-local.sh` before every `git push` (setup: `git config core.hooksPath .githooks`)
 - **Makefile overhaul**: Fixed stale test counts, added 4 missing packages to `test-packages`, new `test-all`/`test-frontend`/`ci` targets
 - **GitHub CI `|| true` bug fixed**: `test-packages` job silently swallowed failures — now properly fails on any broken package
@@ -352,7 +352,7 @@ Added by "antigravity" tool, audited and fixed on 2026-02-22.
 | Vectorized Greeks | ANALYSIS-ONLY | `options/greeks.py` — pure math, not integrated |
 | OptionsStrategy base | PENDING | `strategies/options.py` — no concrete implementations |
 | InstrumentSyncer | PENDING | `infra-common/instrument_sync.py` — defined, not instantiated |
-| IdentityService | PARTIAL | `engine.py` instantiates, but refresh callbacks never registered |
+| IdentityService | ACTIVE | `start()` called in scout `processor.py`, async refreshers registered per broker in `connection_manager.py` |
 
 ### Power Enhancements E1-E6 (2026-02-22)
 
@@ -391,20 +391,21 @@ Production infrastructure modules following the antigravity pattern: standalone 
 
 ---
 
-## Test Summary (verified 2026-02-26 by `scripts/ci-local.sh`)
+## Test Summary (verified 2026-03-01 by `scripts/ci-local.sh`)
 
 | Service | Tests | Status |
 |---------|-------|--------|
-| Backend + OMS (forge) | 202 | PASS |
-| Strategy Engine (brain) | 300 | PASS |
-| Feed Processor (scout) | 42 | PASS |
-| Simulation (arena) | 25 | PASS |
-| Frontend (visor) | 249 | PASS |
-| **Service Total** | **818** | **ALL PASS** |
+| Backend + OMS (forge) | 246 | PASS |
+| Strategy Engine (brain) | 318 | PASS |
+| Feed Processor (scout) | 46 | PASS |
+| Simulation (arena) | 61 | PASS |
+| Worker (rider) | 89 | PASS |
+| Frontend (visor) | 467 | PASS |
+| **Service Total** | **1,227** | **ALL PASS** |
 
 | Package | Tests | Status |
 |---------|-------|--------|
-| chetak-strategies | 92 | PASS |
+| chetak-strategies | 112 | PASS |
 | chetak-config-common | 51 | PASS |
 | chetak-analytics-common | 53 | PASS |
 | chetak-infra-common | 17 | PASS |
@@ -414,7 +415,7 @@ Production infrastructure modules following the antigravity pattern: standalone 
 | chetak-models | 5 | PASS |
 | chetak-features | 12 | PASS |
 | chetak-broker-common | 7 | PASS |
-| **Package Total** | **282** | **ALL PASS** |
+| **Package Total** | **302** | **ALL PASS** |
 
 | Additional Suite | Tests | Status |
 |------------------|-------|--------|
@@ -422,8 +423,8 @@ Production infrastructure modules following the antigravity pattern: standalone 
 
 | | | |
 |---|---|---|
-| **Unit Total** | **1,100** | **ALL PASS** |
-| **Grand Total (incl. integration)** | **1,169** | **ALL PASS** |
+| **Unit Total** | **1,529** | **ALL PASS** |
+| **Grand Total (incl. integration)** | **1,598** | **ALL PASS** |
 
 ---
 
@@ -478,13 +479,13 @@ Production infrastructure modules following the antigravity pattern: standalone 
               │  Pod 7:     │                        │ Pod 9:       │
               │  Worker     │                        │ Frontend UI  │
               │  Celery +   │                        │ React/Vite   │
-              │  :9100 met. │                        │ 249 tests    │
+              │  :9100 met. │                        │ 467 tests    │
               └──────┬──────┘                        └───────▲──────┘
                      │                                       │
               ┌──────▼──────┐                               │
               │ Pod 8:      │-------------------------------┘
               │ Simulation  │
-              │ 25 tests    │
+              │ 61 tests    │
               └──────┬──────┘
                      │
               ┌──────▼────────────────────────────────────────┐
@@ -495,11 +496,11 @@ Production infrastructure modules following the antigravity pattern: standalone 
 
               ┌────────────────────────────────────────────────┐
               │  Testing Infrastructure                        │
-              │  Backend Unit: 202  |  Strategy Engine: 300    │
-              │  Strategies: 92     |  Simulation: 25          │
-              │  Frontend: 249      |  Feed Processor: 42      │
-              │  Integration: 69    |  Packages: 282           │
-              │  Total: 1,100 unit (verified 2026-02-26)       │
+              │  Backend Unit: 246  |  Strategy Engine: 318    │
+              │  Strategies: 112    |  Simulation: 61          │
+              │  Frontend: 467      |  Feed Processor: 46      │
+              │  Worker: 89         |  Packages: 302           │
+              │  Total: 1,529 unit (verified 2026-03-01)       │
               └────────────────────────────────────────────────┘
 ```
 
@@ -508,20 +509,21 @@ Production infrastructure modules following the antigravity pattern: standalone 
 ## How to Run
 
 ```bash
-# Local CI — runs all 1,100 tests in ~60s
+# Local CI — runs ~1,530 tests in ~75s
 bash scripts/ci-local.sh                    # Full pipeline (8 stages)
-bash scripts/ci-local.sh --skip-frontend    # Python-only (~43s)
+bash scripts/ci-local.sh --skip-frontend    # Python-only (~48s)
 bash scripts/ci-local.sh --lint-only        # Lint + QCLAW only (~2s)
 
 # Service tests
-cd services/backend && pytest tests/ -v --ignore=tests/integration   # 202 tests
-cd services/strategy-engine && pytest tests/ -v                       # 300 tests
-cd services/feed-processor && pytest tests/ -v                        # 42 tests
-cd services/simulation && pytest tests/ -v                            # 25 tests
-cd services/frontend && npm test                                      # 249 tests
+cd services/backend && pytest tests/ -v --ignore=tests/integration   # 246 tests
+cd services/strategy-engine && pytest tests/ -v                       # 318 tests
+cd services/feed-processor && pytest tests/ -v                        # 46 tests
+cd services/simulation && pytest tests/ -v                            # 61 tests
+cd services/worker && pytest tests/ -v                                # 89 tests
+cd services/frontend && npm test                                      # 467 tests
 
 # Package tests
-cd packages/chetak-strategies && pytest tests/ -v                     # 92 tests
+cd packages/chetak-strategies && pytest tests/ -v                     # 112 tests
 cd packages/chetak-projections && pytest tests/ -v                    # 15 tests
 cd packages/chetak-events && pytest tests/ -v                         # 7 tests
 cd packages/chetak-risk-common && pytest tests/ -v                    # 23 tests

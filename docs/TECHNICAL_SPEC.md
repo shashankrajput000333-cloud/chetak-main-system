@@ -545,22 +545,22 @@ AppShell (layout wrapper for all protected routes)
 | `ml.ts` | `/ml/*` | getStatus, getDrift, getInferences |
 | `chat.ts` | `/chat/*` | sendMessage, getHistory, confirmTool, rejectTool |
 
-### 7.5 ML Dashboard API (backend endpoints needed)
+### 7.5 ML Dashboard API
 
 | Endpoint | Method | Response | Status |
 |----------|--------|----------|--------|
-| `/api/v1/ml/status` | GET | `MlPipelineStatus` (anomaly detector, drift monitor, model server, adaptive sizer) | **NOT BUILT** |
-| `/api/v1/ml/drift/{strategy_id}` | GET | `DriftStatus` (per-feature PSI scores, severity, overall penalty) | **NOT BUILT** |
-| `/api/v1/ml/inference/{strategy_id}?last_n=50` | GET | `InferenceHistory` (recent inferences with all penalty factors) | **NOT BUILT** |
+| `/api/v1/ml/status` | GET | `MlPipelineStatus` (anomaly detector, drift monitor, model server, adaptive sizer) | **BUILT** |
+| `/api/v1/ml/drift/{strategy_id}` | GET | `DriftStatus` (per-feature PSI scores, severity, overall penalty) | **BUILT** |
+| `/api/v1/ml/inference/{strategy_id}?last_n=50` | GET | `InferenceHistory` (recent inferences with all penalty factors) | **BUILT** |
 
-### 7.6 AI Chat API (backend endpoints needed)
+### 7.6 AI Chat API
 
 | Endpoint | Method | Response | Status |
 |----------|--------|----------|--------|
-| `/api/v1/chat/message` | POST (SSE) | Streamed `ChatMessage` with text + tool call parts | **NOT BUILT** |
-| `/api/v1/chat/history/{conversation_id}` | GET | `{ messages: ChatMessage[] }` | **NOT BUILT** |
-| `/api/v1/chat/confirm/{conversation_id}` | POST | Tool action confirmation (with PIN for T2-T3) | **NOT BUILT** |
-| `/api/v1/chat/reject/{conversation_id}` | POST | Tool action rejection | **NOT BUILT** |
+| `/api/v1/chat/message` | POST (SSE) | Streamed `ChatMessage` with text + tool call parts | **BUILT** |
+| `/api/v1/chat/history/{conversation_id}` | GET | `{ messages: ChatMessage[] }` | **BUILT** |
+| `/api/v1/chat/confirm/{conversation_id}` | POST | Tool action confirmation (with PIN for T2-T3) | **BUILT** |
+| `/api/v1/chat/reject/{conversation_id}` | POST | Tool action rejection | **BUILT** |
 
 **Tool safety tiers**: T0 Read (no confirm) | T1 Config (inline confirm) | T2 Financial (PIN required) | T3 Emergency (PIN + typed phrase)
 
@@ -798,7 +798,7 @@ All Dockerfiles: multi-stage builds, non-root users, Python 3.12-slim, BuildKit 
 
 | Proto File | Service | RPCs |
 |------------|---------|------|
-| `proto/marketdata/v1/tick_service.proto` | TickService | `StreamTicks`, `Subscribe`, `GetHealth` |
+| `proto/marketdata/v1/tick_service.proto` | TickService | `StreamTicks`, `Subscribe`, `Unsubscribe`, `GetHealth` |
 | `proto/orchestrator/v1/orchestrator_service.proto` | OrchestratorService | Control plane RPCs |
 
 - **Stubs**: Generated into `packages/chetak-stubs/src/chetak_stubs/`

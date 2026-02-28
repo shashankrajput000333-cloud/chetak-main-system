@@ -122,7 +122,7 @@ Available DI deps: `model_server` (ML inference), `fundamental_provider` (compan
 - **CorrelationRiskMonitor** (`chetak_strategies/risk/correlation_monitor.py`): Pure math. Penalty (0.3-1.0 multiplier) applied in `signal_service.py:handle_signal()`. Cache invalidated on every `update()`. Reset daily.
 - **PerformanceStore** (`analytics/performance_store.py`): Redis DB 2. Keys: `perf:{strategy_id}:daily_returns` (list), `perf:{strategy_id}:{date}` (hash). 90-day TTL. Restore on boot, save at EOD/post-market.
 - **AnomalyDetector** (`risk/anomaly_detector.py`): Mahalanobis distance on feature vectors. Threshold 4.5 (8D chi-squared 99th). Needs 200-tick warmup. Uses normalized relative features (not raw prices).
-- **DriftMonitor** (`ml/drift_monitor.py`): PSI per feature vs reference distribution. Needs `set_reference()` from training data — currently inactive (returns 1.0). Needs 2000+ reference samples.
+- **DriftMonitor** (`ml/drift_monitor.py`): PSI per feature vs reference distribution. `DriftReferenceLoader` loads reference from Redis at pre-market, saves at post-market. Needs 200+ samples to activate (returns 1.0 until then). Needs 2000+ reference samples for stable PSI.
 - **AdaptiveSizer** (`positions/adaptive_sizer.py`): Adjusts quantity based on combined ML/regime/correlation penalty. `on_signal()` returns `OrderRequest(quantity=0)` — sizer picks final qty.
 - **ModelServer** (`ml/model_server.py`): Champion/challenger model serving. In-memory accuracy tracking (not persisted — resets on restart).
 - **OrderPublisher** (`communication/order_publisher.py`): Redis pub/sub to `orders:new`. Paper mode simulates fills locally. `publish_order()` returns `bool` — ALL callers must check return value.

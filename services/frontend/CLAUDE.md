@@ -41,7 +41,7 @@ src/
 │   ├── forms/                  # SymbolPicker, PinChallenge
 │   ├── guards/                 # RequireRole (RBAC gate)
 │   └── feedback/               # ErrorBoundary, LoadingSpinner, EmptyState
-├── pages/                      # 17 route pages
+├── pages/                      # 18 route pages
 │   ├── dashboard/              # Draggable widget grid (react-grid-layout)
 │   ├── trading/                # 3-panel terminal (chart + order entry + blotter)
 │   ├── strategies/             # Card/table toggle + detail page

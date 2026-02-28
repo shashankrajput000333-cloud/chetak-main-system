@@ -20,7 +20,7 @@ src/chetak_strategies/
 ├── options.py           # OptionsStrategy base (no concrete impls yet)
 ├── indicators/
 │   └── engine.py        # IndicatorEngine (multi-timeframe, numpy, optional numba)
-├── builtin/             # 8 registered strategies
+├── builtin/             # 11 registered strategies
 │   ├── ema_crossover.py
 │   ├── mean_reversion.py
 │   ├── momentum_intraday.py

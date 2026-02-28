@@ -1,6 +1,6 @@
 # Chetak Trading Platform — Data Flows Reference
 
-> Authoritative reference for all inter-service communication. Updated 2026-02-23.
+> Authoritative reference for all inter-service communication. Updated 2026-03-01.
 
 ---
 
@@ -43,10 +43,10 @@
 |----|---------|-------------|-----|-----------|-----------|
 | 0 | Celery/Worker | (Celery internal) | Varies | Celery | rider, guru, scribe, sentinel |
 | 1 | Feed/Ticks | `tick:{symbol}` (Redis Streams) | ~10K items/symbol (MAXLEN) | scout | brain, arena (paper trading) |
-| 2 | Sessions/Engine | `sub:sym:{symbol}`, `sub:strat:{strategy_id}`, `config:strategy_updated` (pub/sub), `perf:{strategy_id}:daily_returns` (list), `perf:{strategy_id}:{date}` (hash), `journal:{strategy_id}:{date}` (stream) | 90 days (perf), None (sub/config) | forge, brain | forge, brain |
+| 2 | Sessions/Engine | `sub:sym:{symbol}`, `sub:strat:{strategy_id}`, `config:strategy_updated` (pub/sub), `perf:{strategy_id}:daily_returns` (list), `perf:{strategy_id}:{date}` (hash), `journal:{strategy_id}:{date}` (stream), `engine:daily_pnl` (30s TTL), `identity:session:{broker}` | 90 days (perf), 30s (daily_pnl), None (sub/config/identity) | forge, brain, scout | forge, brain |
 | 3 | Cache/Sim | `cache:{key}`, `backtest:result:{id}`, `backtest:index` | Configurable | forge, arena | forge, arena |
 | 4 | ML | `ml:model:{type}:champion`, `ml:model:{type}:meta`, `ml:model:updated` (pub/sub) | None (overwrite) | guru | brain (ModelServer) |
-| 5 | OMS | `oms:book:{symbol}`, `oms:heartbeat`, `engine:heartbeat`, `engine:positions:snapshot` (v2 with entries), `auth:refresh:revoked:{jti}`, `ws:session:{id}`, `ws:user_sessions:{user}`, `positions:{user_id}`, `position_details:{user_id}:{symbol}`, `open_orders:{user_id}` | Various (10s heartbeat, 30s snapshot, 3600s sessions) | forge, brain, scribe | forge, brain, visor |
+| 5 | OMS | `oms:book:{symbol}`, `oms:heartbeat` (3s write, 8s TTL), `engine:heartbeat`, `engine:positions:snapshot` (v2 with entries), `auth:refresh:revoked:{jti}`, `ws:session:{id}`, `ws:user_sessions:{user}`, `positions:{user_id}`, `position_details:{user_id}:{symbol}`, `open_orders:{user_id}` | Various (8s heartbeat, 30s snapshot, 3600s sessions) | forge, brain, scribe | forge, brain, visor |
 
 **Access Pattern**: All services use `RedisManager` from `chetak-infra-common` for multi-DB lazy connections. Never use raw `aioredis.from_url()`.
 
@@ -61,12 +61,18 @@
 | `orders:fill` | JSON (OrderFill) | forge (FillTracker) | brain (OrderPublisher) | Fill notifications |
 | `orders:state` | JSON (OrderStateChange) | forge (OrderLifecycle) | (optional) | Order state transitions |
 | `orders:cancel` | JSON (cancel request) | brain (EODHandler) | forge | EOD cancel-all |
+| `orders:cancel_ack` | JSON (cancelled/failed counts) | forge | brain | Cancel result ack |
+| `orders:updates` | JSON (order status) | Broker webhooks | forge (OMS Gateway) | Tier 1/2 real-time order status updates |
 | `config:strategy_updated` | String (strategy_id) | forge | brain | Hot-reload strategy config |
 | `ml:model:updated` | String (model_type:role) | guru (ModelPublisher) | brain (ModelServer) | Model update notifications |
 | `auth:session_revoked` | String (jti) | forge (SessionRevocation) | forge | Logout broadcast |
 | `killswitch:state` | JSON (KillSwitchSyncMessage) | forge (KillSwitchBroadcaster) / brain (KillSwitchSync) | forge (KillSwitchSubscriber) / brain (KillSwitchSync) | Bidirectional kill switch sync — each side filters by `source` field to ignore own events |
+| `killswitch:strategy` | JSON (action, strategy_id, reason) | forge (halt/resume API) | brain (KillSwitchSync.start_strategy_listener) | Per-strategy halt/resume |
+| `identity:token_refreshed` | JSON (broker, session) | scout (IdentityService) | forge (token subscriber) | Broker token refresh — forge re-inits adapter on receive |
+| `instruments:updated` | String (exchange) | forge (InstrumentSyncer) | brain (SymbolMapper) | Hot-swap instrument cache after daily sync |
+| `ticks:*` (pattern sub) | JSON (NormalizedTick) | forge (tick-relay task) | visor (WebSocket) | Relays ticks from Redis DB 1 to frontend WS `symbol` subscribers |
 
-All pub/sub channels operate on **Redis DB 5** (OMS) unless otherwise noted. ML model notifications use **DB 4**.
+Order channels (`orders:*`) and `killswitch:state` operate on **Redis DB 5** (OMS). Engine/session channels (`config:*`, `killswitch:strategy`, `identity:*`, `instruments:*`) use **Redis DB 2**. ML model notifications use **DB 4**. `ticks:*` pattern subscription reads from **DB 1**.
 
 ---
 
@@ -164,6 +170,17 @@ All pub/sub channels operate on **Redis DB 5** (OMS) unless otherwise noted. ML 
 | fundamental_data | Standard | id, symbol | symbol (unique), sector | Company financials |
 | audit_log | Standard | id, action, user_id | action, user_id, created_at | Immutable audit trail |
 | algo_registry | Standard | algo_id (PK), strategy_name, approval_status | algo_id, approval_status | SEBI algo registration |
+| trade_log | Standard | id, strategy_id, symbol, side, quantity | strategy_id, symbol | Immutable trade records |
+| margin_snapshot | Standard | id, strategy_id, timestamp | strategy_id | Margin utilization snapshots |
+| backtest_results | Standard | id, strategy_name, config, results | strategy_name | Backtest run results |
+| walk_forward_results | Standard | id, strategy_name, config, results | strategy_name | Walk-forward optimization results |
+| paper_trading_sessions | Standard | id, strategy_name, status | strategy_name | Paper trading session tracking |
+| monte_carlo_results | Standard | id, strategy_name, results | strategy_name | Monte Carlo simulation results |
+| risk_snapshots | Standard | id, strategy_id, timestamp, metrics | strategy_id | Risk metric point-in-time snapshots |
+| performance_reports | Standard | id, strategy_id, period, metrics | strategy_id | Periodic performance reports |
+| options_chain_cache | Standard | id, symbol, expiry, chain_data | (symbol, expiry) | Cached options chain data |
+| order_state_log | Standard | id, order_id, prev_status, new_status | order_id | Order state transition audit trail |
+| historical_pnl | Standard | id, strategy_id, date, realized_pnl | strategy_id, date | Historical P&L records |
 
 ### Schema: `market_data` (Hypertables)
 
@@ -171,6 +188,11 @@ All pub/sub channels operate on **Redis DB 5** (OMS) unless otherwise noted. ML 
 |-------|---------------|-------------|-----------|---------|
 | historical_ticks | 1 hour | After 1 hour (segmentby=symbol) | 90 days | Tick archival |
 | ohlcv_1m | 1 day | After 7 days (segmentby=symbol) | None (permanent) | 1-minute candles |
+| ohlcv_5m | 1 day | After 7 days (segmentby=symbol) | None (permanent) | 5-minute candles (re-aggregated from 1m) |
+| ohlcv_15m | 1 day | After 7 days (segmentby=symbol) | None (permanent) | 15-minute candles (re-aggregated from 1m) |
+| ohlcv_1h | 1 day | After 7 days (segmentby=symbol) | None (permanent) | 1-hour candles (re-aggregated from 1m) |
+| ohlcv_daily | 1 month | After 30 days (segmentby=symbol) | None (permanent) | Daily candles (aggregated at 15:35 IST) |
+| data_quality | Standard | N/A | None | Data pipeline quality metrics |
 
 ### Schema: `ml_features` (Hypertables)
 
@@ -184,7 +206,7 @@ All pub/sub channels operate on **Redis DB 5** (OMS) unless otherwise noted. ML 
 |-------|---------------|---------|
 | strategy_performance | 1 day | Strategy metrics |
 
-**DB init file**: `infrastructure/timescaledb/init.sql`
+**DB init file**: `infrastructure/timescaledb/init.sql` — 35 tables across 4 schemas (26 public, 7 market_data, 1 ml_features, 1 analytics)
 
 ---
 
@@ -202,12 +224,17 @@ All pub/sub channels operate on **Redis DB 5** (OMS) unless otherwise noted. ML 
                             +--------+--------+   orders:fill      +--------+---------+
                                      |              (DB 5)                  |
                             +--------v--------+                    +--------v---------+
-                            | PositionManager |                    | Guards:          |
+                            | PositionManager |                    | Guards (11-step):|
                             | (Decimal math)  |                    |  kill_switch     |
-                            +-----------------+                    |  algo_registry   |
+                            +-----------------+                    |  algo_id         |
                                                                    |  idempotency     |
                                                                    |  risk_layer3     |
                                                                    |  risk_pipeline   |
+                                                                   |  quantity > 0    |
+                                                                   |  wash_trade      |
+                                                                   |  broker_rate_lim |
+                                                                   |  daily_loss_guard|
+                                                                   |  margin_simulator|
                                                                    +--------+---------+
                                                                             |
                                                                    +--------v---------+
@@ -232,7 +259,7 @@ All pub/sub channels operate on **Redis DB 5** (OMS) unless otherwise noted. ML 
 3. **RedisOrderSubscriber receives order** — `oms/adapters/redis_order_subscriber.py`
    - Deserializes ALL fields: `algo_id`, `idempotency_key`, `broker_id`, `stop_loss`, `target`, `trailing_stop_pct`
 4. **OrderLifecycle.submit_order()** — `oms/lifecycle/order_lifecycle.py`
-   - Guard chain: kill_switch -> algo_registry -> idempotency -> risk_layer3 -> risk_pipeline
+   - Guard chain: kill_switch -> algo_id -> idempotency -> risk_layer3 -> risk_pipeline -> quantity > 0 -> wash_trade -> broker_rate_limit -> daily_loss_guard -> margin_simulator (derivatives only)
    - `OrderRouter.route_order()` -> Broker adapter places order
 5. **OrderAck published** — Redis `PUBLISH orders:ack` (DB 5), Kafka `PRODUCE order-events`, DB `INSERT orders`, EventPublisher fire-and-forget `OrderPlacedEvent` -> Kafka `trading.events.orders`
 6. **Fill received from broker** — `oms/lifecycle/fill_tracker.py`
@@ -311,7 +338,7 @@ All pub/sub channels operate on **Redis DB 5** (OMS) unless otherwise noted. ML 
 ```
 tick + indicators
       |
-      +---> _extract_features() --> 11-D feature vector
+      +---> _extract_features() --> 8-D feature vector (relative features)
       |
       +---> DriftMonitor.observe(features)   --> drift_penalty  (1.0=ok, 0.5=warn, 0.1=severe)
       |     (PSI vs training reference)         emits engine_ml_feature_drift_psi gauge
@@ -365,7 +392,7 @@ EODHandler
 | Live ticks | Redis Streams (DB 1) | ~10K items/symbol | MAXLEN approximate trim |
 | Tick archive | Kafka `market-data.ticks` | 7 days | Kafka topic retention |
 | Historical ticks | TimescaleDB hypertable | 90 days | TimescaleDB retention policy |
-| 1-min candles | TimescaleDB hypertable | Permanent | None |
+| 1m/5m/15m/1h/daily candles | TimescaleDB hypertables | Permanent | None |
 | Order events | Kafka `order-events` | 90 days | Kafka topic retention |
 | Audit log | TimescaleDB `audit_log` | Indefinite | Manual |
 | ML features | TimescaleDB hypertable | 180 days | TimescaleDB retention policy |

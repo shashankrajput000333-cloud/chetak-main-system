@@ -65,7 +65,7 @@ Q-Worker   → Projections & Compliance (EventConsumer, OTRCalculator)
 2. Required env vars for Docker: `POSTGRES_*`, `REDIS_URL`, `KAFKA_BOOTSTRAP_SERVERS`
 3. Fyers broker vars (leave empty for paper mode): `FYERS_CLIENT_ID`, `FYERS_SECRET_KEY`, `FYERS_ACCESS_TOKEN`, `FYERS_FY_ID`, `FYERS_TOTP_KEY`, `FYERS_PIN`, `FYERS_APP_ID`
 4. Monitoring: `GRAFANA_ADMIN_PASSWORD` (default: `change-me-local`)
-5. `git config core.hooksPath .githooks` (enables pre-push CI gate — runs lint + all ~1,400 tests before every push)
+5. `git config core.hooksPath .githooks` (enables pre-push CI gate — runs lint + all ~1,530 tests before every push)
 
 **Required tools:** Python 3.12+, Node.js 20+, Docker + Docker Compose, `ruff`, `mypy`
 
@@ -78,10 +78,10 @@ cd services/backend && uvicorn src.main:app --reload --port 8000
 # Frontend
 cd services/frontend && npm run dev
 
-# Tests — see "Test Count Baseline" table below for all 15 suites (1524 total)
+# Tests — see "Test Count Baseline" table below for all 16 suites (1529 total)
 # Example: cd services/backend && pytest tests/ -v
 
-# Local CI (runs lint + QCLAW + all ~1400 tests in ~35s)
+# Local CI (runs lint + QCLAW + all ~1530 tests in ~75s)
 bash scripts/ci-local.sh              # Full pipeline
 bash scripts/ci-local.sh --lint-only  # Lint + QCLAW only
 bash scripts/ci-local.sh --skip-frontend  # Python-only
@@ -190,7 +190,7 @@ bash scripts/doc-lint.sh
 
 ### Database
 - **Instruments table NULL unique constraint**: PostgreSQL treats NULLs as distinct in UNIQUE. Use `WHERE NOT EXISTS` instead of `ON CONFLICT` for equity rows.
-- **init.sql vs Alembic**: Docker uses `infrastructure/timescaledb/init.sql` on first boot. New Alembic migrations MUST also update init.sql. DB has 34 tables across `public`, `market_data`, `ml_features`, `analytics` schemas.
+- **init.sql vs Alembic**: Docker uses `infrastructure/timescaledb/init.sql` on first boot. New Alembic migrations MUST also update init.sql. DB has 35 tables across `public`, `market_data`, `ml_features`, `analytics` schemas.
 - **Strategies table JSONB mapping**: `strategies` table stores ALL config in `parameters` JSONB column + `is_active` boolean. There are NO separate `symbols`, `params`, `enabled`, `risk_budget`, or `max_position_size` columns. Code extracts via `params.pop("symbols", [])`. See `postgres.py:_to_record()`.
 - **TIMESTAMPTZ columns**: `created_at` and `updated_at` in strategies/orders tables are `TIMESTAMPTZ DEFAULT NOW()`, not epoch integers. Never pass `int` for these — let DB default handle INSERT, use `NOW()` for UPDATE. Read via `_ts_to_epoch_ms()` converter.
 
@@ -405,7 +405,7 @@ All documentation MUST use cavalry codenames (ADR-008). Quick reference:
 | Add risk check | `packages/chetak-risk-common/checks.py` + `@register_risk_check` |
 | Add Celery task | `services/worker/src/tasks/` + beat schedule in `celery_app.py` |
 | Modify tick pipeline | `processor.py` → `dispatcher.py` → `grpc_service.py` (scout) |
-| First-run setup | `scripts/bootstrap.sh` — seeds admin password, 8 strategies, 8 instruments, market data, Redis mappings |
+| First-run setup | `scripts/bootstrap.sh` — seeds admin password, 8 of 11 strategies, 8 instruments, market data, Redis mappings |
 | Modify daily lifecycle | `lifecycle/daily_orchestrator.py` (brain) — phases call engine internals; `_kafka_producer` set by `main.py` |
 | Modify kill switch | `oms/guards/kill_switch.py` (Logic) + `oms/adapters/kill_switch_sync.py` (OMS) + `communication/kill_switch_sync.py` (engine) + `chetak_models/kill_switch.py` (shared) |
 | Add options strategy | `packages/chetak-strategies/options.py` (base) + `builtin/` + `@register_strategy` |
