@@ -22,6 +22,7 @@ import sys
 import threading
 
 import uvicorn
+
 from chetak_config_common.tracing import configure_tracing, instrument_redis, shutdown_tracing
 
 from .communication.control_plane import ControlPlaneServer

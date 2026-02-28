@@ -218,7 +218,7 @@ bash scripts/doc-lint.sh
 | Suite | Expected | Command |
 |-------|----------|---------|
 | Backend (forge) | 246 | `cd services/backend && pytest tests/ -v` |
-| Strategy Engine (brain) | 314 | `cd services/strategy-engine && pytest tests/ -v` |
+| Strategy Engine (brain) | 318 | `cd services/strategy-engine && pytest tests/ -v` |
 | Feed Processor (scout) | 46 | `cd services/feed-processor && pytest tests/ -v` |
 | Simulation (arena) | 56 | `cd services/simulation && pytest tests/ -v` |
 | Strategies | 92 | `cd packages/chetak-strategies && pytest tests/ -v` |
@@ -248,7 +248,7 @@ bash scripts/doc-lint.sh
 | `instruments:updated` | InstrumentSyncer → SymbolMapper | Hot-swap instrument cache after daily sync |
 | `config:strategy_updated` | Backend API → Strategy Engine | Live strategy param hot-reload with bounds validation |
 | `identity:token_refreshed` | Scout → Forge (via IdentityService) | Broker token refresh notification — forge re-inits adapter on receive |
-| `killswitch:strategy` | Forge API → Engine | Per-strategy halt/resume (engine listener pending) |
+| `killswitch:strategy` | Forge API → Engine | Per-strategy halt/resume |
 | `ticks:*` (pattern sub) | Forge tick-relay → Frontend WS | Relays ticks from Redis DB 1 to WebSocket symbol subscribers |
 
 ## Redis DB Allocation

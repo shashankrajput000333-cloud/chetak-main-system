@@ -173,7 +173,7 @@
 - Verify margin simulator with real Fyers margin requirements
 - Stress-test kill switch sync (OMS ↔ Engine bidirectional)
 - Verify OTR calculator produces correct metrics for SEBI
-- Wire `killswitch:strategy` listener in brain (forge publishes, nothing listens yet)
+- ~~Wire `killswitch:strategy` listener in brain~~ DONE (KillSwitchSync.start_strategy_listener())
 
 **First Real Order** - PENDING
 
