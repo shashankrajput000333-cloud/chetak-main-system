@@ -20,6 +20,7 @@ class EngineConfig(ChetakBaseSettings):
     # Order publishing (Redis channels)
     order_channel: str = "orders:new"
     fill_channel: str = "orders:fill"
+    order_transport: str = "pubsub"  # "pubsub" or "stream"
 
     # Risk limits
     max_position_size: int = 1000

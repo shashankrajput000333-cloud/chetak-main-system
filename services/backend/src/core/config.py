@@ -5,9 +5,8 @@ Extends ChetakBaseSettings for shared Redis/Kafka/Postgres config.
 """
 from __future__ import annotations
 
-from pydantic import model_validator
-
 from chetak_config_common.base import ChetakBaseSettings
+from pydantic import model_validator
 
 
 class BackendConfig(ChetakBaseSettings):
@@ -45,6 +44,7 @@ class BackendConfig(ChetakBaseSettings):
     event_publishing_enabled: bool = True
     # Engine
     engine_redis_channel: str = "orders:new"
+    order_transport: str = "pubsub"  # "pubsub" or "stream"
     # Simulation service (arena) URL for paper trading proxy
     arena_url: str = "http://arena:8003"
     # Environment

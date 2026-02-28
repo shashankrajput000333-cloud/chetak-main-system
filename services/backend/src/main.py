@@ -40,6 +40,7 @@ from .core.tracing import TracingMiddleware, configure_tracing, shutdown_tracing
 from .notifications.in_app_notifier import in_app_notifier
 from .oms import metrics as _oms_metrics  # noqa: F401 - register Prometheus collectors
 from .oms.adapters.redis_order_subscriber import RedisOrderSubscriber
+from .oms.adapters.stream_order_subscriber import StreamOrderSubscriber
 from .oms.gateway import LocalOMSGateway
 from .oms.lifecycle.fill_tracker import FillTracker
 from .oms.lifecycle.order_lifecycle import OrderLifecycle
@@ -568,11 +569,16 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
             )
             logger.info("Outbox sweep task started (10s interval)")
 
-        # 7. Order subscriber: listen on orders:new, submit to OMS, publish ack
-        # Engine publishes orders to orders:new and waits for acks on orders:ack.
-        # Redis pub/sub is global (cross-DB), so DB 5 works for both channels.
+        # 7. Order subscriber: listen on orders:new (or orders:stream), submit to OMS, publish ack
+        # Engine publishes orders and waits for acks on orders:ack.
+        # Transport selected via BACKEND_ORDER_TRANSPORT env var (default: pubsub).
         assert oms_redis is not None
-        order_subscriber = RedisOrderSubscriber(oms_redis, channel="orders:new")
+        if config.order_transport == "stream":
+            order_subscriber = StreamOrderSubscriber(oms_redis, stream_key="orders:stream")
+            logger.info("Order subscriber: Redis Streams (at-least-once)")
+        else:
+            order_subscriber = RedisOrderSubscriber(oms_redis, channel="orders:new")
+            logger.info("Order subscriber: Redis pub/sub (default)")
 
         async def _order_callback(order_request) -> None:
             """Submit order to OMS gateway and publish ack to engine."""

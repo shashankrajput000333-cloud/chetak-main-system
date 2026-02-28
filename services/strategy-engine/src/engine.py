@@ -18,7 +18,6 @@ import asyncio
 import time
 
 import numpy as np
-
 from chetak_config_common.logging import configure_logging, get_logger
 from chetak_infra_common import IdentityService, RedisManager
 from chetak_strategies.regime import RegimeDetector
@@ -31,6 +30,7 @@ from .communication.grpc_tick_consumer import GrpcTickConsumer
 from .communication.kafka_producer import KafkaEventProducer
 from .communication.ml_state_publisher import MlStatePublisher
 from .communication.order_publisher import OrderPublisher
+from .communication.order_transport import PubSubTransport, StreamTransport
 from .communication.position_reporter import PositionReporter
 from .config import EngineConfig
 from .data.fundamental_provider import FundamentalDataProvider
@@ -338,6 +338,16 @@ class StrategyExecutionEngine:
         )
         if not self._config.paper_mode:
             await self._order_publisher.connect()
+
+            # Wire pluggable transport (opt-in via ENGINE_ORDER_TRANSPORT=stream)
+            oms_redis = await self._redis_manager.get(5)
+            if self._config.order_transport == "stream":
+                transport = StreamTransport(oms_redis, stream_key="orders:stream")
+                logger.info("Order transport: Redis Streams (at-least-once)")
+            else:
+                transport = PubSubTransport(oms_redis, channel=self._config.order_channel)
+                logger.info("Order transport: Redis pub/sub (default)")
+            self._order_publisher.set_transport(transport)
         else:
             logger.info("PAPER TRADING MODE -- orders will be simulated locally")
 
