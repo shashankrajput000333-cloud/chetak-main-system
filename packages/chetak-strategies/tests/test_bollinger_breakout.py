@@ -9,6 +9,7 @@ from unittest.mock import MagicMock
 
 from chetak_models import NormalizedTick, StrategyConfig
 from chetak_models.enums import SignalType
+
 from chetak_strategies.builtin.bollinger_breakout import BollingerBreakoutStrategy
 
 
