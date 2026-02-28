@@ -22,7 +22,6 @@ import sys
 import threading
 
 import uvicorn
-
 from chetak_config_common.tracing import configure_tracing, instrument_redis, shutdown_tracing
 
 from .communication.control_plane import ControlPlaneServer
@@ -119,9 +118,12 @@ async def _run(config: EngineConfig) -> None:
             kill_switch_sync = KillSwitchSync(
                 kill_switch=engine._kill_switch,
                 redis_manager=engine._redis_manager,
+                session_redis_db=config.redis_session_db,
             )
             await kill_switch_sync.start_listener()
             logger.info("Kill switch sync listener started (OMS ↔ Engine)")
+            await kill_switch_sync.start_strategy_listener()
+            logger.info("Strategy kill switch listener started (killswitch:strategy)")
         except Exception:
             logger.warning("Kill switch sync failed to start -- engine won't receive OMS kill switch events")
             kill_switch_sync = None
