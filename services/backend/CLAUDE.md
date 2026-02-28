@@ -6,7 +6,7 @@
 
 ```bash
 uvicorn src.main:app --reload --port 8000
-pytest tests/ -v                    # 246 tests expected
+pytest tests/ -v                    # 263 tests expected
 ruff check src/ tests/
 ```
 
@@ -125,7 +125,9 @@ WebSocket broadcast enrichments: `place_order` and `cancel_order` broadcasts now
 | `tick-relay` | `ticks:*` (Redis DB 1) | Scout → WS clients | Relays ticks to frontend WebSocket `symbol` subscribers |
 | `fill-relay` | `orders:fill` (Redis DB 5) | OMS → WS clients | Relays fills to frontend WebSocket `positions` channel |
 | `periodic-funds-fetch` | Broker REST APIs | Adapters → FundsCache | Updates FundsCache with real broker funds every 15 min |
+| `outbox-sweep` | `fills_outbox` DB table | OMS internal | At-least-once fill delivery — sweeps pending outbox rows every 10s |
 
 - **OMS heartbeat interval**: 3s write, 8s TTL. Engine reads `oms:heartbeat` every 3s; if missing, `_oms_available=False`.
 - **Fill event precision**: `fill_tracker.py` sends `str(Decimal)` for `fill_price`, `avg_fill_price`, `fees` — preserves paisa precision for SEBI audit trail. Consumer uses `Decimal(str(value))` or `float(value)`.
 - **OrderLifecycle Redis**: Wired with OMS Redis (DB 5) in lifespan. Publishes to `orders:state` on every transition. Previously `_redis=None` (silently skipped).
+- **Order transport selectable**: `BACKEND_ORDER_TRANSPORT=stream` switches from `RedisOrderSubscriber` (pub/sub) to `StreamOrderSubscriber` (Redis Streams with consumer groups). Default: `pubsub`.

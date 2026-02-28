@@ -6,7 +6,7 @@
 
 ```bash
 python -m src.main                  # Start engine
-pytest tests/ -v                    # 318 tests expected
+pytest tests/ -v                    # 330 tests expected
 ruff check src/ tests/
 ```
 
@@ -125,7 +125,7 @@ Available DI deps: `model_server` (ML inference), `fundamental_provider` (compan
 - **DriftMonitor** (`ml/drift_monitor.py`): PSI per feature vs reference distribution. `DriftReferenceLoader` loads reference from Redis at pre-market, saves at post-market. Needs 200+ samples to activate (returns 1.0 until then). Needs 2000+ reference samples for stable PSI.
 - **AdaptiveSizer** (`positions/adaptive_sizer.py`): Adjusts quantity based on combined ML/regime/correlation penalty. `on_signal()` returns `OrderRequest(quantity=0)` — sizer picks final qty.
 - **ModelServer** (`ml/model_server.py`): Champion/challenger model serving. In-memory accuracy tracking (not persisted — resets on restart).
-- **OrderPublisher** (`communication/order_publisher.py`): Redis pub/sub to `orders:new`. Paper mode simulates fills locally. `publish_order()` returns `bool` — ALL callers must check return value.
+- **OrderPublisher** (`communication/order_publisher.py`): Pluggable transport via `set_transport()`. Default: `PubSubTransport` (Redis pub/sub to `orders:new`). Opt-in: `ENGINE_ORDER_TRANSPORT=stream` uses `StreamTransport` (Redis Streams with XADD to `orders:stream`). Paper mode simulates fills locally. `publish_order()` returns `bool` — ALL callers must check return value.
 - **`_publish_daily_pnl()`** (`services/tick_evaluation.py`): Publishes aggregate `daily_realized_pnl + total_unrealized_pnl` across all position managers to `engine:daily_pnl` Redis key (DB 2). Throttled to every 5s. 30s TTL. Called in tick loop after `check_portfolio()`. Errors are swallowed (warning logged).
 
 ## Gotchas
