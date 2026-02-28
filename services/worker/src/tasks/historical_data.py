@@ -142,6 +142,7 @@ async def _store_candles(pool: asyncpg.Pool, symbol: str, candles: list[dict]) -
                 INSERT INTO market_data.ohlcv_1m (ts, symbol, o, h, l, c, v)
                 VALUES ($1, $2, $3, $4, $5, $6, $7)
                 ON CONFLICT (ts, symbol) DO UPDATE SET
+                    o = EXCLUDED.o,
                     h = GREATEST(market_data.ohlcv_1m.h, EXCLUDED.h),
                     l = LEAST(market_data.ohlcv_1m.l, EXCLUDED.l),
                     c = EXCLUDED.c,

@@ -86,6 +86,7 @@ async def _async_aggregate_ohlcv(symbol: str | None, timeframe: str) -> dict:
                           {symbol_filter}
                         GROUP BY ts, symbol
                         ON CONFLICT (ts, symbol) DO UPDATE SET
+                            o = EXCLUDED.o,
                             h = GREATEST(market_data.{target_table}.h, EXCLUDED.h),
                             l = LEAST(market_data.{target_table}.l, EXCLUDED.l),
                             c = EXCLUDED.c,
@@ -114,6 +115,7 @@ async def _async_aggregate_ohlcv(symbol: str | None, timeframe: str) -> dict:
                           {symbol_filter}
                         GROUP BY bucket_ts, symbol
                         ON CONFLICT (ts, symbol) DO UPDATE SET
+                            o = EXCLUDED.o,
                             h = GREATEST(market_data.{target_table}.h, EXCLUDED.h),
                             l = LEAST(market_data.{target_table}.l, EXCLUDED.l),
                             c = EXCLUDED.c,
