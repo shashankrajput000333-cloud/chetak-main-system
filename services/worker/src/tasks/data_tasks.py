@@ -15,6 +15,27 @@ from .nse_holidays import is_market_window
 
 logger = logging.getLogger(__name__)
 
+import time as _time
+
+from prometheus_client import Counter, Histogram
+
+CANDLES_UPSERTED = Counter(
+    "data_pipeline_candles_upserted_total",
+    "Total candles upserted into OHLCV tables",
+    ["timeframe"],
+)
+AGG_DURATION = Histogram(
+    "data_pipeline_aggregation_seconds",
+    "OHLCV aggregation duration in seconds",
+    ["timeframe"],
+    buckets=[0.1, 0.5, 1.0, 2.0, 5.0, 10.0, 30.0],
+)
+AGG_SKIPPED = Counter(
+    "data_pipeline_aggregation_skipped_total",
+    "Aggregations skipped (outside market hours)",
+    ["reason"],
+)
+
 # Maps are hardcoded — values are safe to embed in SQL (no injection risk).
 _TABLE_MAP = {
     "1m": "ohlcv_1m",
@@ -47,8 +68,10 @@ async def _async_aggregate_ohlcv(symbol: str | None, timeframe: str) -> dict:
     """Aggregate ticks/1m candles into OHLCV candles for the target timeframe."""
     # Skip sub-daily tasks outside market hours (daily runs at crontab)
     if timeframe != "1d" and not is_market_window():
+        AGG_SKIPPED.labels(reason="outside_market_hours").inc()
         return {"status": "skipped", "timeframe": timeframe, "reason": "outside_market_hours"}
 
+    t0 = _time.monotonic()
     config = _get_config()
     candles_created = 0
 
@@ -133,6 +156,9 @@ async def _async_aggregate_ohlcv(symbol: str | None, timeframe: str) -> dict:
             logger.info("OHLCV aggregation (%s -> %s): %d candles upserted", timeframe, target_table, candles_created)
     except Exception:
         logger.exception("OHLCV aggregation error (%s)", timeframe)
+
+    AGG_DURATION.labels(timeframe=timeframe).observe(_time.monotonic() - t0)
+    CANDLES_UPSERTED.labels(timeframe=timeframe).inc(candles_created)
 
     return {"status": "completed", "timeframe": timeframe, "candles_created": candles_created}
 

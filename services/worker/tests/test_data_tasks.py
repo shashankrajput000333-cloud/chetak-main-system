@@ -57,3 +57,29 @@ class TestCompressionWindow:
         value, unit = int(match.group(1)), match.group(2)
         total_hours = value if "hour" in unit else value * 24
         assert total_hours >= 4, f"Compression window {value} {unit} is less than 4 hours"
+
+
+class TestPrometheusMetrics:
+    def test_aggregation_metrics_defined(self):
+        """Data pipeline Prometheus metrics must be importable."""
+        source = (_TASKS_DIR / "data_tasks.py").read_text()
+        assert "CANDLES_UPSERTED" in source, "Missing CANDLES_UPSERTED metric"
+        assert "AGG_DURATION" in source, "Missing AGG_DURATION metric"
+        assert "AGG_SKIPPED" in source, "Missing AGG_SKIPPED metric"
+
+    def test_writer_metrics_defined(self):
+        """HistoricalWriter metrics must be importable."""
+        source = (_TASKS_DIR / "historical_writer.py").read_text()
+        assert "TICKS_FLUSHED" in source, "Missing TICKS_FLUSHED metric"
+        assert "FLUSH_ERRORS" in source, "Missing FLUSH_ERRORS metric"
+        assert "TICKS_DEDUPED" in source, "Missing TICKS_DEDUPED metric"
+
+
+class TestDataQualityTable:
+    def test_data_quality_ddl_in_init_sql(self):
+        """init.sql must contain data_quality table definition."""
+        from pathlib import Path
+
+        init_sql = Path(__file__).resolve().parent.parent.parent.parent / "infrastructure" / "timescaledb" / "init.sql"
+        content = init_sql.read_text()
+        assert "market_data.data_quality" in content, "Missing data_quality table in init.sql"

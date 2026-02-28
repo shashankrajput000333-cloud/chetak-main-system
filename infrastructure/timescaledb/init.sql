@@ -518,6 +518,23 @@ SELECT add_compression_policy(
     if_not_exists => TRUE
 );
 
+-- ── Data Quality Tracking ────────────────────────────────────────────────
+-- Populated nightly by worker reconciliation task
+CREATE TABLE IF NOT EXISTS market_data.data_quality (
+    ts DATE NOT NULL,
+    symbol VARCHAR(50) NOT NULL,
+    candle_count_1m INTEGER DEFAULT 0,
+    gap_count INTEGER DEFAULT 0,
+    max_gap_minutes INTEGER DEFAULT 0,
+    volume_total BIGINT DEFAULT 0,
+    first_candle_ts TIMESTAMPTZ,
+    last_candle_ts TIMESTAMPTZ,
+    reconciled BOOLEAN DEFAULT FALSE,
+    broker_mismatch_count INTEGER DEFAULT 0,
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    PRIMARY KEY (ts, symbol)
+);
+
 -- =============================================================================
 -- Schema: ml_features (ML training data -- Pod 7 writes, Pod 6 reads)
 -- =============================================================================

@@ -17,6 +17,20 @@ import orjson
 
 logger = logging.getLogger(__name__)
 
+try:
+    from prometheus_client import Counter
+
+    TICKS_FLUSHED = Counter("data_pipeline_ticks_flushed_total", "Ticks flushed to TimescaleDB")
+    FLUSH_ERRORS = Counter("data_pipeline_flush_errors_total", "Tick flush permanent failures")
+    TICKS_DEDUPED = Counter("data_pipeline_ticks_deduped_total", "Duplicate ticks removed in dedup")
+except ImportError:
+    # prometheus_client not available in dev — use no-op stubs
+    class _NoOp:
+        def inc(self, amount=1): pass
+    TICKS_FLUSHED = _NoOp()
+    FLUSH_ERRORS = _NoOp()
+    TICKS_DEDUPED = _NoOp()
+
 _DLQ_DIR = "/tmp"
 _MAX_FLUSH_RETRIES = 3
 
@@ -120,7 +134,12 @@ class HistoricalWriter:
                 deduped = self._dedup_batch(batch)
                 if len(deduped) < len(batch):
                     logger.info("Deduped %d/%d ticks", len(batch) - len(deduped), len(batch))
+                    TICKS_DEDUPED.inc(len(batch) - len(deduped))
                 success = await self._flush_with_retry(deduped)
+                if success:
+                    TICKS_FLUSHED.inc(len(deduped))
+                else:
+                    FLUSH_ERRORS.inc()
                 if success and self._consumer:
                     await self._consumer.commit()
                 batch = []
