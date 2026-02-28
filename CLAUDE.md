@@ -213,7 +213,7 @@ bash scripts/doc-lint.sh
 - **gRPC codegen**: Use `grpcio-tools>=1.68.0,<1.69`. Codegen deps in `scripts/requirements-codegen.txt`, NOT runtime requirements.
 - **Service file counts drift**: Service READMEs have file counts that silently become stale. Always verify with `Glob`.
 
-## Test Count Baseline (2026-02-28)
+## Test Count Baseline (2026-03-01)
 
 | Suite | Expected | Command |
 |-------|----------|---------|
@@ -221,7 +221,7 @@ bash scripts/doc-lint.sh
 | Strategy Engine (brain) | 318 | `cd services/strategy-engine && pytest tests/ -v` |
 | Feed Processor (scout) | 46 | `cd services/feed-processor && pytest tests/ -v` |
 | Simulation (arena) | 56 | `cd services/simulation && pytest tests/ -v` |
-| Strategies | 92 | `cd packages/chetak-strategies && pytest tests/ -v` |
+| Strategies | 112 | `cd packages/chetak-strategies && pytest tests/ -v` |
 | Events | 7 | `cd packages/chetak-events && pytest tests/ -v` |
 | Projections | 15 | `cd packages/chetak-projections && pytest tests/ -v` |
 | Risk Common | 23 | `cd packages/chetak-risk-common && pytest tests/ -v` |
@@ -231,8 +231,9 @@ bash scripts/doc-lint.sh
 | Analytics Common | 53 | `cd packages/chetak-analytics-common && pytest tests/ -v` |
 | Features | 12 | `cd packages/chetak-features && pytest tests/ -v` |
 | Broker Common | 7 | `cd packages/chetak-broker-common && pytest tests/ -v` |
+| Worker (rider) | 89 | `cd services/worker && pytest tests/ -v` |
 | Frontend (visor) | 467 | `cd services/frontend && npm test` |
-| **Total** | **1,402** | |
+| **Total** | **1,524** | |
 
 ## Redis Pub/Sub Channels
 

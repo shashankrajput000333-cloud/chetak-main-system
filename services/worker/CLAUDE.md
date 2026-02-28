@@ -7,7 +7,7 @@
 ```bash
 celery -A src.celery_app worker -l info         # rider (general tasks, default queue only)
 celery -A src.celery_app beat -l info            # Beat scheduler (standalone)
-pytest tests/ -v                                  # Tests
+pytest tests/ -v                                  # 89 tests expected
 ruff check src/ tests/
 
 # Docker (rider) — must use -B for Beat + -Q for ALL routed queues:
