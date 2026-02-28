@@ -23,6 +23,7 @@ from .funds_cache import FundsCache
 from .gateway_abc import OMSGateway
 from .guards.algo_registry_validator import AlgoRegistryValidator
 from .guards.broker_rate_limiter import BrokerRateLimiter
+from .guards.daily_loss_guard import DailyLossGuard
 from .guards.kill_switch import KillSwitch, KillSwitchState
 from .guards.risk_layer3 import RiskLayer3
 from .guards.risk_pipeline_guard import RiskContextBuilder, RiskPipelineGuard
@@ -80,6 +81,8 @@ class LocalOMSGateway(OMSGateway):
         self._kill_switch: KillSwitch = KillSwitch()
         self._reconciliation: ReconciliationEngine = ReconciliationEngine()
         self._broker_rate_limiter: BrokerRateLimiter = BrokerRateLimiter()
+        self._daily_loss_guard: DailyLossGuard = DailyLossGuard()
+        self._redis_manager = None  # Set via set_redis_manager()
         self._kill_switch_lock = asyncio.Lock()
         self._submit_lock = asyncio.Lock()
         self._fill_lock = asyncio.Lock()
@@ -132,6 +135,10 @@ class LocalOMSGateway(OMSGateway):
             + (" + risk_layer3" if risk_layer3 else "")
             + (" + risk_pipeline" if risk_pipeline else ""),
         )
+
+    def set_redis_manager(self, redis_manager) -> None:
+        """Inject RedisManager for daily loss guard."""
+        self._redis_manager = redis_manager
 
     def _evict_completed_orders(self) -> None:
         """Evict oldest completed orders when cache exceeds MAX_CACHED_ORDERS."""
@@ -293,6 +300,11 @@ class LocalOMSGateway(OMSGateway):
                 return ack
             if ack := self._check_broker_rate_limit(request):
                 return ack
+
+            # Defense-in-depth: reject if engine-reported daily loss exceeds OMS limit
+            if self._redis_manager is not None:
+                if ack := await self._daily_loss_guard.check(request, self._redis_manager):
+                    return ack
 
             # Phase 12: Pre-Trade Margin & Greek Portfolio Simulation Check
             if self._margin_simulator and (request.symbol.endswith("CE") or request.symbol.endswith("PE")):
