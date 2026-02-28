@@ -88,6 +88,7 @@ class OptimizedFeedProcessor:
         # Control
         self._shutdown_event = asyncio.Event()
         self._started = False
+        self._identity_service = None
 
     # -- Lifecycle -------------------------------------------------------------
 
@@ -139,6 +140,8 @@ class OptimizedFeedProcessor:
         # Wire IdentityService for shared broker token cache (Redis DB 2)
         identity_service = IdentityService(redis_manager=self._redis_manager, db_index=2)
         self._broker_mgr.set_identity_service(identity_service)
+        self._identity_service = identity_service
+        await self._identity_service.start()
         await self._broker_mgr.start()
 
         # 5. Wire cross-component references
@@ -429,6 +432,14 @@ class OptimizedFeedProcessor:
         for task in self._background_tasks:
             task.cancel()
         self._background_tasks.clear()
+
+        # 0a. Stop IdentityService refresh loop
+        if self._identity_service is not None:
+            try:
+                await self._identity_service.stop()
+                logger.info("  IdentityService stopped")
+            except Exception:
+                logger.warning("  IdentityService stop failed", exc_info=True)
 
         # 1. Stop broker WebSockets (5 s)
         logger.info("1/5: Stopping broker connections...")
