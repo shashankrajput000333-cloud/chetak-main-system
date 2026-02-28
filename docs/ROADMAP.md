@@ -1,6 +1,6 @@
 # Chetak Trading Platform -- Roadmap
 
-> **Last Updated:** 2026-02-19 | **Current Version:** v2.2.0 (QCLAW Cavalry Edition)
+> **Last Updated:** 2026-03-01 | **Current Version:** v2.3.0 (QCLAW Cavalry Edition)
 
 ## Current State
 
@@ -8,8 +8,8 @@ The platform is at **100% core implementation**:
 
 - **19 Docker containers** (15 core + 4 optional via profiles) across 10 pods
 - **11 shared Python packages** (`chetak-models`, `chetak-config-common`, `chetak-infra-common`, etc.)
-- **900+ tests** (843 Python + 69 integration + 223 frontend)
-- **8 registered strategies** with shared indicator engine and DI
+- **1,529 tests** (1,062 Python + 467 frontend) across 15 suites
+- **11 registered strategies** with shared indicator engine and DI
 - **Event sourcing (write side)** integrated into the live OMS order path
 - **CQRS (read side)** integrated -- projection worker consuming live Kafka events
 - **Live market verified** -- Fyers WebSocket ticks flowing end-to-end through gRPC to strategy engine

@@ -6,7 +6,7 @@
 
 ## Goals
 
-- Run 8 registered strategies simultaneously with sub-second tick-to-order latency
+- Run 11 registered strategies simultaneously with sub-second tick-to-order latency
 - Enforce SEBI algo_id compliance on every order with OTR < 50 monitoring
 - Survive broker disconnects, Kafka outages, and DB failures without data loss
 - Paper-trade profitably before going live with real capital

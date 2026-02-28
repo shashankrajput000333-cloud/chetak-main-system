@@ -155,7 +155,7 @@ flowchart LR
     D -->|"Archive"| K["Kafka (market-data.ticks)"]
     E --> F["6 EVALUATE: Conditions"]
     F --> G["7 AGGREGATE: Signals"]
-    G --> H["8 STRATEGIES: 8 registered"]
+    G --> H["11 STRATEGIES: 11 registered"]
     H --> I{"9 PRE-TRADE: Risk + Kill Switch"}
     I -->|"Approved"| J["10 PUBLISH: orders:new"]
     I -->|"Blocked"| R["Rejected"]

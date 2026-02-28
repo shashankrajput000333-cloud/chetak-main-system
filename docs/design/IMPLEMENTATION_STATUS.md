@@ -1,6 +1,6 @@
 # Chetak Trading Platform -- Implementation Status
 
-> **Last Updated:** 2026-02-28 | **Version:** QCLAW v2.3 Cavalry Edition | **M3 Live Trading Hardening + Frontend v2 + ML + AI Chat + Local CI**
+> **Last Updated:** 2026-03-01 | **Version:** QCLAW v2.3 Cavalry Edition | **M3 Live Trading Hardening + Frontend v2 + ML + AI Chat + Local CI + OHLCV Hardening**
 
 ---
 
@@ -67,7 +67,7 @@ Complete UI rewrite of the visor frontend — surgical approach keeping data lay
 
 **New tech stack additions**: shadcn/ui (Radix UI + Tailwind), sonner (toasts), cmdk (command palette), lightweight-charts v5 (candlestick), react-grid-layout (draggable dashboard), recharts (analytics), motion (animations), @tanstack/react-virtual (virtualization)
 
-**Pages**: 17 total (was 14 — added ML Dashboard + AI Chat + Strategy Detail)
+**Pages**: 18 total (was 14 — added ML Dashboard + AI Chat + Strategy Detail + Trade Journal)
 
 **Key features**:
 - Collapsible sidebar with 6 nav groups + localStorage persistence
@@ -98,6 +98,32 @@ Defense-in-depth hardening across 3 services for first real Fyers order. 5 tasks
 **New Redis key**: `engine:daily_pnl` (DB 2, 30s TTL) — brain writes, forge reads
 **New Redis channel**: `killswitch:strategy` — forge publishes halt/resume, brain listens via `KillSwitchSync.start_strategy_listener()`
 **Guard chain**: Now 11 steps (added `daily_loss_guard` after `broker_rate_limit`)
+
+### OHLCV Pipeline Hardening (2026-02-28)
+
+8 hardening tasks (C-1..C-3, H-1..H-4, M-1..M-5, L-1..L-3) for production-grade OHLCV aggregation:
+
+- **Manual Kafka commit + retry + DLQ** — at-least-once delivery for tick consumers
+- **Tick dedup** — prevents duplicate OHLCV entries from Kafka rebalance replays
+- **Open-price upsert fix** — first-tick-of-candle correctly sets open price
+- **Shared DB pool** — single asyncpg pool across aggregation tasks
+- **Market-hours guard** — filters pre-market/post-market ticks from OHLCV
+- **Holiday gap filter** — skips aggregation on NSE holidays
+- **Symbol normalization** — strips `-EQ`/`-INDEX` suffixes before insert
+- **Prometheus metrics** — candle counts, errors, lag per timeframe
+- **`data_quality` table** — tracks gaps, duplicates, reconciliation results
+- **Candle reconciliation** — detects missing candles and backfills from ticks
+- **Backfill date floor** — prevents backfill before instrument listing date
+
+### Nifty 50 Data Collection (2026-02-28)
+
+8 tasks for historical data infrastructure and expanded strategy coverage:
+
+- **NSE holidays 2026** — holiday calendar for market-hours filtering
+- **Nifty 50 symbol list** — canonical list for batch operations
+- **Batch backfill Celery task** — parallelized historical OHLCV fetch
+- **Backfill API endpoint** — `POST /api/v1/market-data/backfill` for operator-triggered backfills
+- **20 new strategies** — RSI/BB/ATR/OBV/CCI/momentum/volatility/gap/pattern variants (total: 11 registered via `@register_strategy`)
 
 ### Local CI Pipeline + Agent Productivity (2026-02-26)
 
@@ -220,7 +246,7 @@ Complete broker SDK feature integration across all 4 brokers (Fyers, Zerodha, Up
 
 | Priority | Fix | File | Impact |
 |----------|-----|------|--------|
-| P0-1 | OMS heartbeat writer (5s/10s TTL on Redis DB 5) | `main.py` | Without this, engine blocks ALL orders after 10s |
+| P0-1 | OMS heartbeat writer (3s/8s TTL on Redis DB 5) | `main.py` | Without this, engine blocks ALL orders after 8s |
 | P0-2 | Gateway pubsub fix (`redis_manager.pubsub()` → `(await redis_manager.get(5)).pubsub()`) | `gateway.py` | Enables Tier 1/2 broker order status updates |
 | P1-1 | RedisOrderSubscriber wiring + orders:ack publish | `main.py` | Completes engine→OMS→engine order feedback loop |
 | P1-2 | Config hot-reload publish to `config:strategy_updated` (Redis DB 2) | `strategies.py` | Enables live strategy param updates without restart |

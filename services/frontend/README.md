@@ -7,7 +7,7 @@ Codename: **visor** | Port: **5173** (dev) / **80** (prod via nginx) | React 19 
 
 | Layer | Directory | Description |
 |-------|-----------|-------------|
-| Pages | `src/pages/` | 17 pages — Dashboard (draggable grid), Trading (3-panel terminal), Strategies (card/table), ML Dashboard, AI Chat, and 12 more |
+| Pages | `src/pages/` | 18 pages — Dashboard (draggable grid), Trading (3-panel terminal), Strategies (card/table + detail), ML Dashboard, AI Chat, Trade Journal, and 11 more |
 | State | `src/stores/` | 9 Zustand stores (auth, market, strategy, trading, connection, options, risk, analytics, reporting) |
 | API | `src/api/` | Axios client with JWT interceptor, 14 endpoint modules (incl. ML + Chat), Zod schemas |
 | Components | `src/components/` | shadcn/ui (25+), Layout (4), Trading (3), Charts (3), Feedback (4), Forms (2), Guards (1) |
