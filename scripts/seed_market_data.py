@@ -2,11 +2,12 @@
 """
 Seed synthetic OHLCV minute-bar data into TimescaleDB for integration testing.
 
-Generates 30 trading days of realistic 1-minute candle data for 5 major
-Indian equity symbols (NIFTY, BANKNIFTY, RELIANCE, HDFCBANK, TCS).
+Generates 30 trading days of realistic 1-minute candle data for 10 major
+Indian equity symbols (indices + top Nifty 50 constituents).
 
 Usage:
     python scripts/seed_market_data.py [--days 30] [--host localhost] [--port 5432]
+    python scripts/seed_market_data.py --days 60 --aggregate
 
 Requires: psycopg2-binary  (pip install psycopg2-binary)
 """
@@ -16,6 +17,7 @@ import math
 import os
 import random
 import sys
+import time
 from datetime import datetime, timedelta, timezone
 
 try:
@@ -29,11 +31,18 @@ except ImportError:
 # Symbol definitions with realistic base prices and volatility
 # ──────────────────────────────────────────────────────────────────
 SYMBOLS = {
-    "NSE:NIFTY50":   {"base_price": 22500.0, "daily_vol": 0.012, "avg_vol": 500000},
-    "NSE:BANKNIFTY": {"base_price": 48000.0, "daily_vol": 0.015, "avg_vol": 350000},
-    "NSE:RELIANCE":  {"base_price": 2850.0,  "daily_vol": 0.018, "avg_vol": 2000000},
-    "NSE:HDFCBANK":  {"base_price": 1620.0,  "daily_vol": 0.014, "avg_vol": 1800000},
-    "NSE:TCS":       {"base_price": 3950.0,  "daily_vol": 0.013, "avg_vol": 800000},
+    # Indices (for reference / index-level testing)
+    "NSE:NIFTY50":       {"base_price": 22500.0, "daily_vol": 0.012, "avg_vol": 500000},
+    "NSE:BANKNIFTY":     {"base_price": 48000.0, "daily_vol": 0.015, "avg_vol": 350000},
+    # Nifty 50 equities — use -EQ suffix to match backtester symbol format
+    "NSE:RELIANCE-EQ":   {"base_price": 2850.0,  "daily_vol": 0.018, "avg_vol": 2000000},
+    "NSE:HDFCBANK-EQ":   {"base_price": 1620.0,  "daily_vol": 0.014, "avg_vol": 1800000},
+    "NSE:TCS-EQ":        {"base_price": 3950.0,  "daily_vol": 0.013, "avg_vol": 800000},
+    "NSE:INFY-EQ":       {"base_price": 1750.0,  "daily_vol": 0.014, "avg_vol": 1200000},
+    "NSE:ICICIBANK-EQ":  {"base_price": 1050.0,  "daily_vol": 0.016, "avg_vol": 1500000},
+    "NSE:BHARTIARTL-EQ": {"base_price": 1650.0,  "daily_vol": 0.018, "avg_vol": 900000},
+    "NSE:SBIN-EQ":       {"base_price": 780.0,   "daily_vol": 0.017, "avg_vol": 2500000},
+    "NSE:ITC-EQ":        {"base_price": 470.0,   "daily_vol": 0.012, "avg_vol": 3000000},
 }
 
 # Indian market hours: 09:15 - 15:30 IST  (375 minutes)
@@ -168,10 +177,61 @@ def seed_data(conn, n_days: int):
     cur.close()
 
 
+def aggregate_timeframes(conn):
+    """Aggregate 1m data into 5m, 15m, 1h, and daily timeframes.
+
+    Uses the same time_bucket() SQL as scripts/aggregate_timeframes.py.
+    """
+    cur = conn.cursor()
+    cur.execute("SET search_path TO market_data, public;")
+    conn.commit()
+
+    targets = [
+        ("ohlcv_5m", "5 minutes"),
+        ("ohlcv_15m", "15 minutes"),
+        ("ohlcv_1h", "1 hour"),
+        ("ohlcv_daily", "1 day"),
+    ]
+
+    print("\n  Aggregating higher timeframes...")
+    for table, interval in targets:
+        start = time.time()
+        sql = f"""
+            INSERT INTO market_data.{table} (ts, symbol, o, h, l, c, v)
+            SELECT
+                time_bucket('{interval}', ts) AS bucket,
+                symbol,
+                (array_agg(o ORDER BY ts ASC))[1] AS o,
+                max(h) AS h,
+                min(l) AS l,
+                (array_agg(c ORDER BY ts DESC))[1] AS c,
+                sum(v) AS v
+            FROM market_data.ohlcv_1m
+            GROUP BY bucket, symbol
+            HAVING count(*) > 0
+            ON CONFLICT (ts, symbol) DO UPDATE SET
+                o = EXCLUDED.o, h = EXCLUDED.h,
+                l = EXCLUDED.l, c = EXCLUDED.c, v = EXCLUDED.v
+        """
+        try:
+            cur.execute(sql)
+            rows = cur.rowcount
+            conn.commit()
+            elapsed = time.time() - start
+            print(f"    {table:20s} {rows:>8,} rows ({elapsed:.1f}s)")
+        except Exception as e:
+            print(f"    {table:20s} FAILED: {e}")
+            conn.rollback()
+
+    cur.close()
+
+
 def main():
     parser = argparse.ArgumentParser(description="Seed synthetic market data")
     parser.add_argument("--days", type=int, default=30,
                         help="Number of trading days to generate (default: 30)")
+    parser.add_argument("--aggregate", action="store_true",
+                        help="Also populate 5m/15m/1h/daily from seeded 1m data")
     parser.add_argument("--host", default=os.getenv("POSTGRES_HOST", "localhost"))
     parser.add_argument("--port", type=int,
                         default=int(os.getenv("POSTGRES_PORT", "5432")))
@@ -191,6 +251,8 @@ def main():
 
     try:
         seed_data(conn, args.days)
+        if args.aggregate:
+            aggregate_timeframes(conn)
     finally:
         conn.close()
 
