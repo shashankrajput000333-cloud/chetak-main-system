@@ -121,6 +121,7 @@ class OrderPublisher:
         self._paper_order_counter: int = 0
         self.fill_queue: asyncio.Queue[OrderFill] = asyncio.Queue(maxsize=10_000)
         self.ack_queue: asyncio.Queue[dict] = asyncio.Queue(maxsize=100_000)
+        self._transport = None  # OrderTransport (set via set_transport)
         self._rate_limiter = _RateLimiter(
             per_strategy_limit=rate_limit_per_strategy,
             aggregate_limit=rate_limit_aggregate,
@@ -147,6 +148,10 @@ class OrderPublisher:
         self._heartbeat_task = asyncio.create_task(
             self._heartbeat_monitor(), name="oms-heartbeat"
         )
+
+    def set_transport(self, transport) -> None:
+        """Inject OrderTransport for pluggable delivery (DIP)."""
+        self._transport = transport
 
     async def close(self) -> None:
         if self._fill_task:
@@ -222,10 +227,15 @@ class OrderPublisher:
             }
         )
         try:
-            await self._redis.publish(self._order_channel, payload)
+            if self._transport is not None:
+                success = await self._transport.send(payload)
+                if not success:
+                    raise RuntimeError("Transport send returned False")
+            else:
+                await self._redis.publish(self._order_channel, payload)
         except Exception:
             logger.critical(
-                "ORDER LOST: Redis publish failed. strategy=%s symbol=%s side=%s qty=%d",
+                "ORDER LOST: publish failed. strategy=%s symbol=%s side=%s qty=%d",
                 order.strategy_id, order.symbol, order.side.value, order.quantity,
             )
             ORDER_PUBLISH_FAILURES.labels(
