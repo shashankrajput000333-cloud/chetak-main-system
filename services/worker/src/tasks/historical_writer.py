@@ -117,11 +117,26 @@ class HistoricalWriter:
             if len(batch) >= self._batch_size or (
                 batch and now - last_flush > self._batch_timeout
             ):
-                success = await self._flush_with_retry(batch)
+                deduped = self._dedup_batch(batch)
+                if len(deduped) < len(batch):
+                    logger.info("Deduped %d/%d ticks", len(batch) - len(deduped), len(batch))
+                success = await self._flush_with_retry(deduped)
                 if success and self._consumer:
                     await self._consumer.commit()
                 batch = []
                 last_flush = now
+
+    def _dedup_batch(self, batch: list[tuple]) -> list[tuple]:
+        """Remove exact duplicate ticks (same symbol+timestamp). Last-write-wins."""
+        if not batch:
+            return []
+        seen: dict[tuple[str, int], tuple] = {}
+        for row in batch:
+            ts = row[1]
+            ts_ms = int(ts.timestamp() * 1000) if hasattr(ts, "timestamp") else int(ts)
+            key = (row[0], ts_ms)
+            seen[key] = row  # last-write-wins
+        return list(seen.values())
 
     async def _flush(self, batch: list[tuple]) -> None:
         if not batch or not self._pool:

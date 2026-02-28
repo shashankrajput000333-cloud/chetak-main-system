@@ -159,3 +159,46 @@ class TestHistoricalWriterRetry:
             row1 = json.loads(lines[1])
             assert row1["symbol"] == "NSE:INFY"
             assert row1["price"] == 1800.0
+
+
+class TestHistoricalWriterDedup:
+    """Test _dedup_batch removes duplicate ticks by (symbol, timestamp)."""
+
+    def _make_writer(self) -> HistoricalWriter:
+        """Create a HistoricalWriter via __new__ to skip __init__ side effects."""
+        writer = HistoricalWriter.__new__(HistoricalWriter)
+        return writer
+
+    def test_dedup_removes_exact_duplicates(self):
+        """Exact duplicate (same symbol+timestamp) keeps last occurrence."""
+        writer = self._make_writer()
+        ts = datetime(2026, 2, 28, 10, 0, 0, tzinfo=UTC)
+        batch = [
+            ("NSE:RELIANCE", ts, 2500.0, 100, 2499.5, 2500.5, "fyers", 1),
+            ("NSE:RELIANCE", ts, 2500.5, 150, 2500.0, 2501.0, "fyers", 2),
+            ("NSE:TCS", ts, 3500.0, 200, 3499.5, 3500.5, "fyers", 3),
+        ]
+        result = writer._dedup_batch(batch)
+        assert len(result) == 2
+        # Last-write-wins: RELIANCE should have the second row's price
+        symbols = {row[0]: row for row in result}
+        assert symbols["NSE:RELIANCE"][2] == 2500.5  # price from last occurrence
+        assert symbols["NSE:TCS"][2] == 3500.0
+
+    def test_dedup_preserves_different_timestamps(self):
+        """Different timestamps for same symbol are NOT deduped."""
+        writer = self._make_writer()
+        ts1 = datetime(2026, 2, 28, 10, 0, 0, tzinfo=UTC)
+        ts2 = datetime(2026, 2, 28, 10, 0, 1, tzinfo=UTC)
+        batch = [
+            ("NSE:RELIANCE", ts1, 2500.0, 100, 2499.5, 2500.5, "fyers", 1),
+            ("NSE:RELIANCE", ts2, 2501.0, 110, 2500.5, 2501.5, "fyers", 2),
+        ]
+        result = writer._dedup_batch(batch)
+        assert len(result) == 2
+
+    def test_dedup_empty_batch(self):
+        """Empty batch returns empty list."""
+        writer = self._make_writer()
+        result = writer._dedup_batch([])
+        assert result == []
