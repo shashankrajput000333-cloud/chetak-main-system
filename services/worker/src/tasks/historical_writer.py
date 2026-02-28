@@ -6,7 +6,9 @@ into market_data.historical_ticks table using asyncpg COPY.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
+import os
 import time
 from datetime import UTC, datetime
 
@@ -14,6 +16,9 @@ import asyncpg
 import orjson
 
 logger = logging.getLogger(__name__)
+
+_DLQ_DIR = "/tmp"
+_MAX_FLUSH_RETRIES = 3
 
 
 def _epoch_ms_to_dt(epoch_ms: int | float) -> datetime:
@@ -71,6 +76,7 @@ class HistoricalWriter:
             group_id=self._group_id,
             value_deserializer=lambda v: orjson.loads(v),
             auto_offset_reset="earliest",
+            enable_auto_commit=False,
         )
         await self._consumer.start()
         self._running = True
@@ -93,7 +99,7 @@ class HistoricalWriter:
                 for msg in messages:
                     data = msg.value
                     raw_ts = data.get("t", 0)
-                    ts = _epoch_ms_to_dt(raw_ts) if isinstance(raw_ts, (int, float)) else raw_ts
+                    ts = _epoch_ms_to_dt(raw_ts) if isinstance(raw_ts, int | float) else raw_ts
                     batch.append(
                         (
                             _normalize_symbol(data.get("s", "")),  # symbol
@@ -111,10 +117,9 @@ class HistoricalWriter:
             if len(batch) >= self._batch_size or (
                 batch and now - last_flush > self._batch_timeout
             ):
-                try:
-                    await self._flush(batch)
-                except Exception:
-                    logger.exception("Flush failed (%d rows dropped)", len(batch))
+                success = await self._flush_with_retry(batch)
+                if success and self._consumer:
+                    await self._consumer.commit()
                 batch = []
                 last_flush = now
 
@@ -143,6 +148,59 @@ class HistoricalWriter:
             len(batch),
             self._total_written,
         )
+
+    async def _flush_with_retry(self, batch: list[tuple]) -> bool:
+        """Retry ``_flush`` up to ``_MAX_FLUSH_RETRIES`` times with backoff.
+
+        Returns True on success. On final failure, writes batch to DLQ
+        and returns False.
+        """
+        for attempt in range(1, _MAX_FLUSH_RETRIES + 1):
+            try:
+                await self._flush(batch)
+                return True
+            except Exception:
+                if attempt < _MAX_FLUSH_RETRIES:
+                    delay = min(2 ** (attempt - 1), 4)
+                    logger.warning(
+                        "Flush attempt %d/%d failed, retrying in %ds...",
+                        attempt,
+                        _MAX_FLUSH_RETRIES,
+                        delay,
+                    )
+                    await asyncio.sleep(delay)
+                else:
+                    logger.critical(
+                        "Flush failed after %d attempts (%d rows). Writing to DLQ.",
+                        _MAX_FLUSH_RETRIES,
+                        len(batch),
+                    )
+                    self._write_dlq(batch)
+        return False
+
+    def _write_dlq(self, batch: list[tuple]) -> None:
+        """Write failed batch to a dead-letter-queue JSONL file."""
+        filename = f"dlq_ticks_{int(time.time())}.jsonl"
+        filepath = os.path.join(_DLQ_DIR, filename)
+        try:
+            with open(filepath, "w") as f:
+                for row in batch:
+                    ts_val = row[1]
+                    ts_str = ts_val.isoformat() if hasattr(ts_val, "isoformat") else str(ts_val)
+                    record = {
+                        "symbol": row[0],
+                        "timestamp": ts_str,
+                        "price": row[2],
+                        "volume": row[3],
+                        "bid": row[4],
+                        "ask": row[5],
+                        "broker": row[6],
+                        "sequence": row[7],
+                    }
+                    f.write(json.dumps(record) + "\n")
+            logger.info("DLQ written: %s (%d records)", filepath, len(batch))
+        except Exception:
+            logger.exception("Failed to write DLQ file: %s", filepath)
 
     async def stop(self) -> None:
         self._running = False
