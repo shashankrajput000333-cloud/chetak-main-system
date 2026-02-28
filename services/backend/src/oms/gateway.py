@@ -81,7 +81,9 @@ class LocalOMSGateway(OMSGateway):
         self._kill_switch: KillSwitch = KillSwitch()
         self._reconciliation: ReconciliationEngine = ReconciliationEngine()
         self._broker_rate_limiter: BrokerRateLimiter = BrokerRateLimiter()
-        self._daily_loss_guard: DailyLossGuard = DailyLossGuard()
+        self._daily_loss_guard: DailyLossGuard = DailyLossGuard(
+            on_breach=self._handle_daily_loss_breach,
+        )
         self._redis_manager = None  # Set via set_redis_manager()
         self._kill_switch_lock = asyncio.Lock()
         self._submit_lock = asyncio.Lock()
@@ -139,6 +141,17 @@ class LocalOMSGateway(OMSGateway):
     def set_redis_manager(self, redis_manager) -> None:
         """Inject RedisManager for daily loss guard."""
         self._redis_manager = redis_manager
+
+    async def _handle_daily_loss_breach(self, pnl: float, limit: float) -> None:
+        """Activate kill switch and cancel all orders on daily loss breach."""
+        logger.critical(
+            "DAILY LOSS BREACH: pnl=%.0f limit=%.0f — activating kill switch",
+            pnl, limit,
+        )
+        await self.activate_kill_switch(
+            triggered_by="oms:daily_loss_guard",
+            reason=f"Daily loss {pnl:.0f} exceeds limit {-limit:.0f}",
+        )
 
     def _evict_completed_orders(self) -> None:
         """Evict oldest completed orders when cache exceeds MAX_CACHED_ORDERS."""
