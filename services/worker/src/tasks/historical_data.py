@@ -7,7 +7,8 @@ gaps, and adjusts for corporate actions.
 from __future__ import annotations
 
 import logging
-from datetime import date as _date_type, datetime, timedelta, timezone
+from datetime import date as _date_type
+from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING
 
 import httpx

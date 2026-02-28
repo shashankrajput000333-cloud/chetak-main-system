@@ -109,12 +109,8 @@ class TestCorporateActionAdjustment:
 class TestGapHolidayFilter:
     def test_holiday_excluded_from_gap_results(self):
         """Republic Day (Jan 26) should be filtered from gap results."""
-        from datetime import date, datetime, timedelta, timezone
-
-        IST = timezone(timedelta(hours=5, minutes=30))
-
-        # Import from the module directly to avoid Celery chain
         import importlib.util
+        from datetime import date, datetime
         from pathlib import Path
 
         spec = importlib.util.spec_from_file_location(
@@ -123,18 +119,18 @@ class TestGapHolidayFilter:
         )
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
-        NSE_HOLIDAYS_2026 = mod.NSE_HOLIDAYS_2026
+        nse_holidays_2026 = mod.NSE_HOLIDAYS_2026
 
         gap_on_holiday = {"ts": "2026-01-26 10:00:00+05:30", "symbol": "NSE:RELIANCE"}
         gap_on_weekday = {"ts": "2026-01-27 10:00:00+05:30", "symbol": "NSE:RELIANCE"}
 
         holiday_date = date(2026, 1, 26)
-        assert holiday_date in NSE_HOLIDAYS_2026
+        assert holiday_date in nse_holidays_2026
 
         gaps = [gap_on_holiday, gap_on_weekday]
         filtered = [
             g for g in gaps
-            if datetime.fromisoformat(g["ts"]).date() not in NSE_HOLIDAYS_2026
+            if datetime.fromisoformat(g["ts"]).date() not in nse_holidays_2026
         ]
         assert len(filtered) == 1
         assert "01-27" in filtered[0]["ts"]
@@ -168,11 +164,11 @@ class TestBackfillProtection:
         """Start dates before MIN_BACKFILL_DATE should be clamped."""
         from datetime import date
 
-        MIN_BACKFILL_DATE = date(2024, 1, 1)
+        min_backfill_date = date(2024, 1, 1)
         early = datetime(2020, 1, 1, tzinfo=IST)
-        min_dt = datetime.combine(MIN_BACKFILL_DATE, datetime.min.time()).replace(tzinfo=IST)
+        min_dt = datetime.combine(min_backfill_date, datetime.min.time()).replace(tzinfo=IST)
         clamped = max(early, min_dt)
-        assert clamped.date() == MIN_BACKFILL_DATE
+        assert clamped.date() == min_backfill_date
 
 
 class TestReconcileTask:
