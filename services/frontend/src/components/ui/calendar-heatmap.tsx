@@ -101,7 +101,7 @@ export function CalendarHeatmap({ weightedDates, numberOfMonths = 3, className }
     const dm = new Map<string, number>();
     let ma = 0;
     for (const wd of weightedDates) {
-      const key = wd.date.toISOString().slice(0, 10);
+      const key = `${wd.date.getFullYear()}-${String(wd.date.getMonth() + 1).padStart(2, "0")}-${String(wd.date.getDate()).padStart(2, "0")}`;
       dm.set(key, wd.weight);
       ma = Math.max(ma, Math.abs(wd.weight));
     }
