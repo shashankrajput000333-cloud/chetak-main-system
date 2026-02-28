@@ -21,7 +21,7 @@ Foundational infrastructure library. Q-Adapter layer. Provides Redis multi-DB ma
 | `kafka_producer.py` | `KafkaProducerManager` | forge, brain, scout, rider |
 | `kafka_config.py` | `TopicClass`, `make_producer_config()`, `make_consumer_config()` | All Kafka services |
 | `instrument_sync.py` | `Instrument`, `InstrumentSyncer` | brain (daily_orchestrator) |
-| `identity_service.py` | `IdentityService`, `BrokerSession` | brain (pending activation) |
+| `identity_service.py` | `IdentityService`, `BrokerSession` | scout (active), forge (reads) |
 | `precision.py` | `to_money()`, `pnl_diff()`, `safe_divide()`, `bps()` | forge, brain |
 
 ## RedisManager
@@ -80,7 +80,7 @@ Centralized broker token leasing with proactive refresh.
 - Background worker checks every 5 min for tokens expiring within 60 min
 - Per-broker `asyncio.Lock` prevents concurrent login attempts
 - Redis-backed (DB 2): survives pod restarts
-- **Status**: Pending activation
+- **Status**: Active in scout (`processor.py` calls `start()`), async refreshers registered per broker in `connection_manager.py`
 
 ## precision.py
 

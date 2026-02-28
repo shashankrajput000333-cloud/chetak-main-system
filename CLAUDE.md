@@ -65,7 +65,7 @@ Q-Worker   → Projections & Compliance (EventConsumer, OTRCalculator)
 2. Required env vars for Docker: `POSTGRES_*`, `REDIS_URL`, `KAFKA_BOOTSTRAP_SERVERS`
 3. Fyers broker vars (leave empty for paper mode): `FYERS_CLIENT_ID`, `FYERS_SECRET_KEY`, `FYERS_ACCESS_TOKEN`, `FYERS_FY_ID`, `FYERS_TOTP_KEY`, `FYERS_PIN`, `FYERS_APP_ID`
 4. Monitoring: `GRAFANA_ADMIN_PASSWORD` (default: `change-me-local`)
-5. `git config core.hooksPath .githooks` (enables pre-push CI gate — runs lint + all 1,100 tests before every push)
+5. `git config core.hooksPath .githooks` (enables pre-push CI gate — runs lint + all ~1,400 tests before every push)
 
 **Required tools:** Python 3.12+, Node.js 20+, Docker + Docker Compose, `ruff`, `mypy`
 
@@ -78,10 +78,10 @@ cd services/backend && uvicorn src.main:app --reload --port 8000
 # Frontend
 cd services/frontend && npm run dev
 
-# Tests — see "Test Count Baseline" table below for all 15 suites (1386 total)
+# Tests — see "Test Count Baseline" table below for all 15 suites (1402 total)
 # Example: cd services/backend && pytest tests/ -v
 
-# Local CI (runs lint + QCLAW + all 1100 tests in ~35s)
+# Local CI (runs lint + QCLAW + all ~1400 tests in ~35s)
 bash scripts/ci-local.sh              # Full pipeline
 bash scripts/ci-local.sh --lint-only  # Lint + QCLAW only
 bash scripts/ci-local.sh --skip-frontend  # Python-only
@@ -163,6 +163,7 @@ bash scripts/doc-lint.sh
 > Service-specific gotchas: see `services/backend/CLAUDE.md`, `services/strategy-engine/CLAUDE.md`, `services/feed-processor/CLAUDE.md`
 
 ### Docker & Infrastructure
+- **Windows worktree cleanup**: `git worktree remove` fails with "Permission denied" on Windows (file locks). Use `git worktree prune` to clear stale references, then `git branch -d` to delete the branch. The physical directory may need manual removal after IDE restarts.
 - **CI requirements path**: `services/backend/requirements/base.txt` (not root-level `requirements.txt`)
 - **nginx.conf hostnames**: `services/frontend/nginx.conf` has baked-in `proxy_pass` hostnames (e.g., `forge:8000`). Must rebuild visor image after any hostname change.
 - **Monitoring configs**: 6 files in `monitoring/` contain Docker hostnames -- check all when renaming services.
@@ -178,6 +179,7 @@ bash scripts/doc-lint.sh
 - **NormalizedTick field**: Use `tick.price` not `tick.ltp` -- the field was renamed during model consolidation.
 - **Signal.confidence clamped**: `Signal.__init__` clamps to [0, 1]. Strategies cannot set confidence > 1.0 or < 0.0.
 - **conftest.py loads everything**: `tests/conftest.py` imports `src.main` which triggers all OMS module imports.
+- **TickEvaluationService Redis params**: `redis_manager` and `redis_db` are optional kwargs (default `None`/`2`). When constructing in tests, ALL 16+ required keyword args must be passed — use `MagicMock()` for deps you're not testing.
 - **Prometheus metrics**: Never create duplicate metric names. Grep actual metric strings before writing docs or dashboards. Prefixes: `oms_`, `engine_`, `feed_`, `worker_`.
 - **Lazy imports for optional deps**: `scipy`, `py_vollib_vectorized` are optional. Use `__getattr__` lazy-load in `__init__.py` — never eager imports.
 - **chetak_models module names**: `chetak_models.order` (singular), NOT `chetak_models.orders`. Also `.enums`, `.tick`, `.kill_switch`.
@@ -211,13 +213,13 @@ bash scripts/doc-lint.sh
 - **gRPC codegen**: Use `grpcio-tools>=1.68.0,<1.69`. Codegen deps in `scripts/requirements-codegen.txt`, NOT runtime requirements.
 - **Service file counts drift**: Service READMEs have file counts that silently become stale. Always verify with `Glob`.
 
-## Test Count Baseline (2026-02-27)
+## Test Count Baseline (2026-02-28)
 
 | Suite | Expected | Command |
 |-------|----------|---------|
-| Backend (forge) | 235 | `cd services/backend && pytest tests/ -v` |
-| Strategy Engine (brain) | 311 | `cd services/strategy-engine && pytest tests/ -v` |
-| Feed Processor (scout) | 44 | `cd services/feed-processor && pytest tests/ -v` |
+| Backend (forge) | 246 | `cd services/backend && pytest tests/ -v` |
+| Strategy Engine (brain) | 314 | `cd services/strategy-engine && pytest tests/ -v` |
+| Feed Processor (scout) | 46 | `cd services/feed-processor && pytest tests/ -v` |
 | Simulation (arena) | 56 | `cd services/simulation && pytest tests/ -v` |
 | Strategies | 92 | `cd packages/chetak-strategies && pytest tests/ -v` |
 | Events | 7 | `cd packages/chetak-events && pytest tests/ -v` |
@@ -230,7 +232,7 @@ bash scripts/doc-lint.sh
 | Features | 12 | `cd packages/chetak-features && pytest tests/ -v` |
 | Broker Common | 7 | `cd packages/chetak-broker-common && pytest tests/ -v` |
 | Frontend (visor) | 467 | `cd services/frontend && npm test` |
-| **Total** | **1,386** | |
+| **Total** | **1,402** | |
 
 ## Redis Pub/Sub Channels
 
@@ -246,6 +248,7 @@ bash scripts/doc-lint.sh
 | `instruments:updated` | InstrumentSyncer → SymbolMapper | Hot-swap instrument cache after daily sync |
 | `config:strategy_updated` | Backend API → Strategy Engine | Live strategy param hot-reload with bounds validation |
 | `identity:token_refreshed` | Scout → Forge (via IdentityService) | Broker token refresh notification — forge re-inits adapter on receive |
+| `killswitch:strategy` | Forge API → Engine | Per-strategy halt/resume (engine listener pending) |
 | `ticks:*` (pattern sub) | Forge tick-relay → Frontend WS | Relays ticks from Redis DB 1 to WebSocket symbol subscribers |
 
 ## Redis DB Allocation
@@ -254,7 +257,7 @@ bash scripts/doc-lint.sh
 |----|---------|
 | 0 | Celery/Worker |
 | 1 | Feed/Ticks |
-| 2 | Sessions/Engine |
+| 2 | Sessions/Engine (incl. `engine:daily_pnl` — 30s TTL, read by OMS DailyLossGuard) |
 | 3 | Cache/Sim |
 | 4 | ML |
 | 5 | OMS |
@@ -402,6 +405,8 @@ All documentation MUST use cavalry codenames (ADR-008). Quick reference:
 | Modify symbol mapping | `oms/symbols/mapper.py` (forge) + `infra-common/instrument_sync.py` + Redis DB 3 `instruments:*` keys |
 | Modify margin check | `oms/risk/margin_simulator.py` (forge) — shadow portfolio Greeks; called in `gateway.py:submit_order()` |
 | Modify engine logic | `services/` dir: `tick_evaluation.py`, `signal_service.py`, `fill_processing.py`, `strategy_lifecycle.py`, `position_recovery.py`. Facade: `engine.py` |
+| Add OMS guard | `oms/guards/` (new guard class) + `gateway.py:submit_order()` (insert in chain) + `tests/test_<guard>.py` |
+| Add background task | Follow `_write_oms_heartbeat()` pattern: async function + `asyncio.create_task()` in lifespan + cancel in shutdown |
 
 ## Context Loading Priority
 

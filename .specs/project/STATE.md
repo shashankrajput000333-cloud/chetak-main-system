@@ -1,7 +1,7 @@
 # State
 
-**Last Updated:** 2026-02-23
-**Current Work:** M1 COMPLETE — All 15 containers healthy, 25 DB tables, 27/27 API endpoints passing. Next: M2 Paper Trading
+**Last Updated:** 2026-02-28
+**Current Work:** M3 IN PROGRESS — Live trading hardening merged (5 tasks, 16 tests). Next: Docker verify + first real Fyers order
 
 ---
 
@@ -27,6 +27,20 @@
 **Reason:** Empty refresh loop burns CPU; no broker credentials configured yet
 **Trade-off:** Must register refreshers before IdentityService auto-manages tokens
 **Impact:** `services/strategy-engine/src/lifecycle/daily_orchestrator.py`
+
+### AD-004: Defense-in-depth daily loss guard (2026-02-28)
+
+**Decision:** OMS reads `engine:daily_pnl` from Redis as independent daily loss check; fail-open on missing data
+**Reason:** Engine monitors P&L but if engine is down, OMS had no loss awareness — could accept unlimited orders
+**Trade-off:** Fail-open means if engine hasn't started publishing yet, guard is inactive. 30s TTL means stale data auto-expires.
+**Impact:** `services/backend/src/oms/guards/daily_loss_guard.py` (new), `gateway.py` guard chain, `tick_evaluation.py` publisher
+
+### AD-005: Proactive token refresh via IdentityService (2026-02-28)
+
+**Decision:** IdentityService.start() called in scout processor; async refreshers registered per broker in connection_manager
+**Reason:** Tokens expired mid-session causing silent failures — auto-login only ran on WebSocket reconnect, not proactively
+**Trade-off:** Adds 5-min background loop; refresher runs _load_credentials in executor (blocking TOTP auto-login)
+**Impact:** `services/feed-processor/src/processing/processor.py`, `broker_adapters/connection_manager.py`
 
 ---
 
@@ -97,6 +111,13 @@ _None currently active._
 7. **Python `{}` is dict not set**: `set[str] = {}` type-annotates a dict literal — mypy doesn't flag it, only crashes at runtime when `.update()` receives strings instead of tuples
 **Lesson:** Unit tests validate logic; Docker tests validate integration. Every bug found in Docker was invisible to pytest because: (a) DB is mocked, (b) endpoints are never called, (c) imports succeed even when methods don't exist, (d) version resolution differs from clean install. A CI step that does `docker compose up` + `curl` every endpoint would catch all 12 of these automatically.
 **Recommendation:** Add a `scripts/smoke-test-api.sh` that curls all GET endpoints and asserts HTTP 200. Run after `docker compose up` in CI.
+
+### L-008: Windows worktree cleanup needs git worktree prune (2026-02-28)
+
+**Context:** `git worktree remove .worktrees/m3-hardening` after M3 merge
+**Problem:** "Permission denied" on Windows — file locks prevent directory removal
+**Solution:** Use `git worktree prune` to clear stale references, then `git branch -d` to delete branch. Physical dir may need manual removal after IDE restarts.
+**Prevents:** Blocked branch cleanup on Windows when using worktree-based workflows
 
 ---
 

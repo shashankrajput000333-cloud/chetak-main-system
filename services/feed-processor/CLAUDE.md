@@ -6,7 +6,7 @@
 
 ```bash
 python -m src.main                  # Start feed processor
-pytest tests/ -v                    # 42 tests expected
+pytest tests/ -v                    # 46 tests expected
 ruff check src/ tests/
 ```
 
@@ -44,7 +44,7 @@ Broker WebSocket -> broker_adapters/ -> processor.py -> dispatcher.py -> grpc_se
 
 **Trigger**: `connection_manager.py:_load_credentials()` auto-runs if `FYERS_ACCESS_TOKEN` is empty but `FYERS_FY_ID` + `FYERS_TOTP_KEY` + `FYERS_PIN` are set.
 
-**Token refresh**: On WebSocket disconnect, `base.py:_do_reconnect()` calls `credential_refresher` callback which re-runs auto-login. No proactive refresh -- only on reconnection.
+**Token refresh**: On WebSocket disconnect, `base.py:_do_reconnect()` calls `credential_refresher` callback which re-runs auto-login. Additionally, `IdentityService.start()` runs a proactive 5-min refresh loop that calls registered async refreshers 60 min before token expiry (wired in `processor.py` and `connection_manager.py`).
 
 **Required env vars** (in `.env`):
 - `FYERS_CLIENT_ID` -- App ID (e.g., XXXXXXXXXX-100)

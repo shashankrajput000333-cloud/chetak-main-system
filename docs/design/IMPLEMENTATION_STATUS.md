@@ -1,6 +1,6 @@
 # Chetak Trading Platform -- Implementation Status
 
-> **Last Updated:** 2026-02-26 | **Version:** QCLAW v2.2 Cavalry Edition | **M2 Paper Trading Ready + Frontend v2 + ML + AI Chat + Local CI**
+> **Last Updated:** 2026-02-28 | **Version:** QCLAW v2.3 Cavalry Edition | **M3 Live Trading Hardening + Frontend v2 + ML + AI Chat + Local CI**
 
 ---
 
@@ -8,11 +8,11 @@
 
 | Metric | Value |
 |--------|-------|
-| **Version** | v2.2.0 (QCLAW Cavalry Edition) |
-| **Service Tests** | 569 (unit) + 69 (integration) = 638 (services only) |
-| **Frontend Tests** | 249 (vitest) — post-ML/Chat test round |
+| **Version** | v2.3.0 (QCLAW Cavalry Edition) |
+| **Service Tests** | 606 (unit) + 69 (integration) = 675 (services only) |
+| **Frontend Tests** | 467 (vitest) — full page coverage |
 | **Package Tests** | 282 (10 packages: strategies, config-common, analytics-common, infra-common, projections, events, risk-common, models, features, broker-common) |
-| **Total Unit Tests** | 1,100 (verified by `scripts/ci-local.sh` in ~60s) |
+| **Total Unit Tests** | 1,402 (verified by `scripts/ci-local.sh` in ~35s) |
 | **Docker Containers** | 15 (all healthy) |
 | **Shared Packages** | 11 |
 | **Registered Strategies** | 8 |
@@ -82,6 +82,22 @@ Complete UI rewrite of the visor frontend — surgical approach keeping data lay
 - `GET/POST /api/v1/ml/status`, `/ml/drift/{id}`, `/ml/inference/{id}` — ML Dashboard (3 endpoints)
 - `POST /api/v1/chat/message`, `/chat/confirm/{id}`, `/chat/reject/{id}` — AI Chat SSE (multi-provider Claude/GPT)
 - Telegram bot (`messenger`) wired to forge AI chat API
+
+### M3 Live Trading Hardening (2026-02-28)
+
+Defense-in-depth hardening across 3 services for first real Fyers order. 5 tasks, 16 new tests, 13 files changed.
+
+| Task | Service | What | Tests |
+|------|---------|------|-------|
+| FundsCache periodic update | forge | `_periodic_funds_fetch()` calls `adapter.get_funds()` every 15 min, falls through brokers | 3 |
+| Engine daily P&L publisher | brain | `_publish_daily_pnl()` writes `engine:daily_pnl` to Redis DB 2 (5s throttle, 30s TTL) | 3 |
+| OMS DailyLossGuard | forge | Reads `engine:daily_pnl`, fail-open on missing/error, fail-closed on confirmed loss > limit | 6 |
+| Proactive token refresh | scout | `IdentityService.start()` in processor, async refreshers registered per broker | 2 |
+| Per-strategy halt/resume | forge | `POST /risk/strategies/{id}/halt\|resume` publishes to `killswitch:strategy` Redis channel | 2 |
+
+**New Redis key**: `engine:daily_pnl` (DB 2, 30s TTL) — brain writes, forge reads
+**New Redis channel**: `killswitch:strategy` — forge publishes halt/resume (brain listener pending M3+)
+**Guard chain**: Now 11 steps (added `daily_loss_guard` after `broker_rate_limit`)
 
 ### Local CI Pipeline + Agent Productivity (2026-02-26)
 

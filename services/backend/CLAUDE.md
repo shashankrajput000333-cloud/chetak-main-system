@@ -6,7 +6,7 @@
 
 ```bash
 uvicorn src.main:app --reload --port 8000
-pytest tests/ -v                    # 202 tests expected
+pytest tests/ -v                    # 246 tests expected
 ruff check src/ tests/
 ```
 
@@ -17,7 +17,7 @@ ruff check src/ tests/
 - **json_col** (`repositories/mapper.py`): Use `json_col(row, "field")` -- never inline `json.loads(row["x"]) if isinstance(...)`
 - **Protocols** (`order_lifecycle.py`): Use `DBPool`, `EventBus`, `PubSubChannel` -- never `Any` for infra deps
 - **Guard methods**: Kill-switch/algo/idempotency checks are private methods, not inline in `submit_order`
-- **Guard chain** (`submit_order`): kill_switch -> algo_id -> idempotency -> risk_layer3 -> risk_pipeline -> quantity > 0 -> wash_trade -> broker_rate_limit -> margin_simulator (derivatives only) -> broker routing. All guards return `OrderAck | None`.
+- **Guard chain** (`submit_order`): kill_switch -> algo_id -> idempotency -> risk_layer3 -> risk_pipeline -> quantity > 0 -> wash_trade -> broker_rate_limit -> daily_loss_guard -> margin_simulator (derivatives only) -> broker routing. All guards return `OrderAck | None`.
 - **RiskLayer3** (`oms/guards/risk_layer3.py`): Daily limit, max value (Decimal), duplicate/lot/circuit checks delegated to `chetak-risk-common` shared implementations. Wired into `submit_order` -- do NOT remove.
 - **RiskLayer3 daily_count**: Incremented by `gateway.submit_order()` AFTER all guards pass, not inside `RiskLayer3.check()`. Prevents inflating count when downstream guards reject.
 - **Lifecycle from_state**: Always capture `prev_status = managed.status` BEFORE updating status, then pass correct `OrderStatus` to `lifecycle.transition()`.
@@ -36,6 +36,7 @@ ruff check src/ tests/
 
 - **BrokerRateLimiter** (`oms/guards/broker_rate_limiter.py`): Token-bucket per-broker rate limiter. Default limits loaded in `__init__`. Unknown brokers use fallback (5/s, 150/min). Wired after wash trade in guard chain.
 - **FillQualityScorer** (`oms/monitoring/fill_quality.py`): Rolling window fill quality per broker+symbol. When fill_rate=0, slippage/latency scores are 0 (not 100). Wired in `fill_tracker.record_fill()`.
+- **DailyLossGuard** (`oms/guards/daily_loss_guard.py`): Reads `engine:daily_pnl` from Redis DB 2 (written by brain every 5s). Fail-open on missing data or Redis errors. Fail-closed when confirmed loss exceeds `ENGINE_DAILY_LOSS_LIMIT` (default ₹50K). Wired after broker rate limiter in guard chain.
 
 ## Broker Execution Adapters
 
@@ -57,7 +58,7 @@ All 4 adapters in `oms/execution/adapters/` implement the `BrokerExecutionBase` 
 - **Order execution**: `oms/execution/adapters/fyers_adapter.py:FyersExecution` -- takes `access_token` + `app_id` parameters
 - **Auth flow**: `core/broker_auth.py:FyersAuthFlow` -- manual OAuth code exchange only. `refresh_token()` is `NotImplementedError`
 - **NO auto-login in backend** -- unlike feed processor (scout), forge does NOT have TOTP auto-login. The backend requires a pre-generated `FYERS_ACCESS_TOKEN` in `.env` OR relies on scout's auto-generated token being shared
-- **Known gap**: If token expires mid-session, OMS order execution will fail silently. M2 should address token sharing between scout and forge.
+- **Token sharing**: Scout auto-generates tokens and shares via IdentityService (Redis DB 2). Forge reads at startup + subscribes to `identity:token_refreshed` pub/sub. See root `CLAUDE.md` IdentityService section.
 
 ## Gotchas
 
@@ -104,6 +105,8 @@ New endpoints:
 | `GET /instruments/search` | ILIKE search on `instruments` table (q, exchange, segment params) |
 | `GET /dashboard/summary` | Aggregate: strategies + orders + positions + kill switch status |
 | `GET /admin/kill-switch` | Alias for `/risk/kill-switch/status` |
+| `POST /risk/strategies/{id}/halt` | Per-strategy halt via Redis `killswitch:strategy` channel (admin + PIN) |
+| `POST /risk/strategies/{id}/resume` | Per-strategy resume via Redis `killswitch:strategy` channel (admin + PIN) |
 
 WebSocket broadcast enrichments: `place_order` and `cancel_order` broadcasts now include `id`, `price`, `created_at` fields.
 
@@ -121,6 +124,7 @@ WebSocket broadcast enrichments: `place_order` and `cancel_order` broadcasts now
 | `config:strategy_updated` | Redis DB 2 | Backend PATCH → Engine | Live strategy param hot-reload |
 | `tick-relay` | `ticks:*` (Redis DB 1) | Scout → WS clients | Relays ticks to frontend WebSocket `symbol` subscribers |
 | `fill-relay` | `orders:fill` (Redis DB 5) | OMS → WS clients | Relays fills to frontend WebSocket `positions` channel |
+| `periodic-funds-fetch` | Broker REST APIs | Adapters → FundsCache | Updates FundsCache with real broker funds every 15 min |
 
 - **OMS heartbeat interval**: 3s write, 8s TTL. Engine reads `oms:heartbeat` every 3s; if missing, `_oms_available=False`.
 - **Fill event precision**: `fill_tracker.py` sends `str(Decimal)` for `fill_price`, `avg_fill_price`, `fees` — preserves paisa precision for SEBI audit trail. Consumer uses `Decimal(str(value))` or `float(value)`.

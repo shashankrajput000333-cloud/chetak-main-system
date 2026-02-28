@@ -6,7 +6,7 @@
 
 ```bash
 python -m src.main                  # Start engine
-pytest tests/ -v                    # 300 tests expected
+pytest tests/ -v                    # 314 tests expected
 ruff check src/ tests/
 ```
 
@@ -101,6 +101,8 @@ src/
 | Kafka `risk.events` | Brain → * | Risk events |
 | `engine:positions:snapshot` (Redis DB 2) | Brain read/write | Position recovery on restart |
 | `oms:heartbeat` (Redis DB 5) | Forge → Brain (read) | OMS availability check (3s/8s TTL) |
+| `engine:daily_pnl` (Redis DB 2) | Brain → Forge (write) | Aggregate P&L for OMS DailyLossGuard (5s throttle, 30s TTL) |
+| `killswitch:strategy` (Redis DB 2) | Forge → Brain (pending) | Per-strategy halt/resume — **listener not yet wired** |
 
 ## Strategy DI Pattern
 
@@ -124,6 +126,7 @@ Available DI deps: `model_server` (ML inference), `fundamental_provider` (compan
 - **AdaptiveSizer** (`positions/adaptive_sizer.py`): Adjusts quantity based on combined ML/regime/correlation penalty. `on_signal()` returns `OrderRequest(quantity=0)` — sizer picks final qty.
 - **ModelServer** (`ml/model_server.py`): Champion/challenger model serving. In-memory accuracy tracking (not persisted — resets on restart).
 - **OrderPublisher** (`communication/order_publisher.py`): Redis pub/sub to `orders:new`. Paper mode simulates fills locally. `publish_order()` returns `bool` — ALL callers must check return value.
+- **`_publish_daily_pnl()`** (`services/tick_evaluation.py`): Publishes aggregate `daily_realized_pnl + total_unrealized_pnl` across all position managers to `engine:daily_pnl` Redis key (DB 2). Throttled to every 5s. 30s TTL. Called in tick loop after `check_portfolio()`. Errors are swallowed (warning logged).
 
 ## Gotchas
 
@@ -153,3 +156,4 @@ Available DI deps: `model_server` (ML inference), `fundamental_provider` (compan
 - **Partial fill PnL**: Records PnL on full close, side flip, AND partial reduction. `close_qty = before_qty - after_qty` for partials.
 - **Position snapshot completeness**: `position_reporter.py` serializes `last_price` and `daily_realized_pnl`. Both critical for recovery: `last_price` drives exposure, `daily_realized_pnl` drives loss limits.
 - **Tracing configured in main.py only**: `configure_tracing()` is called once in `main.py:_run()` with a conditional `if otlp_endpoint`. `engine.py` does NOT call `configure_tracing()`. Do not add duplicate tracing setup.
+- **`killswitch:strategy` listener not wired**: Forge publishes halt/resume messages to `killswitch:strategy` channel, but brain has NO subscriber yet. `KillSwitch.halt_strategy()`/`resume_strategy()` exist internally. Needs a `_listen_strategy_channel()` method in `kill_switch_sync.py` (M3+ follow-up).

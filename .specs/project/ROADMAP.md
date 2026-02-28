@@ -1,7 +1,7 @@
 # Roadmap
 
-**Current Milestone:** M2 — Paper Trading
-**Status:** ~95% COMPLETE (pending live market-day observation)
+**Current Milestone:** M3 — Live Trading (Fyers)
+**Status:** IN PROGRESS (~60%)
 
 ---
 
@@ -73,7 +73,7 @@
 
 **Goal:** Engine executes strategies with simulated fills, PnL tracking works end-to-end
 **Target:** 1 full market day in paper mode with no crashes
-**Status:** ~95% COMPLETE — all infrastructure built, first lifecycle day passed, awaiting live market-day order observation
+**Status:** COMPLETE (2026-02-24)
 
 ### Features
 
@@ -125,22 +125,14 @@
 - Enriched response schemas: StrategyResponse, OrderListItem, PositionItem, Orchestrator status
 - WebSocket relay: tick relay (Redis DB 1 → WS) + fill relay (Redis DB 5 → WS positions channel)
 
-### Remaining
+### Resolved (carried to M3 or fixed)
 
-**Live Market-Day Observation** - PENDING
-
-- Run during NSE trading hours and confirm paper orders flow end-to-end
-- Verify: strategy generates signal → on_signal → OrderRequest → OMS → paper fill → PnL recorded
-- This is a passive observation, not a code change
-
-**Known Gaps (non-blocking for M2, carry to M3)**
-
-- 9 new frontend integration endpoints lack dedicated tests (backend stays at 202)
-- `smoke-test-api.sh` needs update for 3 new GET endpoints
-- DriftMonitor inactive (no reference data → returns 1.0 penalty)
-- Funds → MarginSimulator not wired (hardcoded 15% rate)
-- EOD handler fires twice (harmless — cancel acks idempotent)
-- 3 P2 forensic audit items deferred: Kafka overflow buffer (C-02), gRPC backpressure (H-01), Kafka-first writes (H-07)
+- ~~9 frontend integration endpoints lack tests~~ FIXED (2026-02-27): 12 tests added, backend now 246
+- ~~smoke-test-api.sh stale~~ FIXED (2026-02-27): Updated to 31 endpoints
+- ~~DriftMonitor inactive~~ FIXED (2026-02-27): DriftReferenceLoader loads from Redis at pre-market
+- ~~Funds → MarginSimulator not wired~~ FIXED (2026-02-27): FundsCache wired into RiskContextBuilder
+- EOD handler fires twice (harmless — cancel acks idempotent, carried to M3)
+- 3 P2 forensic audit items deferred to M3: Kafka overflow buffer (C-02), gRPC backpressure (H-01), Kafka-first writes (H-07)
 
 ---
 
@@ -148,23 +140,46 @@
 
 **Goal:** Real orders placed and filled via Fyers with all risk checks active
 **Target:** 1 week of profitable or break-even trading with full audit trail
-**Status:** PLANNED
+**Status:** IN PROGRESS (~60%)
 
-### Features
+### Completed
 
-**Broker Auth Flow** - PLANNED
+**M3 Live Trading Hardening** - COMPLETE (2026-02-28)
 
-- Wire IdentityService refresher callback for Fyers (proactive token refresh before expiry)
-- Implement Fyers token refresh (currently NotImplementedError)
-- Test auto-login during market hours reconnection
+5 tasks, 16 new tests, 13 files across 3 services:
+1. FundsCache periodic update — `_periodic_funds_fetch()` every 15 min, falls through brokers
+2. Engine daily P&L publisher — `engine:daily_pnl` Redis key (5s throttle, 30s TTL)
+3. OMS DailyLossGuard — fail-open on missing data, fail-closed on confirmed loss > limit
+4. Proactive token refresh — IdentityService.start() in scout, async refreshers per broker
+5. Per-strategy halt/resume API — POST endpoints on `killswitch:strategy` Redis channel
 
-**Risk Hardening** - PLANNED
+**Broker Auth Flow** - COMPLETE
 
-- Wire `get_funds()` into MarginSimulator (replace hardcoded 15% rate)
-- Wire `get_funds()` into RiskContextBuilder (replace hardcoded 20L capital)
+- IdentityService proactive refresh wired in scout (5-min check loop, 60-min pre-expiry refresh)
+- Async refreshers registered per broker in connection_manager.py
+- Fyers TOTP auto-login re-runs via refresher callback
+
+**Broker Adapter Resilience** - PARTIAL COMPLETE
+
+- Retry/backoff for all 4 broker REST adapters (429, 5xx, timeout) — DONE (2026-02-27)
+- GrpcOMSGateway implementation (OMS_MODE=remote) — PENDING (all stubs, crashes if used)
+
+### Remaining
+
+**Risk Hardening** - PARTIAL
+
+- ~~Wire `get_funds()` into RiskContextBuilder~~ DONE (FundsCache periodic update)
+- ~~Daily loss guard~~ DONE (DailyLossGuard reads engine:daily_pnl)
 - Verify margin simulator with real Fyers margin requirements
 - Stress-test kill switch sync (OMS ↔ Engine bidirectional)
 - Verify OTR calculator produces correct metrics for SEBI
+- Wire `killswitch:strategy` listener in brain (forge publishes, nothing listens yet)
+
+**First Real Order** - PENDING
+
+- Docker full-stack verification after M3 merge
+- Place a single real Fyers order during market hours
+- Verify: signal → order → Fyers API → fill → PnL recorded → audit trail
 
 **CQRS Read Side Activation** - PLANNED
 
@@ -172,14 +187,10 @@
 - Verify trading.events.orders and trading.events.positions projections
 - Switch dashboard reads from direct DB to projections
 
-**Broker Adapter Resilience** - PLANNED
-
-- Retry/backoff for transient HTTP errors in Fyers adapter (429, 5xx)
-- GrpcOMSGateway implementation (for OMS_MODE=remote, future multi-host)
-
 **Deferred Architecture Items** - PLANNED
 
 - C-02: Kafka secondary overflow buffer
+- C-08: Redis Streams for order path (biggest reliability improvement)
 - H-01: gRPC backpressure queued model
 - H-07: Kafka-first write pattern (event sourcing purity)
 - DriftMonitor auto-reference from training data

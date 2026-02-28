@@ -119,7 +119,9 @@ def _build_broker_creds(broker_name: str, session: BrokerSession) -> dict[str, s
 @asynccontextmanager
 async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     """Application startup/shutdown lifecycle."""
-    global config, db, redis, session_revoke_listener_task, oms_heartbeat_task, funds_fetch_task, order_subscriber_task, order_subscriber, token_listener_task  # noqa: PLW0603
+    global config, db, redis  # noqa: PLW0603
+    global session_revoke_listener_task, oms_heartbeat_task, funds_fetch_task  # noqa: PLW0603
+    global order_subscriber_task, order_subscriber, token_listener_task  # noqa: PLW0603
 
     config = BackendConfig()
     logger.info("Backend API starting (env=%s)...", config.environment)
