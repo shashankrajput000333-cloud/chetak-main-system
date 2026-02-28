@@ -138,30 +138,28 @@ async def _async_aggregate_ohlcv(symbol: str | None, timeframe: str) -> dict:
 
 
 async def _async_cleanup_old_data(days: int) -> dict:
-    """Remove tick data older than retention period."""
+    """Remove tick data older than retention period using drop_chunks (O(1) per chunk)."""
     config = _get_config()
-    rows_deleted = 0
+    chunks_dropped = 0
 
     pool = await get_shared_pool(config)
     try:
         async with pool.acquire() as conn:
-            result = await conn.execute(
+            result = await conn.fetch(
                 """
-                DELETE FROM market_data.historical_ticks
-                WHERE timestamp < NOW() - make_interval(days => $1)
+                SELECT drop_chunks(
+                    'market_data.historical_ticks',
+                    older_than => make_interval(days => $1)
+                )
                 """,
                 days,
             )
-            if result and "DELETE" in result:
-                parts = result.split()
-                if len(parts) >= 2:
-                    rows_deleted = int(parts[1]) if parts[1].isdigit() else 0
-
-            logger.info("Cleanup: %d old tick rows deleted (> %d days)", rows_deleted, days)
+            chunks_dropped = len(result) if result else 0
+            logger.info("Cleanup: %d chunks dropped (> %d days)", chunks_dropped, days)
     except Exception:
         logger.exception("Data cleanup error")
 
-    return {"status": "completed", "rows_deleted": rows_deleted}
+    return {"status": "completed", "chunks_dropped": chunks_dropped}
 
 
 @app.task(

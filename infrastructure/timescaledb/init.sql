@@ -318,7 +318,8 @@ SELECT create_hypertable(
     if_not_exists => TRUE
 );
 
--- Compression policy: compress chunks older than 1 hour
+-- Compression policy: compress chunks older than 4 hours
+-- (must exceed the 2-hour aggregation lookback window to avoid decompression latency)
 ALTER TABLE market_data.historical_ticks
     SET (timescaledb.compress,
          timescaledb.compress_segmentby = 'symbol',
@@ -326,7 +327,7 @@ ALTER TABLE market_data.historical_ticks
 
 SELECT add_compression_policy(
     'market_data.historical_ticks',
-    compress_after => INTERVAL '1 hour',
+    compress_after => INTERVAL '4 hours',
     if_not_exists => TRUE
 );
 
