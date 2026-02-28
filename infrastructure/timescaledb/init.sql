@@ -108,6 +108,18 @@ CREATE TABLE IF NOT EXISTS fills (
 CREATE INDEX IF NOT EXISTS idx_fills_order ON fills (order_id);
 CREATE INDEX IF NOT EXISTS idx_fills_strategy ON fills (strategy_id, timestamp DESC);
 
+-- Outbox for fill events — ensures at-least-once delivery to Redis/Kafka
+CREATE TABLE IF NOT EXISTS fills_outbox (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    channel VARCHAR(50) NOT NULL,        -- 'redis', 'kafka', 'event_publisher'
+    payload JSONB NOT NULL,
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    published_at TIMESTAMPTZ            -- NULL = pending, set on successful publish
+);
+
+CREATE INDEX IF NOT EXISTS idx_outbox_pending
+    ON fills_outbox (created_at) WHERE published_at IS NULL;
+
 -- Positions (Engine position snapshots for recovery -- see STRATEGY_ENGINE_ARCHITECTURE.md Section 8)
 CREATE TABLE IF NOT EXISTS positions (
     id SERIAL PRIMARY KEY,

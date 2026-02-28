@@ -285,6 +285,26 @@ class FillTracker:
                         float(slippage_bps),
                         record.order_id,
                     )
+
+                    # Insert outbox rows for at-least-once delivery (P0-2)
+                    outbox_payload = orjson.dumps({
+                        "event": "order_fill",
+                        "order_id": record.order_id,
+                        "fill_qty": record.fill_qty,
+                        "fill_price": str(record.fill_price),
+                        "fees": str(record.fees),
+                        "broker_fill_id": record.broker_fill_id,
+                        "timestamp": record.timestamp,
+                    }).decode()
+                    for channel in ("redis", "kafka", "event_publisher"):
+                        await conn.execute(
+                            """
+                            INSERT INTO fills_outbox (channel, payload)
+                            VALUES ($1, $2)
+                            """,
+                            channel,
+                            outbox_payload,
+                        )
         except Exception:
             logger.exception("DB error persisting fill for order %s", record.order_id)
 
