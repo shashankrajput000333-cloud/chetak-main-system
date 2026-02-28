@@ -78,7 +78,7 @@ cd services/backend && uvicorn src.main:app --reload --port 8000
 # Frontend
 cd services/frontend && npm run dev
 
-# Tests — see "Test Count Baseline" table below for all 15 suites (1402 total)
+# Tests — see "Test Count Baseline" table below for all 15 suites (1524 total)
 # Example: cd services/backend && pytest tests/ -v
 
 # Local CI (runs lint + QCLAW + all ~1400 tests in ~35s)
@@ -340,6 +340,9 @@ Quick commands:
 **UPDATE existing docs. Do NOT create new architecture/design documents.** The authoritative references are:
 - `docs/TECHNICAL_SPEC.md` — module reference (update this for any structural change)
 - `docs/DATA_FLOWS.md` — inter-service communication (update this for any wiring change)
+- `docs/SYSTEM_PRINCIPLES.md` — defense-in-depth, signal pipeline, kill switch, QCLAW composition
+- `docs/QUANT_FINANCE_REFERENCE.md` — sizing, risk math, PnL formulas, Indian market constants
+- `docs/VERIFICATION_FRAMEWORK.md` — invariants, verification commands, checklists
 - `services/*/CLAUDE.md` — per-service gotchas and patterns
 
 Before creating any new `.md` file in `docs/design/`, verify:
@@ -381,6 +384,9 @@ All documentation MUST use cavalry codenames (ADR-008). Quick reference:
 |----------|---------|
 | [`docs/TECHNICAL_SPEC.md`](docs/TECHNICAL_SPEC.md) | Authoritative module reference — all 7 services + 11 packages |
 | [`docs/DATA_FLOWS.md`](docs/DATA_FLOWS.md) | Redis keys, Kafka topics, gRPC, DB schema, order/tick flow traces |
+| [`docs/SYSTEM_PRINCIPLES.md`](docs/SYSTEM_PRINCIPLES.md) | Defense-in-depth, signal pipeline, kill switch, lifecycle, QCLAW |
+| [`docs/QUANT_FINANCE_REFERENCE.md`](docs/QUANT_FINANCE_REFERENCE.md) | Position sizing, risk math, PnL formulas, Indian market constants |
+| [`docs/VERIFICATION_FRAMEWORK.md`](docs/VERIFICATION_FRAMEWORK.md) | Invariants, verification commands, checklists |
 | `services/*/README.md` | Per-service agent landing pages (architecture, modules, patterns) |
 | `services/*/CLAUDE.md` | Per-service gotchas, patterns, and module notes |
 | `docs/design/IMPLEMENTATION_STATUS.md` | Current implementation status |
