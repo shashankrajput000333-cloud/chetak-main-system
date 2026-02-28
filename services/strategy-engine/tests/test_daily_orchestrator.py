@@ -414,7 +414,7 @@ class TestPostMarket:
 
         await orch._post_market()
 
-        engine._redis_manager.get.assert_called_once_with(2)
+        engine._redis_manager.get.assert_any_call(2)
         redis_mock = await engine._redis_manager.get(2)
         redis_mock.set.assert_called_once()
         call_args = redis_mock.set.call_args

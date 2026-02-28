@@ -325,6 +325,13 @@ class DailyOrchestrator:
         except Exception:
             logger.warning("PRE-MARKET: Fundamental data refresh failed")
 
+        # 13. Restore ML accuracy from Redis (P0-5: persistence across restarts)
+        try:
+            r = await engine._redis_manager.get(4)  # ML Redis DB
+            await engine._model_server.restore_accuracy(r)
+        except Exception:
+            logger.warning("PRE-MARKET: ML accuracy restore failed — starting fresh")
+
         logger.info(
             "PRE-MARKET complete: %d strategies, kill_switch=%s",
             engine.active_strategy_count,
@@ -509,6 +516,14 @@ class DailyOrchestrator:
             await engine._performance_store.save_all(engine.performance_tracker)
         except Exception:
             logger.exception("POST-MARKET: Failed to save performance data")
+
+        # 5c. Save ML accuracy counters to Redis (P0-5: persistence)
+        try:
+            r = await engine._redis_manager.get(4)  # ML Redis DB
+            await engine._model_server.save_accuracy(r)
+            logger.info("POST-MARKET: Saved ML accuracy counters")
+        except Exception:
+            logger.exception("POST-MARKET: ML accuracy save failed")
 
         # 5b. Save drift reference for next trading day
         try:

@@ -30,6 +30,7 @@ from redis.asyncio import Redis
 from chetak_infra_common import RedisManager
 
 from ..metrics import ML_INFERENCE_LATENCY, ML_INFERENCES, ML_MODEL_LOADED
+from .accuracy_tracker import AccuracyTracker
 
 logger = logging.getLogger(__name__)
 
@@ -73,12 +74,8 @@ class ModelServer:
         # Champion/Challenger support
         self._challengers: dict[str, object] = {}
         self._challenger_versions: dict[str, str] = {}
-        self._champion_accuracy: dict[str, float] = {}  # rolling accuracy
-        self._challenger_accuracy: dict[str, float] = {}
-        self._champion_predictions: dict[str, int] = {}  # total predictions
-        self._champion_correct: dict[str, int] = {}  # correct predictions
-        self._challenger_predictions: dict[str, int] = {}
-        self._challenger_correct: dict[str, int] = {}
+        # Accuracy tracking (delegated to AccuracyTracker per SRP)
+        self._accuracy = AccuracyTracker(model_types)
         self._auto_promote_threshold: int = 100  # min predictions before promote
         self._accuracy_drop_days: int = 3  # days of low accuracy before retire
 
@@ -434,40 +431,11 @@ class ModelServer:
         predicted_direction: float,
         actual_direction: float,
     ) -> None:
-        """Record prediction outcome for accuracy tracking.
-
-        Args:
-            model_type: The model identifier.
-            predicted_direction: Predicted score (positive=buy, negative=sell).
-            actual_direction: Actual price movement direction.
-        """
-        # Champion
+        """Record prediction outcome for accuracy tracking."""
         if model_type in self._models:
-            self._champion_predictions[model_type] = (
-                self._champion_predictions.get(model_type, 0) + 1
-            )
-            if (predicted_direction > 0 and actual_direction > 0) or \
-               (predicted_direction < 0 and actual_direction < 0):
-                self._champion_correct[model_type] = (
-                    self._champion_correct.get(model_type, 0) + 1
-                )
-            total = self._champion_predictions[model_type]
-            correct = self._champion_correct.get(model_type, 0)
-            self._champion_accuracy[model_type] = correct / total if total > 0 else 0.0
-
-        # Challenger
+            self._accuracy.record_outcome(model_type, predicted_direction, actual_direction, role="champion")
         if model_type in self._challengers:
-            self._challenger_predictions[model_type] = (
-                self._challenger_predictions.get(model_type, 0) + 1
-            )
-            if (predicted_direction > 0 and actual_direction > 0) or \
-               (predicted_direction < 0 and actual_direction < 0):
-                self._challenger_correct[model_type] = (
-                    self._challenger_correct.get(model_type, 0) + 1
-                )
-            total = self._challenger_predictions[model_type]
-            correct = self._challenger_correct.get(model_type, 0)
-            self._challenger_accuracy[model_type] = correct / total if total > 0 else 0.0
+            self._accuracy.record_outcome(model_type, predicted_direction, actual_direction, role="challenger")
 
     def check_promotion(self, model_type: str) -> bool:
         """Check if challenger should be promoted to champion.
@@ -477,15 +445,14 @@ class ModelServer:
 
         Returns True if promotion occurred.
         """
-        challenger_total = self._challenger_predictions.get(model_type, 0)
+        challenger_total = self._accuracy.challenger_predictions.get(model_type, 0)
         if challenger_total < self._auto_promote_threshold:
             return False
 
-        challenger_acc = self._challenger_accuracy.get(model_type, 0.0)
-        champion_acc = self._champion_accuracy.get(model_type, 0.0)
+        challenger_acc = self._accuracy.challenger_accuracy.get(model_type, 0.0)
+        champion_acc = self._accuracy.champion_accuracy.get(model_type, 0.0)
 
         if challenger_acc > champion_acc:
-            # Promote challenger to champion
             challenger_model = self._challengers.pop(model_type, None)
             if challenger_model is None:
                 return False
@@ -497,11 +464,11 @@ class ModelServer:
             self._model_versions[model_type] = new_version
 
             # Reset counters
-            self._champion_predictions[model_type] = 0
-            self._champion_correct[model_type] = 0
-            self._challenger_predictions.pop(model_type, None)
-            self._challenger_correct.pop(model_type, None)
-            self._challenger_accuracy.pop(model_type, None)
+            self._accuracy.champion_predictions[model_type] = 0
+            self._accuracy.champion_correct[model_type] = 0
+            self._accuracy.challenger_predictions.pop(model_type, None)
+            self._accuracy.challenger_correct.pop(model_type, None)
+            self._accuracy.challenger_accuracy.pop(model_type, None)
 
             logger.info(
                 "MODEL PROMOTED: %s challenger (v%s, acc=%.1f%%) -> champion "
@@ -520,14 +487,23 @@ class ModelServer:
         """Return status of all champion and challenger models."""
         status: dict[str, dict] = {}
         for mt in set(list(self._models.keys()) + list(self._challengers.keys())):
+            acc_status = self._accuracy.get_status().get(mt, {})
             status[mt] = {
                 "has_champion": mt in self._models,
                 "champion_version": self._model_versions.get(mt, "none"),
-                "champion_accuracy": round(self._champion_accuracy.get(mt, 0.0), 4),
-                "champion_predictions": self._champion_predictions.get(mt, 0),
+                "champion_accuracy": acc_status.get("champion_accuracy", 0.0),
+                "champion_predictions": acc_status.get("champion_predictions", 0),
                 "has_challenger": mt in self._challengers,
                 "challenger_version": self._challenger_versions.get(mt, "none"),
-                "challenger_accuracy": round(self._challenger_accuracy.get(mt, 0.0), 4),
-                "challenger_predictions": self._challenger_predictions.get(mt, 0),
+                "challenger_accuracy": acc_status.get("challenger_accuracy", 0.0),
+                "challenger_predictions": acc_status.get("challenger_predictions", 0),
             }
         return status
+
+    async def save_accuracy(self, redis) -> None:
+        """Save accuracy counters to Redis (called at post-market)."""
+        await self._accuracy.save(redis)
+
+    async def restore_accuracy(self, redis) -> None:
+        """Restore accuracy counters from Redis (called at startup/pre-market)."""
+        await self._accuracy.restore(redis)
