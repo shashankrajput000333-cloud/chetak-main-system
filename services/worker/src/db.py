@@ -47,3 +47,18 @@ async def create_worker_pool(
         command_timeout=_COMMAND_TIMEOUT_S,
         init=_init_connection,
     )
+
+
+# ---------------------------------------------------------------------------
+# Lazy singleton pool — reused across Celery task invocations
+# ---------------------------------------------------------------------------
+
+_shared_pool: asyncpg.Pool | None = None
+
+
+async def get_shared_pool(config: WorkerConfig | None = None) -> asyncpg.Pool:
+    """Lazy singleton pool for worker tasks. Created once, reused across invocations."""
+    global _shared_pool
+    if _shared_pool is None or _shared_pool._closed:
+        _shared_pool = await create_worker_pool(config)
+    return _shared_pool

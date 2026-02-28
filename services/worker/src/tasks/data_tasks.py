@@ -10,7 +10,8 @@ import logging
 
 from ..celery_app import app
 from ..config import WorkerConfig
-from ..db import create_worker_pool
+from ..db import get_shared_pool
+from .nse_holidays import is_market_window
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +45,10 @@ def _get_config() -> WorkerConfig:
 
 async def _async_aggregate_ohlcv(symbol: str | None, timeframe: str) -> dict:
     """Aggregate ticks/1m candles into OHLCV candles for the target timeframe."""
+    # Skip sub-daily tasks outside market hours (daily runs at crontab)
+    if timeframe != "1d" and not is_market_window():
+        return {"status": "skipped", "timeframe": timeframe, "reason": "outside_market_hours"}
+
     config = _get_config()
     candles_created = 0
 
@@ -51,7 +56,7 @@ async def _async_aggregate_ohlcv(symbol: str | None, timeframe: str) -> dict:
     interval = _INTERVAL_MAP.get(timeframe, "1 minute")
     lookback = _LOOKBACK_MAP.get(timeframe, "2 hours")
 
-    pool = await create_worker_pool(config)
+    pool = await get_shared_pool(config)
     try:
         async with pool.acquire() as conn:
             symbol_filter = ""
@@ -81,7 +86,6 @@ async def _async_aggregate_ohlcv(symbol: str | None, timeframe: str) -> dict:
                           {symbol_filter}
                         GROUP BY ts, symbol
                         ON CONFLICT (ts, symbol) DO UPDATE SET
-                            o = EXCLUDED.o,
                             h = GREATEST(market_data.{target_table}.h, EXCLUDED.h),
                             l = LEAST(market_data.{target_table}.l, EXCLUDED.l),
                             c = EXCLUDED.c,
@@ -110,7 +114,6 @@ async def _async_aggregate_ohlcv(symbol: str | None, timeframe: str) -> dict:
                           {symbol_filter}
                         GROUP BY bucket_ts, symbol
                         ON CONFLICT (ts, symbol) DO UPDATE SET
-                            o = EXCLUDED.o,
                             h = GREATEST(market_data.{target_table}.h, EXCLUDED.h),
                             l = LEAST(market_data.{target_table}.l, EXCLUDED.l),
                             c = EXCLUDED.c,
@@ -128,8 +131,6 @@ async def _async_aggregate_ohlcv(symbol: str | None, timeframe: str) -> dict:
             logger.info("OHLCV aggregation (%s -> %s): %d candles upserted", timeframe, target_table, candles_created)
     except Exception:
         logger.exception("OHLCV aggregation error (%s)", timeframe)
-    finally:
-        await pool.close()
 
     return {"status": "completed", "timeframe": timeframe, "candles_created": candles_created}
 
@@ -139,7 +140,7 @@ async def _async_cleanup_old_data(days: int) -> dict:
     config = _get_config()
     rows_deleted = 0
 
-    pool = await create_worker_pool(config)
+    pool = await get_shared_pool(config)
     try:
         async with pool.acquire() as conn:
             result = await conn.execute(
@@ -157,8 +158,6 @@ async def _async_cleanup_old_data(days: int) -> dict:
             logger.info("Cleanup: %d old tick rows deleted (> %d days)", rows_deleted, days)
     except Exception:
         logger.exception("Data cleanup error")
-    finally:
-        await pool.close()
 
     return {"status": "completed", "rows_deleted": rows_deleted}
 

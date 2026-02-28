@@ -17,7 +17,7 @@ if TYPE_CHECKING:
 
 from ..celery_app import app
 from ..config import WorkerConfig
-from ..db import create_worker_pool
+from ..db import get_shared_pool
 
 logger = logging.getLogger(__name__)
 
@@ -142,7 +142,6 @@ async def _store_candles(pool: asyncpg.Pool, symbol: str, candles: list[dict]) -
                 INSERT INTO market_data.ohlcv_1m (ts, symbol, o, h, l, c, v)
                 VALUES ($1, $2, $3, $4, $5, $6, $7)
                 ON CONFLICT (ts, symbol) DO UPDATE SET
-                    o = EXCLUDED.o,
                     h = GREATEST(market_data.ohlcv_1m.h, EXCLUDED.h),
                     l = LEAST(market_data.ohlcv_1m.l, EXCLUDED.l),
                     c = EXCLUDED.c,
@@ -277,13 +276,10 @@ async def _async_download_historical(
         return {"status": "failed", "error": str(exc)}
 
     # Store in DB
-    pool = await create_worker_pool(config)
-    try:
-        inserted = await _store_candles(pool, symbol, candles)
-        gaps = await _detect_gaps(pool, symbol, start, end)
-        adjusted = await _apply_corporate_actions(pool, symbol)
-    finally:
-        await pool.close()
+    pool = await get_shared_pool(config)
+    inserted = await _store_candles(pool, symbol, candles)
+    gaps = await _detect_gaps(pool, symbol, start, end)
+    adjusted = await _apply_corporate_actions(pool, symbol)
 
     return {
         "status": "completed",
@@ -318,32 +314,29 @@ def detect_data_gaps(symbol: str, days: int = 30, auto_fill: bool = True) -> dic
         config = _get_config()
         end = datetime.now(IST)
         start = end - timedelta(days=days)
-        pool = await create_worker_pool(config)
+        pool = await get_shared_pool(config)
         filled = 0
-        try:
-            gaps = await _detect_gaps(pool, symbol, start, end)
+        gaps = await _detect_gaps(pool, symbol, start, end)
 
-            # Auto-fill detected gaps
-            if auto_fill and gaps:
-                logger.info("Auto-filling %d data gaps for %s", len(gaps), symbol)
-                for gap in gaps:
-                    gap_start = gap.get("start")
-                    gap_end = gap.get("end")
-                    gap_symbol = gap.get("symbol", symbol)
-                    if gap_start and gap_end:
-                        download_historical_data.delay(
-                            symbol=gap_symbol, broker="fyers", days=0,
-                        )
-                        filled += 1
+        # Auto-fill detected gaps
+        if auto_fill and gaps:
+            logger.info("Auto-filling %d data gaps for %s", len(gaps), symbol)
+            for gap in gaps:
+                gap_start = gap.get("start")
+                gap_end = gap.get("end")
+                gap_symbol = gap.get("symbol", symbol)
+                if gap_start and gap_end:
+                    download_historical_data.delay(
+                        symbol=gap_symbol, broker="fyers", days=0,
+                    )
+                    filled += 1
 
-            return {
-                "status": "completed",
-                "symbol": symbol,
-                "gaps": len(gaps),
-                "auto_fill_triggered": filled,
-            }
-        finally:
-            await pool.close()
+        return {
+            "status": "completed",
+            "symbol": symbol,
+            "gaps": len(gaps),
+            "auto_fill_triggered": filled,
+        }
 
     return asyncio.run(_run())
 
@@ -355,11 +348,8 @@ def apply_corporate_actions(symbol: str) -> dict:
 
     async def _run():
         config = _get_config()
-        pool = await create_worker_pool(config)
-        try:
-            adjusted = await _apply_corporate_actions(pool, symbol)
-            return {"status": "completed", "symbol": symbol, "actions_applied": adjusted}
-        finally:
-            await pool.close()
+        pool = await get_shared_pool(config)
+        adjusted = await _apply_corporate_actions(pool, symbol)
+        return {"status": "completed", "symbol": symbol, "actions_applied": adjusted}
 
     return asyncio.run(_run())
