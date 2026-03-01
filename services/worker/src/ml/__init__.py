@@ -7,6 +7,7 @@ from .model_publisher import ModelPublisher
 from .model_registry import ModelTrainerRegistry, get_trainer, list_trainers
 from .model_trainer import ModelTrainer
 from .purged_cv import PurgedTimeSeriesCV
+from .scoring import brier_score, calibration_error, compute_all_scores, log_loss_score
 from .validation import ModelValidator
 
 __all__ = [
@@ -20,6 +21,10 @@ __all__ = [
     "OfflineFeatureEngineer",
     "OptimizationResult",
     "PurgedTimeSeriesCV",
+    "brier_score",
+    "calibration_error",
+    "compute_all_scores",
     "get_trainer",
     "list_trainers",
+    "log_loss_score",
 ]
