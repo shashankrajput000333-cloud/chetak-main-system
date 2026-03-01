@@ -16,7 +16,7 @@ from decimal import Decimal
 
 import orjson
 
-from chetak_models.enums import OrderSide, OrderType
+from chetak_models.enums import OrderSide, OrderType, ProductType
 from chetak_models.order import OrderRequest
 
 from ..redis_subscriber import OrderSubscriber
@@ -112,6 +112,7 @@ class StreamOrderSubscriber(OrderSubscriber):
                 stop_loss=Decimal(str(_raw_sl)) if _raw_sl is not None else None,
                 target=Decimal(str(_raw_tgt)) if _raw_tgt is not None else None,
                 trailing_stop_pct=parsed.get("trailing_stop_pct"),
+                product_type=ProductType(parsed.get("product_type", "MIS")),
             )
 
             await callback(order)

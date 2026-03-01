@@ -224,6 +224,7 @@ class OrderPublisher:
                 "broker_id": order.broker_id,
                 "idempotency_key": order.idempotency_key,
                 "trailing_stop_pct": order.trailing_stop_pct,
+                "product_type": order.product_type.value,
             }
         )
         try:

@@ -97,7 +97,7 @@ class LocalOMSGateway(OMSGateway):
         self._margin_simulator: Any = None
         try:
             from .risk.margin_simulator import MarginSimulator
-            self._margin_simulator = MarginSimulator()
+            self._margin_simulator = MarginSimulator(funds_cache=self._funds_cache)
         except ImportError:
             logger.warning("MarginSimulator unavailable — scipy/numpy not installed")
 
@@ -325,25 +325,30 @@ class LocalOMSGateway(OMSGateway):
                     return ack
 
             # Phase 12: Pre-Trade Margin & Greek Portfolio Simulation Check
-            if self._margin_simulator and (request.symbol.endswith("CE") or request.symbol.endswith("PE")):
+            if self._margin_simulator:
                 try:
                     simulated_impact = await self._margin_simulator.simulate_trade(request)
-
-                    MAX_PORTFOLIO_DELTA = 10000.0
-                    MAX_GLOBAL_MARGIN = 2_500_000.0  # ₹25 Lakhs
-
-                    if abs(simulated_impact.net_delta) > MAX_PORTFOLIO_DELTA:
-                        logger.warning("Rejected by MarginSimulator: Max Delta %.2f > %.2f",
-                                       simulated_impact.net_delta, MAX_PORTFOLIO_DELTA)
-                        return OrderAckFactory.rejected(request, f"Excessive Portfolio Delta: {simulated_impact.net_delta:.2f}")
-
-                    if simulated_impact.margin_span > MAX_GLOBAL_MARGIN:
-                        logger.warning("Rejected by MarginSimulator: Margin %.2f > %.2f",
-                                       simulated_impact.margin_span, MAX_GLOBAL_MARGIN)
-                        return OrderAckFactory.rejected(request, f"Insufficient Simulated Portfolio Margin: {simulated_impact.margin_span:.2f}")
-                except Exception as e:
-                    logger.error("MarginSimulator failed for %s: %s — rejecting order", request.symbol, e)
-                    return OrderAckFactory.rejected(request, f"margin_simulator_error: {e}")
+                    if abs(simulated_impact.net_delta) > self._margin_simulator.max_portfolio_delta:
+                        logger.warning(
+                            "Order rejected — excessive portfolio delta: %.2f (limit %.2f)",
+                            simulated_impact.net_delta, self._margin_simulator.max_portfolio_delta,
+                        )
+                        return OrderAckFactory.rejected(
+                            request, f"Excessive Portfolio Delta: {simulated_impact.net_delta:.2f}",
+                        )
+                    if simulated_impact.margin_span > self._margin_simulator.max_margin:
+                        logger.warning(
+                            "Order rejected — insufficient margin: required %s, available %s",
+                            simulated_impact.margin_span, self._margin_simulator.max_margin,
+                        )
+                        return OrderAckFactory.rejected(
+                            request,
+                            f"Insufficient margin: required {simulated_impact.margin_span:.0f}, "
+                            f"available {self._margin_simulator.max_margin:.0f}",
+                        )
+                except Exception:
+                    logger.exception("Margin simulation failed — rejecting order (fail-closed)")
+                    return OrderAckFactory.rejected(request, "Margin simulation error")
 
             order_id = str(uuid.uuid4())
             managed = ManagedOrder(order_id=order_id, request=request)
