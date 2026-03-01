@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Final Hardening (2026-03-01)
+
+Code-level hardening across 3 services — fixes production gaps discovered during M3 readiness review.
+
+#### Fixed
+- **Fill P&L fee passthrough** (brain): `fill_processing.py` was calling `realized_pnl()` without `fees=` param — PnL was gross, now net (SEBI-accurate)
+- **Kafka startup timing** (forge): Inline 3-retry loop extracted to `_kafka_connect()` with 5 retries + exponential backoff (total window: 23s). Prevents Kafka unavailability at boot from disabling event sourcing permanently
+
+#### Added
+- **ML outcome tracking** (brain): `MLSignalStrategy.on_tick()` now evaluates previous predictions via `ModelServer.record_outcome()` — deferred evaluation on next tick for the same symbol
+- **Worker Docker healthchecks** (rider + guru): Explicit compose healthchecks for Celery worker containers (30s interval, 10s timeout, 3 retries)
+
 ### Frontend Professional UI Rewrite v2 (2026-02-26)
 
 Complete UI layer rewrite — keeps data layer (stores, API, WebSocket), replaces all pages with shadcn/ui + professional trading components.

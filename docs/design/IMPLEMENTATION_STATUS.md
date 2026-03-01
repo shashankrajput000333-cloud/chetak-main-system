@@ -9,10 +9,10 @@
 | Metric | Value |
 |--------|-------|
 | **Version** | v2.3.0 (QCLAW Cavalry Edition) |
-| **Service Tests** | 760 unit (forge 246, brain 318, scout 46, arena 61, rider 89) + 69 integration = 829 |
+| **Service Tests** | 785 unit (forge 283, brain 343, scout 46, arena 61, rider 89) + 69 integration = 854 |
 | **Frontend Tests** | 467 (vitest, 49 files) — full page coverage |
 | **Package Tests** | 302 (10 packages: strategies 112, config-common 51, analytics-common 53, infra-common 17, projections 15, events 7, risk-common 23, models 5, features 12, broker-common 7) |
-| **Total Unit Tests** | 1,529 (verified by `scripts/ci-local.sh` in ~75s) |
+| **Total Unit Tests** | 1,595 (verified by `scripts/ci-local.sh` in ~75s) |
 | **Docker Containers** | 15 (all healthy) |
 | **Shared Packages** | 11 |
 | **Registered Strategies** | 11 (8 seeded by bootstrap, 3 newer: bollinger_breakout, rsi_adx_trend, vwap_momentum) |
@@ -82,6 +82,17 @@ Complete UI rewrite of the visor frontend — surgical approach keeping data lay
 - `GET/POST /api/v1/ml/status`, `/ml/drift/{id}`, `/ml/inference/{id}` — ML Dashboard (3 endpoints)
 - `POST /api/v1/chat/message`, `/chat/confirm/{id}`, `/chat/reject/{id}` — AI Chat SSE (multi-provider Claude/GPT)
 - Telegram bot (`messenger`) wired to forge AI chat API
+
+### Final Hardening (2026-03-01)
+
+Code-level fixes across 3 services for production gaps discovered during M3 readiness review:
+
+| Task | Service | What | Tests |
+|------|---------|------|-------|
+| Fill P&L fee passthrough | brain | `fill_processing.py` passes `fees=fill.fees` to `realized_pnl()` — PnL now net, not gross | 2 |
+| ML outcome tracking | brain | `MLSignalStrategy.on_tick()` evaluates previous predictions via `record_outcome()` (deferred 1-tick) | 5 |
+| Worker Docker healthchecks | rider/guru | Explicit compose healthchecks (30s interval, 10s timeout, 3 retries) | 0 |
+| Kafka startup timing | forge | `_kafka_connect()` extracted with 5 retries, exponential backoff, `initial_delay` param | 2 |
 
 ### M3 Live Trading Hardening (2026-02-28)
 
