@@ -90,6 +90,19 @@ class TestInstrumentMetadataCache:
         assert meta.market_cap_tier == ""
         assert meta.is_asm is False
 
+    async def test_get_with_no_redis_manager(self) -> None:
+        """When redis_manager is None, should return None gracefully."""
+        cache = InstrumentMetadataCache(redis_manager=None)
+        meta = await cache.get("NSE:RELIANCE")
+        assert meta is None
+
+    async def test_single_part_symbol_returns_none(self, mock_redis_manager) -> None:
+        """Symbol without exchange prefix cannot build valid Redis key."""
+        manager, _client = mock_redis_manager
+        cache = InstrumentMetadataCache(redis_manager=manager)
+        meta = await cache.get("RELIANCE")
+        assert meta is None
+
     async def test_bulk_warmup(self, mock_redis_manager) -> None:
         """Warmup preloads cache for a list of symbols."""
         manager, client = mock_redis_manager

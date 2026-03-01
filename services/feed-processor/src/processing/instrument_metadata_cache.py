@@ -81,7 +81,9 @@ class InstrumentMetadataCache:
                 exchange, sym = parts
                 redis_key = f"{_KEY_PREFIX}{exchange}:{sym}"
             else:
-                redis_key = f"{_KEY_PREFIX}:{symbol}"
+                # Symbol without exchange prefix — can't build valid key
+                logger.debug("Symbol missing exchange prefix: %s", symbol)
+                return None
 
             raw = await client.hgetall(redis_key)
             if not raw:
