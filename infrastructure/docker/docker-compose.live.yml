@@ -1,0 +1,22 @@
+# ===========================================================================
+# Live Trading Override
+# ===========================================================================
+# Use this ONLY when you are ready to send real orders to the broker.
+# Default docker-compose.yml uses paper mode (ENGINE_PAPER_MODE=true).
+#
+# Usage:
+#   docker compose -f infrastructure/docker/docker-compose.yml \
+#                  -f infrastructure/docker/docker-compose.live.yml up -d
+#
+# WARNING: This will send REAL orders with REAL money. Verify:
+#   1. Broker credentials in .env are correct
+#   2. Daily loss limit is set (ENGINE_DAILY_LOSS_LIMIT)
+#   3. Kill switch is accessible (Telegram /kill or API)
+#   4. Forward test passed for 2+ days in paper mode
+#   5. Run scripts/pre-live-check.sh before starting
+# ===========================================================================
+
+services:
+  brain:
+    environment:
+      ENGINE_PAPER_MODE: "false"

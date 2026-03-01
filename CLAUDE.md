@@ -115,6 +115,19 @@ bash scripts/bootstrap.sh --skip-market-data       # Skip synthetic OHLCV
 bash scripts/smoke-test-api.sh                     # Uses admin123 default
 bash scripts/smoke-test-api.sh --password <pw>     # Custom admin password
 
+# Pre-live readiness check (after docker compose up + bootstrap)
+bash scripts/pre-live-check.sh                     # Checks containers, endpoints, engine, Redis, DB, paper mode
+
+# Strategy deployment (list/create/enable/disable via forge API)
+bash scripts/deploy-strategy.sh --list                                     # List all strategies
+bash scripts/deploy-strategy.sh --type ema_crossover --symbols "NSE:RELIANCE,NSE:TCS" --budget 50000
+bash scripts/deploy-strategy.sh --enable <strategy_id>                     # Enable a strategy
+bash scripts/deploy-strategy.sh --disable <strategy_id>                    # Disable a strategy
+
+# Live trading (CAUTION: sends real orders)
+docker compose -f infrastructure/docker/docker-compose.yml \
+               -f infrastructure/docker/docker-compose.live.yml up -d brain
+
 # Lint
 ruff check services/ packages/
 mypy services/backend/src/
