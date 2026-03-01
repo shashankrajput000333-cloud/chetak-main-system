@@ -17,7 +17,7 @@ ruff check src/ tests/
 - **json_col** (`repositories/mapper.py`): Use `json_col(row, "field")` -- never inline `json.loads(row["x"]) if isinstance(...)`
 - **Protocols** (`order_lifecycle.py`): Use `DBPool`, `EventBus`, `PubSubChannel` -- never `Any` for infra deps
 - **Guard methods**: Kill-switch/algo/idempotency checks are private methods, not inline in `submit_order`
-- **Guard chain** (`submit_order`): kill_switch -> algo_id -> idempotency -> risk_layer3 -> risk_pipeline -> quantity > 0 -> wash_trade -> broker_rate_limit -> daily_loss_guard -> margin_simulator (derivatives only) -> broker routing. All guards return `OrderAck | None`.
+- **Guard chain** (`submit_order`): kill_switch -> algo_id -> idempotency -> risk_layer3 -> risk_pipeline -> quantity > 0 -> wash_trade -> broker_rate_limit -> daily_loss_guard -> margin_simulator -> broker routing. All guards return `OrderAck | None`.
 - **RiskLayer3** (`oms/guards/risk_layer3.py`): Daily limit, max value (Decimal), duplicate/lot/circuit checks delegated to `chetak-risk-common` shared implementations. Wired into `submit_order` -- do NOT remove.
 - **RiskLayer3 daily_count**: Incremented by `gateway.submit_order()` AFTER all guards pass, not inside `RiskLayer3.check()`. Prevents inflating count when downstream guards reject.
 - **Lifecycle from_state**: Always capture `prev_status = managed.status` BEFORE updating status, then pass correct `OrderStatus` to `lifecycle.transition()`.
@@ -40,6 +40,9 @@ ruff check src/ tests/
 - **BrokerRateLimiter** (`oms/guards/broker_rate_limiter.py`): Token-bucket per-broker rate limiter. Default limits loaded in `__init__`. Unknown brokers use fallback (5/s, 150/min). Wired after wash trade in guard chain.
 - **FillQualityScorer** (`oms/monitoring/fill_quality.py`): Rolling window fill quality per broker+symbol. When fill_rate=0, slippage/latency scores are 0 (not 100). Wired in `fill_tracker.record_fill()`.
 - **DailyLossGuard** (`oms/guards/daily_loss_guard.py`): Reads `engine:daily_pnl` from Redis DB 2 (written by brain every 5s). Fail-open on missing data or Redis errors. Fail-closed when confirmed loss exceeds `ENGINE_DAILY_LOSS_LIMIT` (default ₹50K). Wired after broker rate limiter in guard chain.
+- **MarginRates** (`oms/risk/margin_rates.py`): Pure-function rate lookup by (segment, product_type). `detect_segment()` uses regex `\d+(?:CE|PE)$` (not `endswith`). Dict-based with overrides for broker-specific rates.
+- **MarginSimulator FundsCache**: Constructor-injected (`funds_cache=self._funds_cache` in gateway). `max_margin` is dynamic: `available_capital × 0.80`. Without FundsCache, defaults to ₹25L × 0.80 = ₹20L.
+- **Margin guard covers all orders**: Gateway runs MarginSimulator for equity AND derivatives (not just CE/PE). Product type determines rate: EQ+CNC=100%, EQ+MIS=20%, FO/OPT+NRML=15%.
 
 ## Broker Execution Adapters
 
@@ -83,6 +86,7 @@ All 4 adapters in `oms/execution/adapters/` implement the `BrokerExecutionBase` 
 - **Broker `connected` = has_token AND available**: `brokers.py:list_brokers()` cross-references `request.app.state.broker_tokens` with `BrokerSelector.is_available`. A broker without a token in the store shows `connected: false` even if scoring metrics look healthy.
 - **Runtime broker credentials are in-memory**: `PUT /brokers/{name}/credentials` stores in `_runtime_broker_credentials` module dict — lost on restart. `_get_broker_credentials()` checks runtime dict first, then env vars. Future: persist to DB or vault.
 - **Instrument search uses raw pool**: `instruments.py` uses `request.app.state.pool.fetch()` directly (not a repository). ILIKE search on `symbol` and `name` columns in `instruments` table.
+- **OrderRequest.product_type**: Defaults to `ProductType.MIS`. All broker adapters read from the order. Engine publisher serializes it. OMS subscribers extract with MIS fallback.
 
 ## Frontend Integration Endpoints (added 5ec0a8f)
 
