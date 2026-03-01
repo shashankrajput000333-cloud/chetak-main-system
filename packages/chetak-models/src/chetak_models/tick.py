@@ -42,3 +42,13 @@ class NormalizedTick:
     broker: str = ""
     sequence: int = 0
     received_at: int = field(default_factory=lambda: int(time.time() * 1_000))
+
+    # ── Metadata fields (enriched by feed processor from InstrumentMetadataCache) ──
+    oi: int = 0                    # open interest (derivatives only)
+    prev_close: float = 0.0       # previous day close price
+    instrument_type: str = ""     # EQ, FUT, CE, PE (from instrument cache)
+    lot_size: int = 1             # contract/lot size
+    tick_size: float = 0.05       # minimum price increment
+    upper_circuit: float = 0.0    # upper circuit limit price (0 = no limit)
+    lower_circuit: float = 0.0    # lower circuit limit price (0 = no limit)
+    exchange: str = ""            # exchange segment: NSE, BSE, NFO, CDS, MCX

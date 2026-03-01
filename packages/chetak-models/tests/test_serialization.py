@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from decimal import Decimal
 
+import pytest
+
 from chetak_models import (
     NormalizedTick,
     OrderFill,
@@ -164,3 +166,54 @@ def test_normalized_tick_roundtrip() -> None:
     )
     assert restored.symbol == tick.symbol
     assert restored.price == tick.price
+
+
+class TestNormalizedTickMetadataFields:
+    """Verify 8 new metadata fields exist with correct defaults."""
+
+    def test_default_values(self) -> None:
+        tick = NormalizedTick(
+            symbol="NSE:RELIANCE",
+            timestamp=1707580800000,
+            price=2456.75,
+            volume=1234567,
+        )
+        assert tick.oi == 0
+        assert tick.prev_close == 0.0
+        assert tick.instrument_type == ""
+        assert tick.lot_size == 1
+        assert tick.tick_size == 0.05
+        assert tick.upper_circuit == 0.0
+        assert tick.lower_circuit == 0.0
+        assert tick.exchange == ""
+
+    def test_explicit_values_roundtrip(self) -> None:
+        tick = NormalizedTick(
+            symbol="NFO:NIFTY25MAR25000CE",
+            timestamp=1707580800000,
+            price=200.0,
+            volume=500000,
+            oi=12500000,
+            prev_close=185.0,
+            instrument_type="CE",
+            lot_size=50,
+            tick_size=0.05,
+            upper_circuit=0.0,
+            lower_circuit=0.0,
+            exchange="NFO",
+        )
+        assert tick.oi == 12500000
+        assert tick.prev_close == 185.0
+        assert tick.instrument_type == "CE"
+        assert tick.lot_size == 50
+        assert tick.exchange == "NFO"
+
+    def test_frozen_immutability(self) -> None:
+        tick = NormalizedTick(
+            symbol="NSE:TCS",
+            timestamp=1707580800000,
+            price=3500.0,
+            volume=100000,
+        )
+        with pytest.raises(AttributeError):
+            tick.oi = 999  # type: ignore[misc]
