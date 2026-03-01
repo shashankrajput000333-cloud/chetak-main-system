@@ -413,6 +413,7 @@ All documentation MUST use cavalry codenames (ADR-008). Quick reference:
 | Modify margin check | `oms/risk/margin_simulator.py` (forge) — shadow portfolio Greeks; called in `gateway.py:submit_order()` |
 | Modify engine logic | `services/` dir: `tick_evaluation.py`, `signal_service.py`, `fill_processing.py`, `strategy_lifecycle.py`, `position_recovery.py`. Facade: `engine.py` |
 | Add OMS guard | `oms/guards/` (new guard class) + `gateway.py:submit_order()` (insert in chain) + `tests/test_<guard>.py` |
+| Add durable event | Call `outbox_publisher.write(channel, payload)` from source + add `elif` branch in `main.py:_outbox_event_handler` |
 | Add background task | Follow `_write_oms_heartbeat()` pattern: async function + `asyncio.create_task()` in lifespan + cancel in shutdown |
 
 ## Context Loading Priority
