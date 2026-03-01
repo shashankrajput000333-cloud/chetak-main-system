@@ -64,7 +64,7 @@ services:
       KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
       KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
       KAFKA_LOG_RETENTION_HOURS: 1
-      CLUSTER_ID: chetak-test-cluster-001
+      CLUSTER_ID: Y2hldGFrLXRlc3QtMDAwMQ
     healthcheck:
       test: ["CMD-SHELL", "kafka-broker-api-versions --bootstrap-server localhost:9092 || exit 1"]
       interval: 5s

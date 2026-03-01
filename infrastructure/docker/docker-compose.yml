@@ -101,7 +101,7 @@ services:
       KAFKA_LOG_RETENTION_HOURS: 168
       KAFKA_LOG_SEGMENT_BYTES: 536870912
       KAFKA_COMPRESSION_TYPE: lz4
-      CLUSTER_ID: ${KAFKA_CLUSTER_ID:-chetak-dev-cluster-001}
+      CLUSTER_ID: ${KAFKA_CLUSTER_ID:-Y2hldGFrLWRldi0tMDAwMQ}
     volumes:
       - herald-data:/var/lib/kafka/data
     healthcheck:
