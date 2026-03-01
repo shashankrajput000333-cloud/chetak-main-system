@@ -11,8 +11,8 @@
 | **Version** | v2.3.0 (QCLAW Cavalry Edition) |
 | **Service Tests** | 785 unit (forge 283, brain 343, scout 46, arena 61, rider 89) + 69 integration = 854 |
 | **Frontend Tests** | 467 (vitest, 49 files) — full page coverage |
-| **Package Tests** | 302 (10 packages: strategies 112, config-common 51, analytics-common 53, infra-common 17, projections 15, events 7, risk-common 23, models 5, features 12, broker-common 7) |
-| **Total Unit Tests** | 1,595 (verified by `scripts/ci-local.sh` in ~75s) |
+| **Package Tests** | 306 (10 packages: strategies 112, config-common 51, analytics-common 57, infra-common 17, projections 15, events 7, risk-common 23, models 5, features 12, broker-common 7) |
+| **Total Unit Tests** | 1,599 (verified by `scripts/ci-local.sh` in ~75s) |
 | **Docker Containers** | 15 (all healthy) |
 | **Shared Packages** | 11 |
 | **Registered Strategies** | 11 (8 seeded by bootstrap, 3 newer: bollinger_breakout, rsi_adx_trend, vwap_momentum) |
