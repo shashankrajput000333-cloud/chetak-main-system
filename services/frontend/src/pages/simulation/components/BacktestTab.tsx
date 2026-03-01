@@ -58,7 +58,7 @@ export default function BacktestTab() {
         { label: "Sharpe Ratio", value: m?.sharpe_ratio?.toFixed(2) ?? "—" },
         { label: "Sortino Ratio", value: m?.sortino_ratio?.toFixed(2) ?? "—" },
         { label: "Max Drawdown %", value: m?.max_drawdown != null ? `${m.max_drawdown.toFixed(2)}%` : "—" },
-        { label: "Win Rate %", value: m?.win_rate != null ? `${(m.win_rate * 100).toFixed(1)}%` : "—" },
+        { label: "Win Rate %", value: m?.win_rate != null ? `${m.win_rate.toFixed(1)}%` : "—" },
         { label: "Total Trades", value: String(m?.total_trades ?? "—") },
         { label: "Profit Factor", value: m?.profit_factor?.toFixed(2) ?? "—" },
         { label: "Net P&L", value: m?.total_pnl != null ? `₹${m.total_pnl.toFixed(2)}` : "—", pnl: m?.total_pnl },

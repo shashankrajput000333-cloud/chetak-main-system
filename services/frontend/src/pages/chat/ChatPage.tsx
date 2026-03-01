@@ -32,6 +32,7 @@ import {
 } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { formatINR, formatISTTime } from "@/lib/formatters";
+import api from "@/api/client";
 import { chatApi } from "@/api/endpoints/chat";
 import type {
   ChatMessage,
@@ -590,16 +591,13 @@ export default function ChatPage() {
     inputRef.current?.focus();
   }, []);
 
-  // Check backend connectivity on mount
+  // Check backend connectivity on mount (HEAD request — no conversation side-effects)
   useEffect(() => {
     let cancelled = false;
     async function check() {
       try {
-        const { data } = await chatApi.sendMessage({
-          message: "__ping__",
-          provider: "claude",
-        });
-        if (!cancelled) setConnectionStatus(data ? "connected" : "demo");
+        await api.head("/chat/message");
+        if (!cancelled) setConnectionStatus("connected");
       } catch {
         if (!cancelled) setConnectionStatus("demo");
       }
