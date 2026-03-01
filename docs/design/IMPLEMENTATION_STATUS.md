@@ -9,10 +9,10 @@
 | Metric | Value |
 |--------|-------|
 | **Version** | v2.3.0 (QCLAW Cavalry Edition) |
-| **Service Tests** | 785 unit (forge 283, brain 343, scout 46, arena 61, rider 89) + 69 integration = 854 |
+| **Service Tests** | 811 unit (forge 309, brain 343, scout 46, arena 61, rider 89) + 69 integration = 880 |
 | **Frontend Tests** | 467 (vitest, 49 files) — full page coverage |
 | **Package Tests** | 306 (10 packages: strategies 112, config-common 51, analytics-common 57, infra-common 17, projections 15, events 7, risk-common 23, models 5, features 12, broker-common 7) |
-| **Total Unit Tests** | 1,599 (verified by `scripts/ci-local.sh` in ~75s) |
+| **Total Unit Tests** | 1,625 (verified by `scripts/ci-local.sh` in ~113s) |
 | **Docker Containers** | 15 (all healthy) |
 | **Shared Packages** | 11 |
 | **Registered Strategies** | 11 (8 seeded by bootstrap, 3 newer: bollinger_breakout, rsi_adx_trend, vwap_momentum) |
@@ -93,6 +93,23 @@ Code-level fixes across 3 services for production gaps discovered during M3 read
 | ML outcome tracking | brain | `MLSignalStrategy.on_tick()` evaluates previous predictions via `record_outcome()` (deferred 1-tick) | 5 |
 | Worker Docker healthchecks | rider/guru | Explicit compose healthchecks (30s interval, 10s timeout, 3 retries) | 0 |
 | Kafka startup timing | forge | `_kafka_connect()` extracted with 5 retries, exponential backoff, `initial_delay` param | 2 |
+
+### Margin Simulator Real Data + ProductType (2026-03-01)
+
+Replace hardcoded margin limits with real broker fund data via FundsCache, extend margin checking to equity orders with segment+product-type-aware rates, wire `ProductType` through the full order pipeline. SOLID: SRP (`margin_rates.py`), DIP (FundsCache injection), OCP (rate overrides).
+
+| Task | Service | What | Tests |
+|------|---------|------|-------|
+| Add `product_type` to OrderRequest | chetak-models | `ProductType` field (MIS/CNC/NRML) with MIS default on frozen dataclass | 0 (serialization test updated) |
+| Create `margin_rates.py` | forge | Pure-function rate lookup: `detect_segment()` (regex), `get_margin_rate()` (dict), `MarginRate` dataclass | 13 |
+| Rewrite MarginSimulator | forge | FundsCache injection, dynamic `max_margin`, segment-aware rates, equity coverage, zero equity Greeks | 13 |
+| Gateway + pipeline wiring | forge + brain | FundsCache→MarginSimulator, guard extended to all orders, engine publisher sends `product_type`, both subscribers extract it | 0 (existing tests cover) |
+| Broker adapters | forge | All 4 adapters read `req.product_type.value` instead of hardcoding MIS | 0 (existing tests cover) |
+| Doc updates | forge | Backend CLAUDE.md updated with MarginRates, FundsCache, ProductType notes | 0 |
+
+**New files**: `oms/risk/margin_rates.py`, `tests/test_margin_rates.py`, `tests/test_margin_simulator.py`
+**Modified files**: `order.py`, `margin_simulator.py`, `gateway.py`, `order_publisher.py`, `redis_order_subscriber.py`, `stream_order_subscriber.py`, 4 broker adapters, `services/backend/CLAUDE.md`
+**Margin rate table**: EQ+CNC=100%, EQ+MIS=20%, EQ+NRML=100%, FO+MIS=10%, FO+NRML=15%, OPT+MIS=15%, OPT+NRML=15%
 
 ### M3 Live Trading Hardening (2026-02-28)
 

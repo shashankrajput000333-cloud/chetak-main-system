@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Margin Simulator Real Data + ProductType (2026-03-01)
+
+Replace hardcoded margin limits with real broker fund data, extend margin checking to equity orders, and wire `ProductType` through the full order pipeline.
+
+#### Added
+- **`margin_rates.py`** (forge): Pure-function margin rate lookup by (segment, product_type). `detect_segment()` uses regex (not `endswith`) to avoid false matches (e.g. RELIANCE). Dict-based rates with overrides parameter (OCP). 13 tests.
+- **MarginSimulator rewrite** (forge): Constructor-injected FundsCache (DIP), dynamic `max_margin` property (`available_capital × 0.80`), segment-aware rates via `margin_rates.py` (SRP). Equity orders now get capital adequacy checks. 13 tests (previously zero).
+- **`OrderRequest.product_type`** (chetak-models): `ProductType` field (MIS/CNC/NRML) with `MIS` default for backward compatibility. All 20+ existing call sites unchanged.
+- **Product type pipeline wiring** (brain→forge): Engine publisher serializes `product_type`, both OMS subscribers (Redis + Streams) extract it with MIS fallback.
+
+#### Changed
+- **Margin guard extended to all orders** (forge): Gateway runs MarginSimulator for equity AND derivatives (removed `endswith("CE"/"PE")` filter). Product type determines rate: EQ+CNC=100%, EQ+MIS=20%, FO/OPT+NRML=15%.
+- **Hardcoded limits replaced** (forge): `MAX_GLOBAL_MARGIN` and `MAX_PORTFOLIO_DELTA` replaced with dynamic `MarginSimulator.max_margin` (from FundsCache) and `MarginSimulator.max_portfolio_delta`.
+- **Broker adapters use `product_type`** (forge): All 4 adapters (Fyers, Zerodha, Shoonya, Upstox) read `req.product_type.value` instead of hardcoding `"MIS"`. Backward compatible via `hasattr` guard.
+
 ### Final Hardening (2026-03-01)
 
 Code-level hardening across 3 services — fixes production gaps discovered during M3 readiness review.
