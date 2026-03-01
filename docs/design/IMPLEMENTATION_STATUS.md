@@ -153,12 +153,13 @@ All blocking issues for a single paper trading day resolved:
 - **P1 (8 fixes)**: Ack queue, fill guards, idempotency, kill switch sync, EventPublisher durability, kill switch cancel, heartbeat
 - **P2 (9 fixes)**: Timeouts (Redis 5s, Kafka 10s), circuit breaker metrics, position recovery PnL warning, transactional pipelines, DLQ offset fix, EOD published-vs-filled, shutdown safety, cancel ack channel
 
-**Remaining P2** (3 architecture items deferred to M2 load testing):
-- C-02: Kafka secondary overflow buffer (1 hour)
-- H-01: gRPC backpressure queued model (1 hour)
-- H-07: Kafka-first write pattern (2 hours, M3 architecture decision)
+**Remaining P2** (deferred architecture items):
+- C-02: Kafka secondary overflow buffer — ACCEPT for M3 (volume <100 ticks/s)
+- C-08: Redis Streams transport — FIXED (opt-in via `ENGINE_ORDER_TRANSPORT=stream`, commit 2a4df60)
+- H-01: gRPC backpressure queued model — ACCEPT for M3 (per-subscriber drop at low volume)
+- H-07: Kafka-first write — ACCEPT (dual audit path via order_lifecycle covers gap)
 
-**P3**: Tracked for M3 — see `FORENSIC_AUDIT_2026-02-24.md` priority matrix.
+**Forensic Audit: CLOSED (2026-03-01)** — 22 fixed, 19 accepted with documented risk rationale, 0 blocking. See `FORENSIC_AUDIT_2026-02-24.md` Resolution Status section.
 
 ### End-to-End Deep Review (2026-02-22)
 
