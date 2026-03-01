@@ -18,6 +18,7 @@ import asyncio
 import time
 
 import numpy as np
+
 from chetak_config_common.logging import configure_logging, get_logger
 from chetak_infra_common import IdentityService, RedisManager
 from chetak_strategies.regime import RegimeDetector

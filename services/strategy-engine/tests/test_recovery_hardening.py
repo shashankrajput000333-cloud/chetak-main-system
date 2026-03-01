@@ -7,12 +7,9 @@ Covers:
 """
 from __future__ import annotations
 
-import datetime as _dt
 import time
 from decimal import Decimal
-from unittest.mock import AsyncMock, MagicMock, patch
-
-import pytest
+from unittest.mock import AsyncMock
 
 from src.positions.position_manager import PositionManager
 from src.services.position_recovery import PositionRecoveryService
