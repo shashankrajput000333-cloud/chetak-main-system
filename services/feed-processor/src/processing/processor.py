@@ -47,6 +47,15 @@ from .dispatcher import TieredDispatcher
 
 logger = logging.getLogger(__name__)
 
+# Regime-to-multiplier mapping: scale deviation thresholds during volatile regimes
+_REGIME_MULTIPLIERS: dict[str, float] = {
+    "low_vol_range": 1.0,
+    "high_vol_range": 1.5,
+    "trending_up": 1.2,
+    "trending_down": 1.2,
+    "crisis": 2.0,
+}
+
 
 class OptimizedFeedProcessor:
     """Top-level orchestrator for the Market Data Feed Processor (Pod 4).
