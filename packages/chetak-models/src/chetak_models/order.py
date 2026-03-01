@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from decimal import Decimal
 
-from chetak_models.enums import OrderSide, OrderType
+from chetak_models.enums import OrderSide, OrderType, ProductType
 
 
 @dataclass(slots=True, frozen=True)
@@ -25,6 +25,7 @@ class OrderRequest:
     idempotency_key: str = ""  # unique key for OMS deduplication (uuid4)
     tag: str = ""  # user-defined tracking tag
     algo_id: str = "LEGACY_MANUAL"  # SEBI compliance: link to algo_registry
+    product_type: ProductType = ProductType.MIS  # MIS=intraday, CNC=delivery, NRML=overnight F&O
 
 
 @dataclass(slots=True, frozen=True)

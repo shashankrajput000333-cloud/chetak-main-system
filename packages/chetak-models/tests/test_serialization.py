@@ -11,6 +11,7 @@ from chetak_models import (
     OrderRequest,
     OrderSide,
     OrderType,
+    ProductType,
 )
 
 D = Decimal
@@ -27,6 +28,7 @@ def test_order_request_roundtrip() -> None:
         order_type=OrderType.MARKET,
         broker_id="fyers",
         idempotency_key="uuid-123",
+        product_type=ProductType.CNC,
     )
     # Simulate orjson.dumps/loads: enums and Decimals become strings
     data = {
@@ -38,9 +40,11 @@ def test_order_request_roundtrip() -> None:
         "order_type": req.order_type.value,
         "broker_id": req.broker_id,
         "idempotency_key": req.idempotency_key,
+        "product_type": req.product_type.value,
     }
     json_str = json.dumps(data)
     loaded = json.loads(json_str)
+    assert loaded["product_type"] == "CNC"
     restored = OrderRequest(
         strategy_id=loaded["strategy_id"],
         symbol=loaded["symbol"],
@@ -50,10 +54,12 @@ def test_order_request_roundtrip() -> None:
         order_type=OrderType(loaded["order_type"]),
         broker_id=loaded.get("broker_id", ""),
         idempotency_key=loaded.get("idempotency_key", ""),
+        product_type=ProductType(loaded.get("product_type", "MIS")),
     )
     assert restored.strategy_id == req.strategy_id
     assert restored.side == req.side
     assert restored.price == req.price
+    assert restored.product_type == ProductType.CNC
 
 
 def test_order_fill_roundtrip() -> None:
