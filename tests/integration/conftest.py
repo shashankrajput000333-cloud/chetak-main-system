@@ -19,13 +19,13 @@ Usage:
 """
 from __future__ import annotations
 
-import asyncio
 import os
+from collections.abc import AsyncGenerator
 from pathlib import Path
-from typing import AsyncGenerator
 
 import asyncpg
 import pytest
+import pytest_asyncio
 
 # ---------------------------------------------------------------------------
 # Connection defaults (match docker-compose.test.yml)
@@ -131,14 +131,6 @@ async def _teardown_schema(pool: asyncpg.Pool) -> None:
 
 
 @pytest.fixture(scope="session")
-def event_loop():
-    """Session-scoped event loop for asyncio tests."""
-    loop = asyncio.new_event_loop()
-    yield loop
-    loop.close()
-
-
-@pytest.fixture(scope="session")
 def db_dsn() -> str:
     return os.getenv("TEST_DATABASE_URL", _DEFAULT_DSN)
 
@@ -153,7 +145,7 @@ def kafka_bootstrap() -> str:
     return os.getenv("TEST_KAFKA_BOOTSTRAP", "localhost:19092")
 
 
-@pytest.fixture(scope="session")
+@pytest_asyncio.fixture(scope="session", loop_scope="session")
 async def db_pool(db_dsn: str) -> AsyncGenerator[asyncpg.Pool, None]:
     """Create a session-scoped asyncpg pool and apply the full schema.
 
@@ -173,7 +165,7 @@ async def db_pool(db_dsn: str) -> AsyncGenerator[asyncpg.Pool, None]:
         await pool.close()
 
 
-@pytest.fixture(scope="session")
+@pytest_asyncio.fixture(scope="session", loop_scope="session")
 async def redis_client(redis_url: str):
     """Session-scoped Redis client for integration tests."""
     try:
@@ -194,14 +186,14 @@ async def redis_client(redis_url: str):
         await client.aclose()
 
 
-@pytest.fixture()
+@pytest_asyncio.fixture(loop_scope="session")
 async def clean_redis(redis_client):
     """Per-test fixture that flushes the test Redis DB before each test."""
     await redis_client.flushdb()
     return redis_client
 
 
-@pytest.fixture(scope="session")
+@pytest_asyncio.fixture(scope="session", loop_scope="session")
 async def kafka_producer(kafka_bootstrap: str):
     """Session-scoped Kafka producer for integration tests."""
     try:
@@ -225,7 +217,7 @@ async def kafka_producer(kafka_bootstrap: str):
         await producer.stop()
 
 
-@pytest.fixture(scope="session")
+@pytest_asyncio.fixture(scope="session", loop_scope="session")
 async def kafka_consumer_factory(kafka_bootstrap: str):
     """Factory fixture to create short-lived Kafka consumers for test assertions."""
     consumers = []
@@ -259,7 +251,7 @@ async def kafka_consumer_factory(kafka_bootstrap: str):
 # ---------------------------------------------------------------------------
 
 
-@pytest.fixture()
+@pytest_asyncio.fixture(loop_scope="session")
 async def conn(db_pool: asyncpg.Pool) -> AsyncGenerator[asyncpg.Connection, None]:
     """Provide a connection wrapped in a transaction that is always rolled back.
 
