@@ -10,28 +10,33 @@
 
 ---
 
-## Task 1: OrderPlacedEvent Outbox Wiring
+## Task 1: OrderPlacedEvent Outbox Wiring (SOLID-Compliant)
 
-**Why:** `_fire_order_placed_event()` in gateway.py (line 868) uses `asyncio.create_task()` — fire-and-forget. If Kafka is down, the event is lost. The lifecycle path (`order_lifecycle.py:151`) already covers audit via `order-events` Kafka topic, but adding OrderPlacedEvent to the outbox makes ALL event types durable. Small change, high confidence.
+**Why:** `_fire_order_placed_event()` in gateway.py (line 868) uses `asyncio.create_task()` — fire-and-forget. If Kafka is down, the event is lost. The lifecycle path (`order_lifecycle.py:151`) already covers audit via `order-events` Kafka topic, but adding OrderPlacedEvent to the outbox makes ALL event types durable.
+
+**SOLID Design:**
+- **SRP**: Gateway delegates outbox writes to `OutboxPublisher` (already exists) — no raw SQL in gateway.
+- **OCP**: `OutboxPublisher.register_channel()` already supports new channels without modification. We add a symmetric `write()` method for inserting rows, keeping the class open for extension.
+- **DIP**: Gateway depends on `OutboxPublisher` (abstraction), not `asyncpg.Pool` (concrete). Follows existing `set_redis_manager()` pattern.
+- **Chain of Responsibility**: The outbox sweep handler chain (`redis` → `kafka` → `event_publisher`) already sweeps OrderPlacedEvent rows because the `event_publisher` handler reconstructs events from payload. We just need it to handle `order_placed` event type alongside `order_fill`.
 
 **Files:**
-- Modify: `services/backend/src/oms/gateway.py:868-905`
-- Modify: `services/backend/src/oms/lifecycle/fill_tracker.py:291-311` (reference pattern only — DO NOT change)
+- Modify: `services/backend/src/oms/lifecycle/outbox_publisher.py:38` (add `write()` method)
+- Modify: `services/backend/src/oms/gateway.py:61-93,868-905` (inject OutboxPublisher, delegate to it)
+- Modify: `services/backend/src/main.py:542-564` (update event_publisher outbox handler to handle order_placed events)
 - Test: `services/backend/tests/test_order_placed_outbox.py` (new)
 
 ### Step 1: Write the failing test
 
 ```python
 # services/backend/tests/test_order_placed_outbox.py
-"""Tests for OrderPlacedEvent outbox durability."""
+"""Tests for OrderPlacedEvent outbox durability (SOLID-compliant)."""
 from __future__ import annotations
 
 from decimal import Decimal
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-
-from src.oms.gateway import LocalOMSGateway
 
 
 def _make_request(symbol: str = "NSE:RELIANCE", qty: int = 10):
@@ -47,91 +52,168 @@ def _make_request(symbol: str = "NSE:RELIANCE", qty: int = 10):
     )
 
 
-@pytest.mark.asyncio
-async def test_order_placed_writes_outbox_row() -> None:
-    """OrderPlacedEvent is persisted to fills_outbox for durable delivery."""
-    gateway = LocalOMSGateway()
+class TestOutboxPublisherWrite:
+    """OutboxPublisher.write() inserts a row for at-least-once delivery."""
 
-    # Mock DB pool for outbox insert
-    mock_conn = AsyncMock()
-    mock_conn.execute = AsyncMock()
-    mock_pool = AsyncMock()
-    mock_pool.acquire = MagicMock(return_value=AsyncMock(
-        __aenter__=AsyncMock(return_value=mock_conn),
-        __aexit__=AsyncMock(return_value=False),
-    ))
-    gateway._db_pool = mock_pool
+    @pytest.mark.asyncio
+    async def test_write_inserts_row(self) -> None:
+        """write() persists a row to fills_outbox."""
+        from src.oms.lifecycle.outbox_publisher import OutboxPublisher
 
-    # Mock event publisher (should NOT be called directly anymore)
-    mock_ep = AsyncMock()
-    mock_ep.publish = AsyncMock()
-    gateway._event_publisher = mock_ep
+        mock_conn = AsyncMock()
+        mock_conn.execute = AsyncMock()
+        mock_pool = AsyncMock()
+        mock_pool.acquire = MagicMock(return_value=AsyncMock(
+            __aenter__=AsyncMock(return_value=mock_conn),
+            __aexit__=AsyncMock(return_value=False),
+        ))
 
-    request = _make_request()
-    ack = await gateway.submit_order(request)
+        pub = OutboxPublisher()
+        pub.set_db_pool(mock_pool)
 
-    assert ack.status == "accepted"
+        await pub.write("event_publisher", '{"event":"order_placed","order_id":"abc"}')
 
-    # Verify outbox INSERT was called with event_publisher channel
-    outbox_calls = [
-        c for c in mock_conn.execute.await_args_list
-        if "fills_outbox" in str(c) or "orders_outbox" in str(c)
-    ]
-    # At least one outbox insert for the OrderPlacedEvent
-    assert len(outbox_calls) >= 1, "Expected outbox INSERT for OrderPlacedEvent"
+        mock_conn.execute.assert_awaited_once()
+        call_args = mock_conn.execute.call_args
+        assert "fills_outbox" in call_args[0][0]
+        assert call_args[0][1] == "event_publisher"
+
+    @pytest.mark.asyncio
+    async def test_write_without_pool_is_noop(self) -> None:
+        """write() without DB pool returns False (no crash)."""
+        from src.oms.lifecycle.outbox_publisher import OutboxPublisher
+
+        pub = OutboxPublisher()
+        result = await pub.write("event_publisher", '{"test":1}')
+        assert result is False
+
+    @pytest.mark.asyncio
+    async def test_write_db_error_returns_false(self) -> None:
+        """write() returns False on DB error (caller decides fallback)."""
+        from src.oms.lifecycle.outbox_publisher import OutboxPublisher
+
+        mock_conn = AsyncMock()
+        mock_conn.execute = AsyncMock(side_effect=RuntimeError("DB down"))
+        mock_pool = AsyncMock()
+        mock_pool.acquire = MagicMock(return_value=AsyncMock(
+            __aenter__=AsyncMock(return_value=mock_conn),
+            __aexit__=AsyncMock(return_value=False),
+        ))
+
+        pub = OutboxPublisher()
+        pub.set_db_pool(mock_pool)
+
+        result = await pub.write("event_publisher", '{"test":1}')
+        assert result is False
 
 
-@pytest.mark.asyncio
-async def test_order_placed_outbox_skipped_without_db() -> None:
-    """Without DB pool, falls back to fire-and-forget (no crash)."""
-    gateway = LocalOMSGateway()
-    gateway._db_pool = None
+class TestGatewayOutboxDelegation:
+    """Gateway delegates OrderPlacedEvent to OutboxPublisher."""
 
-    mock_ep = AsyncMock()
-    mock_ep.publish = AsyncMock()
-    gateway._event_publisher = mock_ep
+    @pytest.mark.asyncio
+    async def test_order_placed_delegates_to_outbox(self) -> None:
+        """submit_order() calls outbox_publisher.write() for OrderPlacedEvent."""
+        from src.oms.gateway import LocalOMSGateway
 
-    request = _make_request()
-    ack = await gateway.submit_order(request)
+        gateway = LocalOMSGateway()
+        mock_outbox = AsyncMock()
+        mock_outbox.write = AsyncMock(return_value=True)
+        gateway._outbox_publisher = mock_outbox
+        gateway._event_publisher = AsyncMock()
 
-    assert ack.status == "accepted"
-    # Fire-and-forget still fires via asyncio.create_task
-    # (no outbox, but no crash either)
+        request = _make_request()
+        ack = await gateway.submit_order(request)
 
+        assert ack.status == "accepted"
+        # Give the fire-and-forget task a chance to run
+        import asyncio
+        await asyncio.sleep(0.05)
+        mock_outbox.write.assert_awaited_once()
 
-@pytest.mark.asyncio
-async def test_order_placed_outbox_error_does_not_block_order() -> None:
-    """Outbox insert failure must not block the order submission."""
-    gateway = LocalOMSGateway()
+    @pytest.mark.asyncio
+    async def test_order_accepted_even_if_outbox_fails(self) -> None:
+        """Outbox failure does not block order acceptance."""
+        from src.oms.gateway import LocalOMSGateway
 
-    mock_conn = AsyncMock()
-    mock_conn.execute = AsyncMock(side_effect=RuntimeError("DB connection lost"))
-    mock_pool = AsyncMock()
-    mock_pool.acquire = MagicMock(return_value=AsyncMock(
-        __aenter__=AsyncMock(return_value=mock_conn),
-        __aexit__=AsyncMock(return_value=False),
-    ))
-    gateway._db_pool = mock_pool
-    gateway._event_publisher = AsyncMock()
+        gateway = LocalOMSGateway()
+        mock_outbox = AsyncMock()
+        mock_outbox.write = AsyncMock(return_value=False)  # DB down
+        gateway._outbox_publisher = mock_outbox
+        gateway._event_publisher = AsyncMock()
 
-    request = _make_request()
-    # Order must still succeed even if outbox insert fails
-    ack = await gateway.submit_order(request)
-    assert ack.status == "accepted"
+        request = _make_request()
+        ack = await gateway.submit_order(request)
+        assert ack.status == "accepted"
+
+    @pytest.mark.asyncio
+    async def test_no_outbox_falls_back_to_direct_publish(self) -> None:
+        """Without OutboxPublisher, fire-and-forget still works."""
+        from src.oms.gateway import LocalOMSGateway
+
+        gateway = LocalOMSGateway()
+        gateway._outbox_publisher = None
+        mock_ep = AsyncMock()
+        mock_ep.publish = AsyncMock()
+        gateway._event_publisher = mock_ep
+
+        request = _make_request()
+        ack = await gateway.submit_order(request)
+        assert ack.status == "accepted"
 ```
 
 ### Step 2: Run test to verify it fails
 
 Run: `cd services/backend && python -m pytest tests/test_order_placed_outbox.py -v`
-Expected: FAIL — no outbox insert logic exists in gateway
+Expected: FAIL — `OutboxPublisher` has no `write()` method, gateway has no `_outbox_publisher`
 
-### Step 3: Write implementation
+### Step 3a: Add `write()` to OutboxPublisher (OCP)
 
-Modify `services/backend/src/oms/gateway.py`. Replace the `_fire_order_placed_event` method (lines 868-905) to add outbox persistence alongside the fire-and-forget path:
+In `services/backend/src/oms/lifecycle/outbox_publisher.py`, add after `set_db_pool()` (line 36):
+
+```python
+    async def write(self, channel: str, payload: str) -> bool:
+        """Insert a single outbox row for at-least-once delivery.
+
+        Returns True on success, False on failure (caller decides fallback).
+        """
+        if self._db_pool is None:
+            return False
+        try:
+            async with self._db_pool.acquire() as conn:
+                await conn.execute(
+                    "INSERT INTO fills_outbox (channel, payload) VALUES ($1, $2)",
+                    channel,
+                    payload,
+                )
+            return True
+        except Exception:
+            logger.warning("Outbox write failed for channel=%s", channel, exc_info=True)
+            return False
+```
+
+### Step 3b: Inject OutboxPublisher into gateway (DIP)
+
+In `services/backend/src/oms/gateway.py`:
+
+**Add to `__init__`** (after `self._redis_manager = None`, around line 87):
+
+```python
+        self._outbox_publisher = None  # Set via set_outbox_publisher()
+```
+
+**Add setter method** (after `set_redis_manager`):
+
+```python
+    def set_outbox_publisher(self, outbox_publisher) -> None:
+        """Inject OutboxPublisher for durable event delivery."""
+        self._outbox_publisher = outbox_publisher
+```
+
+**Replace `_persist_and_publish_order_event` approach** — modify `_fire_order_placed_event` (line 868) to delegate to OutboxPublisher:
 
 ```python
     def _fire_order_placed_event(self, order_id: str, request: OrderRequest) -> None:
-        """Persist OrderPlacedEvent to outbox for durable delivery, with fire-and-forget fallback."""
+        """Persist OrderPlacedEvent to outbox + fire-and-forget direct publish."""
         if self._event_publisher is None:
             return
         event = OrderPlacedEvent(
@@ -149,86 +231,103 @@ Modify `services/backend/src/oms/gateway.py`. Replace the `_fire_order_placed_ev
             broker=getattr(request, "broker_id", None),
         )
         asyncio.create_task(
-            self._persist_and_publish_order_event(order_id, event),
+            self._durable_publish_order_event(order_id, event),
             name=f"event-publish-{order_id}",
         )
 
-    async def _persist_and_publish_order_event(self, order_id: str, event: Any) -> None:
-        """Persist to outbox (if DB available) then publish. Errors swallowed."""
-        # 1. Try outbox insert for durable delivery
-        if self._db_pool is not None:
-            try:
-                import orjson
-                payload = orjson.dumps({
-                    "event": "order_placed",
-                    "order_id": order_id,
-                    "symbol": event.symbol,
-                    "side": event.side,
-                    "quantity": event.quantity,
-                    "price": event.price,
-                    "algo_id": event.algo_id,
-                    "strategy_id": event.strategy_id,
-                }).decode()
-                async with self._db_pool.acquire() as conn:
-                    await conn.execute(
-                        "INSERT INTO fills_outbox (channel, payload) VALUES ($1, $2)",
-                        "event_publisher",
-                        payload,
-                    )
-            except Exception:
-                logger.warning(
-                    "Outbox insert failed for OrderPlacedEvent %s — falling through to direct publish",
-                    order_id, exc_info=True,
-                )
+    async def _durable_publish_order_event(self, order_id: str, event: Any) -> None:
+        """Write to outbox (durable) then direct publish (belt-and-suspenders)."""
+        # 1. Outbox for at-least-once delivery (SRP: delegated to OutboxPublisher)
+        if self._outbox_publisher is not None:
+            import orjson
+            payload = orjson.dumps({
+                "event": "order_placed",
+                "order_id": order_id,
+                "symbol": event.symbol,
+                "side": event.side,
+                "quantity": event.quantity,
+                "price": event.price,
+                "algo_id": event.algo_id,
+                "strategy_id": event.strategy_id,
+            }).decode()
+            await self._outbox_publisher.write("event_publisher", payload)
 
-        # 2. Also try direct publish (belt-and-suspenders)
+        # 2. Direct publish (immediate, best-effort)
         await self._safe_publish_event(event)
 ```
 
-Add `_db_pool` attribute to `__init__` if not already present (around line 76):
+### Step 3c: Update outbox event_publisher handler in main.py
+
+In `services/backend/src/main.py`, update the `_outbox_event_handler` (around line 546) to handle BOTH `order_fill` and `order_placed` event types:
 
 ```python
-        self._db_pool = None  # Set via set_db_pool() for outbox writes
+                async def _outbox_event_handler(payload: str) -> None:
+                    import orjson as _orjson
+                    data = _orjson.loads(payload)
+                    event_type = data.get("event", "order_fill")
+
+                    if event_type == "order_placed":
+                        placed_event = OrderPlacedEvent(
+                            event_id="",
+                            timestamp=0,
+                            order_id=data.get("order_id", ""),
+                            symbol=data.get("symbol", ""),
+                            user_id="",
+                            algo_id=data.get("algo_id", ""),
+                            side=data.get("side", ""),
+                            quantity=float(data.get("quantity", 0)),
+                            price=float(data.get("price", 0)),
+                            order_type="MARKET",
+                            strategy_id=data.get("strategy_id", ""),
+                        )
+                        await _ep.publish(placed_event)
+                    else:
+                        fill_event = OrderFilledEvent(
+                            event_id="",
+                            timestamp=0,
+                            order_id=data.get("order_id", ""),
+                            symbol=data.get("symbol", ""),
+                            user_id="",
+                            side=data.get("side", ""),
+                            fill_quantity=float(data.get("fill_qty", 0)),
+                            fill_price=float(data.get("fill_price", 0)),
+                            fill_id=data.get("broker_fill_id", ""),
+                            is_partial=False,
+                            remaining_quantity=0.0,
+                        )
+                        await _ep.publish(fill_event)
 ```
 
-Add setter method (after `set_redis_manager`):
+Also wire the OutboxPublisher to gateway. After outbox publisher creation (around line 520), add:
 
 ```python
-    def set_db_pool(self, pool) -> None:
-        """Inject DB pool for outbox writes."""
-        self._db_pool = pool
+        oms_gateway.set_outbox_publisher(outbox_publisher)
 ```
 
-### Step 4: Wire DB pool in main.py lifespan
-
-In `services/backend/src/main.py`, after `oms_gateway.set_redis_manager(redis)` (around line 475), add:
-
-```python
-    if db is not None:
-        oms_gateway.set_db_pool(db.pool)
-```
-
-### Step 5: Run test to verify it passes
+### Step 4: Run test to verify it passes
 
 Run: `cd services/backend && python -m pytest tests/test_order_placed_outbox.py -v`
-Expected: 3 passed
+Expected: 6 passed
 
-### Step 6: Run full backend tests
+### Step 5: Run full backend tests
 
 Run: `cd services/backend && python -m pytest tests/ -v`
-Expected: 266 passed (263 existing + 3 new)
+Expected: 269 passed (263 existing + 6 new)
 
-### Step 7: Commit
+### Step 6: Commit
 
 ```bash
-git add services/backend/src/oms/gateway.py \
+git add services/backend/src/oms/lifecycle/outbox_publisher.py \
+       services/backend/src/oms/gateway.py \
        services/backend/src/main.py \
        services/backend/tests/test_order_placed_outbox.py
-git commit -m "feat(forge): persist OrderPlacedEvent to outbox for durable delivery
+git commit -m "feat(forge): durable OrderPlacedEvent via OutboxPublisher (SOLID)
 
-OrderPlacedEvent was fire-and-forget via asyncio.create_task. Now persists
-to fills_outbox table first (at-least-once via sweep), with direct publish
-as belt-and-suspenders. DB failure falls through gracefully.
+OrderPlacedEvent was fire-and-forget via asyncio.create_task. Now delegates
+to OutboxPublisher.write() for at-least-once delivery via outbox sweep.
+SRP: gateway delegates persistence, no raw SQL. DIP: depends on
+OutboxPublisher abstraction, not asyncpg pool. OCP: outbox handler
+dispatches by event type (order_placed vs order_fill).
 
 Co-Authored-By: Claude Opus 4.6 <noreply@anthropic.com>"
 ```
