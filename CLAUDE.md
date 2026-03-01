@@ -78,7 +78,7 @@ cd services/backend && uvicorn src.main:app --reload --port 8000
 # Frontend
 cd services/frontend && npm run dev
 
-# Tests — see "Test Count Baseline" table below for all 16 suites (1529 total)
+# Tests — see "Test Count Baseline" table below for all 16 suites (1586 total)
 # Example: cd services/backend && pytest tests/ -v
 
 # Local CI (runs lint + QCLAW + all ~1530 tests in ~75s)
@@ -217,8 +217,8 @@ bash scripts/doc-lint.sh
 
 | Suite | Expected | Command |
 |-------|----------|---------|
-| Backend (forge) | 263 | `cd services/backend && pytest tests/ -v` |
-| Strategy Engine (brain) | 330 | `cd services/strategy-engine && pytest tests/ -v` |
+| Backend (forge) | 281 | `cd services/backend && pytest tests/ -v` |
+| Strategy Engine (brain) | 336 | `cd services/strategy-engine && pytest tests/ -v` |
 | Feed Processor (scout) | 46 | `cd services/feed-processor && pytest tests/ -v` |
 | Simulation (arena) | 61 | `cd services/simulation && pytest tests/ -v` |
 | Strategies | 112 | `cd packages/chetak-strategies && pytest tests/ -v` |
@@ -233,7 +233,7 @@ bash scripts/doc-lint.sh
 | Broker Common | 7 | `cd packages/chetak-broker-common && pytest tests/ -v` |
 | Worker (rider) | 89 | `cd services/worker && pytest tests/ -v` |
 | Frontend (visor) | 467 | `cd services/frontend && npm test` |
-| **Total** | **1,562** | |
+| **Total** | **1,586** | |
 
 ## Redis Pub/Sub Channels
 
