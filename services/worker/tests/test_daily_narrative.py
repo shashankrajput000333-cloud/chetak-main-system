@@ -6,6 +6,14 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 
+def _make_async_cm(return_value):
+    """Create an object supporting ``async with`` that yields *return_value*."""
+    cm = AsyncMock()
+    cm.__aenter__ = AsyncMock(return_value=return_value)
+    cm.__aexit__ = AsyncMock(return_value=False)
+    return cm
+
+
 @pytest.fixture
 def mock_pool():
     """Create a mock asyncpg pool with realistic query results."""
@@ -48,36 +56,33 @@ def mock_pool():
     # breach_count
     conn.fetchval.return_value = 0
 
-    pool = AsyncMock()
-    pool.acquire.return_value.__aenter__ = AsyncMock(return_value=conn)
-    pool.acquire.return_value.__aexit__ = AsyncMock(return_value=False)
+    pool = MagicMock()
+    pool.acquire.return_value = _make_async_cm(conn)
     pool.close = AsyncMock()
     return pool
 
 
-@patch("src.tasks.daily_narrative.send_telegram")
-@patch("src.tasks.daily_narrative.create_worker_pool")
-def test_send_daily_narrative(mock_create_pool, mock_tg, mock_pool):
+def test_send_daily_narrative(mock_pool):
     """Test daily narrative generates and dispatches correctly."""
-    mock_create_pool.return_value = mock_pool
-    mock_tg.delay = MagicMock()
+    with patch("src.tasks.daily_narrative.send_telegram") as mock_tg, \
+         patch("src.tasks.daily_narrative.create_worker_pool",
+               new_callable=AsyncMock, return_value=mock_pool):
+        mock_tg.delay = MagicMock()
 
-    from src.tasks.daily_narrative import send_daily_narrative
+        from src.tasks.daily_narrative import send_daily_narrative
 
-    result = send_daily_narrative()
+        result = send_daily_narrative()
 
-    assert result["status"] == "sent"
-    mock_tg.delay.assert_called_once()
-    msg = mock_tg.delay.call_args[0][0]
-    assert "DAILY PERFORMANCE REPORT" in msg
-    assert "12,450" in msg
-    assert "EMA Crossover" in msg
-    assert "RELIANCE" in msg
+        assert result["status"] == "sent"
+        mock_tg.delay.assert_called_once()
+        msg = mock_tg.delay.call_args[0][0]
+        assert "DAILY PERFORMANCE REPORT" in msg
+        assert "12,450" in msg
+        assert "EMA Crossover" in msg
+        assert "RELIANCE" in msg
 
 
-@patch("src.tasks.daily_narrative.send_telegram")
-@patch("src.tasks.daily_narrative.create_worker_pool")
-def test_zero_trades_day(mock_create_pool, mock_tg):
+def test_zero_trades_day():
     """Test narrative handles a day with zero trades gracefully."""
     conn = AsyncMock()
     conn.fetchrow.side_effect = [
@@ -90,30 +95,32 @@ def test_zero_trades_day(mock_create_pool, mock_tg):
     conn.fetch.side_effect = [[], [], []]
     conn.fetchval.return_value = 0
 
-    pool = AsyncMock()
-    pool.acquire.return_value.__aenter__ = AsyncMock(return_value=conn)
-    pool.acquire.return_value.__aexit__ = AsyncMock(return_value=False)
+    pool = MagicMock()
+    pool.acquire.return_value = _make_async_cm(conn)
     pool.close = AsyncMock()
-    mock_create_pool.return_value = pool
-    mock_tg.delay = MagicMock()
 
-    from src.tasks.daily_narrative import send_daily_narrative
+    with patch("src.tasks.daily_narrative.send_telegram") as mock_tg, \
+         patch("src.tasks.daily_narrative.create_worker_pool",
+               new_callable=AsyncMock, return_value=pool):
+        mock_tg.delay = MagicMock()
 
-    result = send_daily_narrative()
+        from src.tasks.daily_narrative import send_daily_narrative
 
-    assert result["status"] == "sent"
-    msg = mock_tg.delay.call_args[0][0]
-    assert "Trades:</b> 0" in msg
-    assert "Open positions:</b> 0" in msg
+        result = send_daily_narrative()
+
+        assert result["status"] == "sent"
+        msg = mock_tg.delay.call_args[0][0]
+        assert "Trades:</b> 0" in msg
+        assert "Open positions:</b> 0" in msg
 
 
-@patch("src.tasks.daily_narrative.create_worker_pool")
-def test_narrative_db_failure(mock_create_pool):
+def test_narrative_db_failure():
     """Test narrative handles DB failures gracefully."""
-    mock_create_pool.side_effect = ConnectionError("DB unreachable")
+    with patch("src.tasks.daily_narrative.create_worker_pool",
+               new_callable=AsyncMock, side_effect=ConnectionError("DB unreachable")):
 
-    from src.tasks.daily_narrative import send_daily_narrative
+        from src.tasks.daily_narrative import send_daily_narrative
 
-    result = send_daily_narrative()
+        result = send_daily_narrative()
 
-    assert result["status"] == "failed"
+        assert result["status"] == "failed"
