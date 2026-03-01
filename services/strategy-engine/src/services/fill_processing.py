@@ -153,6 +153,7 @@ class FillProcessingService:
                             pnl = float(_realized_pnl(
                                 pos_before.avg_entry_price, fill.fill_price,
                                 close_qty, is_long,
+                                fees=fill.fees,
                             ))
                             self._performance_tracker.record_trade(
                                 TradeRecord(
