@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import logging
 
+import numpy as np
 from celery import group
 
 from ..celery_app import app
@@ -30,6 +31,110 @@ DEFAULT_TRAINING_SYMBOLS = [
     "BHARTIARTL",
     "ITC",
 ]
+
+
+def _select_best_model(
+    X: np.ndarray,
+    y: np.ndarray,
+    model_types: list[str] | None = None,
+    n_cv_splits: int = 5,
+    purge_pct: float = 0.01,
+    embargo_pct: float = 0.01,
+) -> dict:
+    """Evaluate multiple model types and select the best by log loss.
+
+    Uses PurgedTimeSeriesCV for proper time-series evaluation and
+    proper scoring rules (Brier + log loss + calibration error).
+
+    Args:
+        X: Feature matrix (n_samples, n_features).
+        y: Labels (n_samples,).
+        model_types: List of trainer names from model_registry.
+            Defaults to all available trainers.
+        n_cv_splits: Number of CV folds.
+        purge_pct: Purge percentage for PurgedTimeSeriesCV.
+        embargo_pct: Embargo percentage for PurgedTimeSeriesCV.
+
+    Returns:
+        Dict with: model_type, model, scores, cv_splits, all_results.
+    """
+    from ..ml.model_registry import get_trainer, list_trainers
+    from ..ml.purged_cv import PurgedTimeSeriesCV
+    from ..ml.scoring import compute_all_scores
+
+    if model_types is None:
+        model_types = list_trainers()
+
+    cv = PurgedTimeSeriesCV(
+        n_splits=n_cv_splits,
+        purge_pct=purge_pct,
+        embargo_pct=embargo_pct,
+    )
+
+    all_results: list[dict] = []
+    n_classes = len(np.unique(y))
+
+    for model_type in model_types:
+        try:
+            trainer = get_trainer(model_type)
+        except KeyError:
+            logger.warning("Unknown model type: %s, skipping", model_type)
+            continue
+
+        # Cross-validate
+        fold_scores: list[dict[str, float]] = []
+        last_model = None
+
+        for train_idx, test_idx in cv.split(X):
+            X_train, X_test = X[train_idx], X[test_idx]
+            y_train, y_test = y[train_idx], y[test_idx]
+
+            model = trainer.train(X_train, y_train)
+            last_model = model
+
+            # Get probability predictions
+            if hasattr(model, "predict_proba"):
+                y_proba = model.predict_proba(X_test)
+            else:
+                y_pred = model.predict(X_test)
+                y_proba = np.zeros((len(y_test), n_classes))
+                for i, p in enumerate(y_pred):
+                    y_proba[i, int(p)] = 1.0
+
+            scores = compute_all_scores(y_test, y_proba)
+            fold_scores.append(scores)
+
+        # Average scores across folds
+        avg_scores = {
+            key: float(np.mean([s[key] for s in fold_scores]))
+            for key in fold_scores[0]
+        }
+
+        result = {
+            "model_type": model_type,
+            "model": last_model,
+            "scores": avg_scores,
+            "cv_splits": n_cv_splits,
+            "fold_scores": fold_scores,
+        }
+        all_results.append(result)
+        logger.info(
+            "Model %s: log_loss=%.4f, brier=%.4f, accuracy=%.4f",
+            model_type,
+            avg_scores["log_loss"],
+            avg_scores["brier_score"],
+            avg_scores["accuracy"],
+        )
+
+    if not all_results:
+        return {"model_type": "none", "scores": {}, "cv_splits": n_cv_splits, "all_results": []}
+
+    # Select best by log loss (lower = better)
+    best = min(all_results, key=lambda r: r["scores"]["log_loss"])
+    best["all_results"] = all_results
+
+    logger.info("Best model: %s (log_loss=%.4f)", best["model_type"], best["scores"]["log_loss"])
+    return best
 
 
 async def _async_train_model(symbol: str, lookback_days: int) -> dict:
