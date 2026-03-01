@@ -85,6 +85,7 @@ class LocalOMSGateway(OMSGateway):
             on_breach=self._handle_daily_loss_breach,
         )
         self._redis_manager = None  # Set via set_redis_manager()
+        self._outbox_publisher = None  # Set via set_outbox_publisher()
         self._kill_switch_lock = asyncio.Lock()
         self._submit_lock = asyncio.Lock()
         self._fill_lock = asyncio.Lock()
@@ -141,6 +142,10 @@ class LocalOMSGateway(OMSGateway):
     def set_redis_manager(self, redis_manager) -> None:
         """Inject RedisManager for daily loss guard."""
         self._redis_manager = redis_manager
+
+    def set_outbox_publisher(self, outbox_publisher) -> None:
+        """Inject OutboxPublisher for durable event delivery."""
+        self._outbox_publisher = outbox_publisher
 
     async def _handle_daily_loss_breach(self, pnl: float, limit: float) -> None:
         """Activate kill switch and cancel all orders on daily loss breach."""
@@ -867,7 +872,7 @@ class LocalOMSGateway(OMSGateway):
 
     def _fire_order_placed_event(self, order_id: str, request: OrderRequest) -> None:
         """Fire-and-forget OrderPlacedEvent to Kafka. Never blocks the order path."""
-        if self._event_publisher is None:
+        if self._event_publisher is None and self._outbox_publisher is None:
             return
         event = OrderPlacedEvent(
             event_id="",
@@ -884,9 +889,29 @@ class LocalOMSGateway(OMSGateway):
             broker=getattr(request, "broker_id", None),
         )
         asyncio.create_task(
-            self._safe_publish_event(event),
+            self._durable_publish_order_event(order_id, event),
             name=f"event-publish-{order_id}",
         )
+
+    async def _durable_publish_order_event(self, order_id: str, event: Any) -> None:
+        """Write to outbox (durable) then direct publish (belt-and-suspenders)."""
+        # 1. Outbox for at-least-once delivery (SRP: delegated to OutboxPublisher)
+        if self._outbox_publisher is not None:
+            import orjson
+            payload = orjson.dumps({
+                "event": "order_placed",
+                "order_id": order_id,
+                "symbol": event.symbol,
+                "side": event.side,
+                "quantity": event.quantity,
+                "price": event.price,
+                "algo_id": event.algo_id,
+                "strategy_id": event.strategy_id,
+            }).decode()
+            await self._outbox_publisher.write("event_publisher", payload)
+
+        # 2. Direct publish (immediate, best-effort)
+        await self._safe_publish_event(event)
 
     async def _safe_publish_event(self, event: Any) -> None:
         """Publish event to Kafka, swallowing exceptions (graceful degradation)."""

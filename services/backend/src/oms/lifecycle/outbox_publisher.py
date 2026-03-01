@@ -35,6 +35,25 @@ class OutboxPublisher:
         """Inject database pool."""
         self._db_pool = pool
 
+    async def write(self, channel: str, payload: str) -> bool:
+        """Insert a single outbox row for at-least-once delivery.
+
+        Returns True on success, False on failure (caller decides fallback).
+        """
+        if self._db_pool is None:
+            return False
+        try:
+            async with self._db_pool.acquire() as conn:
+                await conn.execute(
+                    "INSERT INTO fills_outbox (channel, payload) VALUES ($1, $2)",
+                    channel,
+                    payload,
+                )
+            return True
+        except Exception:
+            logger.warning("Outbox write failed for channel=%s", channel, exc_info=True)
+            return False
+
     async def sweep(self, batch_size: int = 100) -> int:
         """Process pending outbox rows. Returns count of successfully published."""
         if self._db_pool is None:

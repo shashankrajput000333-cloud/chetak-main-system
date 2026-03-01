@@ -13,7 +13,7 @@ from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 
 import httpx
-from chetak_events import EventPublisher, OrderFilledEvent
+from chetak_events import EventPublisher, OrderFilledEvent, OrderPlacedEvent
 from chetak_infra_common import BrokerSession, IdentityService, KafkaProducerManager
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.exceptions import RequestValidationError
@@ -518,6 +518,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         # Channel handlers replicate what fill_tracker does directly — the outbox
         # catches cases where the primary publish path failed (Redis/Kafka down).
         outbox_publisher = OutboxPublisher()
+        oms_gateway.set_outbox_publisher(outbox_publisher)
         if db is not None:
             outbox_publisher.set_db_pool(db.pool)
 
@@ -539,27 +540,45 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
 
                 outbox_publisher.register_channel("kafka", _outbox_kafka_handler)
 
-            # EventPublisher channel: re-publish OrderFilledEvent
+            # EventPublisher channel: re-publish OrderFilledEvent or OrderPlacedEvent
             if event_publisher is not None:
                 _ep = event_publisher
 
                 async def _outbox_event_handler(payload: str) -> None:
                     import orjson as _orjson
                     data = _orjson.loads(payload)
-                    fill_event = OrderFilledEvent(
-                        event_id="",
-                        timestamp=0,
-                        order_id=data.get("order_id", ""),
-                        symbol=data.get("symbol", ""),
-                        user_id="",
-                        side=data.get("side", ""),
-                        fill_quantity=float(data.get("fill_qty", 0)),
-                        fill_price=float(data.get("fill_price", 0)),
-                        fill_id=data.get("broker_fill_id", ""),
-                        is_partial=False,
-                        remaining_quantity=0.0,
-                    )
-                    await _ep.publish(fill_event)
+                    event_type = data.get("event", "")
+
+                    if event_type == "order_placed":
+                        placed_event = OrderPlacedEvent(
+                            event_id="",
+                            timestamp=0,
+                            order_id=data.get("order_id", ""),
+                            symbol=data.get("symbol", ""),
+                            user_id="",
+                            algo_id=data.get("algo_id", ""),
+                            side=data.get("side", ""),
+                            quantity=float(data.get("quantity", 0)),
+                            price=float(data.get("price", 0)),
+                            order_type=data.get("order_type", "MARKET"),
+                            strategy_id=data.get("strategy_id"),
+                        )
+                        await _ep.publish(placed_event)
+                    else:
+                        fill_event = OrderFilledEvent(
+                            event_id="",
+                            timestamp=0,
+                            order_id=data.get("order_id", ""),
+                            symbol=data.get("symbol", ""),
+                            user_id="",
+                            side=data.get("side", ""),
+                            fill_quantity=float(data.get("fill_qty", 0)),
+                            fill_price=float(data.get("fill_price", 0)),
+                            fill_id=data.get("broker_fill_id", ""),
+                            is_partial=False,
+                            remaining_quantity=0.0,
+                        )
+                        await _ep.publish(fill_event)
 
                 outbox_publisher.register_channel("event_publisher", _outbox_event_handler)
 
