@@ -189,6 +189,15 @@ app.conf.update(
             "options": {"queue": "data"},
         },
 
+        # ── Auto Self-Backtesting ────────────────────────────────────────
+        # Auto-backtest: daily at 17:00 IST (after historical data download at 16:30)
+        "auto-backtest-daily": {
+            "task": "worker.auto_backtest",
+            "schedule": crontab(hour=17, minute=0),
+            "kwargs": {"lookback_days": 90},
+            "options": {"queue": "simulation"},
+        },
+
         # ── ML Training Pipeline ──────────────────────────────────────────
         # ML batch training: 16:00 IST daily (after market close + 30min buffer)
         # Fan-out across all configured symbols in parallel via Celery group()
@@ -219,6 +228,7 @@ app.conf.update(
 
     # Task routing
     task_routes={
+        "worker.auto_backtest": {"queue": "simulation"},
         "worker.reconcile_orders": {"queue": "orders"},
         "worker.eod_settlement": {"queue": "orders"},
         "worker.aggregate_ohlcv": {"queue": "data"},

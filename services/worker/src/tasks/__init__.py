@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from . import (
+    backtest_tasks,  # noqa: F401
     compliance_report,  # noqa: F401
     daily_narrative,  # noqa: F401
     data_tasks,  # noqa: F401
