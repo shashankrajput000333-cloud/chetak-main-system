@@ -34,6 +34,8 @@ class MLSignalStrategy(BaseStrategy):
         self._model_server = model_server or ModelServer()
         self._signal_scorer = SignalScorer()
         self._confidence_threshold: float = 0.6
+        # Deferred outcome evaluation: {symbol: (model_type, score, price)}
+        self._last_predictions: dict[str, tuple[str, float, float]] = {}
 
     def on_start(self, config: StrategyConfig) -> None:
         self.config = config
@@ -60,6 +62,17 @@ class MLSignalStrategy(BaseStrategy):
         model_scores = self._model_server.predict(features)
         if not model_scores:
             return None
+
+        # Evaluate previous prediction for this symbol (deferred outcome)
+        prev = self._last_predictions.get(tick.symbol)
+        if prev is not None:
+            model_type, predicted_score, prev_price = prev
+            actual_direction = tick.price - prev_price
+            self._model_server.record_outcome(model_type, predicted_score, actual_direction)
+
+        # Store current prediction for next-tick evaluation
+        for model_type, score in model_scores.items():
+            self._last_predictions[tick.symbol] = (model_type, score, tick.price)
 
         # Score to signal
         signal_type, confidence = self._signal_scorer.score(model_scores)
