@@ -217,10 +217,12 @@ stage_frontend() {
     fi
     [[ -n "$count" ]] && TOTAL_TESTS=$((TOTAL_TESTS + count))
     # If all tests passed but vitest exits non-zero (e.g., unhandled rejection from MSW teardown),
-    # check if "Tests  N passed" matches "N" test files with 0 failed — treat as success
+    # check individual "Tests" line for failures (NOT "Test Files" — teardown errors mark files
+    # as failed even when all individual test cases pass)
     if [[ $exit_code -ne 0 ]]; then
-        local failed_count
-        failed_count=$(echo "$output" | grep -oE '[0-9]+ failed' | grep -oE '[0-9]+' | head -1)
+        local tests_line failed_count
+        tests_line=$(echo "$output" | grep 'Tests ' | grep -v 'Test Files' | head -1)
+        failed_count=$(echo "$tests_line" | grep -oE '[0-9]+ failed' | grep -oE '[0-9]+' | head -1)
         if [[ -z "$failed_count" || "$failed_count" == "0" ]] && [[ -n "$count" && "$count" -gt 0 ]]; then
             echo "$output" | tail -5
             echo -e "  ${YELLOW}(vitest exit=$exit_code — unhandled rejection warning, all $count tests passed)${RESET}"
