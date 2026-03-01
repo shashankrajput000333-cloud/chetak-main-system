@@ -78,10 +78,10 @@ cd services/backend && uvicorn src.main:app --reload --port 8000
 # Frontend
 cd services/frontend && npm run dev
 
-# Tests — see "Test Count Baseline" table below for all 16 suites (1595 total)
+# Tests — see "Test Count Baseline" table below for all 16 suites (1612 total)
 # Example: cd services/backend && pytest tests/ -v
 
-# Local CI (runs lint + QCLAW + all ~1595 tests in ~75s)
+# Local CI (runs lint + QCLAW + all ~1612 tests in ~113s)
 bash scripts/ci-local.sh              # Full pipeline
 bash scripts/ci-local.sh --lint-only  # Lint + QCLAW only
 bash scripts/ci-local.sh --skip-frontend  # Python-only
@@ -191,6 +191,8 @@ bash scripts/doc-lint.sh
 - **Python 3.12 UnionType**: `get_type_hints()` with `X | None` returns `types.UnionType`, not `typing.Union`. Handle both in type-checking tests.
 - **NormalizedTick field**: Use `tick.price` not `tick.ltp` -- the field was renamed during model consolidation.
 - **Signal.confidence clamped**: `Signal.__init__` clamps to [0, 1]. Strategies cannot set confidence > 1.0 or < 0.0.
+- **detect_segment uses regex**: `endswith("CE")` falsely matches "RELIANCE". Use `margin_rates.detect_segment()` which requires `\d+(?:CE|PE)$` (digit before CE/PE).
+- **OrderRequest.product_type**: Defaults to `ProductType.MIS`. Flows: engine publisher → Redis → OMS subscriber → broker adapter. All boundaries use `.get("product_type", "MIS")` fallback.
 - **conftest.py loads everything**: `tests/conftest.py` imports `src.main` which triggers all OMS module imports.
 - **TickEvaluationService Redis params**: `redis_manager` and `redis_db` are optional kwargs (default `None`/`2`). When constructing in tests, ALL 16+ required keyword args must be passed — use `MagicMock()` for deps you're not testing.
 - **Prometheus metrics**: Never create duplicate metric names. Grep actual metric strings before writing docs or dashboards. Prefixes: `oms_`, `engine_`, `feed_`, `worker_`.
@@ -230,7 +232,7 @@ bash scripts/doc-lint.sh
 
 | Suite | Expected | Command |
 |-------|----------|---------|
-| Backend (forge) | 283 | `cd services/backend && pytest tests/ -v` |
+| Backend (forge) | 309 | `cd services/backend && pytest tests/ -v` |
 | Strategy Engine (brain) | 343 | `cd services/strategy-engine && pytest tests/ -v` |
 | Feed Processor (scout) | 46 | `cd services/feed-processor && pytest tests/ -v` |
 | Simulation (arena) | 61 | `cd services/simulation && pytest tests/ -v` |
@@ -246,7 +248,7 @@ bash scripts/doc-lint.sh
 | Broker Common | 7 | `cd packages/chetak-broker-common && pytest tests/ -v` |
 | Worker (rider) | 89 | `cd services/worker && pytest tests/ -v` |
 | Frontend (visor) | 467 | `cd services/frontend && npm test` |
-| **Total** | **1,586** | |
+| **Total** | **1,612** | |
 
 ## Redis Pub/Sub Channels
 
@@ -423,7 +425,7 @@ All documentation MUST use cavalry codenames (ADR-008). Quick reference:
 | Modify kill switch | `oms/guards/kill_switch.py` (Logic) + `oms/adapters/kill_switch_sync.py` (OMS) + `communication/kill_switch_sync.py` (engine) + `chetak_models/kill_switch.py` (shared) |
 | Add options strategy | `packages/chetak-strategies/options.py` (base) + `builtin/` + `@register_strategy` |
 | Modify symbol mapping | `oms/symbols/mapper.py` (forge) + `infra-common/instrument_sync.py` + Redis DB 3 `instruments:*` keys |
-| Modify margin check | `oms/risk/margin_simulator.py` (forge) — shadow portfolio Greeks; called in `gateway.py:submit_order()` |
+| Modify margin check | `oms/risk/margin_simulator.py` + `oms/risk/margin_rates.py` (forge) — FundsCache-injected, segment×product-type rates; covers ALL orders in `gateway.py:submit_order()` |
 | Modify engine logic | `services/` dir: `tick_evaluation.py`, `signal_service.py`, `fill_processing.py`, `strategy_lifecycle.py`, `position_recovery.py`. Facade: `engine.py` |
 | Add OMS guard | `oms/guards/` (new guard class) + `gateway.py:submit_order()` (insert in chain) + `tests/test_<guard>.py` |
 | Add durable event | Call `outbox_publisher.write(channel, payload)` from source + add `elif` branch in `main.py:_outbox_event_handler` |
