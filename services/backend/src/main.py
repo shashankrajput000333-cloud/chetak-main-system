@@ -138,6 +138,42 @@ def _build_broker_creds(broker_name: str, session: BrokerSession) -> dict[str, s
     return creds
 
 
+async def _kafka_connect(
+    bootstrap_servers: str,
+    max_retries: int = 5,
+    initial_delay: float = 3.0,
+) -> tuple[KafkaProducerManager, EventPublisher] | None:
+    """Connect to Kafka with retries. Returns (manager, publisher) or None.
+
+    Waits ``initial_delay`` seconds before first attempt (gives herald
+    time to stabilize after docker restart). Retries with exponential
+    backoff: 2s, 4s, 6s, 8s.
+    """
+    if initial_delay > 0:
+        await asyncio.sleep(initial_delay)
+    for attempt in range(1, max_retries + 1):
+        try:
+            manager = KafkaProducerManager(bootstrap_servers=bootstrap_servers)
+            await manager.start()
+            publisher = EventPublisher(kafka_manager=manager)
+            await publisher.start()
+            return manager, publisher
+        except Exception:
+            if attempt < max_retries:
+                delay = attempt * 2
+                logger.warning(
+                    "Kafka connect attempt %d/%d failed, retrying in %ds...",
+                    attempt, max_retries, delay,
+                )
+                await asyncio.sleep(delay)
+            else:
+                logger.error(
+                    "Kafka unavailable after %d attempts -- event sourcing DISABLED",
+                    max_retries,
+                )
+    return None
+
+
 @asynccontextmanager
 async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     """Application startup/shutdown lifecycle."""
@@ -332,33 +368,12 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     event_publisher: EventPublisher | None = None
     kafka_manager: KafkaProducerManager | None = None
     if config.event_publishing_enabled:
-        _kafka_max_retries = 3
-        for _kafka_attempt in range(1, _kafka_max_retries + 1):
-            try:
-                kafka_manager = KafkaProducerManager(
-                    bootstrap_servers=config.kafka_bootstrap_servers,
-                )
-                await kafka_manager.start()
-                event_publisher = EventPublisher(kafka_manager=kafka_manager)
-                await event_publisher.start()
-                fill_tracker.configure(event_publisher=event_publisher, redis_client=oms_redis)
-                order_lifecycle.configure(event_publisher=event_publisher, redis_client=oms_redis)
-                logger.info("Event sourcing enabled (Kafka: %s)", config.kafka_bootstrap_servers)
-                break
-            except Exception:
-                if _kafka_attempt < _kafka_max_retries:
-                    logger.warning(
-                        "Kafka connect attempt %d/%d failed, retrying in %ds...",
-                        _kafka_attempt, _kafka_max_retries, _kafka_attempt * 2,
-                    )
-                    await asyncio.sleep(_kafka_attempt * 2)
-                else:
-                    logger.error(
-                        "Kafka unavailable after %d attempts -- event sourcing DISABLED",
-                        _kafka_max_retries,
-                    )
-                    kafka_manager = None
-                    event_publisher = None
+        result = await _kafka_connect(config.kafka_bootstrap_servers)
+        if result is not None:
+            kafka_manager, event_publisher = result
+            fill_tracker.configure(event_publisher=event_publisher, redis_client=oms_redis)
+            order_lifecycle.configure(event_publisher=event_publisher, redis_client=oms_redis)
+            logger.info("Event sourcing enabled (Kafka: %s)", config.kafka_bootstrap_servers)
 
     # Wire Redis for lifecycle/fill pub/sub even if Kafka is disabled
     if event_publisher is None and oms_redis is not None:
