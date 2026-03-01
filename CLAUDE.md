@@ -78,10 +78,10 @@ cd services/backend && uvicorn src.main:app --reload --port 8000
 # Frontend
 cd services/frontend && npm run dev
 
-# Tests — see "Test Count Baseline" table below for all 16 suites (1612 total)
+# Tests — see "Test Count Baseline" table below for all 16 suites (1738 total)
 # Example: cd services/backend && pytest tests/ -v
 
-# Local CI (runs lint + QCLAW + all ~1612 tests in ~113s)
+# Local CI (runs lint + QCLAW + all ~1738 tests in ~113s)
 bash scripts/ci-local.sh              # Full pipeline
 bash scripts/ci-local.sh --lint-only  # Lint + QCLAW only
 bash scripts/ci-local.sh --skip-frontend  # Python-only
@@ -141,7 +141,7 @@ bash scripts/doc-lint.sh
 | Pattern | Description |
 |---------|-------------|
 | `src/api/v1/endpoints/*.py` | API routes (Q-Command layer) |
-| `src/oms/**/*.py` | Order Management System (Q-Logic layer) |
+| `src/oms/**/*.py` | Order Management System (Q-Logic layer) — services/ (SRP), guards/ (pipeline), execution/ |
 | `src/repositories/*.py` | Database access (Q-Adapter layer) |
 | `src/tasks/*.py` | Celery tasks (Q-Worker layer) |
 | `src/communication/*.py` | Strategy engine Redis/gRPC (Q-Adapter) |
@@ -232,7 +232,7 @@ bash scripts/doc-lint.sh
 
 | Suite | Expected | Command |
 |-------|----------|---------|
-| Backend (forge) | 309 | `cd services/backend && pytest tests/ -v` |
+| Backend (forge) | 413 | `cd services/backend && pytest tests/ -v` |
 | Strategy Engine (brain) | 343 | `cd services/strategy-engine && pytest tests/ -v` |
 | Feed Processor (scout) | 116 | `cd services/feed-processor && pytest tests/ -v` |
 | Simulation (arena) | 61 | `cd services/simulation && pytest tests/ -v` |
@@ -246,9 +246,9 @@ bash scripts/doc-lint.sh
 | Analytics Common | 57 | `cd packages/chetak-analytics-common && pytest tests/ -v` |
 | Features | 12 | `cd packages/chetak-features && pytest tests/ -v` |
 | Broker Common | 7 | `cd packages/chetak-broker-common && pytest tests/ -v` |
-| Worker (rider) | 95 | `cd services/worker && pytest tests/ -v` |
+| Worker (rider) | 141 | `cd services/worker && pytest tests/ -v` |
 | Frontend (visor) | 467 | `cd services/frontend && npm test` |
-| **Total** | **1,688** | |
+| **Total** | **1,738** | |
 
 ## Redis Pub/Sub Channels
 
@@ -427,7 +427,7 @@ All documentation MUST use cavalry codenames (ADR-008). Quick reference:
 | Modify symbol mapping | `oms/symbols/mapper.py` (forge) + `infra-common/instrument_sync.py` + Redis DB 3 `instruments:*` keys |
 | Modify margin check | `oms/risk/margin_simulator.py` + `oms/risk/margin_rates.py` (forge) — FundsCache-injected, segment×product-type rates; covers ALL orders in `gateway.py:submit_order()` |
 | Modify engine logic | `services/` dir: `tick_evaluation.py`, `signal_service.py`, `fill_processing.py`, `strategy_lifecycle.py`, `position_recovery.py`. Facade: `engine.py` |
-| Add OMS guard | `oms/guards/` (new guard class) + `gateway.py:submit_order()` (insert in chain) + `tests/test_<guard>.py` |
+| Add OMS guard | `oms/guards/` (new guard class) + `oms/guards/pipeline.py` (add adapter + register in `_build_default_pipeline`) + `tests/test_<guard>.py` |
 | Add durable event | Call `outbox_publisher.write(channel, payload)` from source + add `elif` branch in `main.py:_outbox_event_handler` |
 | Add background task | Follow `_write_oms_heartbeat()` pattern: async function + `asyncio.create_task()` in lifespan + cancel in shutdown |
 

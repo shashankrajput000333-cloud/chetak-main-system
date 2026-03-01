@@ -6,7 +6,7 @@
 
 ```bash
 uvicorn src.main:app --reload --port 8000
-pytest tests/ -v                    # 283 tests expected
+pytest tests/ -v                    # 413 tests expected
 ruff check src/ tests/
 ```
 
@@ -17,6 +17,7 @@ ruff check src/ tests/
 - **json_col** (`repositories/mapper.py`): Use `json_col(row, "field")` -- never inline `json.loads(row["x"]) if isinstance(...)`
 - **Protocols** (`order_lifecycle.py`): Use `DBPool`, `EventBus`, `PubSubChannel` -- never `Any` for infra deps
 - **Guard methods**: Kill-switch/algo/idempotency checks are private methods, not inline in `submit_order`
+- **GuardPipeline** (`oms/guards/pipeline.py`): `OrderGuard` Protocol + `GuardPipeline` executor. Guards are `@runtime_checkable` Protocol with `async check(request, context) -> OrderAck | None`. Pipeline runs guards in sequence, short-circuits on first rejection. 10 adapters wrap existing guards. Guards are ordered cheapest→most-expensive.
 - **Guard chain** (`submit_order`): kill_switch -> algo_id -> idempotency -> risk_layer3 -> risk_pipeline -> quantity > 0 -> wash_trade -> broker_rate_limit -> daily_loss_guard -> margin_simulator -> broker routing. All guards return `OrderAck | None`.
 - **RiskLayer3** (`oms/guards/risk_layer3.py`): Daily limit, max value (Decimal), duplicate/lot/circuit checks delegated to `chetak-risk-common` shared implementations. Wired into `submit_order` -- do NOT remove.
 - **RiskLayer3 daily_count**: Incremented by `gateway.submit_order()` AFTER all guards pass, not inside `RiskLayer3.check()`. Prevents inflating count when downstream guards reject.
@@ -37,6 +38,10 @@ ruff check src/ tests/
 
 ## Module Notes
 
+- **OrderSubmissionService** (`oms/services/order_submission.py`): SRP service extracted from gateway. Owns guard chain execution, order creation, broker routing, and idempotency tracking. Gateway delegates `submit_order()` to this service. QCLAW Q-Logic layer.
+- **OrderFillService** (`oms/services/order_fill.py`): SRP service extracted from gateway. Owns fill recording, state transitions (PARTIAL/FILLED), weighted average fill price, margin simulator updates, and kill switch fill fence (H-05). Protected by `_fill_lock` (asyncio.Lock) for concurrent fill safety.
+- **OrderReconciliationService** (`oms/services/order_reconciliation.py`): SRP service extracted from gateway. Owns kill switch activation (trigger→cancel→sweep), cancel-all-for-strategy, and order cache queries. Kill switch activation order: trigger FIRST → cancel existing → second sweep for fills during cancel.
+- **GuardPipeline** (`oms/guards/pipeline.py`): `OrderGuard` Protocol + `GuardPipeline` executor with 10 guard adapters. Each adapter wraps an existing guard class to conform to the Protocol. `GuardContext` carries shared state (orders, positions, redis, config). See OMS Code Patterns for details.
 - **BrokerRateLimiter** (`oms/guards/broker_rate_limiter.py`): Token-bucket per-broker rate limiter. Default limits loaded in `__init__`. Unknown brokers use fallback (5/s, 150/min). Wired after wash trade in guard chain.
 - **FillQualityScorer** (`oms/monitoring/fill_quality.py`): Rolling window fill quality per broker+symbol. When fill_rate=0, slippage/latency scores are 0 (not 100). Wired in `fill_tracker.record_fill()`.
 - **DailyLossGuard** (`oms/guards/daily_loss_guard.py`): Reads `engine:daily_pnl` from Redis DB 2 (written by brain every 5s). Fail-open on missing data or Redis errors. Fail-closed when confirmed loss exceeds `ENGINE_DAILY_LOSS_LIMIT` (default ₹50K). Wired after broker rate limiter in guard chain.

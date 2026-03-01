@@ -7,7 +7,7 @@
 ```bash
 celery -A src.celery_app worker -l info         # rider (general tasks, default queue only)
 celery -A src.celery_app beat -l info            # Beat scheduler (standalone)
-pytest tests/ -v                                  # 89 tests expected
+pytest tests/ -v                                  # 141 tests expected (126 pass + 15 skip without ML libs)
 ruff check src/ tests/
 
 # Docker (rider) — must use -B for Beat + -Q for ALL routed queues:
@@ -110,3 +110,18 @@ rider worker process
 ### Task Modules
 - **`tasks/__init__.py`**: Imports all 10 task modules for Celery autodiscovery. New task files MUST be added here or they won't be registered.
 - **Modules**: `data_tasks`, `historical_data`, `historical_writer`, `maintenance_tasks`, `notification_tasks`, `order_tasks`, `ml_tasks`, `simulation_tasks`, `daily_narrative`, `compliance_report`.
+
+## ML Pipeline (`src/ml/`)
+
+All ML modules are QCLAW Q-Logic (pure Python, no infra imports). ML framework imports are lazy (inside function bodies) to avoid hard dependencies.
+
+- **FeatureExpander** (`ml/feature_expander.py`): Multi-timeframe feature engineering. `FeatureSpec` dataclass declares `(name, timeframes, aggregations)`. `expand(df, specs)` produces `"{name}_{tf}_{agg}"` columns. Aggregations: mean, std, min, max, last, slope. Uses only pandas/numpy — no TA-Lib dependency.
+- **PurgedTimeSeriesCV** (`ml/purged_cv.py`): De Prado's purged K-fold cross-validation. Prevents information leakage at fold boundaries via purge zone (removes boundary samples) and embargo zone (gap after test fold). Exclusion zone = `max(purge, embargo)` — correctly unions overlapping windows. scikit-learn compatible `split()` generator.
+- **ModelTrainerRegistry** (`ml/model_registry.py`): Registry pattern with `ModelTrainerProtocol` (`@runtime_checkable` Protocol). 4 trainers: XGBoost, LightGBM, CatBoost (optional), Linear (with StandardScaler pipeline). Auto-populated on import. Access via `get_trainer(name)`, `list_trainers()`.
+- **BayesianHyperOptimizer** (`ml/hyperopt.py`): Optuna TPE-based hyperparameter search. Per-model search spaces in `_SEARCH_SPACES` dict. Uses PurgedTimeSeriesCV for evaluation, negative log loss as objective. Returns `OptimizationResult` (frozen dataclass).
+- **Scoring** (`ml/scoring.py`): Strictly proper scoring rules — pure numpy. `brier_score()`, `log_loss_score()` (clipped), `calibration_error()` (ECE with weighted bins), `compute_all_scores()` (all 4 metrics). No sklearn dependency.
+- **Auto-retrain** (`tasks/ml_tasks.py:_select_best_model()`): Orchestrates model selection — iterates model types, cross-validates with PurgedTimeSeriesCV, scores with proper scoring rules, selects best by lowest log loss. Called by `train_model` Celery task.
+
+### ML Testing
+- Tests use `pytest.importorskip()` for optional ML libs (xgboost, lightgbm, catboost, optuna). 15 tests skip locally but pass in Docker with `requirements-ml.txt`.
+- ML task tests import `_select_best_model` inside test methods (not module-level) to avoid triggering Celery imports.
