@@ -167,7 +167,7 @@ jobs:
       - name: Install backend deps
         run: pip install -r services/backend/requirements/base.txt
       - name: Install test deps
-        run: pip install pytest pytest-asyncio asyncpg redis orjson aiokafka httpx
+        run: pip install pytest pytest-asyncio pytest-timeout asyncpg redis orjson aiokafka httpx
       - name: Run integration tests
         run: python -m pytest tests/integration/ -v -m integration --timeout=60
       - name: Tear down test infrastructure
