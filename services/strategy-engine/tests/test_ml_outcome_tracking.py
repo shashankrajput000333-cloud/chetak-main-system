@@ -5,7 +5,6 @@ from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
-
 from chetak_models.tick import NormalizedTick
 
 from src.strategies.ml_signal import MLSignalStrategy
