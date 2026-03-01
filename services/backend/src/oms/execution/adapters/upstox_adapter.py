@@ -112,7 +112,9 @@ class UpstoxExecution(BrokerExecutionBase):
         symbol = order.broker_symbol or (req.symbol.split(":")[-1] if ":" in req.symbol else req.symbol)
         payload = {
             "quantity": req.quantity,
-            "product": "I",  # I=Intraday, D=Delivery
+            "product": {"MIS": "I", "CNC": "D", "NRML": "M"}.get(
+                req.product_type.value if hasattr(req, "product_type") else "MIS", "I",
+            ),
             "validity": "DAY",
             "price": req.price if otype_val.upper() == "LIMIT" else 0,
             "trigger_price": req.stop_loss or 0,

@@ -124,7 +124,7 @@ class ShoonyaExecution(BrokerExecutionBase):
             "qty": str(req.quantity),
             "prc": str(req.price) if otype_val.upper() == "LIMIT" else "0",
             "trgprc": str(req.stop_loss or 0),
-            "prd": _map_product("MIS"),
+            "prd": _map_product(req.product_type.value if hasattr(req, "product_type") else "MIS"),
             "trantype": _map_side(side_val),
             "prctyp": _map_order_type(otype_val),
             "ret": "DAY",

@@ -114,7 +114,7 @@ class FyersExecution(BrokerExecutionBase):
             "qty": req.quantity,
             "type": _map_order_type(req.order_type.value if hasattr(req.order_type, "value") else str(req.order_type)),
             "side": _map_side(req.side.value if hasattr(req.side, "value") else str(req.side)),
-            "productType": _map_product("MIS"),
+            "productType": _map_product(req.product_type.value if hasattr(req, "product_type") else "MIS"),
             "limitPrice": req.price if req.order_type.value == "LIMIT" else 0,
             "stopPrice": req.stop_loss or 0,
             "validity": "DAY",

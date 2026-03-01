@@ -118,7 +118,7 @@ class ZerodhaExecution(BrokerExecutionBase):
             "transaction_type": _map_side(side_val),
             "order_type": _map_order_type(otype_val),
             "quantity": req.quantity,
-            "product": _map_product("MIS"),
+            "product": _map_product(req.product_type.value if hasattr(req, "product_type") else "MIS"),
             "validity": "DAY",
         }
         if otype_val.upper() == "LIMIT":
