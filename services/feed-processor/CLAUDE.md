@@ -29,6 +29,8 @@ Broker WebSocket -> broker_adapters/ -> processor.py -> dispatcher.py -> grpc_se
 | `src/processor.py` | Tick normalization, validation, dispatch |
 | `src/dispatcher.py` | Fan-out to gRPC subscribers + Kafka |
 | `src/grpc/grpc_service.py` | TickService gRPC server (StreamTicks, Subscribe, Unsubscribe) |
+| `src/processing/deviation_thresholds.py` | 22-row asset class matrix, pure functions: `classify_asset()`, `get_deviation_threshold()` |
+| `src/processing/instrument_metadata_cache.py` | O(1) instrument metadata lookup from Redis DB 3 (backed by InstrumentSyncer) |
 
 ## Fyers TOTP Auto-Login
 
@@ -159,6 +161,11 @@ Previously `start_websocket()` blocked in the connect thread — when the WS die
 
 ## Gotchas
 
+- **Deviation thresholds by asset class**: Replaces hardcoded 20%/200%. EQ_LARGE=10%, INDEX=5%, PENNY_OPT=500%. See `deviation_thresholds.py` for full 22-row matrix. Override via `get_deviation_threshold(ac, overrides=...)`.
+- **Regime multiplier on deviation**: `_regime_multipliers` dict (per-symbol) scales thresholds during high-vol/crisis regimes. CRISIS=2x, HIGH_VOL=1.5x, TRENDING=1.2x.
+- **Tick enrichment order**: Enrichment (`_enrich_tick`) runs BEFORE validation (`_validate_tick`). Enrichment reads from InstrumentMetadataCache. If cache is unavailable, tick passes through un-enriched and uses fallback thresholds.
+- **Dual-anchor validation**: Ticks are checked vs both prev_tick (standard) AND prev_close (gap anchor). prev_close anchor uses 2x the asset-class threshold to account for gap-opens.
+- **NormalizedTick 8 new fields**: oi, prev_close, instrument_type, lot_size, tick_size, upper_circuit, lower_circuit, exchange. All optional with defaults. Populated by `_enrich_tick()` from InstrumentMetadataCache.
 - **Dispatcher timeouts**: Redis pipeline `execute()` has 5s timeout, Kafka `send()` has 10s timeout. Timeouts trigger circuit breaker failure recording. Never remove these — without them, a network partition hangs the writer loop indefinitely.
 - **Circuit breaker re-enqueue metrics**: When circuit breaker opens and re-enqueue fails (queue full), dropped items are counted via `TICKS_DROPPED` with reason `redis_circuit_requeue_full` or `kafka_circuit_requeue_full`. Monitor these for data loss.
 - **Kafka message keys**: Dispatcher sends compact keys `"t"` (timestamp), `"q"` (sequence), `"b"` (broker). Consumers must use these, NOT `"ts"`, `"seq"`, `"broker"`.
