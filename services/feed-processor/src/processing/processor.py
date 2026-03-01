@@ -82,6 +82,11 @@ class OptimizedFeedProcessor:
         self._last_prices: dict[str, float] = {}
         self._max_price_deviation_pct: float = 20.0  # circuit limit proxy
 
+        # Instrument metadata cache (for tick enrichment) -- initialised in start()
+        self._instrument_cache = None
+        # Per-symbol regime multipliers (e.g. 2x on budget day)
+        self._regime_multipliers: dict[str, float] = {}
+
         # Background tasks (gap recovery etc.) -- tracked for shutdown cancellation
         self._background_tasks: set[asyncio.Task] = set()
 
@@ -149,6 +154,11 @@ class OptimizedFeedProcessor:
         if self._redis is not None:
             self._broker_mgr.inject_redis(self._redis)
 
+        # 6. Instrument metadata cache (for tick enrichment)
+        from .instrument_metadata_cache import InstrumentMetadataCache
+
+        self._instrument_cache = InstrumentMetadataCache(redis_manager=self._redis_manager)
+
         self._started = True
         logger.info("Feed Processor started (all components ready)")
 
@@ -213,26 +223,110 @@ class OptimizedFeedProcessor:
             )
             return False
 
-        # Price deviation from last tick (circuit limit proxy)
+        # Price deviation -- per-asset-class thresholds
+        from .deviation_thresholds import (
+            AssetClass,
+            classify_asset,
+            get_deviation_threshold,
+        )
+
         last_price = self._last_prices.get(tick.symbol)
         if last_price is not None and last_price > 0:
             deviation_pct = abs(tick.price - last_price) / last_price * 100
 
-            # Options (CE/PE) can have massive legitimate intra-tick swings.
-            is_option = tick.symbol.endswith("CE") or tick.symbol.endswith("PE") or "-OPT" in tick.symbol
-            max_dev = 200.0 if is_option else self._max_price_deviation_pct
+            if tick.instrument_type:
+                # Use last_price for option tier classification -- determines
+                # the threshold from the *reference* price level, not the
+                # incoming (possibly erroneous) price.
+                asset_class = classify_asset(
+                    tick.symbol,
+                    instrument_type=tick.instrument_type,
+                    exchange=tick.exchange,
+                    price=last_price,
+                )
+            else:
+                # Fallback: old-style detection for un-enriched ticks
+                is_option = (
+                    tick.symbol.endswith("CE")
+                    or tick.symbol.endswith("PE")
+                    or "-OPT" in tick.symbol
+                )
+                asset_class = AssetClass.UNKNOWN if not is_option else AssetClass.INDEX_OPT_MID
+
+            regime_mult = self._regime_multipliers.get(tick.symbol, 1.0)
+            max_dev = get_deviation_threshold(asset_class, regime_multiplier=regime_mult)
 
             if deviation_pct > max_dev:
                 TICKS_REJECTED.labels(reason="price_deviation").inc()
                 logger.warning(
-                    "Tick rejected: price deviation %.1f%% for %s (last=%.2f, current=%.2f, max=%.1f%%)",
-                    deviation_pct, tick.symbol, last_price, tick.price, max_dev,
+                    "Tick rejected: price deviation %.1f%% for %s [%s] "
+                    "(last=%.2f, current=%.2f, max=%.1f%%)",
+                    deviation_pct,
+                    tick.symbol,
+                    asset_class.value,
+                    last_price,
+                    tick.price,
+                    max_dev,
+                )
+                return False
+
+        # Dual-anchor: vs prev_close (if enriched)
+        if tick.prev_close > 0 and tick.price > 0:
+            close_deviation_pct = abs(tick.price - tick.prev_close) / tick.prev_close * 100
+
+            if tick.instrument_type:
+                ac = classify_asset(
+                    tick.symbol,
+                    instrument_type=tick.instrument_type,
+                    exchange=tick.exchange,
+                    price=tick.price,
+                )
+            else:
+                ac = AssetClass.UNKNOWN
+            max_close_dev = get_deviation_threshold(ac) * 2.0
+            if close_deviation_pct > max_close_dev:
+                TICKS_REJECTED.labels(reason="prev_close_deviation").inc()
+                logger.warning(
+                    "Tick rejected: %.1f%% from prev_close for %s "
+                    "(close=%.2f, price=%.2f, max=%.1f%%)",
+                    close_deviation_pct,
+                    tick.symbol,
+                    tick.prev_close,
+                    tick.price,
+                    max_close_dev,
                 )
                 return False
 
         # Update last valid price
         self._last_prices[tick.symbol] = tick.price
         return True
+
+    async def _enrich_tick(self, tick: NormalizedTick) -> NormalizedTick:
+        """Enrich tick with instrument metadata from cache.
+
+        Returns a new NormalizedTick with metadata fields populated.
+        If cache is unavailable or misses, returns the original tick.
+        """
+        if self._instrument_cache is None:
+            return tick
+
+        meta = await self._instrument_cache.get(tick.symbol)
+        if meta is None:
+            return tick
+
+        # NormalizedTick is frozen -- must create a new instance
+        from dataclasses import replace
+
+        return replace(
+            tick,
+            instrument_type=meta.instrument_type or tick.instrument_type,
+            exchange=meta.exchange or tick.exchange,
+            lot_size=meta.lot_size or tick.lot_size,
+            tick_size=meta.tick_size or tick.tick_size,
+            prev_close=meta.prev_close if meta.prev_close > 0 else tick.prev_close,
+            upper_circuit=meta.upper_circuit if meta.upper_circuit > 0 else tick.upper_circuit,
+            lower_circuit=meta.lower_circuit if meta.lower_circuit > 0 else tick.lower_circuit,
+        )
 
     async def _process_tick(self, tick: NormalizedTick) -> None:
         """Process a single tick: validation -> sequence check -> dispatch.
@@ -243,6 +337,9 @@ class OptimizedFeedProcessor:
         symbol = tick.symbol
         if not symbol:
             return  # Skip empty ticks (subscription acks, heartbeats)
+
+        # Enrich with instrument metadata (before validation)
+        tick = await self._enrich_tick(tick)
 
         # Sanity validation
         if not self._validate_tick(tick):
