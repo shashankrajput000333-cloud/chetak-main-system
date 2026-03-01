@@ -6,7 +6,7 @@
 
 ```bash
 uvicorn src.main:app --reload --port 8000
-pytest tests/ -v                    # 281 tests expected
+pytest tests/ -v                    # 283 tests expected
 ruff check src/ tests/
 ```
 
@@ -33,6 +33,7 @@ ruff check src/ tests/
 - **OMS heartbeat**: 3s write, 8s TTL (reduced from 5s/10s to minimize blind spot during transient Redis hangs).
 - **OutboxPublisher DI** (`gateway.py`): `set_outbox_publisher()` injects `OutboxPublisher`. `_durable_publish_order_event()` writes to outbox (at-least-once) then direct-publishes (best-effort). Wired in `main.py` lifespan alongside `set_redis_manager()`.
 - **Outbox event routing** (`main.py`): `_outbox_event_handler` dispatches by `data.get("event")`: `"order_placed"` → `OrderPlacedEvent`, default → `OrderFilledEvent`. New event types need: (1) `outbox_publisher.write()` call at source, (2) `elif` branch in handler.
+- **Kafka connect** (`main.py`): `_kafka_connect()` retries 5 times with 3s initial delay + exponential backoff (2s, 4s, 6s, 8s). Total window: 23s. Returns `(KafkaProducerManager, EventPublisher) | None`. Pass `initial_delay=0` in tests.
 
 ## Module Notes
 
