@@ -1,7 +1,13 @@
 """Portfolio Margin & Greek Simulation Engine.
 
-Simulates the impact of a new order on the existing portfolio's
-Span Margin and Greek exposures (Delta, Gamma, Vega, Theta).
+Simulates margin and Greek exposure impact of a draft order.
+
+SOLID:
+- SRP: Rate lookup delegated to ``margin_rates.py``
+- DIP: FundsCache injected via constructor (same as RiskContextBuilder)
+- OCP: Rate overrides via dict parameter
+
+QCLAW: Q-Logic layer (no infra imports).
 """
 from __future__ import annotations
 
@@ -11,9 +17,12 @@ from decimal import Decimal
 
 from chetak_models.order import OrderRequest, OrderSide
 
+from .margin_rates import MarginRate, detect_segment, get_margin_rate
+
 logger = logging.getLogger(__name__)
 
 __all__ = ["PortfolioGreeks", "MarginSimulator", "InstrumentPosition"]
+
 
 @dataclass
 class PortfolioGreeks:
@@ -24,33 +33,60 @@ class PortfolioGreeks:
     margin_span: Decimal
     margin_exposure: Decimal
 
+
 @dataclass
 class InstrumentPosition:
     symbol: str
     quantity: int
     avg_price: Decimal
-    # Cached Greeks for the current position
     delta: float = 0.0
     gamma: float = 0.0
     theta: float = 0.0
     vega: float = 0.0
     margin: Decimal = Decimal("0")
 
+
 class MarginSimulator:
     """Simulates portfolio margin and Greek exposure for draft orders."""
 
     def __init__(
         self,
-        naked_margin_pct: Decimal = Decimal("0.15"),
+        funds_cache: object | None = None,
         spread_margin_reduction: Decimal = Decimal("0.10"),
+        margin_utilization_pct: Decimal = Decimal("0.80"),
+        max_portfolio_delta: float = 10_000.0,
+        default_max_capital: float = 2_500_000.0,
+        rate_overrides: dict[tuple[str, str], MarginRate] | None = None,
     ) -> None:
-        # In-memory shadow book: symbol -> InstrumentPosition
         self._positions: dict[str, InstrumentPosition] = {}
-        self._naked_margin_pct = naked_margin_pct
+        self._funds_cache = funds_cache
         self._spread_margin_reduction = spread_margin_reduction
+        self._margin_utilization_pct = margin_utilization_pct
+        self._max_portfolio_delta = max_portfolio_delta
+        self._default_max_capital = default_max_capital
+        self._rate_overrides = rate_overrides
 
-    def update_position(self, symbol: str, quantity: int, avg_price: float, greeks: dict | None = None) -> None:
-        """Update the background shadow portfolio with real positions and their cached Greeks."""
+    @property
+    def max_margin(self) -> Decimal:
+        """Dynamic max margin: FundsCache.available_capital x utilization %."""
+        if self._funds_cache is not None:
+            capital = self._funds_cache.available_capital
+        else:
+            capital = self._default_max_capital
+        return Decimal(str(capital)) * self._margin_utilization_pct
+
+    @property
+    def max_portfolio_delta(self) -> float:
+        return self._max_portfolio_delta
+
+    def update_position(
+        self,
+        symbol: str,
+        quantity: int,
+        avg_price: float,
+        greeks: dict | None = None,
+    ) -> None:
+        """Update shadow portfolio with real position data."""
         g = greeks or {}
         self._positions[symbol] = InstrumentPosition(
             symbol=symbol,
@@ -64,65 +100,78 @@ class MarginSimulator:
         )
 
     async def simulate_trade(self, draft_order: OrderRequest) -> PortfolioGreeks:
-        """Inject an order into the shadow state and recalculate entirely in <2ms."""
-        # 1. Base Greeks from current portfolio
+        """Inject a draft order into shadow portfolio and recalculate."""
+        # Aggregate existing portfolio Greeks
         net_delta = sum(p.delta for p in self._positions.values())
         net_gamma = sum(p.gamma for p in self._positions.values())
         net_theta = sum(p.theta for p in self._positions.values())
         net_vega = sum(p.vega for p in self._positions.values())
-        base_margin = sum(p.margin for p in self._positions.values())
+        base_margin = sum(
+            (p.margin for p in self._positions.values()),
+            start=Decimal("0"),
+        )
 
-        # 2. Compute Greeks/Margin for the new incoming leg
-        # In a real system, this would call py_vollib passing the LTP, Strike, IV, DTE.
-        # For our architecture implementation, we simulate the impact based on the request's price/qty.
+        # Determine segment and margin rate
+        segment = detect_segment(draft_order.symbol)
+        pt = (
+            draft_order.product_type.value
+            if hasattr(draft_order, "product_type")
+            else "MIS"
+        )
+        rate = get_margin_rate(segment, pt, overrides=self._rate_overrides)
 
-        # Simplified abstraction:
-        # Buy Call -> +Delta, Sell Call -> -Delta
-        # Buy Put  -> -Delta, Sell Put  -> +Delta
+        qty_multiplier = (
+            draft_order.quantity
+            if draft_order.side == OrderSide.BUY
+            else -draft_order.quantity
+        )
 
-        qty_multiplier = draft_order.quantity if draft_order.side == OrderSide.BUY else -draft_order.quantity
+        # Greek projections: equity = zero, derivatives = mock
+        if segment == "EQ":
+            leg_delta = 0.0
+            leg_gamma = 0.0
+            leg_theta = 0.0
+            leg_vega = 0.0
+        else:
+            leg_delta = 0.5 * qty_multiplier
+            leg_gamma = 0.01 * draft_order.quantity
+            leg_theta = -1.0 * draft_order.quantity
+            leg_vega = 0.1 * draft_order.quantity
 
-        # Mock calculation: assuming delta ~0.5 for ATM options, scaled by qty.
-        # In production this queries the chetak_models VolatilitySurface.
-        projected_leg_delta = 0.5 * qty_multiplier
-        projected_leg_gamma = 0.01 * draft_order.quantity
-        projected_leg_theta = -1.0 * draft_order.quantity  # Options decay
-        projected_leg_vega = 0.1 * draft_order.quantity
-
-        # 3. Spread Offset Engine (SPAN Simulation)
-        # If adding this leg creates a spread (e.g. hedging a short with a long),
-        # margin should decrease or stay constrained.
-
-        # Check if we have an opposite position in the same underlying.
-        # Extract underlying: symbols ending with "CE" or "PE" are derivatives
-        symbol = draft_order.symbol
-        is_derivative = symbol.endswith("CE") or symbol.endswith("PE")
-        underlying = symbol.rsplit("CE", 1)[0].rsplit("PE", 1)[0] if is_derivative else symbol
-
+        # Spread detection for derivatives
         is_hedged = False
-        for p in self._positions.values():
-            p_is_deriv = p.symbol.endswith("CE") or p.symbol.endswith("PE")
-            p_underlying = p.symbol.rsplit("CE", 1)[0].rsplit("PE", 1)[0] if p_is_deriv else p.symbol
-            if p_underlying == underlying and (p.quantity * qty_multiplier) < 0:
-                is_hedged = True
-                break
+        if segment != "EQ":
+            underlying = (
+                draft_order.symbol.rsplit("CE", 1)[0]
+                .rsplit("PE", 1)[0]
+                .rsplit("FUT", 1)[0]
+            )
+            for p in self._positions.values():
+                p_underlying = (
+                    p.symbol.rsplit("CE", 1)[0]
+                    .rsplit("PE", 1)[0]
+                    .rsplit("FUT", 1)[0]
+                )
+                if p_underlying == underlying and (p.quantity * qty_multiplier) < 0:
+                    is_hedged = True
+                    break
 
-        # Margin calculation using Decimal
-        order_price = draft_order.price if isinstance(draft_order.price, Decimal) else Decimal(str(draft_order.price))
+        # Margin calculation
+        order_price = (
+            draft_order.price
+            if isinstance(draft_order.price, Decimal)
+            else Decimal(str(draft_order.price))
+        )
         order_qty = Decimal(draft_order.quantity)
-
-        simulated_leg_margin = order_price * order_qty * self._naked_margin_pct
+        leg_margin = order_price * order_qty * rate.initial_pct
         if is_hedged:
-            simulated_leg_margin *= self._spread_margin_reduction
+            leg_margin *= self._spread_margin_reduction
 
-        projected_margin_span = base_margin + simulated_leg_margin
-
-        # 4. Return new simulated projected state
         return PortfolioGreeks(
-            net_delta=net_delta + projected_leg_delta,
-            net_gamma=net_gamma + projected_leg_gamma,
-            net_theta=net_theta + projected_leg_theta,
-            net_vega=net_vega + projected_leg_vega,
-            margin_span=projected_margin_span,
+            net_delta=net_delta + leg_delta,
+            net_gamma=net_gamma + leg_gamma,
+            net_theta=net_theta + leg_theta,
+            net_vega=net_vega + leg_vega,
+            margin_span=base_margin + leg_margin,
             margin_exposure=order_price * order_qty,
         )
