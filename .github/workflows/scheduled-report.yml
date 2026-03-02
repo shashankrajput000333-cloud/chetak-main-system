@@ -44,7 +44,7 @@ jobs:
       frontend_status: ${{ steps.health.outputs.frontend }}
       db_status: ${{ steps.health.outputs.database }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
       - name: Check Backend Health
         id: backend
@@ -95,7 +95,7 @@ jobs:
           - 6379:6379
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -167,7 +167,7 @@ jobs:
       critical: ${{ steps.scan.outputs.critical }}
       high: ${{ steps.scan.outputs.high }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -196,7 +196,7 @@ jobs:
     needs: [health-check, run-tests, security-scan]
     if: always()
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
       - name: Determine Report Type
         id: report-type
