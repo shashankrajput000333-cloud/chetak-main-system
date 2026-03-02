@@ -56,6 +56,15 @@
             "command": "python -c \"import os,sys,re; t=os.environ.get('CLAUDE_TOOL_INPUT',''); is_logic=bool(re.search(r'[/\\\\\\\\](oms|strategies)[/\\\\\\\\].*\\.py',t)); is_adapter=bool(re.search(r'[/\\\\\\\\](adapters|repositories|execution)[/\\\\\\\\]',t)); has_infra=bool(re.search(r'import.*(asyncpg|aiokafka|grpcio|grpc|redis\\.asyncio|aioredis|httpx|confluent_kafka|requests|aiohttp|fyers_apiv3|kiteconnect)',t)); sys.exit(1) if is_logic and not is_adapter and has_infra else sys.exit(0)\" 2>/dev/null || echo WARNING: Infrastructure import in QCLAW Logic layer"
           }
         ]
+      },
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python -c \"import os,sys,re; t=os.environ.get('CLAUDE_TOOL_INPUT',''); pii_patterns=['C:\\\\\\\\Users\\\\\\\\shash','shashank-active-algo','shashank-algo-3','shashankrajput000333@']; blocked=any(p in t for p in pii_patterns); sys.exit(1) if blocked else sys.exit(0)\" 2>/dev/null || echo BLOCKED: PII detected in file content — use placeholders instead"
+          }
+        ]
       }
     ],
     "PostToolUse": [

@@ -170,7 +170,7 @@ Defense-in-depth hardening across 3 services for first real Fyers order. 5 tasks
 ### Step 1: Run ci-local.sh
 
 ```bash
-cd /c/Users/shash/Documents/Algo/shashank-active-algo-24feb/shashank-algo-3-cursor/chetak-main-system
+cd "$(git rev-parse --show-toplevel)"
 bash scripts/ci-local.sh --skip-frontend
 ```
 

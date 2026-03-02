@@ -1,7 +1,7 @@
 # AgentShield Security Report
 
 **Date:** 2026-02-17T10:24:13.690Z
-**Target:** C:\Users\shash\Documents\Algo\shashank-active-algo-24feb\shashank-algo-3-cursor\chetak-main-system
+**Target:** chetak-main-system (project root)
 **Grade:** B (75/100)
 
 ## Summary

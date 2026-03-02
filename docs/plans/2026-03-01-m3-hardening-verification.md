@@ -963,7 +963,7 @@ Co-Authored-By: Claude Opus 4.6 <noreply@anthropic.com>"
 **Files:**
 - Modify: `CLAUDE.md` (test baseline table)
 - Modify: `services/backend/CLAUDE.md` (test count)
-- Modify: `C:\Users\shash\.claude\projects\C--Users-shash-Documents-Algo-shashank-active-algo-24feb-shashank-algo-3-cursor-chetak-main-system\memory\MEMORY.md`
+- Modify: Claude Code project memory (local MEMORY.md)
 
 ### Step 1: Run all test suites to get final counts
 

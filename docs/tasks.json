@@ -61,7 +61,7 @@
       "branch_created_at": null,
       "fixed_at": null,
       "execution_started_at": "2026-01-18T19:17:36.464386",
-      "prompt_file": "C:\\Users\\shash\\Documents\\Algo\\shashank-active-algo-24feb\\shashank-algo-3-cursor\\advance-trading-app-cursor\\.orchestrator\\prompt_A1.4.md"
+      "prompt_file": ".orchestrator/prompt_A1.4.md"
     },
     {
       "id": "A2.2",
@@ -181,7 +181,7 @@
       "resumed_at": null,
       "fixed_at": null,
       "execution_started_at": "2026-01-18T19:17:36.489062",
-      "prompt_file": "C:\\Users\\shash\\Documents\\Algo\\shashank-active-algo-24feb\\shashank-algo-3-cursor\\advance-trading-app-cursor\\.orchestrator\\prompt_B5.2.md"
+      "prompt_file": ".orchestrator/prompt_B5.2.md"
     },
     {
       "id": "C2.1",

@@ -401,7 +401,7 @@ To:
 ### Step 1: Run CI
 
 ```bash
-cd /c/Users/shash/Documents/Algo/shashank-active-algo-24feb/shashank-algo-3-cursor/chetak-main-system
+cd "$(git rev-parse --show-toplevel)"
 bash scripts/ci-local.sh --skip-frontend
 ```
 

@@ -65,7 +65,7 @@ Edit `%APPDATA%\Claude\claude_desktop_config.json`:
       "command": "npx",
       "args": ["-y", "@modelcontextprotocol/server-github"],
       "env": {
-        "GITHUB_PERSONAL_ACCESS_TOKEN": "your_token_here"
+        "GITHUB_PERSONAL_ACCESS_TOKEN": "${GITHUB_TOKEN}"
       }
     },
     "filesystem": {
@@ -73,7 +73,7 @@ Edit `%APPDATA%\Claude\claude_desktop_config.json`:
       "args": [
         "-y",
         "@modelcontextprotocol/server-filesystem",
-        "C:\\Users\\shash\\Documents\\Algo\\shashank-active-algo-24feb\\shashank-algo-3-cursor\\chetak-main-system"
+        "${PROJECT_ROOT}"
       ]
     }
   }
@@ -85,10 +85,10 @@ Edit `%APPDATA%\Claude\claude_desktop_config.json`:
 Add to your `.env` file:
 ```bash
 # GitHub Integration
-GITHUB_TOKEN=your_github_personal_access_token
+GITHUB_TOKEN=<your_github_personal_access_token>
 
 # Project Root (for filesystem MCP server)
-PROJECT_ROOT=C:\Users\shash\Documents\Algo\shashank-active-algo-24feb\shashank-algo-3-cursor\chetak-main-system
+PROJECT_ROOT=<absolute_path_to_chetak-main-system>
 ```
 
 ### Step 4: Get GitHub Personal Access Token

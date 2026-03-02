@@ -1,7 +1,7 @@
 # Chetak Platform - Architecture Diagrams
 
 > **Generated**: 2026-02-20 | **Tool**: Figma MCP (FigJam) via Claude Code
-> **Access**: Requires internet + Figma account (shashankrajput000333@gmail.com)
+> **Access**: Requires internet + Figma account (see team credentials)
 
 ## Quant Finance Diagrams (Latest - Trading-Specific)
 

@@ -3,10 +3,9 @@
     "project": {
         "name": "Chetak Trading Platform",
         "type": "trading-platform",
-        "description": "High-frequency algorithmic trading platform with microservices architecture",
+        "description": "Microservices platform with event-driven architecture",
         "repository": {
             "type": "git",
-            "url": "https://github.com/shashankrajput000333/chetak-main-system",
             "branch": "main"
         }
     },
@@ -99,56 +98,32 @@
         "strategies": {
             "decorator": "@register_strategy",
             "path": "packages/chetak-strategies/src/chetak_strategies/builtin/",
-            "examples": [
-                "mean_reversion",
-                "momentum_intraday",
-                "ml_signal"
-            ]
+            "examples": []
         },
         "indicators": {
             "decorator": "@register_indicator",
             "path": "packages/chetak-strategies/src/chetak_strategies/indicators/",
-            "examples": [
-                "rsi",
-                "macd",
-                "ema"
-            ]
+            "examples": []
         },
         "executionAdapters": {
             "decorator": "@register_execution_adapter",
             "path": "services/backend/src/oms/execution/adapters/",
-            "examples": [
-                "zerodha",
-                "fyers",
-                "upstox",
-                "shoonya"
-            ]
+            "examples": []
         },
         "orderTypes": {
             "decorator": "@register_order_type",
             "path": "services/backend/src/oms/order_types/",
-            "examples": [
-                "bracket",
-                "cover",
-                "gtt"
-            ]
+            "examples": []
         },
         "riskChecks": {
             "decorator": "@register_risk_check",
             "path": "services/backend/src/oms/risk/checks/",
-            "examples": [
-                "position_limit",
-                "daily_loss_limit"
-            ]
+            "examples": []
         },
         "notificationChannels": {
             "decorator": "@register_channel",
             "path": "services/worker/src/notifications/channels/",
-            "examples": [
-                "telegram",
-                "email",
-                "log"
-            ]
+            "examples": []
         }
     },
     "documentation": {
