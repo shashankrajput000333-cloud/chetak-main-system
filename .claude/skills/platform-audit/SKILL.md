@@ -1,12 +1,12 @@
 ---
 name: platform-audit
-description: Run a comprehensive 16-phase audit across code, docs, architecture, OOP/SOLID, design patterns, quant correctness, Indian market compliance, functional correctness, feasibility, and generate architecture diagrams + lifecycle feature tracking — then harden all findings
+description: Run a comprehensive 17-phase audit across code, docs, architecture, OOP/SOLID, design patterns, quant correctness, Indian market compliance, functional correctness, feasibility, Context7 library verification, and generate architecture diagrams + lifecycle feature tracking — then harden all findings
 user-invocable: true
 ---
 
 # Platform Audit & Hardening
 
-Systematic audit of the Chetak Trading Platform across 16 phases in 4 tiers. Run periodically (weekly recommended) or after major changes.
+Systematic audit of the Chetak Trading Platform across 17 phases in 5 tiers. Run periodically (weekly recommended) or after major changes.
 
 ## Tier Organization
 
@@ -16,8 +16,9 @@ Systematic audit of the Chetak Trading Platform across 16 phases in 4 tiers. Run
 | **B: Design Quality** | 9-10 | OOP/SOLID principles, system design patterns | After refactoring or new features |
 | **C: Domain Correctness** | 11-14 | Quant finance, Indian market, functional correctness, feasibility | Before live trading / monthly |
 | **D: Visualization** | 15-16 | Architecture diagrams, lifecycle feature matrix | After architecture changes / monthly |
+| **E: Context7 Verification** | 17 | Library usage vs latest docs, deprecation scan, API correctness | After dependency upgrades / quarterly |
 
-**Quick modes**: Run `--tier-a` for infra-only, `--tier-bc` for design+domain, `--full` for all 16 phases.
+**Quick modes**: Run `--tier-a` for infra-only, `--tier-bc` for design+domain, `--tier-e` for library verification, `--full` for all 17 phases.
 
 ---
 
@@ -1121,12 +1122,259 @@ Generate all matrices as Markdown tables in the audit report. Include:
 
 ---
 
+# TIER E: CONTEXT7 LIBRARY VERIFICATION (Phase 17)
+
+## Phase 17: Context7 Library & Dependency Audit
+
+Use the Context7 MCP tools (`resolve-library-id` + `query-docs`) to verify the platform's library usage against up-to-date documentation. Catches deprecated APIs, incorrect usage patterns, missing best practices, and version-specific gotchas.
+
+**Why this phase exists**: Chetak uses 40+ libraries across Python and TypeScript. Library APIs change across versions — a pattern that works in v4 may be deprecated in v5. Context7 provides live documentation lookup to catch these mismatches without manual doc-reading.
+
+### 17A: Python Backend Libraries (Critical)
+
+For each library below, use Context7 to resolve the library ID, then query for the specific usage patterns found in the codebase:
+
+```
+1. FastAPI (forge, brain, arena, scout):
+   Context7 query: "FastAPI lifespan events, dependency injection, middleware patterns"
+   Verify against codebase:
+   - services/backend/src/main.py — lifespan context manager pattern
+   - services/backend/src/api/deps.py — Depends() injection
+   - Check: Using modern lifespan (not deprecated @app.on_event)
+   - Check: Proper async dependency cleanup
+
+2. Pydantic v2 (all Python services):
+   Context7 query: "Pydantic v2 model_validator, field_validator, ConfigDict"
+   Verify against codebase:
+   - All request/response models in api/v1/endpoints/
+   - packages/chetak-models/ shared models
+   - Check: Using v2 syntax (model_validator not @validator)
+   - Check: ConfigDict not inner class Config
+   - Check: Field() not Field(...) for required fields
+
+3. SQLAlchemy / asyncpg (forge):
+   Context7 query: "asyncpg connection pool, prepared statements, COPY protocol"
+   Verify against codebase:
+   - services/backend/src/repositories/postgres.py
+   - Check: Pool creation with proper min/max sizes
+   - Check: Using parameterized queries ($1, $2), never f-strings
+   - Check: COPY protocol for bulk inserts (historical writer)
+
+4. Celery (rider, guru, sentinel):
+   Context7 query: "Celery beat schedule crontab, task routing, chain/group"
+   Verify against codebase:
+   - services/worker/src/celery_app.py — beat schedule format
+   - services/worker/src/tasks/ — task definitions
+   - Check: Using crontab() not timedelta for scheduled tasks
+   - Check: Task routes match queue names
+   - Check: asyncio.run() in tasks (not get_event_loop())
+
+5. Redis / aioredis (all services):
+   Context7 query: "redis-py async, connection pool, pub/sub, streams"
+   Verify against codebase:
+   - packages/chetak-infra-common/ — RedisManager
+   - Check: Using redis.asyncio (not deprecated aioredis standalone)
+   - Check: Pub/sub uses proper async iteration
+   - Check: Connection pooling (not new connection per operation)
+
+6. aiokafka (scout, rider):
+   Context7 query: "aiokafka producer batching, consumer group, manual commit"
+   Verify against codebase:
+   - packages/chetak-infra-common/ — KafkaProducerManager
+   - services/worker/src/projections/ — consumer
+   - Check: Manual commit (not auto-commit for critical events)
+   - Check: Producer batching + lz4 compression
+   - Check: Consumer error handling + DLQ
+
+7. numpy (chetak-features, chetak-strategies, guru):
+   Context7 query: "numpy float32 arrays, vectorized operations, copy vs view"
+   Verify against codebase:
+   - packages/chetak-features/src/ — FeatureComputer
+   - Check: Using np.float32 (not float64) for feature vectors
+   - Check: No accidental copies in hot path
+   - Check: Version constraint (numpy>=1.26 for reproducibility)
+
+8. gRPC / grpcio (scout ↔ brain):
+   Context7 query: "grpc python async server, streaming, keepalive, interceptors"
+   Verify against codebase:
+   - services/feed-processor/src/grpc/ — server
+   - services/strategy-engine/src/communication/grpc_tick_consumer.py — client
+   - Check: Using grpc.aio (async variant)
+   - Check: Keepalive configured for long-lived streams
+   - Check: Proper channel close on shutdown
+```
+
+### 17B: Python ML Libraries
+
+```
+9. scikit-learn (guru, chetak-strategies):
+   Context7 query: "sklearn cross-validation, pipeline, scoring metrics"
+   Verify against codebase:
+   - services/worker/src/tasks/ml_tasks.py
+   - Check: PurgedTimeSeriesCV not standard KFold (financial data leakage)
+   - Check: Proper scoring (Brier score, log loss, not just accuracy)
+
+10. XGBoost / LightGBM / CatBoost (guru):
+    Context7 query: "xgboost early stopping, categorical features, GPU training"
+    Verify against codebase:
+    - services/worker/src/tasks/ml_tasks.py — ModelTrainerRegistry
+    - Check: Early stopping configured
+    - Check: eval_metric matches task (binary classification)
+    - Check: Thread safety for concurrent training
+
+11. Optuna (guru):
+    Context7 query: "optuna Bayesian optimization, pruning, storage backend"
+    Verify against codebase:
+    - services/worker/src/tasks/ml_tasks.py — BayesianHyperOptimizer
+    - Check: Using TPE sampler (not random)
+    - Check: Pruning enabled for early stopping
+    - Check: Study storage (in-memory OK for single worker)
+```
+
+### 17C: TypeScript Frontend Libraries
+
+```
+12. React 19 (visor):
+    Context7 query: "React 19 use hook, server components, concurrent features"
+    Verify against codebase:
+    - services/frontend/src/ — all components
+    - Check: Not using deprecated lifecycle methods
+    - Check: Proper Suspense boundaries for async
+    - Check: StrictMode enabled in development
+
+13. TanStack Query v5 (visor):
+    Context7 query: "TanStack Query v5 useQuery, useMutation, queryClient"
+    Verify against codebase:
+    - services/frontend/src/api/ — query hooks
+    - Check: Using v5 API (not v4 deprecated patterns)
+    - Check: Proper staleTime/gcTime configuration
+    - Check: Error boundaries for query failures
+
+14. Zustand v5 (visor):
+    Context7 query: "Zustand v5 create store, subscriptions, devtools"
+    Verify against codebase:
+    - services/frontend/src/stores/ — 9 stores
+    - Check: Using v5 create() pattern
+    - Check: No unnecessary re-renders (selector pattern)
+    - Check: Cross-store access via getState() not hooks
+
+15. Vite 6 (visor):
+    Context7 query: "Vite 6 configuration, proxy setup, build optimization"
+    Verify against codebase:
+    - services/frontend/vite.config.ts
+    - Check: Proxy configuration for /api routes
+    - Check: Build optimization (tree-shaking, code splitting)
+    - Check: Environment variable handling (import.meta.env)
+
+16. Tailwind CSS v4 (visor):
+    Context7 query: "Tailwind CSS v4 configuration, dark mode, custom utilities"
+    Verify against codebase:
+    - services/frontend/src/styles/globals.css
+    - Check: v4 CSS-first configuration (not tailwind.config.js)
+    - Check: Dark mode using CSS variables
+    - Check: Custom theme tokens for Indian market colors
+```
+
+### 17D: Infrastructure Libraries
+
+```
+17. Docker Compose (infrastructure):
+    Context7 query: "Docker Compose profiles, healthchecks, depends_on conditions"
+    Verify against codebase:
+    - infrastructure/docker/docker-compose.yml
+    - Check: Healthchecks on all services
+    - Check: depends_on conditions (not just service names)
+    - Check: Profile usage for optional services
+
+18. TimescaleDB (vault):
+    Context7 query: "TimescaleDB hypertable compression, continuous aggregates, retention"
+    Verify against codebase:
+    - infrastructure/timescaledb/init.sql
+    - Check: Compression policies on hypertables
+    - Check: Chunk interval matches query patterns
+    - Check: Retention policies for old data
+
+19. Prometheus client (all Python services):
+    Context7 query: "prometheus_client python, multiprocess mode, custom collectors"
+    Verify against codebase:
+    - services/*/src/metrics.py
+    - Check: PROMETHEUS_MULTIPROC_DIR for Celery workers
+    - Check: No duplicate metric names across services
+    - Check: Histogram buckets appropriate for latency measurement
+```
+
+### 17E: Broker SDK Verification
+
+```
+20. Fyers API v3:
+    Context7 query: "fyers_apiv3 websocket, order placement, historical data"
+    Verify against codebase:
+    - services/feed-processor/src/broker_adapters/fyers_adapter.py
+    - Check: WebSocket reconnection handling
+    - Check: Order response parsing
+    - Check: Rate limit compliance
+
+21. python-telegram-bot v20.7:
+    Context7 query: "python-telegram-bot v20 async, handlers, conversation"
+    Verify against codebase:
+    - services/telegram-bot/src/bot.py
+    - Check: Using v20 async patterns (not v13 blocking)
+    - Check: Proper handler registration
+    - Check: Error handling in handlers
+```
+
+### 17F: Deprecation Scan
+
+```
+After all library checks, compile a deprecation report:
+
+1. For each library, check if the version in requirements.txt has known deprecations
+2. Cross-reference Context7 migration guides for:
+   - Pydantic v1 → v2 patterns still lingering
+   - FastAPI deprecated event handlers
+   - SQLAlchemy 1.4 → 2.0 patterns
+   - React class components or legacy lifecycle methods
+   - Zustand v4 → v5 API changes
+
+3. Output format:
+   | Library | Our Version | Latest | Deprecated APIs Found | Migration Effort |
+   |---------|-------------|--------|----------------------|-----------------|
+   | FastAPI | 0.109 | 0.115 | @app.on_event (if any) | Low |
+   | ... | ... | ... | ... | ... |
+```
+
+### Context7 Execution Protocol
+
+```
+For each library check:
+1. Call resolve-library-id with library name
+2. Call query-docs with the resolved ID + specific usage query
+3. Compare Context7 response with actual codebase patterns (grep)
+4. Flag any mismatches as:
+   - CRITICAL: Deprecated API in money/order path
+   - HIGH: Deprecated API in active code path
+   - MEDIUM: Suboptimal pattern (works but not recommended)
+   - LOW: Cosmetic (style difference from docs)
+
+Rate limiting: Max 3 Context7 calls per library to stay within tool limits.
+Prioritize: Backend (1-8) > ML (9-11) > Frontend (12-16) > Infra (17-19) > Broker (20-21)
+```
+
+### Severity for Phase 17
+
+- **CRITICAL**: Using API removed in current version, security vulnerability in dependency
+- **HIGH**: Using deprecated API that will break on next upgrade, missing best practice in money path
+- **MEDIUM**: Suboptimal pattern, missing recommended configuration
+- **LOW**: Style difference from docs, unused import from library
+
+---
+
 # EXECUTION GUIDE
 
 ## Running the Full Audit
 
 ```
-1. Create tasks for all 16 phases
+1. Create tasks for all 17 phases
 2. Dispatch parallel agents:
    - Agent 1: Phases 1, 3 (docs, config)
    - Agent 2: Phase 2 (architecture — money-critical, needs careful review)
@@ -1153,7 +1401,7 @@ Phases 9-10 only — OOP/SOLID + patterns
 Phases 2, 11, 12, 13 — architecture + quant + Indian market + functional
 
 # Monthly comprehensive
-All 16 phases — full report with diagrams and matrices
+All 17 phases — full report with diagrams and matrices
 ```
 
 ## Agent Assignments
@@ -1175,3 +1423,4 @@ All 16 phases — full report with diagrams and matrices
 | 14 | performance-analyzer | Throughput + latency analysis |
 | 15 | Direct | Mermaid diagram generation |
 | 16 | Direct | Matrix compilation |
+| 17 | Direct | Context7 MCP tool access for resolve-library-id + query-docs |
