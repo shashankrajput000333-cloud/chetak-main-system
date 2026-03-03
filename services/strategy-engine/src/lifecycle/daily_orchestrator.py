@@ -426,12 +426,23 @@ class DailyOrchestrator:
         # 2. Fresh heartbeat for dead man switch
         engine.kill_switch.heartbeat()
 
-        # 2b. Set Nifty opening price on MWCB monitor
-        # TODO: Retrieve actual Nifty 50 opening price from ticks or DB.
-        # The MWCBMonitor gracefully handles missing opening price (returns
-        # is_halted=False) so this is not blocking.  When the first NIFTY tick
-        # arrives in _evaluate_tick, MWCB.on_tick will compute decline_pct=0%
-        # until set_opening_price is called with the real value.
+        # 2b. Set Nifty opening price on MWCB monitor from Redis tick
+        if engine._mwcb_monitor is not None:
+            try:
+                r = await engine._redis_manager.get(1)  # Ticks DB
+                tick_data = await r.get("ticks:NSE:NIFTY50-INDEX")
+                if tick_data:
+                    import orjson
+                    nifty = orjson.loads(tick_data)
+                    opening = float(nifty.get("ltp", 0))
+                    if opening > 0:
+                        engine._mwcb_monitor.set_opening_price(opening)
+                        logger.info("MWCB opening price set: %.2f", opening)
+            except Exception:
+                logger.warning(
+                    "Failed to set MWCB opening price — first tick fallback active",
+                    exc_info=True,
+                )
 
         # 3. Start Tier 3 Intraday Position Sync (15 min polling loop)
         if self._intraday_sync_task is None or self._intraday_sync_task.done():

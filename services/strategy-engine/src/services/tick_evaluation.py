@@ -174,6 +174,16 @@ class TickEvaluationService:
         start = time.monotonic()
 
         with trace_span("evaluate_tick", {"symbol": tick.symbol, "price": tick.price}):
+            # First-tick fallback: set MWCB opening price if not yet set
+            if (
+                self._mwcb_monitor is not None
+                and self._mwcb_monitor._opening_price is None
+                and "NIFTY" in tick.symbol
+                and "BANK" not in tick.symbol
+            ):
+                self._mwcb_monitor.set_opening_price(tick.price)
+                logger.info("MWCB opening price set from first tick: %.2f", tick.price)
+
             # MWCB check — halt all strategy eval during market-wide circuit breaker
             if self._mwcb_monitor and "NIFTY" in tick.symbol and "BANK" not in tick.symbol:
                 try:
