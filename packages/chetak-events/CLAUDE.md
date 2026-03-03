@@ -65,4 +65,4 @@ Two modes:
 | `fill_tracker.py` | `OrderFilledEvent` | On each fill notification |
 | `order_lifecycle.py` | `OrderCancelledEvent`, `OrderRejectedEvent` | On state transition |
 
-**CQRS Status**: Write side (EventPublisher) is ACTIVE. Read side (scribe projection consumer) is BUILT, NOT LIVE.
+**CQRS Status**: Write side (EventPublisher) is ACTIVE. Read side (scribe projection consumer) is READY — activate via `docker compose up -d scribe`.

@@ -92,7 +92,7 @@ Order channels (`orders:*`) and `killswitch:state` operate on **Redis DB 5** (OM
 
 **Producer config**: All Kafka producers use `KafkaProducerManager` from `chetak-infra-common` with `compression_type=lz4`, `acks=all`, `linger_ms=5`. Use `fire_and_forget()` for low-latency tick paths and `publish()` for durable order events.
 
-> **Event Sourcing Status**: `chetak-events` is **INTEGRATED** into the live order path — `gateway.py`, `fill_tracker.py`, and `order_lifecycle.py` in forge all publish events via fire-and-forget `EventPublisher`. `chetak-projections` (read side / `projection_worker.py`) is **BUILT, NOT LIVE** — scribe container is wired to consume from `trading.events.orders` + `trading.events.positions` with Prometheus metrics on :9101 and `forge-init` dependency, but the consumer is not yet actively reading from live topics.
+> **Event Sourcing Status**: `chetak-events` is **INTEGRATED** into the live order path — `gateway.py`, `fill_tracker.py`, and `order_lifecycle.py` in forge all publish events via durable `EventPublisher`. `chetak-projections` (read side / `projection_worker.py`) is **READY** — scribe container (`chetak-scribe`) is fully wired to consume from `trading.events.orders` + `trading.events.positions` with Prometheus metrics on :9101 and `forge-init` dependency. Activate via `docker compose -f infrastructure/docker/docker-compose.yml up -d scribe`. Note: `auto_offset_reset="earliest"` means first start replays all historical Kafka events.
 
 ---
 

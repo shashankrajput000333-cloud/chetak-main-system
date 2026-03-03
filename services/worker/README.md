@@ -24,7 +24,7 @@ Codenames: **rider** (Celery), **guru** (ML), **scribe** (projections), **sentin
 | `src/ml/model_publisher.py` | Publish trained models to Redis DB 4 | Adapter |
 | `src/compliance/otr_calculator.py` | OTR < 50 calculation (SEBI mandate), 60s interval | Logic |
 | `src/compliance/compliance_worker.py` | Standalone compliance monitoring loop | Worker |
-| `src/projections/projection_worker.py` | Event projection consumer (BUILT, NOT LIVE) | Worker |
+| `src/projections/projection_worker.py` | Event projection consumer (READY) | Worker |
 
 ## Celery Beat Schedule
 
@@ -47,7 +47,7 @@ Codenames: **rider** (Celery), **guru** (ML), **scribe** (projections), **sentin
 |-----------|----------|------|------|
 | worker | rider | Celery Beat + workers (15 tasks) | 9100 (metrics) |
 | worker-ml | guru | ML model training pipeline | -- |
-| worker-projection | scribe | Kafka event projection consumer (BUILT, NOT LIVE — wired to consume `trading.events.orders` + `trading.events.positions` with forge-init dependency) | 9101 (metrics) |
+| worker-projection | scribe | Kafka event projection consumer (READY — activate via `docker compose up -d scribe`; consumes `trading.events.orders` + `trading.events.positions` with forge-init dependency) | 9101 (metrics) |
 | worker-compliance | sentinel | OTR calculator + compliance checks | 9102 (metrics) |
 
 ## Configuration
@@ -73,7 +73,7 @@ Codenames: **rider** (Celery), **guru** (ML), **scribe** (projections), **sentin
 
 - **ML pipeline**: fetch candles -> feature engineering -> XGBoost train -> PSI validation -> publish to Redis DB 4.
 - **OTR monitoring**: Order-to-Trade Ratio must stay < 50 (SEBI mandate). Calculated every 60 seconds.
-- **Projections BUILT, NOT LIVE**: `projection_worker.py` is wired to consume from `trading.events.orders` + `trading.events.positions` with Prometheus metrics on :9101, but the consumer is not yet actively reading from live topics.
+- **Projections READY**: `projection_worker.py` is fully wired to consume from `trading.events.orders` + `trading.events.positions` with Prometheus metrics on :9101. Activate via `docker compose -f infrastructure/docker/docker-compose.yml up -d scribe`. First start replays all historical Kafka events (`auto_offset_reset="earliest"` in `chetak_projections/consumer.py`).
 - **model_publisher.py**: Intentionally NOT migrated to shared `RedisManager` -- separate concern.
 - **guru image size**: 2.2GB (CPU-only PyTorch, optimized from 6.15GB).
 - **worker-compliance**: Uses Redis DB 5 (OMS data), not DB 0 -- fixed in docker-compose audit.

@@ -408,7 +408,7 @@
 
 | Path | Description | QCLAW | Key Classes |
 |------|-------------|-------|-------------|
-| `projection_worker.py` | Event consumer for read projections | Worker | `ProjectionWorker` (metrics on :9101; Kafka consumer **BUILT, NOT LIVE** — wired to `trading.events.orders` + `trading.events.positions` but not yet actively consuming) |
+| `projection_worker.py` | Event consumer for read projections | Worker | `ProjectionWorker` (metrics on :9101; Kafka consumer **READY** — activate via `docker compose up -d scribe`; consumes `trading.events.orders` + `trading.events.positions`; `auto_offset_reset="earliest"` replays history on first start) |
 
 ### 5.6 Notifications — `src/notifications/`
 
@@ -637,7 +637,7 @@ All packages installed once in `chetak/deps-base:dev` image. **Never list in ser
 | **chetak-risk-common** | `packages/chetak-risk-common/` | Logic | `RiskCheck` (ABC), `RiskContext`, `RiskPipeline`, 4 builtin checks, `RiskPolicy`, `RiskThresholds` | forge, brain | chetak-models |
 | **chetak-broker-common** | `packages/chetak-broker-common/` | Logic | `BrokerName`, `BrokerCredentials`, `BrokerHealth`, `CircuitBreaker` | scout | None |
 | **chetak-events** | `packages/chetak-events/` | Adapter | `BaseEvent`, `OrderPlacedEvent`, `OrderFilledEvent`, `OrderCancelledEvent`, `OrderRejectedEvent`, `EventPublisher` | forge (gateway.py, fill_tracker.py, order_lifecycle.py) | aiokafka, orjson |
-| **chetak-projections** | `packages/chetak-projections/` | Adapter | `BaseProjection`, `EventConsumer`, `PositionView`, `OrderBookView`, `PnLView` | **BUILT, NOT LIVE** (read side wired, not yet consuming) | chetak-events, redis, asyncpg |
+| **chetak-projections** | `packages/chetak-projections/` | Adapter | `BaseProjection`, `EventConsumer`, `PositionView`, `OrderBookView`, `PnLView` | **READY** (activate scribe container to start consuming) | chetak-events, redis, asyncpg |
 | **chetak-stubs** | `packages/chetak-stubs/` | Adapter | `tick_service_pb2`, `orchestrator_service_pb2`, gRPC stubs | forge, brain, scout | grpcio, protobuf |
 | **chetak-analytics-common** | `packages/chetak-analytics-common/` | Logic | `sharpe_ratio()`, `max_drawdown()`, `profit_factor()`, `win_rate()`, **fill_math**: `realized_pnl()`, `unrealized_pnl()`, `update_avg_price()`, `slippage_bps()`, `weighted_avg_price()` | forge (fill_tracker), brain (position_manager), arena | None |
 
@@ -811,13 +811,13 @@ All Dockerfiles: multi-stage builds, non-root users, Python 3.12-slim, BuildKit 
 
 ## 14. Event Sourcing Status
 
-> `chetak-events` is **INTEGRATED** into the live order path. `chetak-projections` (CQRS read side) is **BUILT, NOT LIVE** — wired but not yet actively consuming.
+> `chetak-events` is **INTEGRATED** into the live order path. `chetak-projections` (CQRS read side) is **READY** — activate via `docker compose -f infrastructure/docker/docker-compose.yml up -d scribe`. First start replays all historical Kafka events (`auto_offset_reset="earliest"`).
 
 | Component | Status | Notes |
 |-----------|--------|-------|
 | `chetak-events` package | **INTEGRATED** | Imported by gateway.py, fill_tracker.py, order_lifecycle.py. Events: OrderPlacedEvent, OrderFilledEvent, OrderCancelledEvent, OrderRejectedEvent |
-| `chetak-projections` package | **BUILT, NOT LIVE** | `BaseProjection`, `EventConsumer`, `OrderBookView`, `PositionView`, `PnLView` |
-| `projection_worker.py` | Running (metrics :9101), wired but NOT actively consuming | Kafka consumer configured for `trading.events.orders` + `trading.events.positions`; depends on forge-init for DB migrations |
+| `chetak-projections` package | **READY** | `BaseProjection`, `EventConsumer`, `OrderBookView`, `PositionView`, `PnLView` — activate scribe to start consuming |
+| `projection_worker.py` | READY (metrics :9101), activate via `docker compose up -d scribe` | Kafka consumer configured for `trading.events.orders` + `trading.events.positions`; depends on forge-init for DB migrations; `auto_offset_reset="earliest"` |
 | Current write path | **Active** | Redis pub/sub (brain --> forge) + direct DB (forge --> vault) + fire-and-forget EventPublisher (forge --> Kafka) |
 | Current read path | **Active** | Redis (cache) + TimescaleDB (persistent) |
 | Kafka `order-events` topic | Active | Used by OMS code (OrderLifecycle EventBus) |

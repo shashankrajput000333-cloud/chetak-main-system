@@ -13,9 +13,9 @@ ruff check src/ tests/
 
 CQRS read-side projections. Q-Worker layer. Consumes events from Kafka `trading.events.*` topics and updates read-optimized views in Redis (real-time) and TimescaleDB (historical). Deployed as `worker-projection` (scribe) container.
 
-**Status**: BUILT, NOT LIVE — wired but not actively consuming from live topics.
+**Status**: READY — fully wired, activate by starting the scribe container.
 
-**To activate**: (1) Ensure forge EventPublisher is emitting to `trading.events.*` topics (already active). (2) Start scribe container: `docker compose up -d worker-projection`. (3) Verify consumer group `scribe-projections` is consuming via `kafka-consumer-groups --bootstrap-server herald:9092 --describe --group scribe-projections`.
+**To activate**: (1) Ensure forge EventPublisher is emitting to `trading.events.*` topics (already active). (2) Start scribe container: `docker compose -f infrastructure/docker/docker-compose.yml up -d scribe`. (3) Verify consumer group `scribe-projections` is consuming via `kafka-consumer-groups --bootstrap-server herald:9092 --describe --group scribe-projections`. Note: `auto_offset_reset="earliest"` (`consumer.py:78`) means first start replays ALL historical Kafka events — expect a one-time catch-up burst.
 
 ## Projection Types
 

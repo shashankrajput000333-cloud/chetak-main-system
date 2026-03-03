@@ -43,7 +43,7 @@ Q-Worker   → Projections & Compliance (EventConsumer, OTRCalculator)
 
 **QCLAW Implementation Details**:
 - **Event Sourcing**: Source of Truth is Kafka (`chetak-events`). DB is a projection.
-- **CQRS**: Writes -> Kafka. Reads -> Redis/TimescaleDB Projections (`chetak-projections`). Read side is **BUILT, NOT LIVE**.
+- **CQRS**: Writes -> Kafka. Reads -> Redis/TimescaleDB Projections (`chetak-projections`). Read side is **READY** — activate via `docker compose -f infrastructure/docker/docker-compose.yml up -d scribe`. First start replays all historical Kafka events (`auto_offset_reset="earliest"`).
 - **SEBI Compliance**: `algo_id` mandatory on all orders. OTR < 50 monitored by worker.
 - **Low Latency**: `orjson` serialization, `lz4` compression, batched producers.
 
@@ -295,8 +295,8 @@ bash scripts/doc-lint.sh
 | `market-data.dlq` | Feed processor (dead letters) | Active |
 | `strategy.signals` | Strategy engine (kafka_producer.py) | Active |
 | `risk.events` | Strategy engine (kafka_producer.py) | Active |
-| `trading.events.orders` | EventPublisher (gateway, fill_tracker, order_lifecycle) | Active (write); projection consumer wired, not yet active |
-| `trading.events.positions` | EventPublisher (fill_tracker) | Active (write); projection consumer wired, not yet active |
+| `trading.events.orders` | EventPublisher (gateway, fill_tracker, order_lifecycle) | Active (write); projection consumer ready — activate scribe |
+| `trading.events.positions` | EventPublisher (fill_tracker) | Active (write); projection consumer ready — activate scribe |
 | `trading.events.signals` | EventPublisher (chetak-events) | Active (provisioned; not yet consumed) |
 | `trading.events.risk` | Compliance worker (sentinel) | Active |
 | `trading.events.dlq` | Projection consumer DLQ | Active |
