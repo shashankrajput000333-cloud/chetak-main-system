@@ -64,7 +64,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python -c \"import os,json,subprocess,sys; t=os.environ.get('CLAUDE_TOOL_INPUT',''); fp=json.loads(t).get('file_path','') if t.startswith('{') else ''; fp and fp.endswith('.py') and subprocess.run([sys.executable,'-m','ruff','check','--fix','--quiet',fp],capture_output=True); sys.exit(0)\""
+            "command": "python -c \"import os,json,subprocess,sys; t=os.environ.get('CLAUDE_TOOL_INPUT',''); fp=json.loads(t).get('file_path','') if t.startswith('{') else ''; fp and fp.endswith('.py') and subprocess.run([sys.executable,'-m','ruff','check','--config','pyproject.toml','--fix','--quiet',fp],capture_output=True); sys.exit(0)\""
           }
         ]
       }
@@ -87,6 +87,7 @@
     "superpowers@claude-plugins-official": false,
     "typescript-lsp@claude-plugins-official": false,
     "Notion@claude-plugins-official": false,
-    "vercel@claude-plugins-official": true
+    "vercel@claude-plugins-official": true,
+    "superpowers@superpowers-marketplace": true
   }
 }

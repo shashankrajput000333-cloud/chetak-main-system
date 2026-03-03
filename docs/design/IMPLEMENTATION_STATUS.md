@@ -31,7 +31,7 @@
 
 ---
 
-## QCLAW v2.2 Architecture
+## QCLAW v2.3 Architecture
 
 | Component | Status | Notes |
 |-----------|--------|-------|
@@ -491,24 +491,24 @@ Production infrastructure modules following the antigravity pattern: standalone 
 | Backend + OMS (forge) | 421 | PASS |
 | Strategy Engine (brain) | 369 | PASS |
 | Feed Processor (scout) | 125 | PASS |
-| Simulation (arena) | 61 | PASS |
+| Simulation (arena) | 106 | PASS |
 | Worker (rider) | 145 (130 pass + 15 skip) | PASS |
 | Frontend (visor) | 467 | PASS |
-| **Service Total** | **1,588** | **ALL PASS** |
+| **Service Total** | **1,633** | **ALL PASS** |
 
 | Package | Tests | Status |
 |---------|-------|--------|
-| chetak-strategies | 112 | PASS |
+| chetak-strategies | 147 | PASS |
 | chetak-config-common | 51 | PASS |
 | chetak-analytics-common | 57 | PASS |
 | chetak-infra-common | 17 | PASS |
 | chetak-projections | 15 | PASS |
 | chetak-events | 7 | PASS |
-| chetak-risk-common | 23 | PASS |
-| chetak-models | 5 | PASS |
+| chetak-risk-common | 34 | PASS |
+| chetak-models | 8 | PASS |
 | chetak-features | 12 | PASS |
 | chetak-broker-common | 7 | PASS |
-| **Package Total** | **302** | **ALL PASS** |
+| **Package Total** | **355** | **ALL PASS** |
 
 | Additional Suite | Tests | Status |
 |------------------|-------|--------|
@@ -516,8 +516,8 @@ Production infrastructure modules following the antigravity pattern: standalone 
 
 | | | |
 |---|---|---|
-| **Unit Total** | **1,894** | **ALL PASS** |
-| **Grand Total (incl. integration)** | **1,963** | **ALL PASS** |
+| **Unit Total** | **1,988** | **ALL PASS** |
+| **Grand Total (incl. integration)** | **2,057** | **ALL PASS** |
 
 ---
 

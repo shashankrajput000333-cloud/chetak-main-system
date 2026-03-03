@@ -32,14 +32,16 @@ src/
 │   └── regime_publisher.py         # Regime state → Redis DB 2 publisher
 ├── communication/                  # Q-Adapter layer (Redis, gRPC, Kafka)
 │   ├── order_publisher.py          # Redis pub/sub orders:new + ack queue
+│   ├── order_transport.py          # Order transport abstraction (pub/sub vs streams)
 │   ├── kill_switch_sync.py         # Bidirectional kill switch (Redis pub/sub)
 │   ├── grpc_tick_consumer.py       # gRPC TickService client (from scout)
 │   ├── kafka_producer.py           # Kafka signals + risk events
+│   ├── ml_state_publisher.py       # ML state → Redis publisher
 │   ├── position_reporter.py        # Redis position snapshots
 │   ├── db_reader.py                # TimescaleDB strategy/instrument reads
 │   └── control_plane.py            # Config hot-reload subscriber
 ├── lifecycle/
-│   ├── daily_orchestrator.py       # 4-phase daily lifecycle (see below)
+│   ├── daily_orchestrator.py       # 6-phase daily lifecycle (see below)
 │   ├── warmup.py                   # Historical data warmup for indicators
 │   ├── health_monitor.py           # OMS heartbeat + connectivity checks
 │   ├── strategy_scheduler.py       # Scheduled strategy enable/disable
@@ -47,6 +49,8 @@ src/
 ├── ml/                             # ML pipeline components
 │   ├── model_server.py             # Champion/challenger model inference
 │   ├── drift_monitor.py            # PSI-based feature drift detection
+│   ├── drift_reference_loader.py   # Load drift reference distributions
+│   ├── accuracy_tracker.py         # ML prediction accuracy (Redis-persisted)
 │   ├── feature_computer.py         # Tick → feature vector (18 features)
 │   └── signal_scorer.py            # ML confidence scoring
 ├── analytics/
@@ -56,7 +60,11 @@ src/
 │   └── correlation_monitor.py      # CorrelationRiskMonitor adapter
 ├── positions/
 │   ├── adaptive_sizer.py           # ML-adjusted position sizing
-│   └── position_manager.py         # Position state + P&L computation
+│   ├── position_manager.py         # Position state + P&L computation
+│   ├── portfolio_state.py          # Portfolio-level state tracking
+│   ├── trailing_stop.py            # Trailing stop-loss management
+│   ├── exit_manager.py             # Exit signal coordination
+│   └── eod_handler.py              # End-of-day position handling
 ├── risk/
 │   ├── pre_trade_validator.py      # Risk checks before order submission
 │   ├── anomaly_detector.py         # Mahalanobis distance anomaly detection
@@ -73,16 +81,18 @@ src/
 └── data/                           # Fundamental data provider
 ```
 
-## DailyOrchestrator Lifecycle (4 Phases)
+## DailyOrchestrator Lifecycle (6 Phases)
 
 `lifecycle/daily_orchestrator.py` manages the daily trading cycle:
 
 | Phase | IST Time | Key Actions |
 |-------|----------|-------------|
 | `_pre_market()` | ~09:00 | Reload strategies from DB, reset regime_detector, reset correlation_monitor, reset trade_journal, warm up indicators |
+| `_pre_open()` | 09:00 | Pre-open auction simulation, MWCB opening price setup |
 | `_market_open()` | 09:15 | Start gRPC tick consumer, begin tick evaluation loop |
 | `_eod()` | 15:15 | Record PnL (BEFORE squareoff), execute squareoff, snapshot positions, save performance |
 | `_post_market()` | 15:30 | Stop gRPC consumer, flush performance_store, persist trade_journal |
+| `_overnight()` | 15:45 | Overnight maintenance: DB archival, cleanup, next-day prep |
 
 **Wiring rule**: New modules need reset in `_pre_market()`, save/snapshot in `_eod()`, flush/persist in `_post_market()`. Each step is individually wrapped in try/except — one failure must NOT cascade.
 
@@ -101,7 +111,7 @@ src/
 | gRPC `StreamTicks` | Scout → Brain | Live tick stream |
 | Kafka `strategy.signals` | Brain → * | Published signals |
 | Kafka `risk.events` | Brain → * | Risk events |
-| `engine:positions:snapshot` (Redis DB 2) | Brain read/write | Position recovery on restart |
+| `engine:positions:snapshot` (Redis DB 5) | Brain read/write | Position recovery on restart |
 | `oms:heartbeat` (Redis DB 5) | Forge → Brain (read) | OMS availability check (3s/8s TTL) |
 | `engine:daily_pnl` (Redis DB 2) | Brain → Forge (write) | Aggregate P&L for OMS DailyLossGuard (5s throttle, 30s TTL) |
 | `killswitch:strategy` (Redis DB 2) | Forge → Brain | Per-strategy halt/resume |
