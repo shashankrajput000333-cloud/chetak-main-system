@@ -113,6 +113,14 @@ class OptimizedFeedProcessor:
         if count:
             logger.info("Price deviation tracking reset (%d symbols cleared)", count)
 
+    def set_regime_multiplier(self, symbol: str, multiplier: float) -> None:
+        """Update deviation threshold multiplier for a symbol during volatile regimes."""
+        self._regime_multipliers[symbol] = multiplier
+
+    def clear_regime_multipliers(self) -> None:
+        """Reset all regime multipliers to defaults (1.0)."""
+        self._regime_multipliers.clear()
+
     async def start(self) -> None:
         """Initialise and connect all components."""
         # SOD reset — don't carry over yesterday's prices across restarts
@@ -172,6 +180,11 @@ class OptimizedFeedProcessor:
         task = asyncio.create_task(self._listen_instrument_updates())
         self._background_tasks.add(task)
         task.add_done_callback(self._background_tasks.discard)
+
+        # 7. Background regime state poller
+        regime_task = asyncio.create_task(self._poll_regime_state())
+        self._background_tasks.add(regime_task)
+        regime_task.add_done_callback(self._background_tasks.discard)
 
         self._started = True
         logger.info("Feed Processor started (all components ready)")
@@ -520,6 +533,33 @@ class OptimizedFeedProcessor:
             return
         except Exception:
             logger.warning("Instrument update listener died", exc_info=True)
+
+    # -- Regime state polling ---------------------------------------------------
+
+    async def _poll_regime_state(self, interval: float = 30.0) -> None:
+        """Poll regime:state:* keys from Redis DB 2, update deviation multipliers."""
+        import orjson
+
+        try:
+            while not self._shutdown_event.is_set():
+                try:
+                    r = await self._redis_manager.get(2)  # Session/Engine DB
+                    keys = [k async for k in r.scan_iter("regime:state:*")]
+                    for key in keys:
+                        data = await r.get(key)
+                        if data:
+                            regime_data = orjson.loads(data)
+                            # Key format: "regime:state:NSE:RELIANCE" or b"regime:state:..."
+                            key_str = key.decode() if isinstance(key, bytes) else key
+                            symbol = key_str.replace("regime:state:", "", 1)
+                            regime_name = regime_data.get("regime", "low_vol_range").lower()
+                            mult = _REGIME_MULTIPLIERS.get(regime_name, 1.0)
+                            self.set_regime_multiplier(symbol, mult)
+                except Exception:
+                    logger.warning("Failed to poll regime state", exc_info=True)
+                await asyncio.sleep(interval)
+        except asyncio.CancelledError:
+            return
 
     # -- Dead-letter queue -----------------------------------------------------
 
