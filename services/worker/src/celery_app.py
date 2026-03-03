@@ -73,6 +73,12 @@ app.conf.update(
             "schedule": 300.0,  # 5 minutes
             "options": {"queue": "orders"},
         },
+        # Instrument sync: daily at 08:30 IST (before pre-open at 09:00)
+        "sync-instruments-daily": {
+            "task": "worker.sync_instruments",
+            "schedule": crontab(hour=8, minute=30),
+            "options": {"queue": "data"},
+        },
         # OHLCV aggregation: every 1 minute during market hours
         "aggregate-ohlcv-1m": {
             "task": "worker.aggregate_ohlcv",
@@ -228,6 +234,7 @@ app.conf.update(
 
     # Task routing
     task_routes={
+        "worker.sync_instruments": {"queue": "data"},
         "worker.auto_backtest": {"queue": "simulation"},
         "worker.reconcile_orders": {"queue": "orders"},
         "worker.eod_settlement": {"queue": "orders"},

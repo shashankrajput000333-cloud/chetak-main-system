@@ -8,6 +8,7 @@ from . import (
     data_tasks,  # noqa: F401
     historical_data,  # noqa: F401
     historical_writer,  # noqa: F401
+    instrument_tasks,  # noqa: F401
     maintenance_tasks,  # noqa: F401
     ml_tasks,  # noqa: F401
     notification_tasks,  # noqa: F401
