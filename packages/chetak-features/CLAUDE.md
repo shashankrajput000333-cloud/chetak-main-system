@@ -58,7 +58,7 @@ psi = compute_psi(reference_col, current_col, n_bins=10)
 - **Feature index immutability**: Changing ANY feature's index silently corrupts ALL persisted ML models. Never reorder `CORE_FEATURES`.
 - **Online/offline parity**: `test_parity.py` enforces byte-identical output between Pod 6 and Pod 7. Every version bump triggers this test.
 - **PSI minimum samples**: Needs 2000+ reference samples. <200 → noisy/unreliable PSI estimates.
-- **Mahalanobis threshold scaling**: Scales with feature dimensions — 5D→3.3, 11D→5.0, 20D→6.2 (chi-squared 99th percentile).
+- **Mahalanobis threshold scaling**: Scales with feature dimensions — 5D→3.3, 8D→4.5, 11D→5.0, 20D→6.2 (chi-squared 99th percentile). Engine uses 8D (normalized relative features) with threshold 4.5.
 - **NaN handling**: Features marked `nullable=True` (indices 13-17) can be NaN. Non-nullable features get clipped to `[min, max]` bounds.
 - **numpy version**: Must use `numpy>=1.26` with tight version constraint for reproducibility across pods.
 - **Dependencies**: Only `numpy`. Pre-installed in Docker `deps-base`.

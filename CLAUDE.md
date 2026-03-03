@@ -65,7 +65,7 @@ Q-Worker   → Projections & Compliance (EventConsumer, OTRCalculator)
 2. Required env vars for Docker: `POSTGRES_*`, `REDIS_URL`, `KAFKA_BOOTSTRAP_SERVERS`
 3. Fyers broker vars (leave empty for paper mode): `FYERS_CLIENT_ID`, `FYERS_SECRET_KEY`, `FYERS_ACCESS_TOKEN`, `FYERS_FY_ID`, `FYERS_TOTP_KEY`, `FYERS_PIN`, `FYERS_APP_ID`
 4. Monitoring: `GRAFANA_ADMIN_PASSWORD` (default: `change-me-local`)
-5. `git config core.hooksPath .githooks` (enables pre-push CI gate — runs lint + all ~1,530 tests before every push)
+5. `git config core.hooksPath .githooks` (enables pre-push CI gate — runs lint + all ~1,988 tests before every push)
 
 **Required tools:** Python 3.12+, Node.js 20+, Docker + Docker Compose, `ruff`, `mypy`
 
@@ -78,10 +78,10 @@ cd services/backend && uvicorn src.main:app --reload --port 8000
 # Frontend
 cd services/frontend && npm run dev
 
-# Tests — see "Test Count Baseline" table below for all 16 suites (1894 total)
+# Tests — see "Test Count Baseline" table below for all 16 suites (1988 total)
 # Example: cd services/backend && pytest tests/ -v
 
-# Local CI (runs lint + QCLAW + all ~1894 tests)
+# Local CI (runs lint + QCLAW + all ~1988 tests)
 bash scripts/ci-local.sh              # Full pipeline
 bash scripts/ci-local.sh --lint-only  # Lint + QCLAW only
 bash scripts/ci-local.sh --skip-frontend  # Python-only
@@ -205,7 +205,7 @@ bash scripts/doc-lint.sh
 
 ### Database
 - **Instruments table NULL unique constraint**: PostgreSQL treats NULLs as distinct in UNIQUE. Use `WHERE NOT EXISTS` instead of `ON CONFLICT` for equity rows.
-- **init.sql vs Alembic**: Docker uses `infrastructure/timescaledb/init.sql` on first boot. New Alembic migrations MUST also update init.sql. DB has 36 tables across `public`, `market_data`, `ml_features`, `analytics` schemas.
+- **init.sql vs Alembic**: Docker uses `infrastructure/timescaledb/init.sql` on first boot. New Alembic migrations MUST also update init.sql. DB has 37 tables across `public`, `market_data`, `ml_features`, `analytics` schemas.
 - **Strategies table JSONB mapping**: `strategies` table stores ALL config in `parameters` JSONB column + `is_active` boolean. There are NO separate `symbols`, `params`, `enabled`, `risk_budget`, or `max_position_size` columns. Code extracts via `params.pop("symbols", [])`. See `postgres.py:_to_record()`.
 - **TIMESTAMPTZ columns**: `created_at` and `updated_at` in strategies/orders tables are `TIMESTAMPTZ DEFAULT NOW()`, not epoch integers. Never pass `int` for these — let DB default handle INSERT, use `NOW()` for UPDATE. Read via `_ts_to_epoch_ms()` converter.
 
@@ -235,12 +235,12 @@ bash scripts/doc-lint.sh
 | Backend (forge) | 421 | `cd services/backend && pytest tests/ -v` |
 | Strategy Engine (brain) | 369 | `cd services/strategy-engine && pytest tests/ -v` |
 | Feed Processor (scout) | 125 | `cd services/feed-processor && pytest tests/ -v` |
-| Simulation (arena) | 61 | `cd services/simulation && pytest tests/ -v` |
-| Strategies | 112 | `cd packages/chetak-strategies && pytest tests/ -v` |
+| Simulation (arena) | 106 | `cd services/simulation && pytest tests/ -v` |
+| Strategies | 147 | `cd packages/chetak-strategies && pytest tests/ -v` |
 | Events | 7 | `cd packages/chetak-events && pytest tests/ -v` |
 | Projections | 15 | `cd packages/chetak-projections && pytest tests/ -v` |
-| Risk Common | 23 | `cd packages/chetak-risk-common && pytest tests/ -v` |
-| Models | 5 | `cd packages/chetak-models && pytest tests/ -v` |
+| Risk Common | 34 | `cd packages/chetak-risk-common && pytest tests/ -v` |
+| Models | 8 | `cd packages/chetak-models && pytest tests/ -v` |
 | Config Common | 51 | `cd packages/chetak-config-common && pytest tests/ -v` |
 | Infra Common | 17 | `cd packages/chetak-infra-common && pytest tests/ -v` |
 | Analytics Common | 57 | `cd packages/chetak-analytics-common && pytest tests/ -v` |
@@ -248,7 +248,7 @@ bash scripts/doc-lint.sh
 | Broker Common | 7 | `cd packages/chetak-broker-common && pytest tests/ -v` |
 | Worker (rider) | 145 | `cd services/worker && pytest tests/ -v` |
 | Frontend (visor) | 467 | `cd services/frontend && npm test` |
-| **Total** | **1,894** | |
+| **Total** | **1,988** | |
 
 ## Redis Pub/Sub Channels
 

@@ -5,7 +5,7 @@
 ## Quick Start
 
 ```bash
-pytest tests/ -v                     # 23 tests expected
+pytest tests/ -v                     # 34 tests expected
 ruff check src/ tests/
 ```
 

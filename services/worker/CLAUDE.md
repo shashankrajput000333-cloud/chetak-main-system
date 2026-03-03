@@ -109,7 +109,7 @@ rider worker process
 
 ### Task Modules
 - **`tasks/__init__.py`**: Imports all 10 task modules for Celery autodiscovery. New task files MUST be added here or they won't be registered.
-- **Modules**: `data_tasks`, `historical_data`, `historical_writer`, `maintenance_tasks`, `notification_tasks`, `order_tasks`, `ml_tasks`, `simulation_tasks`, `daily_narrative`, `compliance_report`.
+- **Modules**: `data_tasks`, `historical_data`, `historical_writer`, `maintenance_tasks`, `notification_tasks`, `order_tasks`, `ml_tasks`, `simulation_tasks`, `daily_narrative`, `compliance_report`, `backtest_tasks`, `instrument_tasks`, `nse_holidays`.
 
 ## ML Pipeline (`src/ml/`)
 

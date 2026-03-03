@@ -35,7 +35,12 @@ src/
 │   ├── performance.py         # PerformanceCalculator
 │   ├── report_generator.py    # HTML/JSON report output
 │   ├── monte_carlo.py         # Monte Carlo simulation
-│   └── walk_forward.py        # Walk-forward optimization
+│   ├── walk_forward.py        # Walk-forward optimization
+│   ├── vectorized_engine.py   # Vectorized backtest (numpy, no tick loop)
+│   ├── portfolio_engine.py    # Multi-strategy portfolio backtest
+│   ├── stress_test.py         # Historical stress scenarios
+│   ├── preopen_sim.py         # Pre-open auction simulation
+│   └── adjustments.py         # Corporate action adjustments
 ├── execution/                 # Smart execution algorithms
 │   ├── __init__.py            # Exports: SmartExecutor, ExecutionAlgo, SquareRootImpactModel
 │   ├── market_impact.py       # Square-root impact model + NSE volume profile
@@ -46,6 +51,9 @@ src/
 │   ├── virtual_portfolio.py   # VirtualPortfolio (position tracking)
 │   ├── live_tick_consumer.py  # Redis tick stream consumer
 │   └── session_registry.py   # Session management
+├── parity/                    # Live vs backtest parity tracking
+│   ├── tracker.py             # ParityTracker — drift monitoring
+│   └── ml_backtest.py         # ML-integrated backtest engine
 └── scanner/
     ├── chartink_scanner.py    # Chartink API integration
     ├── technical_screener.py  # Local technical screening

@@ -6,7 +6,7 @@
 
 ```bash
 python -m src.main                  # Start engine
-pytest tests/ -v                    # 343 tests expected
+pytest tests/ -v                    # 369 tests expected
 ruff check src/ tests/
 ```
 
@@ -27,7 +27,9 @@ src/
 │   ├── signal_service.py           # Signal → order: sizing, algo_id, penalties
 │   ├── fill_processing.py          # Fill loop, DLQ, PnL recording
 │   ├── strategy_lifecycle.py       # Deploy/undeploy strategies
-│   └── position_recovery.py        # Redis snapshot restore on boot
+│   ├── position_recovery.py        # Redis snapshot restore on boot
+│   ├── mwcb_monitor.py             # Market-Wide Circuit Breaker monitor
+│   └── regime_publisher.py         # Regime state → Redis DB 2 publisher
 ├── communication/                  # Q-Adapter layer (Redis, gRPC, Kafka)
 │   ├── order_publisher.py          # Redis pub/sub orders:new + ack queue
 │   ├── kill_switch_sync.py         # Bidirectional kill switch (Redis pub/sub)

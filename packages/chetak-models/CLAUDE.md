@@ -5,7 +5,7 @@
 ## Quick Start
 
 ```bash
-cd packages/chetak-models && pytest tests/ -v   # 5 tests expected
+cd packages/chetak-models && pytest tests/ -v   # 8 tests expected
 ruff check src/ tests/
 ```
 

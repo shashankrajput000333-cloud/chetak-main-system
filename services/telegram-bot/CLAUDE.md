@@ -96,3 +96,4 @@ Bot authenticates to forge via JWT. `_ensure_auth()` calls `POST /api/v1/auth/lo
 - **Inline keyboard callback parsing**: `button_callback()` splits on `:`. Quick actions: `type:value`. AI chat: `ai_confirm:conv_id:tool_id` and `ai_reject:conv_id:tool_id`. New actions must follow these conventions.
 - **AI chat PIN handling**: T2/T3 confirm uses configured `api_password` as PIN (simplified). Production should prompt user for actual trading PIN via Telegram message.
 - **Docker profile**: Bot only starts with `--profile telegram`. Not in default compose up.
+- **No unit tests**: This service has no test suite. Bot commands are tested manually via Telegram.

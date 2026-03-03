@@ -6,7 +6,7 @@
 
 ```bash
 python -m src.main                  # Start feed processor
-pytest tests/ -v                    # 46 tests expected
+pytest tests/ -v                    # 125 tests expected
 ruff check src/ tests/
 ```
 

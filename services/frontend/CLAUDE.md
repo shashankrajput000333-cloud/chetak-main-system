@@ -143,6 +143,11 @@ Destructive actions require trading PIN via `PinChallenge` dialog → `/api/v1/a
 - **Store tests**: Fresh store instances per test.
 - **Mock API**: `vi.mock()` for Axios. Never real HTTP in unit tests.
 
+### Dashboard & Workspace
+- **Workspace presets**: 4 builtin layouts (Default/Trading/Analytics/Compact) in `useLayoutPersist`. Keyboard shortcuts Ctrl+1-4 switch layouts.
+- **Density system**: Compact/comfortable/spacious modes affecting padding/spacing globally. Persisted to localStorage.
+- **react-grid-layout**: Dashboard widgets are drag-and-drop. Layouts stored per-workspace in localStorage.
+
 ### Component Patterns
 - **Always use shadcn/ui**: Check `components/ui/` before creating new primitives.
 - **Error boundaries**: `ErrorBoundary` wraps page content in AppShell.
