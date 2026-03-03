@@ -7,12 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### CQRS Scribe Activation Readiness (2026-03-04)
+### Option C/A: Dormant Feature Activation + Production Readiness (2026-03-04)
+
+Activated 6 dormant features, wired 3 cross-service feedback loops, added 6 smart API proxy routes. 29 new tests across 4 services.
+
+#### Added
+- **InstrumentSyncer Celery task** (rider): `sync_instruments` task at 08:30 IST on `data` queue — calls `InstrumentSyncer.sync_all()`, writes to Redis DB 3, publishes `instruments:updated`. 4 new tests.
+- **InstrumentMetadataCache pub/sub refresh** (scout): `_listen_instrument_updates()` subscribes to `instruments:updated`, triggers `cache.refresh()` on message. Wired as background task in `processor.start()`. 5 new tests.
+- **Smart forge proxy routes** (forge): 6 new API routes with Pydantic request models, auth, rate limiting, and arena forwarding via `_arena_request()`: `/run-vectorized`, `/portfolio`, `/stress`, `/ml`, `/parity/compute`, `/parity/{strategy_id}`. 8 new tests.
+- **MWCB opening price wiring** (brain): `_market_open()` reads NIFTY LTP from Redis DB 1 `ticks:NSE:NIFTY50-INDEX`, calls `set_opening_price()`. First-tick fallback in `tick_evaluation.py` for when Redis data unavailable. 8 new tests.
+- **Regime multiplier feedback loop** (scout): `set_regime_multiplier()` and `clear_regime_multipliers()` public methods on `OptimizedFeedProcessor`. `_poll_regime_state()` polls `regime:state:*` from Redis DB 2 every 30s, maps regime names to deviation threshold multipliers. 4 new tests.
 
 #### Changed
-- **CQRS read side status**: Updated from "BUILT, NOT LIVE" to "READY" across all documentation (CLAUDE.md, IMPLEMENTATION_STATUS.md). Scribe container (`chetak-scribe`) is fully wired and can be activated via `docker compose -f infrastructure/docker/docker-compose.yml up -d scribe`.
-- **Kafka topic status**: `trading.events.orders` and `trading.events.positions` projection consumer status updated from "not yet active" to "ready — activate scribe".
-- **Risk documented**: First start uses `auto_offset_reset="earliest"` (`chetak_projections/consumer.py:78`), which replays ALL historical Kafka events. Expect a one-time catch-up burst proportional to topic retention before steady-state processing begins.
+- **CQRS read side status**: Updated from "BUILT, NOT LIVE" to "READY" across 9 documentation files. Scribe container (`chetak-scribe`) can be activated via `docker compose -f infrastructure/docker/docker-compose.yml up -d scribe`.
+- **Kafka topic status**: `trading.events.orders` and `trading.events.positions` projection consumer status updated to "ready — activate scribe".
+- **Risk documented**: First scribe start uses `auto_offset_reset="earliest"` — replays ALL historical Kafka events before steady-state.
+- **InstrumentSyncer status**: Changed from PENDING to ACTIVE (beat task at 08:30 IST).
 
 ### Margin Simulator Real Data + ProductType (2026-03-01)
 

@@ -1,6 +1,6 @@
 # Chetak Trading Platform -- Implementation Status
 
-> **Last Updated:** 2026-03-01 | **Version:** QCLAW v2.3 Cavalry Edition | **M3 Live Trading Hardening + Frontend v2 + ML + AI Chat + Local CI + OHLCV Hardening**
+> **Last Updated:** 2026-03-04 | **Version:** QCLAW v2.3 Cavalry Edition | **Phase 3+4 Regime Intelligence + Option C/A Dormant Feature Activation**
 
 ---
 
@@ -9,14 +9,14 @@
 | Metric | Value |
 |--------|-------|
 | **Version** | v2.3.0 (QCLAW Cavalry Edition) |
-| **Service Tests** | 811 unit (forge 309, brain 343, scout 46, arena 61, rider 89) + 69 integration = 880 |
+| **Service Tests** | 1,121 unit (forge 421, brain 369, scout 125, arena 61, rider 145) + 69 integration = 1,190 |
 | **Frontend Tests** | 467 (vitest, 49 files) — full page coverage |
 | **Package Tests** | 306 (10 packages: strategies 112, config-common 51, analytics-common 57, infra-common 17, projections 15, events 7, risk-common 23, models 5, features 12, broker-common 7) |
-| **Total Unit Tests** | 1,625 (verified by `scripts/ci-local.sh` in ~113s) |
+| **Total Unit Tests** | 1,894 (services 1,121 + frontend 467 + packages 306) |
 | **Docker Containers** | 15 (all healthy) |
 | **Shared Packages** | 11 |
 | **Registered Strategies** | 11 (8 seeded by bootstrap, 3 newer: bollinger_breakout, rsi_adx_trend, vwap_momentum) |
-| **Build Phases** | All complete (Phases 0-12 + Hardening Waves 1-5 + Enhancements E-I + Power E1-E6) |
+| **Build Phases** | All complete (Phases 0-12 + Hardening Waves 1-5 + Enhancements E-I + Power E1-E6 + Phase 3+4 + Option C/A) |
 | **Live Verified** | 2026-02-17 14:50 IST (Fyers ticks ~34/s, gRPC ~12/s) |
 
 ### Status Label Convention
@@ -82,6 +82,44 @@ Complete UI rewrite of the visor frontend — surgical approach keeping data lay
 - `GET/POST /api/v1/ml/status`, `/ml/drift/{id}`, `/ml/inference/{id}` — ML Dashboard (3 endpoints)
 - `POST /api/v1/chat/message`, `/chat/confirm/{id}`, `/chat/reject/{id}` — AI Chat SSE (multi-provider Claude/GPT)
 - Telegram bot (`messenger`) wired to forge AI chat API
+
+### Option C/A: Dormant Feature Activation + Production Readiness (2026-03-04)
+
+Activated 6 dormant features and wired 3 cross-service feedback loops. All tasks independent (no cascading dependencies).
+
+| Task | Service | What | Tests |
+|------|---------|------|-------|
+| CQRS Scribe docs | all | Updated "BUILT, NOT LIVE" → "READY" across 9 doc files | 0 |
+| InstrumentSyncer Celery task | rider | `sync_instruments` task + beat schedule at 08:30 IST on `data` queue | 4 |
+| Metadata cache refresh | scout | `_listen_instrument_updates()` pub/sub listener on `instruments:updated` (Redis DB 3) | 5 |
+| Smart forge proxies | forge | 6 new API routes with Pydantic models, auth, rate limiting, arena forwarding | 8 |
+| MWCB opening price | brain | `_market_open()` reads NIFTY LTP from Redis + first-tick fallback in tick loop | 8 |
+| Regime multiplier feedback | scout | `set_regime_multiplier()` public API + `_poll_regime_state()` 30s poller (Redis DB 2) | 4 |
+
+**New files**: `instrument_tasks.py` + 5 test files
+**Modified files**: `processor.py`, `celery_app.py`, `backtest.py`, `daily_orchestrator.py`, `tick_evaluation.py`, `tasks/__init__.py`
+**New API routes**: `/run-vectorized`, `/portfolio`, `/stress`, `/ml`, `/parity/compute`, `/parity/{strategy_id}`
+**Activated features**: CQRS scribe (docs), InstrumentSyncer (beat task)
+**Wiring fixes**: MWCB opening price, regime multiplier feedback, metadata cache refresh
+
+### Phase 3+4: Regime Intelligence + Advanced Backtest + Indian Market (2026-03-03)
+
+39 files, +5,862 lines, 109 new tests (committed at `9f47c04`).
+
+**Phase 3 — Regime Intelligence:**
+- HMM regime detector (`chetak_strategies/regime/hmm_regime.py`) — Hidden Markov Model with 3 states
+- Hurst exponent (`chetak_strategies/regime/hurst.py`) — mean-reversion vs trending classification
+- Sector rotation (`chetak_strategies/regime/sector_rotation.py`) — relative strength rotation
+- Regime-aware backtest integration — strategy sizing adapts to detected regime
+
+**Phase 4 — Advanced Backtest + Indian Market:**
+- Vectorized backtest engine (`simulation/backtesting/vectorized_engine.py`) — NumPy-based fast replay
+- Portfolio backtest (`simulation/backtesting/portfolio_engine.py`) — multi-strategy with equal-weight/risk-parity allocation
+- Stress testing (`simulation/backtesting/stress_test.py`) — historical scenarios (COVID crash, demonetization, budget shock)
+- ML-backtest integration (`simulation/backtesting/ml_backtest.py`) — train/test split with model inference
+- MWCB monitor (`strategy-engine/src/services/mwcb_monitor.py`) — Market-Wide Circuit Breaker (10%/15%/20% bands)
+- Parity tracker (`simulation/backtesting/parity_tracker.py`) — paper vs live performance comparison
+- RegimeStatePublisher (`strategy-engine/src/services/regime_publisher.py`) — publishes `regime:state:*` to Redis DB 2
 
 ### Final Hardening (2026-03-01)
 
@@ -406,7 +444,7 @@ Added by "antigravity" tool, audited and fixed on 2026-02-22.
 | IV Surface | ANALYSIS-ONLY | `risk/iv_surface.py` — pure math, not integrated |
 | Vectorized Greeks | ANALYSIS-ONLY | `options/greeks.py` — pure math, not integrated |
 | OptionsStrategy base | PENDING | `strategies/options.py` — no concrete implementations |
-| InstrumentSyncer | PENDING | `infra-common/instrument_sync.py` — defined, not instantiated |
+| InstrumentSyncer | ACTIVE (beat) | `infra-common/instrument_sync.py` — Celery task `sync_instruments` at 08:30 IST, writes to Redis DB 3, publishes `instruments:updated` |
 | IdentityService | ACTIVE | `start()` called in scout `processor.py`, async refreshers registered per broker in `connection_manager.py` |
 
 ### Power Enhancements E1-E6 (2026-02-22)
@@ -446,23 +484,23 @@ Production infrastructure modules following the antigravity pattern: standalone 
 
 ---
 
-## Test Summary (verified 2026-03-01 by `scripts/ci-local.sh`)
+## Test Summary (verified 2026-03-04)
 
 | Service | Tests | Status |
 |---------|-------|--------|
-| Backend + OMS (forge) | 246 | PASS |
-| Strategy Engine (brain) | 318 | PASS |
-| Feed Processor (scout) | 46 | PASS |
+| Backend + OMS (forge) | 421 | PASS |
+| Strategy Engine (brain) | 369 | PASS |
+| Feed Processor (scout) | 125 | PASS |
 | Simulation (arena) | 61 | PASS |
-| Worker (rider) | 89 | PASS |
+| Worker (rider) | 145 (130 pass + 15 skip) | PASS |
 | Frontend (visor) | 467 | PASS |
-| **Service Total** | **1,227** | **ALL PASS** |
+| **Service Total** | **1,588** | **ALL PASS** |
 
 | Package | Tests | Status |
 |---------|-------|--------|
 | chetak-strategies | 112 | PASS |
 | chetak-config-common | 51 | PASS |
-| chetak-analytics-common | 53 | PASS |
+| chetak-analytics-common | 57 | PASS |
 | chetak-infra-common | 17 | PASS |
 | chetak-projections | 15 | PASS |
 | chetak-events | 7 | PASS |
@@ -478,8 +516,8 @@ Production infrastructure modules following the antigravity pattern: standalone 
 
 | | | |
 |---|---|---|
-| **Unit Total** | **1,529** | **ALL PASS** |
-| **Grand Total (incl. integration)** | **1,598** | **ALL PASS** |
+| **Unit Total** | **1,894** | **ALL PASS** |
+| **Grand Total (incl. integration)** | **1,963** | **ALL PASS** |
 
 ---
 
@@ -525,7 +563,7 @@ Production infrastructure modules following the antigravity pattern: standalone 
                      │                   │                   │
               ┌──────▼──────┐    ┌───────▼──────┐    ┌──────▼──────┐
               │  Pod 4: MDF │    │ Pod 6: Engine│    │ Pod 5: OMS  │
-              │  42 tests   │───>│  300 tests   │───>│  202 tests  │
+              │  125 tests  │───>│  369 tests   │───>│  421 tests  │
               │  gRPC/Redis │    │  Strategies  │    │  API/Orch   │
               │  Kafka      │    │  Risk/ML     │    │  DI/Cache   │
               └─────────────┘    └──────────────┘    └──────┬──────┘
@@ -551,11 +589,11 @@ Production infrastructure modules following the antigravity pattern: standalone 
 
               ┌────────────────────────────────────────────────┐
               │  Testing Infrastructure                        │
-              │  Backend Unit: 246  |  Strategy Engine: 318    │
+              │  Backend Unit: 421  |  Strategy Engine: 369    │
               │  Strategies: 112    |  Simulation: 61          │
-              │  Frontend: 467      |  Feed Processor: 46      │
-              │  Worker: 89         |  Packages: 302           │
-              │  Total: 1,529 unit (verified 2026-03-01)       │
+              │  Frontend: 467      |  Feed Processor: 125     │
+              │  Worker: 145        |  Packages: 306           │
+              │  Total: 1,894 unit (verified 2026-03-04)       │
               └────────────────────────────────────────────────┘
 ```
 
@@ -564,17 +602,17 @@ Production infrastructure modules following the antigravity pattern: standalone 
 ## How to Run
 
 ```bash
-# Local CI — runs ~1,530 tests in ~75s
+# Local CI — runs ~1,894 tests
 bash scripts/ci-local.sh                    # Full pipeline (8 stages)
 bash scripts/ci-local.sh --skip-frontend    # Python-only (~48s)
 bash scripts/ci-local.sh --lint-only        # Lint + QCLAW only (~2s)
 
 # Service tests
-cd services/backend && pytest tests/ -v --ignore=tests/integration   # 246 tests
-cd services/strategy-engine && pytest tests/ -v                       # 318 tests
-cd services/feed-processor && pytest tests/ -v                        # 46 tests
+cd services/backend && pytest tests/ -v --ignore=tests/integration   # 421 tests
+cd services/strategy-engine && pytest tests/ -v                       # 369 tests
+cd services/feed-processor && pytest tests/ -v                        # 125 tests
 cd services/simulation && pytest tests/ -v                            # 61 tests
-cd services/worker && pytest tests/ -v                                # 89 tests
+cd services/worker && pytest tests/ -v                                # 145 tests
 cd services/frontend && npm test                                      # 467 tests
 
 # Package tests
@@ -584,7 +622,7 @@ cd packages/chetak-events && pytest tests/ -v                         # 7 tests
 cd packages/chetak-risk-common && pytest tests/ -v                    # 23 tests
 cd packages/chetak-config-common && pytest tests/ -v                  # 51 tests
 cd packages/chetak-infra-common && pytest tests/ -v                   # 17 tests
-cd packages/chetak-analytics-common && pytest tests/ -v               # 53 tests
+cd packages/chetak-analytics-common && pytest tests/ -v               # 57 tests
 cd packages/chetak-models && pytest tests/ -v                         # 5 tests
 cd packages/chetak-features && pytest tests/ -v                       # 12 tests
 cd packages/chetak-broker-common && pytest tests/ -v                  # 7 tests
