@@ -190,11 +190,7 @@ def generate_compliance_report(period_days: int = 7) -> dict:
     config = WorkerConfig()
 
     try:
-        loop = asyncio.get_event_loop()
-        if loop.is_closed():
-            loop = asyncio.new_event_loop()
-            asyncio.set_event_loop(loop)
-        report = loop.run_until_complete(_generate_report(config, period_days))
+        report = asyncio.run(_generate_report(config, period_days))
     except Exception:
         logger.exception("Failed to generate compliance report")
         return {"status": "failed", "error": "report generation failed"}

@@ -191,11 +191,7 @@ def send_daily_narrative() -> dict:
     config = WorkerConfig()
 
     try:
-        loop = asyncio.get_event_loop()
-        if loop.is_closed():
-            loop = asyncio.new_event_loop()
-            asyncio.set_event_loop(loop)
-        narrative = loop.run_until_complete(_build_narrative(config))
+        narrative = asyncio.run(_build_narrative(config))
     except Exception:
         logger.exception("Failed to build daily narrative")
         return {"status": "failed", "error": "narrative generation failed"}
