@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from chetak_models import NormalizedTick, StrategyConfig
 from chetak_models.enums import SignalType
 from chetak_strategies.base import BaseStrategy, Signal
 from chetak_strategies.indicators import IndicatorEngine
+from chetak_strategies.regime import MarketRegime
 from chetak_strategies.registry import register_strategy
 
 
@@ -25,6 +28,7 @@ class MomentumIntradayStrategy(BaseStrategy):
         self._opening_range_min: int = 15
         self._volume_mult: float = 1.5
         self._momentum_pct: float = 1.5
+        self._confidence_boost: float = 1.0
 
     def on_start(self, config: StrategyConfig) -> None:
         self.config = config
@@ -65,7 +69,8 @@ class MomentumIntradayStrategy(BaseStrategy):
             self._entry_triggered[symbol] = True
             return Signal(
                 strategy_id=sid, symbol=symbol, signal_type=SignalType.BUY,
-                price=tick.price, confidence=min(1.0, breakout_pct / 3.0),
+                price=tick.price,
+                confidence=min(1.0, breakout_pct / 3.0) * self._confidence_boost,
             )
 
         breakdown_pct = (range_low - tick.price) / range_low * 100
@@ -73,12 +78,26 @@ class MomentumIntradayStrategy(BaseStrategy):
             self._entry_triggered[symbol] = True
             return Signal(
                 strategy_id=sid, symbol=symbol, signal_type=SignalType.SELL,
-                price=tick.price, confidence=min(1.0, breakdown_pct / 3.0),
+                price=tick.price,
+                confidence=min(1.0, breakdown_pct / 3.0) * self._confidence_boost,
             )
 
         return None
+
+    def adjust_for_regime(self, regime: Any, hurst: float = 0.5) -> None:
+        """Boost confidence in trending regimes with high Hurst exponent.
+
+        TRENDING_UP + H > 0.6 → price persistence is strong, boost confidence.
+        All other conditions → neutral (1.0 multiplier).
+        Signal.confidence clamps to [0, 1] automatically.
+        """
+        if regime == MarketRegime.TRENDING_UP and hurst > 0.6:
+            self._confidence_boost = 1.2
+        else:
+            self._confidence_boost = 1.0
 
     def on_stop(self) -> None:
         self._opening_range.clear()
         self._range_set.clear()
         self._entry_triggered.clear()
+        self._confidence_boost = 1.0

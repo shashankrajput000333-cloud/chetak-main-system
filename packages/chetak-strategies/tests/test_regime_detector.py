@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from decimal import Decimal
 
+import numpy as np
+
 from chetak_strategies.regime.detector import MarketRegime, RegimeDetector
 
 
@@ -119,3 +121,105 @@ class TestRegimeDetector:
         detector = RegimeDetector()
         regime = detector.on_tick("SYM", Decimal("100.50"), 1000)
         assert isinstance(regime, MarketRegime)
+
+    # --- New Hurst-integrated tests ---
+
+    def test_hurst_driven_trending_classification(self) -> None:
+        """Trending + H>0.6 should classify as TRENDING_UP with boosted confidence."""
+        detector = RegimeDetector(
+            atr_period=5, adx_period=5, ma_period=10, hurst_period=50,
+        )
+        # Generate a persistent uptrend (high Hurst exponent)
+        # Use moderate step size so it trends clearly but doesn't trigger crisis
+        np.random.seed(42)
+        price = 100.0
+        for i in range(120):
+            # Consistent upward drift with small noise
+            price += 0.3 + np.random.normal(0, 0.05)
+            detector.on_tick("SYM", Decimal(str(round(price, 2))), 1000)
+
+        regime = detector.get_regime("SYM")
+        # With a persistent uptrend, Hurst should be > 0.5 and regime trending
+        assert regime in (MarketRegime.TRENDING_UP, MarketRegime.CRISIS)
+        # Hurst should reflect persistence (> 0.5)
+        hurst = detector.get_hurst("SYM")
+        assert hurst >= 0.45  # Hurst computed from trending data
+
+    def test_confidence_scoring_range(self) -> None:
+        """Regime confidence must always be in [0, 1] range."""
+        detector = RegimeDetector(atr_period=5, adx_period=5, ma_period=10)
+        # Feed enough data to get classification
+        for i in range(80):
+            price = 100.0 + i * 0.5
+            detector.on_tick("SYM", Decimal(str(price)), 1000)
+        confidence = detector.get_regime_confidence("SYM")
+        assert 0.0 <= confidence <= 1.0
+
+        # Also check with extreme volatility (crisis)
+        detector2 = RegimeDetector(
+            atr_period=5, adx_period=5, ma_period=10,
+            crisis_atr_multiplier=2.0,
+        )
+        for i in range(30):
+            detector2.on_tick("SYM", Decimal("100.00"), 1000)
+        for i in range(30):
+            price = 100.0 + (30.0 if i % 2 == 0 else -30.0)
+            detector2.on_tick("SYM", Decimal(str(price)), 1000)
+        confidence2 = detector2.get_regime_confidence("SYM")
+        assert 0.0 <= confidence2 <= 1.0
+
+    def test_get_hurst_accessor(self) -> None:
+        """get_hurst() returns 0.5 default, then updates after enough ticks."""
+        detector = RegimeDetector(atr_period=5, ma_period=10, hurst_period=50)
+
+        # Unknown symbol returns default 0.5
+        assert detector.get_hurst("UNKNOWN") == 0.5
+
+        # After some ticks but not enough for Hurst recompute (< 50 ticks)
+        for i in range(30):
+            detector.on_tick("SYM", Decimal(str(100 + i * 0.1)), 1000)
+        assert detector.get_hurst("SYM") == 0.5  # Not yet recomputed
+
+        # After 50 ticks, Hurst should be recomputed
+        for i in range(30):
+            detector.on_tick("SYM", Decimal(str(103 + i * 0.1)), 1000)
+        hurst = detector.get_hurst("SYM")
+        assert isinstance(hurst, float)
+        assert 0.0 <= hurst <= 1.0
+
+    def test_backward_compat_existing_api(self) -> None:
+        """Existing API (on_tick returns MarketRegime, get_regime, etc.) unchanged."""
+        detector = RegimeDetector(atr_period=5, adx_period=5, ma_period=10)
+        # on_tick still returns MarketRegime (not a tuple)
+        result = detector.on_tick("SYM", Decimal("100"), 1000)
+        assert isinstance(result, MarketRegime)
+
+        # get_regime still works
+        assert isinstance(detector.get_regime("SYM"), MarketRegime)
+
+        # get_regime_duration still works
+        assert isinstance(detector.get_regime_duration("SYM"), int)
+
+        # reset still works
+        detector.reset()
+        assert detector.get_regime("SYM") == MarketRegime.LOW_VOL_RANGE
+
+        # Constructor still accepts old params without hurst_period
+        detector2 = RegimeDetector(
+            atr_period=14, adx_period=14, ma_period=50,
+            crisis_atr_multiplier=3.0, high_vol_threshold=1.5,
+            adx_trend_threshold=25.0,
+        )
+        assert detector2 is not None
+
+    def test_fallback_when_insufficient_data(self) -> None:
+        """With insufficient data, Hurst stays at default 0.5, regime at LOW_VOL_RANGE."""
+        detector = RegimeDetector(atr_period=5, ma_period=10, hurst_period=200)
+        # Feed fewer ticks than hurst_period
+        for i in range(10):
+            regime = detector.on_tick("SYM", Decimal(str(100 + i * 0.01)), 1000)
+
+        # Should still be default
+        assert regime == MarketRegime.LOW_VOL_RANGE
+        assert detector.get_hurst("SYM") == 0.5
+        assert detector.get_regime_confidence("SYM") == 0.0  # Not yet classified

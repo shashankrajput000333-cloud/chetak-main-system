@@ -8,6 +8,7 @@ from chetak_risk_common.checks import (
     MaxOrderValueCheck,
     PositionConcentrationCheck,
 )
+from chetak_risk_common.circuit_bands import get_circuit_band_pct
 from chetak_risk_common.policy import RiskLevel, RiskPolicy, RiskThresholds
 from chetak_risk_common.registry import (
     RISK_CHECK_REGISTRY,
@@ -35,4 +36,5 @@ __all__ = [
     "PositionConcentrationCheck",
     "LotSizeCheck",
     "CircuitLimitCheck",
+    "get_circuit_band_pct",
 ]

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -15,7 +16,7 @@ from chetak_config_common.tracing import trace_span
 from ..models import NormalizedTick, StrategyState
 
 if TYPE_CHECKING:
-    from chetak_strategies.regime import RegimeDetector
+    from chetak_strategies.regime import RegimeDetector, SectorRotationDetector
     from chetak_strategies.risk import CorrelationRiskMonitor
 
     from ..lifecycle.health_monitor import HealthMonitor
@@ -28,6 +29,8 @@ if TYPE_CHECKING:
     from ..risk.realtime_monitor import RealTimeMonitor
     from ..signal_pipeline.indicator_engine import IndicatorEngine
     from ..strategies.base import BaseStrategy
+    from .mwcb_monitor import MWCBMonitor
+    from .regime_publisher import RegimeStatePublisher
     from .signal_service import SignalService
 
 from chetak_config_common.logging import get_logger
@@ -62,6 +65,9 @@ class TickEvaluationService:
         signal_service: SignalService,
         redis_manager=None,
         redis_db: int = 2,
+        sector_rotation: SectorRotationDetector | None = None,
+        regime_publisher: RegimeStatePublisher | None = None,
+        mwcb_monitor: MWCBMonitor | None = None,
     ) -> None:
         self._strategies = strategies
         self._strategy_states = strategy_states
@@ -82,6 +88,9 @@ class TickEvaluationService:
         self._redis_manager = redis_manager
         self._redis_db = redis_db
         self._last_pnl_publish: float = 0.0
+        self._sector_rotation = sector_rotation
+        self._regime_publisher = regime_publisher
+        self._mwcb_monitor = mwcb_monitor
 
     async def _publish_daily_pnl(self) -> None:
         """Publish aggregate daily P&L to Redis (throttled to every 5s).
@@ -165,6 +174,18 @@ class TickEvaluationService:
         start = time.monotonic()
 
         with trace_span("evaluate_tick", {"symbol": tick.symbol, "price": tick.price}):
+            # MWCB check — halt all strategy eval during market-wide circuit breaker
+            if self._mwcb_monitor and "NIFTY" in tick.symbol and "BANK" not in tick.symbol:
+                try:
+                    mwcb = self._mwcb_monitor.on_tick(
+                        tick.price,
+                        datetime.fromtimestamp(tick.timestamp / 1000, tz=UTC),
+                    )
+                    if mwcb.is_halted:
+                        return  # Skip all strategy eval during MWCB halt
+                except Exception:
+                    logger.exception("MWCB monitor error for %s", tick.symbol)
+
             # Shared indicators — isolated so a crash doesn't kill all strategies
             try:
                 shared_indicators = self._shared_indicators.on_tick(tick) or {}
@@ -181,7 +202,25 @@ class TickEvaluationService:
             except Exception:
                 logger.exception("Regime detector error for %s", tick.symbol)
                 from chetak_strategies.regime import MarketRegime
-                current_regime = MarketRegime.NORMAL
+                current_regime = MarketRegime.LOW_VOL_RANGE
+
+            # Sector rotation — feed tick price to detector (isolated)
+            if self._sector_rotation is not None:
+                try:
+                    self._sector_rotation.on_tick(tick.symbol, tick.price)
+                except Exception:
+                    logger.exception("Sector rotation error for %s", tick.symbol)
+
+            # Regime state publishing to Redis (isolated)
+            if self._regime_publisher is not None:
+                try:
+                    hurst = self._regime_detector.get_hurst(tick.symbol)
+                    confidence = self._regime_detector.get_regime_confidence(tick.symbol)
+                    await self._regime_publisher.publish_regime(
+                        tick.symbol, current_regime.value, confidence, hurst,
+                    )
+                except Exception:
+                    logger.exception("Regime publisher error for %s", tick.symbol)
 
             try:
                 self._correlation_monitor.update(tick.symbol, tick.price)
@@ -240,6 +279,14 @@ class TickEvaluationService:
 
             strategy._indicator_state = shared_indicators
             strategy._current_regime = current_regime
+
+            # Regime-aware parameter adjustment
+            try:
+                hurst = self._regime_detector.get_hurst(tick.symbol)
+                strategy.adjust_for_regime(current_regime, hurst)
+            except Exception:
+                logger.exception("Regime adjustment error for %s/%s", sid, tick.symbol)
+
             if not pending_exits:
                 try:
                     signal = strategy.on_tick(tick)

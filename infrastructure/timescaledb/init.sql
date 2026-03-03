@@ -600,6 +600,20 @@ SELECT create_hypertable(
     if_not_exists => TRUE
 );
 
+CREATE TABLE IF NOT EXISTS analytics.parity_fills (
+    id BIGSERIAL PRIMARY KEY,
+    strategy_id TEXT NOT NULL,
+    symbol TEXT NOT NULL,
+    side TEXT NOT NULL,
+    quantity INTEGER NOT NULL,
+    fill_price DECIMAL(18,4) NOT NULL,
+    backtest_price DECIMAL(18,4),
+    signal_timestamp TIMESTAMPTZ NOT NULL,
+    fill_timestamp TIMESTAMPTZ NOT NULL,
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_parity_fills_strategy ON analytics.parity_fills(strategy_id, fill_timestamp);
+
 -- =============================================================================
 -- Default admin user (PIN: set via env var)
 -- =============================================================================

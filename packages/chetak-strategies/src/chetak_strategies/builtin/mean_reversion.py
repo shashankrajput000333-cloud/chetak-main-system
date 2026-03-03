@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from chetak_models import NormalizedTick, StrategyConfig
 from chetak_models.enums import SignalType
 from chetak_strategies.base import BaseStrategy, Signal
 from chetak_strategies.indicators import IndicatorEngine
+from chetak_strategies.regime import MarketRegime
 from chetak_strategies.registry import register_strategy
 
 
@@ -21,6 +24,7 @@ class MeanReversionStrategy(BaseStrategy):
         self._indicator_engine = IndicatorEngine()
         self._rsi_oversold: float = 30.0
         self._rsi_overbought: float = 70.0
+        self._crisis_disabled: bool = False
 
     def on_start(self, config: StrategyConfig) -> None:
         self.config = config
@@ -28,6 +32,9 @@ class MeanReversionStrategy(BaseStrategy):
         self._rsi_overbought = config.params.get("rsi_overbought", 70.0)
 
     def on_tick(self, tick: NormalizedTick) -> Signal | None:
+        if self._crisis_disabled:
+            return None
+
         indicators = self._indicator_state or self._indicator_engine.on_tick(tick)
         if not indicators:
             return None
@@ -56,5 +63,13 @@ class MeanReversionStrategy(BaseStrategy):
 
         return None
 
+    def adjust_for_regime(self, regime: Any, hurst: float = 0.5) -> None:
+        """Disable signal generation during CRISIS regime.
+
+        Mean reversion is dangerous in crisis conditions where prices trend
+        sharply away from the mean. All other regimes allow normal operation.
+        """
+        self._crisis_disabled = regime == MarketRegime.CRISIS
+
     def on_stop(self) -> None:
-        pass
+        self._crisis_disabled = False

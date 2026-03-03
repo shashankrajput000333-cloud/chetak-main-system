@@ -2,8 +2,8 @@
 
 Pure math module. ZERO infrastructure imports (QCLAW Logic layer).
 
-Uses ATR ratio, ADX, and price position vs moving averages to classify
-the current market regime for each symbol.
+Uses ATR ratio, ADX, price position vs moving averages, and Hurst exponent
+to classify the current market regime for each symbol.
 
 Regimes:
     LOW_VOL_RANGE:   Sideways, low ATR (mean-reversion favorable)
@@ -18,6 +18,10 @@ from collections import deque
 from dataclasses import dataclass
 from decimal import Decimal
 from enum import Enum
+
+import numpy as np
+
+from chetak_strategies.regime.hurst import compute_hurst
 
 __all__ = ["MarketRegime", "RegimeDetector"]
 
@@ -43,6 +47,8 @@ class _SymbolState:
     regime_ticks: int = 0
     prev_close: float = 0.0
     tick_count: int = 0
+    hurst: float = 0.5
+    regime_confidence: float = 0.0
 
 
 class RegimeDetector:
@@ -66,6 +72,7 @@ class RegimeDetector:
         crisis_atr_multiplier: float = 3.0,
         high_vol_threshold: float = 1.5,
         adx_trend_threshold: float = 25.0,
+        hurst_period: int = 100,
     ) -> None:
         self._atr_period = atr_period
         self._adx_period = adx_period
@@ -73,11 +80,15 @@ class RegimeDetector:
         self._crisis_mult = crisis_atr_multiplier
         self._high_vol_thresh = high_vol_threshold
         self._adx_trend_thresh = adx_trend_threshold
+        self._hurst_period = hurst_period
         self._states: dict[str, _SymbolState] = {}
 
     def _get_state(self, symbol: str) -> _SymbolState:
         if symbol not in self._states:
-            max_len = max(self._atr_period, self._adx_period, self._ma_period) + 10
+            max_len = max(
+                self._atr_period, self._adx_period, self._ma_period,
+                self._hurst_period,
+            ) + 10
             self._states[symbol] = _SymbolState(
                 prices=deque(maxlen=max_len),
                 highs=deque(maxlen=max_len),
@@ -133,8 +144,14 @@ class RegimeDetector:
         ma = sum(list(state.prices)[-self._ma_period:]) / self._ma_period
         price_vs_ma = (p - ma) / ma if ma > 0 else 0.0
 
-        # Classify regime
-        new_regime = self._classify(atr_ratio, adx, price_vs_ma)
+        # Compute Hurst exponent every 50 ticks (performance)
+        if state.tick_count % 50 == 0 and len(state.prices) >= 20:
+            prices_arr = np.array(list(state.prices), dtype=np.float64)
+            state.hurst = compute_hurst(prices_arr, max_lag=min(20, len(prices_arr) // 2))
+
+        # Classify regime (returns regime + confidence)
+        new_regime, confidence = self._classify(atr_ratio, adx, price_vs_ma, state.hurst)
+        state.regime_confidence = confidence
 
         if new_regime != state.regime:
             state.regime = new_regime
@@ -187,27 +204,50 @@ class RegimeDetector:
         return dx
 
     def _classify(
-        self, atr_ratio: float, adx: float, price_vs_ma: float,
-    ) -> MarketRegime:
-        """Classify regime from computed indicators."""
+        self,
+        atr_ratio: float,
+        adx: float,
+        price_vs_ma: float,
+        hurst: float = 0.5,
+    ) -> tuple[MarketRegime, float]:
+        """Classify regime from computed indicators.
+
+        Returns:
+            Tuple of (regime, confidence) where confidence is in [0, 1].
+        """
         # Crisis: extreme volatility
         if atr_ratio >= self._crisis_mult:
-            return MarketRegime.CRISIS
+            conf = min(1.0, (atr_ratio - self._crisis_mult) / self._crisis_mult + 0.5)
+            return MarketRegime.CRISIS, conf
 
         # Trending: ADX indicates trend AND price clearly above/below MA
         is_trending = adx >= self._adx_trend_thresh
 
         if is_trending:
             if price_vs_ma > 0.005:  # 0.5% above MA
-                return MarketRegime.TRENDING_UP
+                conf = min(1.0, (adx - self._adx_trend_thresh) / 25.0)
+                if hurst > 0.6:  # Hurst confirms persistence
+                    conf = min(1.0, conf + 0.2)
+                return MarketRegime.TRENDING_UP, conf
             elif price_vs_ma < -0.005:
-                return MarketRegime.TRENDING_DOWN
+                conf = min(1.0, (adx - self._adx_trend_thresh) / 25.0)
+                if hurst > 0.6:  # Hurst confirms persistence
+                    conf = min(1.0, conf + 0.2)
+                return MarketRegime.TRENDING_DOWN, conf
+
+        # Low Hurst + low ADX -> strong mean-reversion signal
+        if hurst < 0.4 and adx < 20:
+            conf = min(1.0, (0.4 - hurst) * 3.0)
+            return MarketRegime.LOW_VOL_RANGE, conf
 
         # Range-bound: high or low volatility
         if atr_ratio >= self._high_vol_thresh:
-            return MarketRegime.HIGH_VOL_RANGE
+            conf = min(1.0, (atr_ratio - self._high_vol_thresh) / self._high_vol_thresh + 0.3)
+            return MarketRegime.HIGH_VOL_RANGE, conf
 
-        return MarketRegime.LOW_VOL_RANGE
+        # Default: low vol range with low confidence
+        conf = min(1.0, max(0.0, 1.0 - atr_ratio))
+        return MarketRegime.LOW_VOL_RANGE, conf
 
     def get_regime(self, symbol: str) -> MarketRegime:
         """Get last computed regime for a symbol."""
@@ -222,6 +262,27 @@ class RegimeDetector:
         if state is None:
             return 0
         return state.regime_ticks
+
+    def get_hurst(self, symbol: str) -> float:
+        """Get last computed Hurst exponent for a symbol.
+
+        Returns 0.5 (random walk assumption) if no data available.
+        """
+        state = self._states.get(symbol)
+        if state is None:
+            return 0.5
+        return state.hurst
+
+    def get_regime_confidence(self, symbol: str) -> float:
+        """Get confidence score [0, 1] for current regime classification.
+
+        Higher values indicate stronger signal from the classification
+        boundary (e.g., ADX well above threshold for trending).
+        """
+        state = self._states.get(symbol)
+        if state is None:
+            return 0.0
+        return state.regime_confidence
 
     def reset(self) -> None:
         """Clear all state for all symbols."""

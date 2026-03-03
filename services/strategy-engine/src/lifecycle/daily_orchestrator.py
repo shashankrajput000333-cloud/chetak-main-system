@@ -245,6 +245,18 @@ class DailyOrchestrator:
         except Exception:
             logger.exception("PRE-MARKET: Failed to reset regime/correlation monitors")
 
+        # 5b2. Reset sector rotation detector (Phase 3)
+        try:
+            engine._sector_rotation.reset()
+        except Exception:
+            logger.exception("PRE-MARKET: Failed to reset sector rotation")
+
+        # 5b3. Reset MWCB monitor (Phase 4)
+        try:
+            engine._mwcb_monitor.reset()
+        except Exception:
+            logger.exception("PRE-MARKET: Failed to reset MWCB monitor")
+
         # 5c. Load drift reference for DriftMonitor activation
         try:
             from ..ml.drift_reference_loader import DriftReferenceLoader
@@ -413,6 +425,13 @@ class DailyOrchestrator:
 
         # 2. Fresh heartbeat for dead man switch
         engine.kill_switch.heartbeat()
+
+        # 2b. Set Nifty opening price on MWCB monitor
+        # TODO: Retrieve actual Nifty 50 opening price from ticks or DB.
+        # The MWCBMonitor gracefully handles missing opening price (returns
+        # is_halted=False) so this is not blocking.  When the first NIFTY tick
+        # arrives in _evaluate_tick, MWCB.on_tick will compute decline_pct=0%
+        # until set_opening_price is called with the real value.
 
         # 3. Start Tier 3 Intraday Position Sync (15 min polling loop)
         if self._intraday_sync_task is None or self._intraday_sync_task.done():

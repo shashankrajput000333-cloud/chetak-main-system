@@ -6,10 +6,13 @@ Exit:  Fast EMA crosses below slow EMA -> SELL
 
 from __future__ import annotations
 
+from typing import Any
+
 from chetak_models import NormalizedTick, StrategyConfig
 from chetak_models.enums import SignalType
 from chetak_strategies.base import BaseStrategy, Signal
 from chetak_strategies.indicators import IndicatorEngine
+from chetak_strategies.regime import MarketRegime
 from chetak_strategies.registry import register_strategy
 
 
@@ -25,6 +28,8 @@ class EMACrossoverStrategy(BaseStrategy):
         self._indicator_engine = IndicatorEngine()
         self._fast_period: int = 9
         self._slow_period: int = 21
+        self._orig_fast_period: int = 9
+        self._orig_slow_period: int = 21
         self._min_interval_ms: int = 300_000
         self._last_signal_at: dict[str, int] = {}
         self._prev_fast_above: dict[str, bool | None] = {}
@@ -33,6 +38,8 @@ class EMACrossoverStrategy(BaseStrategy):
         self.config = config
         self._fast_period = config.params.get("fast_period", 9)
         self._slow_period = config.params.get("slow_period", 21)
+        self._orig_fast_period = self._fast_period
+        self._orig_slow_period = self._slow_period
         self._min_interval_ms = config.params.get("min_signal_interval_ms", 300_000)
 
     def on_tick(self, tick: NormalizedTick) -> Signal | None:
@@ -79,6 +86,27 @@ class EMACrossoverStrategy(BaseStrategy):
                 metadata={"fast_ema": fast_val, "slow_ema": slow_val},
             )
         return None
+
+    def adjust_for_regime(self, regime: Any, hurst: float = 0.5) -> None:
+        """Adjust EMA periods based on market regime.
+
+        TRENDING_UP/TRENDING_DOWN: Shorten periods (x0.7) to react faster.
+        LOW_VOL_RANGE: Lengthen periods (x1.3) to filter noise.
+        Other regimes: Restore original periods.
+        """
+        # Always reset to originals before applying new multiplier
+        fast = self._orig_fast_period
+        slow = self._orig_slow_period
+
+        if regime in (MarketRegime.TRENDING_UP, MarketRegime.TRENDING_DOWN):
+            fast = max(2, int(fast * 0.7))
+            slow = max(3, int(slow * 0.7))
+        elif regime == MarketRegime.LOW_VOL_RANGE:
+            fast = int(fast * 1.3)
+            slow = int(slow * 1.3)
+
+        self._fast_period = fast
+        self._slow_period = slow
 
     def on_stop(self) -> None:
         self._prev_fast_above.clear()

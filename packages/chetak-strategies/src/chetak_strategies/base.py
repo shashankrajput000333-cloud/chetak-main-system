@@ -109,6 +109,19 @@ class BaseStrategy(ABC):
         """
         return []
 
+    def adjust_for_regime(self, regime: Any, hurst: float = 0.5) -> None:
+        """Adjust strategy parameters based on current market regime.
+
+        Default: no-op. Override in subclasses for regime-aware behavior.
+
+        Parameters
+        ----------
+        regime:
+            Current ``MarketRegime`` value (typed as Any to avoid circular import).
+        hurst:
+            Hurst exponent for the symbol [0, 1]. 0.5 = random walk.
+        """
+
     @abstractmethod
     def on_stop(self) -> None:
         """Called when strategy is stopped."""

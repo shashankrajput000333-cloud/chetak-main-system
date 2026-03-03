@@ -180,6 +180,10 @@ class StrategyExecutionEngine:
         # Market regime detector (E3)
         self._regime_detector = RegimeDetector()
 
+        # Sector rotation detector (Phase 3)
+        from chetak_strategies.regime import SectorRotationDetector
+        self._sector_rotation = SectorRotationDetector()
+
         # Trade journal (E5)
         self._trade_journal = TradeJournal()
 
@@ -191,6 +195,17 @@ class StrategyExecutionEngine:
             redis_manager=self._redis_manager,
             db=config.redis_session_db,
         )
+
+        # Regime state publisher (Phase 3)
+        from .services.regime_publisher import RegimeStatePublisher
+        self._regime_publisher = RegimeStatePublisher(
+            redis_manager=self._redis_manager,
+            redis_db=config.redis_session_db,
+        )
+
+        # MWCB monitor (Phase 4)
+        from .services.mwcb_monitor import MWCBMonitor
+        self._mwcb_monitor = MWCBMonitor()
 
         # Position auto-rectifier
         self._rectifier = PositionRectifier(
@@ -233,6 +248,9 @@ class StrategyExecutionEngine:
             signal_service=self._signal_service,
             redis_manager=self._redis_manager,
             redis_db=config.redis_session_db,
+            sector_rotation=self._sector_rotation,
+            regime_publisher=self._regime_publisher,
+            mwcb_monitor=self._mwcb_monitor,
         )
 
         self._fill_service = FillProcessingService(
