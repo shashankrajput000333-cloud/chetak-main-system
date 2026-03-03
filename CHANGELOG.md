@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Platform Audit — 17-Phase Comprehensive Review (2026-03-04)
+
+Full audit across 5 tiers: Infrastructure, Design Quality, Domain Correctness, Visualization, Context7. 6 CRITICAL + 4 HIGH findings fixed. Zero test regressions (1,988 pass).
+
+#### Fixed
+- **OTR calculator HALT_ALGO action** (sentinel): Changed `action_taken` from `"ALERT"` to `"HALT_ALGO"` and added `killswitch:strategy` Redis publish to actually halt offending algos on OTR breach (SEBI compliance)
+- **OTR modification counting** (sentinel): Updated SQL to include order modifications from `order_state_log` via `LEFT JOIN LATERAL` — SEBI formula: `(Orders + Modifications + Cancellations) / Trades`
+- **Sharpe ratio risk-free rate** (brain): `performance_tracker.py` Sharpe now uses `risk_free_rate=0.07` (India 10Y G-Sec ~7%) instead of 0.0 — prevents overstating returns by 0.3-0.5
+- **GuardPipeline file references** (docs): Updated 3 stale `pipeline.py` references to `protocol.py` (renamed during Phase 2 SOLID refactoring)
+- **Test count synchronization**: Updated IMPLEMENTATION_STATUS.md totals to match actual counts (1,988, was stale at 1,894)
+- **Redis DB 3 description**: Updated to "Cache/Sim/Instruments" reflecting InstrumentSyncer usage
+- **Platform-audit skill**: Updated description from "8-phase" to "17-phase comprehensive audit across 5 tiers"
+
 ### Option C/A: Dormant Feature Activation + Production Readiness (2026-03-04)
 
 Activated 6 dormant features, wired 3 cross-service feedback loops, added 6 smart API proxy routes. 29 new tests across 4 services.

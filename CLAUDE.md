@@ -274,7 +274,7 @@ bash scripts/doc-lint.sh
 | 0 | Celery/Worker |
 | 1 | Feed/Ticks |
 | 2 | Sessions/Engine (incl. `engine:daily_pnl` — 30s TTL, read by OMS DailyLossGuard) |
-| 3 | Cache/Sim |
+| 3 | Cache/Sim/Instruments |
 | 4 | ML |
 | 5 | OMS |
 
@@ -309,7 +309,7 @@ Skills are auto-discovered by Claude Code. Use `/help` to see available skills i
 
 | Asset | Path | Purpose |
 |-------|------|---------|
-| `/platform-audit` skill | `.claude/skills/platform-audit/SKILL.md` | 8-phase comprehensive audit (run weekly or after major changes) |
+| `/platform-audit` skill | `.claude/skills/platform-audit/SKILL.md` | 17-phase comprehensive audit across 5 tiers (run weekly or after major changes) |
 | `platform-auditor` agent | `.claude/agents/platform-auditor.md` | Subagent for running the audit autonomously |
 | `continuous-hardening` agent | `.claude/agents/continuous-hardening.md` | Lightweight checks during everyday dev |
 
@@ -428,7 +428,7 @@ All documentation MUST use cavalry codenames (ADR-008). Quick reference:
 | Add arena proxy route | `api/v1/endpoints/backtest.py` (Pydantic model + route + `_arena_request()` forwarding) |
 | Modify margin check | `oms/risk/margin_simulator.py` + `oms/risk/margin_rates.py` (forge) — FundsCache-injected, segment×product-type rates; covers ALL orders in `gateway.py:submit_order()` |
 | Modify engine logic | `services/` dir: `tick_evaluation.py`, `signal_service.py`, `fill_processing.py`, `strategy_lifecycle.py`, `position_recovery.py`. Facade: `engine.py` |
-| Add OMS guard | `oms/guards/` (new guard class) + `oms/guards/pipeline.py` (add adapter + register in `_build_default_pipeline`) + `tests/test_<guard>.py` |
+| Add OMS guard | `oms/guards/` (new guard class) + `oms/guards/protocol.py` (add adapter + register in `_build_default_pipeline`) + `tests/test_<guard>.py` |
 | Add durable event | Call `outbox_publisher.write(channel, payload)` from source + add `elif` branch in `main.py:_outbox_event_handler` |
 | Add background task | Follow `_write_oms_heartbeat()` pattern: async function + `asyncio.create_task()` in lifespan + cancel in shutdown |
 

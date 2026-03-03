@@ -161,7 +161,9 @@ class PerformanceAttributionEngine:
             lambda t: f"{t.entry_time.year}-W{t.entry_time.isocalendar()[1]:02d}"
         )
 
-        # Overall Sharpe (population variance, rf=0, per-trade PnLs)
+        # Overall Sharpe (population variance, per-trade PnLs)
+        # rf=0 for per-trade PnLs: risk-free subtraction assumes periodic returns,
+        # but per-trade PnLs are aperiodic — applying rf would distort the metric.
         pnls = [t.pnl for t in self._trades]
         report.overall_sharpe = round(
             _sharpe_ratio(pnls, risk_free_rate=0.0, periods_per_year=252, sample_variance=False), 3

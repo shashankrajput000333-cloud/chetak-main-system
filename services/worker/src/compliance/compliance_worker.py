@@ -47,19 +47,45 @@ COMPLIANCE_TOPIC = "trading.events.risk"
 
 def _build_violation_publisher(
     producer: KafkaProducerManager,
+    redis_url: str | None = None,
 ) -> Any:
-    """Return an async callback that publishes a violation dict to Kafka.
+    """Return an async callback that publishes a violation dict to Kafka
+    and halts the offending algo via Redis killswitch:strategy channel.
 
     This is the *Adapter-layer* bridge that the Logic-layer OTRCalculator
     invokes via callback injection (QCLAW pattern).
     """
+    import orjson
 
     async def _publish_violation(violation: dict[str, Any]) -> None:
+        # 1. Publish compliance event to Kafka (audit trail)
         await producer.publish(
             topic=COMPLIANCE_TOPIC,
             value=violation,
             key=violation.get("algo_id", "unknown"),
         )
+
+        # 2. If action is HALT_ALGO, trigger per-strategy kill switch
+        if violation.get("action_taken") == "HALT_ALGO" and redis_url:
+            try:
+                import redis.asyncio as aioredis
+
+                r = aioredis.from_url(redis_url, db=2, decode_responses=False)
+                halt_msg = orjson.dumps({
+                    "strategy_id": violation.get("algo_id", ""),
+                    "action": "halt",
+                    "source": "sentinel",
+                    "reason": f"OTR breach: {violation.get('otr_value', 0):.1f} > {violation.get('otr_limit', 50)}",
+                })
+                await r.publish("killswitch:strategy", halt_msg)
+                await r.aclose()
+                logger.warning(
+                    "Algo halted via killswitch:strategy due to OTR breach",
+                    extra={"algo_id": violation.get("algo_id")},
+                )
+            except Exception:
+                logger.exception("Failed to halt algo via killswitch:strategy")
+
         logger.info(
             "ComplianceViolationEvent published to Kafka",
             extra={
@@ -68,6 +94,9 @@ def _build_violation_publisher(
                 "topic": COMPLIANCE_TOPIC,
             },
         )
+        COMPLIANCE_VIOLATIONS.labels(
+            violation_type=violation.get("violation_type", "unknown"),
+        ).inc()
 
     return _publish_violation
 
@@ -100,7 +129,8 @@ async def main() -> None:
     logger.info("Kafka producer started for compliance events")
 
     # Wire up the OTR calculator with the violation callback
-    on_violation = _build_violation_publisher(producer)
+    redis_url = os.getenv("WORKER_REDIS_URL", "redis://pulse:6379")
+    on_violation = _build_violation_publisher(producer, redis_url=redis_url)
     otr_calc = OTRCalculator(db_engine, on_violation=on_violation)
 
     # Handle shutdown signals

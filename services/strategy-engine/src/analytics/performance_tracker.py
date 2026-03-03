@@ -110,10 +110,10 @@ class StrategyPerformance:
 
     @property
     def sharpe_ratio(self) -> float:
-        """Annualized Sharpe ratio from daily returns (risk-free = 0)."""
+        """Annualized Sharpe ratio from daily returns (India 10Y G-Sec ~7%)."""
         return _sharpe_ratio(
             list(self.daily_returns),
-            risk_free_rate=0.0,
+            risk_free_rate=0.07,
             periods_per_year=252,
             sample_variance=True,
         )

@@ -60,21 +60,28 @@ class OTRCalculator:
     async def calculate_all(self) -> None:
         """Calculate OTR for all active algos."""
         # Calculate cumulative OTR for the current day using the orders table.
-        # OTR = total_orders / filled_orders (approximate; SEBI counts modifications too).
+        # SEBI formula: OTR = (Orders + Modifications + Cancellations) / Trades
+        # We count all orders as numerator (includes cancelled) and add
+        # modification events from order_state_log if available.
         today = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
 
-        # NOTE: This query assumes we have a way to count modifications.
-        # If not, we count placed and cancelled.
-        # Using a simplified query for now.
-
         active_query = text("""
-            SELECT 
-                algo_id,
+            SELECT
+                o.algo_id,
                 COUNT(*) as total_orders,
-                COUNT(*) FILTER (WHERE status = 'filled') as filled_count
-            FROM orders
-            WHERE created_at >= :start_time
-            GROUP BY algo_id
+                COUNT(*) FILTER (WHERE o.status = 'cancelled') as cancel_count,
+                COUNT(*) FILTER (WHERE o.status = 'filled') as filled_count,
+                COALESCE(m.mod_count, 0) as modification_count
+            FROM orders o
+            LEFT JOIN LATERAL (
+                SELECT COUNT(*) as mod_count
+                FROM order_state_log sl
+                WHERE sl.order_id = o.id
+                  AND sl.new_status = 'modified'
+                  AND sl.changed_at >= :start_time
+            ) m ON true
+            WHERE o.created_at >= :start_time
+            GROUP BY o.algo_id, m.mod_count
         """)
 
         try:
@@ -87,16 +94,21 @@ class OTRCalculator:
                     algo_id = row.algo_id
                     total_orders = row.total_orders
                     filled_count = row.filled_count
+                    modification_count = row.modification_count
 
-                    # Naive OTR calculation (Orders / Fills)
-                    # This underestimates OTR if multiple modifications happen per order.
+                    # SEBI OTR = (Orders + Modifications + Cancellations) / Trades
+                    # total_orders already includes cancelled; add modifications
+                    numerator = total_orders + modification_count
                     trades = filled_count
                     if trades > 0:
-                        otr = total_orders / trades
+                        otr = numerator / trades
                     else:
-                        otr = float(total_orders)
+                        otr = float(numerator)
 
-                    logger.info(f"OTR Check | Algo: {algo_id} | OTR: {otr:.2f} | Orders: {total_orders} | Trades: {trades}")
+                    logger.info(
+                        f"OTR Check | Algo: {algo_id} | OTR: {otr:.2f} | "
+                        f"Orders: {total_orders} | Mods: {modification_count} | Trades: {trades}"
+                    )
 
                     if otr > self.otr_limit and total_orders > 10: # Minimum sample size
                         await self._alert_violation(algo_id, otr, total_orders, trades)
@@ -135,7 +147,7 @@ class OTRCalculator:
                 "otr_limit": self.otr_limit,
                 "order_count": orders,
                 "trade_count": trades,
-                "action_taken": "ALERT",
+                "action_taken": "HALT_ALGO",
                 "timestamp": datetime.now(UTC).isoformat(),
             }
             try:

@@ -9,10 +9,10 @@
 | Metric | Value |
 |--------|-------|
 | **Version** | v2.3.0 (QCLAW Cavalry Edition) |
-| **Service Tests** | 1,121 unit (forge 421, brain 369, scout 125, arena 61, rider 145) + 69 integration = 1,190 |
+| **Service Tests** | 1,166 unit (forge 421, brain 369, scout 125, arena 106, rider 145) + 69 integration = 1,235 |
 | **Frontend Tests** | 467 (vitest, 49 files) — full page coverage |
-| **Package Tests** | 306 (10 packages: strategies 112, config-common 51, analytics-common 57, infra-common 17, projections 15, events 7, risk-common 23, models 5, features 12, broker-common 7) |
-| **Total Unit Tests** | 1,894 (services 1,121 + frontend 467 + packages 306) |
+| **Package Tests** | 355 (10 packages: strategies 147, config-common 51, analytics-common 57, infra-common 17, projections 15, events 7, risk-common 34, models 8, features 12, broker-common 7) |
+| **Total Unit Tests** | 1,988 (services 1,166 + frontend 467 + packages 355) |
 | **Docker Containers** | 15 (all healthy) |
 | **Shared Packages** | 11 |
 | **Registered Strategies** | 11 (8 seeded by bootstrap, 3 newer: bollinger_breakout, rsi_adx_trend, vwap_momentum) |
