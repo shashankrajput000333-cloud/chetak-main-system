@@ -68,6 +68,58 @@ class BacktestListItem(BaseModel):
     total_trades: int = 0
 
 
+class VectorizedBacktestRequest(BaseModel):
+    strategy_name: str
+    symbols: list[str]
+    start_date: str
+    end_date: str
+    initial_capital: float = 1_000_000.0
+    params: dict | None = None
+    slippage_bps: float = 5.0
+
+
+class PortfolioStrategyEntry(BaseModel):
+    name: str
+    symbols: list[str] = []
+    params: dict | None = None
+
+
+class PortfolioBacktestRequest(BaseModel):
+    strategies: list[PortfolioStrategyEntry]
+    total_capital: float = 5_000_000.0
+    allocation: str = "equal_weight"
+    rebalance_frequency: str = "weekly"
+    start_date: str
+    end_date: str
+    slippage_bps: float = 5.0
+
+
+class StressTestRequest(BaseModel):
+    strategy_name: str
+    symbols: list[str]
+    params: dict | None = None
+    initial_capital: float = 1_000_000.0
+    scenarios: list[str] | None = None
+    slippage_bps: float = 5.0
+
+
+class MLBacktestRequest(BaseModel):
+    strategy_name: str
+    symbols: list[str]
+    start_date: str
+    end_date: str
+    initial_capital: float = 1_000_000.0
+    model_type: str = "logistic"
+    train_pct: float = 0.8
+    slippage_bps: float = 5.0
+
+
+class ParityComputeRequest(BaseModel):
+    strategy_id: str
+    start_date: str
+    end_date: str
+
+
 # ---------------------------------------------------------------------------
 # Helper — reuse arena client from app state
 # ---------------------------------------------------------------------------
@@ -228,3 +280,121 @@ async def list_backtests(
         )
         for item in data
     ]
+
+
+# ---------------------------------------------------------------------------
+# Phase 3+4 proxy routes — vectorized, portfolio, stress, ML, parity
+# ---------------------------------------------------------------------------
+
+
+@router.post("/run-vectorized")
+async def run_vectorized_backtest(
+    req: VectorizedBacktestRequest,
+    request: Request,
+    _: dict = Depends(require_roles("admin", "trader")),
+    __: None = Depends(run_limiter),
+):
+    """Run a vectorized (numpy-based) backtest (proxied to arena)."""
+    client = _get_arena_client(request)
+    data = await _arena_request(client, "POST", "/backtest/run-vectorized", json={
+        "strategy_type": req.strategy_name,
+        "symbols": req.symbols,
+        "start_date": req.start_date,
+        "end_date": req.end_date,
+        "initial_capital": req.initial_capital,
+        "params": req.params or {},
+        "slippage_bps": req.slippage_bps,
+    }, timeout=120.0)
+    return data
+
+
+@router.post("/portfolio")
+async def run_portfolio_backtest(
+    req: PortfolioBacktestRequest,
+    request: Request,
+    _: dict = Depends(require_roles("admin", "trader")),
+    __: None = Depends(run_limiter),
+):
+    """Run a multi-strategy portfolio backtest (proxied to arena)."""
+    client = _get_arena_client(request)
+    data = await _arena_request(client, "POST", "/backtest/portfolio", json={
+        "strategies": [s.model_dump() for s in req.strategies],
+        "total_capital": req.total_capital,
+        "allocation": req.allocation,
+        "rebalance_frequency": req.rebalance_frequency,
+        "start_date": req.start_date,
+        "end_date": req.end_date,
+        "slippage_bps": req.slippage_bps,
+    }, timeout=180.0)
+    return data
+
+
+@router.post("/stress")
+async def run_stress_test(
+    req: StressTestRequest,
+    request: Request,
+    _: dict = Depends(require_roles("admin", "trader")),
+    __: None = Depends(run_limiter),
+):
+    """Run stress test across historical crises (proxied to arena)."""
+    client = _get_arena_client(request)
+    data = await _arena_request(client, "POST", "/backtest/stress", json={
+        "strategy_type": req.strategy_name,
+        "symbols": req.symbols,
+        "params": req.params or {},
+        "initial_capital": req.initial_capital,
+        "slippage_bps": req.slippage_bps,
+        "scenarios": req.scenarios or [],
+    }, timeout=180.0)
+    return data
+
+
+@router.post("/ml")
+async def run_ml_backtest(
+    req: MLBacktestRequest,
+    request: Request,
+    _: dict = Depends(require_roles("admin", "trader")),
+    __: None = Depends(run_limiter),
+):
+    """Run an ML-enhanced backtest (proxied to arena)."""
+    client = _get_arena_client(request)
+    data = await _arena_request(client, "POST", "/backtest/ml", json={
+        "strategy_name": req.strategy_name,
+        "symbols": req.symbols,
+        "start_date": req.start_date,
+        "end_date": req.end_date,
+        "initial_capital": req.initial_capital,
+        "slippage_bps": req.slippage_bps,
+        "model_type": req.model_type,
+        "train_pct": req.train_pct,
+    }, timeout=180.0)
+    return data
+
+
+@router.post("/parity/compute")
+async def compute_parity(
+    req: ParityComputeRequest,
+    request: Request,
+    _: dict = Depends(require_roles("admin", "trader")),
+    __: None = Depends(run_limiter),
+):
+    """Compare live vs backtest fills (proxied to arena)."""
+    client = _get_arena_client(request)
+    data = await _arena_request(client, "POST", "/backtest/parity/compute", json={
+        "strategy_id": req.strategy_id,
+        "start_date": req.start_date,
+        "end_date": req.end_date,
+    })
+    return data
+
+
+@router.get("/parity/{strategy_id}")
+async def get_parity_history(
+    strategy_id: str,
+    request: Request,
+    _: dict = Depends(require_roles("admin", "trader", "viewer")),
+):
+    """Get parity history for a strategy (proxied to arena)."""
+    client = _get_arena_client(request)
+    data = await _arena_request(client, "GET", f"/backtest/parity/{strategy_id}")
+    return data
