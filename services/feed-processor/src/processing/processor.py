@@ -168,6 +168,11 @@ class OptimizedFeedProcessor:
 
         self._instrument_cache = InstrumentMetadataCache(redis_manager=self._redis_manager)
 
+        # 6b. Background listener for instrument cache refresh
+        task = asyncio.create_task(self._listen_instrument_updates())
+        self._background_tasks.add(task)
+        task.add_done_callback(self._background_tasks.discard)
+
         self._started = True
         logger.info("Feed Processor started (all components ready)")
 
@@ -493,6 +498,28 @@ class OptimizedFeedProcessor:
         except Exception:
             logger.exception("Gap recovery failed for %s", symbol)
             GAP_RECOVERY_FAILURES.inc()
+
+    # -- Instrument metadata refresh -------------------------------------------
+
+    async def _listen_instrument_updates(self) -> None:
+        """Subscribe to instruments:updated and refresh metadata cache."""
+        try:
+            r = await self._redis_manager.get(3)  # Cache DB
+            pubsub = r.pubsub()
+            await pubsub.subscribe("instruments:updated")
+            async for msg in pubsub.listen():
+                if self._shutdown_event.is_set():
+                    break
+                if msg.get("type") == "message":
+                    try:
+                        self._instrument_cache.refresh()
+                        logger.info("Refreshed instrument metadata cache after sync")
+                    except Exception:
+                        logger.warning("Failed to refresh metadata cache", exc_info=True)
+        except asyncio.CancelledError:
+            return
+        except Exception:
+            logger.warning("Instrument update listener died", exc_info=True)
 
     # -- Dead-letter queue -----------------------------------------------------
 
