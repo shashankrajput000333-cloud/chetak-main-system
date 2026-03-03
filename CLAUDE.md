@@ -425,6 +425,7 @@ All documentation MUST use cavalry codenames (ADR-008). Quick reference:
 | Modify kill switch | `oms/guards/kill_switch.py` (Logic) + `oms/adapters/kill_switch_sync.py` (OMS) + `communication/kill_switch_sync.py` (engine) + `chetak_models/kill_switch.py` (shared) |
 | Add options strategy | `packages/chetak-strategies/options.py` (base) + `builtin/` + `@register_strategy` |
 | Modify symbol mapping | `oms/symbols/mapper.py` (forge) + `infra-common/instrument_sync.py` + Redis DB 3 `instruments:*` keys |
+| Add arena proxy route | `api/v1/endpoints/backtest.py` (Pydantic model + route + `_arena_request()` forwarding) |
 | Modify margin check | `oms/risk/margin_simulator.py` + `oms/risk/margin_rates.py` (forge) — FundsCache-injected, segment×product-type rates; covers ALL orders in `gateway.py:submit_order()` |
 | Modify engine logic | `services/` dir: `tick_evaluation.py`, `signal_service.py`, `fill_processing.py`, `strategy_lifecycle.py`, `position_recovery.py`. Facade: `engine.py` |
 | Add OMS guard | `oms/guards/` (new guard class) + `oms/guards/pipeline.py` (add adapter + register in `_build_default_pipeline`) + `tests/test_<guard>.py` |

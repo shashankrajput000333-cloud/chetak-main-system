@@ -6,7 +6,7 @@
 
 ```bash
 uvicorn src.main:app --reload --port 8003
-pytest tests/ -v                     # 61 tests expected
+pytest tests/ -v                     # 106 tests expected
 ruff check src/ tests/
 ```
 

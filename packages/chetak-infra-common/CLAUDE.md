@@ -71,7 +71,7 @@ lot = await syncer.get_lot_size("NFO", "NIFTY23NOV100CE")  # O(1)
 - Redis keys: `instruments:{exchange}:{symbol}` (HSET, 48h TTL)
 - Publishes to `instruments:updated` channel on sync completion
 - Normalizes broker-specific field names (Zerodha `tradingsymbol` vs Fyers `symbol`)
-- **Status**: Wired in daily_orchestrator but no sources registered yet (needs broker tokens)
+- **Status**: Active via Celery beat task `sync_instruments` at 08:30 IST (rider). Sources configured from broker env vars. Publishes `instruments:updated` on completion — scout refreshes metadata cache.
 
 ## IdentityService
 
