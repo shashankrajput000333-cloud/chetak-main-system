@@ -10,6 +10,7 @@ from typing import Any
 
 from chetak_models import NormalizedTick, OrderFill, OrderRequest, StrategyConfig
 from chetak_models.enums import SignalType
+from chetak_strategies.regime import MarketRegime
 
 
 class Signal:
@@ -48,6 +49,13 @@ class BaseStrategy(ABC):
 
     name: str = "base"
     version: str = "0.1.0"
+    regime_affinity: dict[MarketRegime, float] = {
+        MarketRegime.LOW_VOL_RANGE: 0.5,
+        MarketRegime.HIGH_VOL_RANGE: 0.5,
+        MarketRegime.TRENDING_UP: 0.5,
+        MarketRegime.TRENDING_DOWN: 0.5,
+        MarketRegime.CRISIS: 0.0,
+    }
 
     def __init__(self) -> None:
         self.config: StrategyConfig | None = None
