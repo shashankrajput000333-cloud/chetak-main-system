@@ -76,8 +76,6 @@ class SignalService:
         self, signal, strategy_id: str, *, ml_penalty: float = 1.0,
     ) -> None:
         """Process a signal: generate order -> risk check -> publish."""
-        from chetak_strategies.regime import MarketRegime
-
         with trace_span("handle_signal", {
             "strategy_id": strategy_id,
             "signal_type": signal.signal_type.value,
@@ -140,12 +138,22 @@ class SignalService:
                     combined_penalty *= ml_penalty
 
                 signal_regime = self._regime_detector.get_regime(signal.symbol)
-                if signal_regime == MarketRegime.CRISIS:
-                    combined_penalty *= 0.5
-                    _regime_penalty = 0.5
-                elif signal_regime == MarketRegime.HIGH_VOL_RANGE:
-                    combined_penalty *= 0.75
-                    _regime_penalty = 0.75
+                static_affinity = getattr(strategy, "regime_affinity", {}).get(signal_regime, 0.5)
+
+                # Adaptive factor: auto-tighten if win-rate < 0.3 in this regime
+                regime_win_rate = self._performance_tracker.get_regime_win_rate(
+                    strategy_id, signal_regime,
+                )
+                if regime_win_rate is not None and regime_win_rate < 0.3:
+                    adaptive_factor = max(0.1, regime_win_rate)
+                elif regime_win_rate is not None and regime_win_rate > 0.7:
+                    adaptive_factor = min(1.3, 0.7 + regime_win_rate)
+                else:
+                    adaptive_factor = 1.0
+
+                _regime_penalty = static_affinity * adaptive_factor
+                if _regime_penalty < 1.0:
+                    combined_penalty *= _regime_penalty
 
                 current_positions = {
                     sid: [pos.symbol for pos in pm_.open_positions]

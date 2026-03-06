@@ -165,6 +165,22 @@ class PerformanceTracker:
         self._performances: dict[str, StrategyPerformance] = {}
         self._trades: dict[str, list[TradeRecord]] = {}
         self._today_start_pnl: dict[str, float] = {}
+        self._regime_outcomes: dict[str, deque] = {}
+
+    def record_regime_outcome(self, strategy_id: str, regime, *, win: bool) -> None:
+        """Record a trade outcome for a specific regime (rolling 50)."""
+        key = f"{strategy_id}:{regime.value}"
+        if key not in self._regime_outcomes:
+            self._regime_outcomes[key] = deque(maxlen=50)
+        self._regime_outcomes[key].append(win)
+
+    def get_regime_win_rate(self, strategy_id: str, regime) -> float | None:
+        """Get rolling win rate for strategy in a specific regime. None if no data."""
+        key = f"{strategy_id}:{regime.value}"
+        outcomes = self._regime_outcomes.get(key)
+        if not outcomes:
+            return None
+        return sum(outcomes) / len(outcomes)
 
     def _get_or_create(self, strategy_id: str) -> StrategyPerformance:
         if strategy_id not in self._performances:

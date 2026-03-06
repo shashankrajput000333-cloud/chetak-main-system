@@ -62,6 +62,7 @@ def _make_signal_service():
     # Mock strategy that returns an order on_signal
     mock_strategy = MagicMock()
     mock_strategy.on_signal = MagicMock(return_value=_make_order_request())
+    mock_strategy.regime_affinity = {r: 1.0 for r in MarketRegime}
 
     # Mock position manager
     mock_pm = MagicMock()
@@ -87,6 +88,7 @@ def _make_signal_service():
     mock_perf = MagicMock()
     perf_stats = MagicMock(win_rate=0.55, avg_win=500.0, avg_loss=200.0)
     mock_perf._get_or_create = MagicMock(return_value=perf_stats)
+    mock_perf.get_regime_win_rate = MagicMock(return_value=None)
 
     # Mock adaptive sizer -- returns reasonable qty
     mock_sizer = MagicMock()
