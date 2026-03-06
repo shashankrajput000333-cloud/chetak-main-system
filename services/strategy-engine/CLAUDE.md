@@ -148,6 +148,7 @@ Available DI deps: `model_server` (ML inference), `fundamental_provider` (compan
 - **Signal sizing combined penalty**: `signal_service.py:handle_signal()` multiplies ML, regime, and correlation penalties into `combined_penalty`, then applies a single `max(1, int(qty * combined_penalty))`. Never apply sequential `int()` truncation per penalty — it cascades to zero.
 
 ### Engine & Fill Processing
+- **Decimal/float at position boundaries**: `Position.avg_entry_price` is `Decimal` but tick prices and config percentages are `float`. Three crash sites fixed (2026-03-06): `order_publisher.py:_simulate_fill` (`Decimal(str(float(price)))`), `exit_manager.py:_check_target` (`float(entry)`), `trailing_stop.py:initialize_stop` (`float(entry)`). Grep for `avg_entry_price *` to find new instances.
 - **DailyOrchestrator phase order matters**: `_pre_market()` reloads strategies from DB. `_post_market()` sets `_grpc_consumer = None` -- subsequent phases must handle None. `_eod()` records PnL BEFORE squareoff (position state changes after).
 - **`_process_fills` resilience**: `run()` is a supervisor that restarts `_fill_loop()` on crash (1s cooldown). Inner loop catches exceptions and routes to DLQ. Never remove the supervisor wrapper.
 - **Paper/live mode parity**: Paper mode fill paths in `order_publisher.py` must match live: `await put()` with timeout (not `put_nowait`), ERROR-level logging, and FILLS_BACKPRESSURE metric on queue full.

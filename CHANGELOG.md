@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### First Live Docker Session — Full Stack Verification (2026-03-06)
+
+First end-to-end live session with real Fyers market data (full 09:15-15:30 IST session). 15/15 containers healthy, 103K+ ticks, 8 signals, 7 paper fills. Discovered and fixed 7 runtime bugs invisible to unit tests.
+
+#### Fixed
+- **AdaptiveSizer cold-start deadlock** (brain): Kelly criterion returns 0 with default stats (50% win rate, 1:1 payoff) — all signals silently dropped. Added 0.25 floor in `_kelly_scale()` to prevent permanent qty=0 deadlock
+- **Paper fill float×Decimal TypeError** (brain): `order.price` (float) × `slippage_mult` (Decimal) crashed in `order_publisher.py:_simulate_fill`. Fixed via `Decimal(str(float(order.price)))` conversion
+- **Exit manager Decimal×float TypeError** (brain): `position.avg_entry_price` (Decimal) × `target_pct` (float) crashed in `exit_manager.py:_check_target` on every tick after positions opened. Fixed via `float(entry)` conversion
+- **Trailing stop Decimal×float TypeError** (brain): Same pattern in `trailing_stop.py:initialize_stop`. Fixed via `float(entry)` conversion
+- **NSE:BANKNIFTY→NSE:NIFTYBANK** (scripts): Fyers uses `NIFTYBANK` not `BANKNIFTY`. Fixed 8 occurrences across `bootstrap.sh`, `seed-data.sh`, `seed_market_data.py`. Mismatch caused health monitor auto-halt (no ticks → 30s timeout)
+- **Worker task DB column names** (rider): `order_tasks.py` referenced `broker_id` (should be `broker`), wrong backend hostname, EOD settlement SQL mismatched actual schema
+- **OTR calculator column names** (sentinel): `otr_calculator.py` referenced `algo_id`→`strategy_id`, `new_status`→`to_state`, `changed_at`→`created_at`
+
+#### Changed
+- **CLAUDE.md gotchas**: Added Decimal/float boundary pattern, Fyers NIFTYBANK symbol, Grafana password fix (`admin/admin` → `admin/change-me-local`)
+- **Strategy engine CLAUDE.md**: Added Decimal/float crash sites documentation
+
 ### Platform Audit — 17-Phase Comprehensive Review (2026-03-04)
 
 Full audit across 5 tiers: Infrastructure, Design Quality, Domain Correctness, Visualization, Context7. 6 CRITICAL + 4 HIGH findings fixed. Zero test regressions (1,988 pass).

@@ -17,7 +17,7 @@
 | **Shared Packages** | 11 |
 | **Registered Strategies** | 11 (8 seeded by bootstrap, 3 newer: bollinger_breakout, rsi_adx_trend, vwap_momentum) |
 | **Build Phases** | All complete (Phases 0-12 + Hardening Waves 1-5 + Enhancements E-I + Power E1-E6 + Phase 3+4 + Option C/A) |
-| **Live Verified** | 2026-02-17 14:50 IST (Fyers ticks ~34/s, gRPC ~12/s) |
+| **Live Verified** | 2026-03-06 full session (Fyers 103K ticks, 8 signals, 7 paper fills, 15/15 containers) |
 
 ### Status Label Convention
 
@@ -82,6 +82,24 @@ Complete UI rewrite of the visor frontend — surgical approach keeping data lay
 - `GET/POST /api/v1/ml/status`, `/ml/drift/{id}`, `/ml/inference/{id}` — ML Dashboard (3 endpoints)
 - `POST /api/v1/chat/message`, `/chat/confirm/{id}`, `/chat/reject/{id}` — AI Chat SSE (multi-provider Claude/GPT)
 - Telegram bot (`messenger`) wired to forge AI chat API
+
+### First Live Docker Session — Full Stack Verification (2026-03-06)
+
+Full market session (09:15-15:30 IST) with real Fyers feed. 15/15 containers healthy, 103K+ ticks, 11 strategies active on 10 Nifty 50 symbols. Discovered 7 runtime bugs invisible to unit tests.
+
+| Bug | Service | Impact | Fix |
+|-----|---------|--------|-----|
+| Kelly cold-start deadlock | brain | Signals silently dropped (qty=0 forever) | 0.25 floor in `_kelly_scale()` |
+| Paper fill float×Decimal | brain | Every signal crashed at fill simulation | `Decimal(str(float(price)))` |
+| Exit manager Decimal×float | brain | Every tick crashed after positions opened | `float(entry)` conversion |
+| Trailing stop Decimal×float | brain | Would crash on stop initialization | `float(entry)` conversion |
+| BANKNIFTY→NIFTYBANK | scripts | Strategy auto-halted (no ticks for symbol) | 8 occurrences across 3 files |
+| Worker task DB columns | rider | EOD settlement SQL would fail | Schema-aligned column names |
+| OTR calculator columns | sentinel | Compliance queries would fail | Schema-aligned column names |
+
+**Key insight**: All 7 bugs are invisible to `pytest` — unit tests mock DB columns, Redis, and the tick→position pipeline. Only full Docker stack testing surfaces schema mismatches and Decimal/float type boundary errors.
+
+See `docs/progress/2026-03-06-01.md` for full session report.
 
 ### Option C/A: Dormant Feature Activation + Production Readiness (2026-03-04)
 

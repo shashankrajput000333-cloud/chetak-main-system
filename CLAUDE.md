@@ -109,7 +109,7 @@ bash scripts/bootstrap.sh --password <admin_pw>   # Full setup
 bash scripts/bootstrap.sh --skip-market-data       # Skip synthetic OHLCV
 # Default logins after bootstrap:
 #   Chetak UI (localhost:3000): admin / <your --password>
-#   Grafana (localhost:3001):   admin / admin
+#   Grafana (localhost:3001):   admin / change-me-local  (set via GRAFANA_ADMIN_PASSWORD in .env)
 
 # API smoke test (after bootstrap -- curls GET endpoints, asserts HTTP 200)
 bash scripts/smoke-test-api.sh                     # Uses admin123 default
@@ -189,6 +189,7 @@ bash scripts/doc-lint.sh
 
 ### Code & Types
 - **Python 3.12 UnionType**: `get_type_hints()` with `X | None` returns `types.UnionType`, not `typing.Union`. Handle both in type-checking tests.
+- **Decimal/float boundary at runtime**: `Position.avg_entry_price` and `OrderFill.fill_price` are `Decimal`. Tick prices and config percentages are `float`. Python raises `TypeError` for `Decimal * float`. At computation boundaries (paper fills, exit checks, trailing stops), convert with `float(decimal_val)` or `Decimal(str(float_val))`. Unit tests don't catch this because they mock the tick→position pipeline.
 - **NormalizedTick field**: Use `tick.price` not `tick.ltp` -- the field was renamed during model consolidation.
 - **Signal.confidence clamped**: `Signal.__init__` clamps to [0, 1]. Strategies cannot set confidence > 1.0 or < 0.0.
 - **detect_segment uses regex**: `endswith("CE")` falsely matches "RELIANCE". Use `margin_rates.detect_segment()` which requires `\d+(?:CE|PE)$` (digit before CE/PE).
@@ -214,6 +215,7 @@ bash scripts/doc-lint.sh
 - **Upstox Cloudflare**: `upstox_auth.py` uses `curl_cffi` for TLS fingerprinting. Standard `requests` gets 403 from `service.upstox.com`.
 - **Zerodha instrument cache**: `zerodha_adapter.py:_fetch_instruments()` fetches NSE + NFO (~52K instruments) on `connect()`. Required for `subscribe()` to work.
 - **SHOONYA_USER_ID env var**: `ShoonyaCredentials.user_id` with `SHOONYA_` prefix → env var is `SHOONYA_USER_ID` (not `SHOONYA_USER`).
+- **Fyers NIFTYBANK symbol**: Fyers uses `NSE:NIFTYBANK` (not `NSE:BANKNIFTY`). All seed scripts and strategy configs must use `NSE:NIFTYBANK`. Mismatch causes health monitor auto-halt (no ticks → 30s heartbeat timeout).
 - **Gap recovery unreachable**: All 4 brokers set `sequence=0` → `if seq > 0` guard prevents gap detection. Code kept for forward compat.
 - **Upstox protobuf fallback**: Raw wire-format decoder (`_decode_protobuf_raw`) activates when SDK stubs unavailable. Less accurate but prevents tick drops.
 
@@ -228,15 +230,15 @@ bash scripts/doc-lint.sh
 - **gRPC codegen**: Use `grpcio-tools>=1.68.0,<1.69`. Codegen deps in `scripts/requirements-codegen.txt`, NOT runtime requirements.
 - **Service file counts drift**: Service READMEs have file counts that silently become stale. Always verify with `Glob`.
 
-## Test Count Baseline (2026-03-04)
+## Test Count Baseline (2026-03-06)
 
 | Suite | Expected | Command |
 |-------|----------|---------|
-| Backend (forge) | 421 | `cd services/backend && pytest tests/ -v` |
-| Strategy Engine (brain) | 369 | `cd services/strategy-engine && pytest tests/ -v` |
+| Backend (forge) | 424 | `cd services/backend && pytest tests/ -v` |
+| Strategy Engine (brain) | 407 | `cd services/strategy-engine && pytest tests/ -v` |
 | Feed Processor (scout) | 125 | `cd services/feed-processor && pytest tests/ -v` |
 | Simulation (arena) | 106 | `cd services/simulation && pytest tests/ -v` |
-| Strategies | 147 | `cd packages/chetak-strategies && pytest tests/ -v` |
+| Strategies | 204 | `cd packages/chetak-strategies && pytest tests/ -v` |
 | Events | 7 | `cd packages/chetak-events && pytest tests/ -v` |
 | Projections | 15 | `cd packages/chetak-projections && pytest tests/ -v` |
 | Risk Common | 34 | `cd packages/chetak-risk-common && pytest tests/ -v` |
@@ -248,7 +250,7 @@ bash scripts/doc-lint.sh
 | Broker Common | 7 | `cd packages/chetak-broker-common && pytest tests/ -v` |
 | Worker (rider) | 145 | `cd services/worker && pytest tests/ -v` |
 | Frontend (visor) | 467 | `cd services/frontend && npm test` |
-| **Total** | **1,988** | |
+| **Total** | **2,086** | |
 
 ## Redis Pub/Sub Channels
 
