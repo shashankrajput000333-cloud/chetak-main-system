@@ -198,6 +198,18 @@ class FillProcessingService:
                         fees=float(fill.fees),
                     )
 
+                    # Incremental trade journal flush (Task 16)
+                    if position_closed or position_partial:
+                        try:
+                            if hasattr(self._trade_journal, "flush_trade"):
+                                await self._trade_journal.flush_trade(
+                                    {"strategy_id": fill.strategy_id, "symbol": fill.symbol, "pnl": pnl},
+                                    self._redis_manager,
+                                    db=self._redis_session_db,
+                                )
+                        except Exception:
+                            logger.debug("Trade journal flush failed", exc_info=True)
+
                     strategy = self._strategies.get(fill.strategy_id)
                     if strategy:
                         strategy.on_fill(fill)

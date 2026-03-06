@@ -491,6 +491,16 @@ class DailyOrchestrator:
             except Exception:
                 logger.exception("EOD: Failed to save daily snapshot for %s", sid)
 
+        # 1c. Champion/challenger auto-promotion (B2)
+        try:
+            if hasattr(engine._model_server, "check_promotion"):
+                for model_type in getattr(engine._model_server, "_model_types", []):
+                    promoted = engine._model_server.check_promotion(model_type)
+                    if promoted:
+                        logger.info("Model promoted: %s challenger -> champion", model_type)
+        except Exception:
+            logger.exception("EOD: Champion/challenger promotion failed")
+
         # 2. Execute squareoff (existing logic)
         if not engine._eod_handler._squared_off_today:
             await engine._eod_handler.execute_squareoff(engine)

@@ -203,6 +203,10 @@ class StrategyExecutionEngine:
         # Correlation risk monitor (E6)
         self._correlation_monitor = CorrelationRiskMonitor()
 
+        # Fill quality scorer (B2)
+        from .analytics.fill_quality_scorer import FillQualityScorer
+        self._fill_quality_scorer = FillQualityScorer()
+
         # Performance persistence (E4)
         self._performance_store = PerformanceStore(
             redis_manager=self._redis_manager,
@@ -366,6 +370,7 @@ class StrategyExecutionEngine:
             try:
                 await self._model_server.load_models()
                 await self._model_server.start_reload_listener()
+                await self._model_server.start_expiry_listener()
             except Exception:
                 logger.warning("ML model loading failed -- inference disabled")
 
@@ -575,6 +580,7 @@ class StrategyExecutionEngine:
 
         # Close ML
         await self._model_server.stop_reload_listener()
+        await self._model_server.stop_expiry_listener()
         await self._model_server.close()
 
         # Close fundamental provider HTTP client

@@ -364,6 +364,16 @@ class TradeJournal:
         logger.info("Journal flushed %d entries to Redis", flushed)
         return flushed
 
+    async def flush_trade(self, trade_data: dict, redis_manager, *, db: int = 2) -> None:
+        """Flush a single completed trade to Redis for crash safety."""
+        try:
+            import json
+
+            r = await redis_manager.get(db)
+            await r.rpush("trade_journal:buffer", json.dumps(trade_data, default=str))
+        except Exception:
+            logger.warning("Trade journal incremental flush failed")
+
     def reset_daily(self) -> None:
         """Clear completed entries for a fresh day. Keeps active trades."""
         self._completed.clear()
