@@ -16,6 +16,7 @@ from ..models import OrderSide
 
 if TYPE_CHECKING:
     from chetak_infra_common import RedisManager
+    from chetak_strategies.regime import RegimeDetector
 
     from ..analytics.performance_tracker import PerformanceTracker
     from ..analytics.trade_journal import TradeJournal
@@ -43,6 +44,7 @@ class FillProcessingService:
         trade_journal: TradeJournal,
         redis_manager: RedisManager,
         redis_session_db: int,
+        regime_detector: RegimeDetector | None = None,
     ) -> None:
         self._strategies = strategies
         self._position_managers = position_managers
@@ -50,6 +52,7 @@ class FillProcessingService:
         self._trade_journal = trade_journal
         self._redis_manager = redis_manager
         self._redis_session_db = redis_session_db
+        self._regime_detector = regime_detector
         self._order_publisher: OrderPublisher | None = None
 
     def set_order_publisher(self, publisher: OrderPublisher) -> None:
@@ -169,6 +172,23 @@ class FillProcessingService:
                                     fees=float(fill.fees),
                                 )
                             )
+
+                            # Record regime outcome for adaptive penalty learning
+                            try:
+                                if self._regime_detector is not None:
+                                    current_regime = self._regime_detector.get_regime(
+                                        fill.symbol,
+                                    )
+                                    self._performance_tracker.record_regime_outcome(
+                                        fill.strategy_id,
+                                        current_regime,
+                                        win=(pnl > 0),
+                                    )
+                            except Exception:
+                                logger.debug(
+                                    "Regime outcome recording failed",
+                                    exc_info=True,
+                                )
 
                     self._trade_journal.record_fill_by_symbol(
                         strategy_id=fill.strategy_id,

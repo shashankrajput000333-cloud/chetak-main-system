@@ -260,6 +260,7 @@ class StrategyExecutionEngine:
             trade_journal=self._trade_journal,
             redis_manager=self._redis_manager,
             redis_session_db=config.redis_session_db,
+            regime_detector=self._regime_detector,
         )
 
         self._lifecycle_service = StrategyLifecycleService(
