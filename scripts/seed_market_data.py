@@ -33,7 +33,7 @@ except ImportError:
 SYMBOLS = {
     # Indices (for reference / index-level testing)
     "NSE:NIFTY50":       {"base_price": 22500.0, "daily_vol": 0.012, "avg_vol": 500000},
-    "NSE:BANKNIFTY":     {"base_price": 48000.0, "daily_vol": 0.015, "avg_vol": 350000},
+    "NSE:NIFTYBANK":     {"base_price": 48000.0, "daily_vol": 0.015, "avg_vol": 350000},
     # Nifty 50 equities — use -EQ suffix to match backtester symbol format
     "NSE:RELIANCE-EQ":   {"base_price": 2850.0,  "daily_vol": 0.018, "avg_vol": 2000000},
     "NSE:HDFCBANK-EQ":   {"base_price": 1620.0,  "daily_vol": 0.014, "avg_vol": 1800000},

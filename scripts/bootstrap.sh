@@ -148,7 +148,7 @@ INSERT INTO strategies (strategy_id, strategy_type, name, parameters, is_active)
     '{\"symbols\":[\"NSE:RELIANCE\",\"NSE:HDFCBANK\"],\"fast\":9,\"slow\":21,\"risk_budget\":50000}',
     TRUE),
   ('momentum-intraday-1',   'momentum_intraday',  'Momentum Intraday',
-    '{\"symbols\":[\"NSE:NIFTY50\",\"NSE:BANKNIFTY\"],\"lookback\":20,\"risk_budget\":50000}',
+    '{\"symbols\":[\"NSE:NIFTY50\",\"NSE:NIFTYBANK\"],\"lookback\":20,\"risk_budget\":50000}',
     TRUE),
   ('mean-reversion-1',      'mean_reversion',     'Mean Reversion',
     '{\"symbols\":[\"NSE:TCS\",\"NSE:INFY\"],\"window\":20,\"z_threshold\":2.0,\"risk_budget\":50000}',
@@ -166,7 +166,7 @@ INSERT INTO strategies (strategy_id, strategy_type, name, parameters, is_active)
     '{\"symbols\":[\"NSE:NIFTY50\"],\"period\":10,\"multiplier\":3.0,\"risk_budget\":50000}',
     TRUE),
   ('stochastic-scalper-1',  'stochastic_scalper', 'Stochastic Scalper',
-    '{\"symbols\":[\"NSE:BANKNIFTY\"],\"k_period\":14,\"d_period\":3,\"risk_budget\":50000}',
+    '{\"symbols\":[\"NSE:NIFTYBANK\"],\"k_period\":14,\"d_period\":3,\"risk_budget\":50000}',
     TRUE)
 ON CONFLICT (strategy_id) DO NOTHING;
 "
@@ -188,7 +188,7 @@ INSERT INTO instruments (symbol, exchange, segment, lot_size, tick_size, sector)
 SELECT v.symbol, v.exchange, v.segment, v.lot_size, v.tick_size::numeric, v.sector
 FROM (VALUES
   ('NSE:NIFTY50',   'NSE', 'IDX', 50, '0.05', 'Index'),
-  ('NSE:BANKNIFTY', 'NSE', 'IDX', 25, '0.05', 'Index'),
+  ('NSE:NIFTYBANK', 'NSE', 'IDX', 25, '0.05', 'Index'),
   ('NSE:RELIANCE',  'NSE', 'EQ',   1, '0.05', 'Energy'),
   ('NSE:HDFCBANK',  'NSE', 'EQ',   1, '0.05', 'Banking'),
   ('NSE:TCS',       'NSE', 'EQ',   1, '0.05', 'IT'),
@@ -244,7 +244,7 @@ else
 
   # Symbol-broker mappings (Redis DB 2)
   docker exec "$REDIS_CONTAINER" redis-cli -n 2 HSET symbol:NSE:NIFTY50    primary fyers   secondary zerodha > /dev/null
-  docker exec "$REDIS_CONTAINER" redis-cli -n 2 HSET symbol:NSE:BANKNIFTY  primary fyers   secondary zerodha > /dev/null
+  docker exec "$REDIS_CONTAINER" redis-cli -n 2 HSET symbol:NSE:NIFTYBANK  primary fyers   secondary zerodha > /dev/null
   docker exec "$REDIS_CONTAINER" redis-cli -n 2 HSET symbol:NSE:RELIANCE   primary zerodha secondary fyers   > /dev/null
   docker exec "$REDIS_CONTAINER" redis-cli -n 2 HSET symbol:NSE:HDFCBANK   primary zerodha secondary fyers   > /dev/null
   docker exec "$REDIS_CONTAINER" redis-cli -n 2 HSET symbol:NSE:TCS        primary zerodha secondary fyers   > /dev/null
@@ -257,7 +257,7 @@ else
     name "EMA Crossover" type ema_crossover symbols "NSE:RELIANCE,NSE:HDFCBANK" \
     params '{"fast":9,"slow":21}' status stopped > /dev/null
   docker exec "$REDIS_CONTAINER" redis-cli -n 2 HSET strategy:momentum \
-    name "Momentum Intraday" type momentum_intraday symbols "NSE:NIFTY50,NSE:BANKNIFTY" \
+    name "Momentum Intraday" type momentum_intraday symbols "NSE:NIFTY50,NSE:NIFTYBANK" \
     params '{"lookback":20}' status stopped > /dev/null
 
   ok "Redis data seeded (via docker exec)"

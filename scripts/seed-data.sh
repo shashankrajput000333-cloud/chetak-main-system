@@ -19,7 +19,7 @@ echo "Seeding test data..."
 echo "Seeding symbol-broker mapping to Redis..."
 redis-cli -h "$REDIS_HOST" -p "$REDIS_PORT" -n 2 <<'REDIS_EOF'
 HSET symbol:NSE:NIFTY50 primary fyers secondary zerodha
-HSET symbol:NSE:BANKNIFTY primary fyers secondary zerodha
+HSET symbol:NSE:NIFTYBANK primary fyers secondary zerodha
 HSET symbol:NSE:RELIANCE primary zerodha secondary fyers
 HSET symbol:NSE:HDFCBANK primary zerodha secondary fyers
 HSET symbol:NSE:TCS primary zerodha secondary fyers
@@ -34,7 +34,7 @@ echo "Symbol mapping seeded."
 echo "Seeding test strategy configs to Redis..."
 redis-cli -h "$REDIS_HOST" -p "$REDIS_PORT" -n 2 <<'REDIS_EOF'
 HSET strategy:ema-crossover name "EMA Crossover" type "ema_crossover" symbols "NSE:RELIANCE,NSE:HDFCBANK" params '{"fast":9,"slow":21}' status "stopped"
-HSET strategy:momentum name "Momentum Intraday" type "momentum_intraday" symbols "NSE:NIFTY50,NSE:BANKNIFTY" params '{"lookback":20}' status "stopped"
+HSET strategy:momentum name "Momentum Intraday" type "momentum_intraday" symbols "NSE:NIFTY50,NSE:NIFTYBANK" params '{"lookback":20}' status "stopped"
 REDIS_EOF
 
 echo "Strategy configs seeded."
