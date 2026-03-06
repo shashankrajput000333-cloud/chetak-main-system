@@ -273,10 +273,11 @@ class OrderPublisher:
 
         # Apply slippage: BUY fills higher, SELL fills lower
         slippage_mult = Decimal(str(self._paper_slippage_bps)) / Decimal("10000")
+        price_d = Decimal(str(float(order.price)))
         if order.side == OrderSide.BUY:
-            fill_price = order.price * (1 + slippage_mult)
+            fill_price = price_d * (1 + slippage_mult)
         else:
-            fill_price = order.price * (1 - slippage_mult)
+            fill_price = price_d * (1 - slippage_mult)
         fill_price = fill_price.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
         fill = OrderFill(

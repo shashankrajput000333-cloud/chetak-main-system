@@ -86,7 +86,7 @@ class ExitManager:
 
     def _check_target(self, position: Position, tick: NormalizedTick) -> Signal | None:
         """Check if profit target is reached."""
-        entry = position.avg_entry_price
+        entry = float(position.avg_entry_price)
         if entry <= 0:
             return None
 

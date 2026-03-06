@@ -45,10 +45,11 @@ class TrailingStopManager:
         if position.current_qty == 0:
             return
         pct = self._config.initial_stop_pct / 100.0
+        entry = float(position.avg_entry_price)
         if position.side == OrderSide.BUY:
-            position.trailing_stop = position.avg_entry_price * (1 - pct)
+            position.trailing_stop = entry * (1 - pct)
         else:
-            position.trailing_stop = position.avg_entry_price * (1 + pct)
+            position.trailing_stop = entry * (1 + pct)
 
     def update(
         self,
