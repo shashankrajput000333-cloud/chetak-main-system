@@ -43,6 +43,7 @@ class MLSignalStrategy(BaseStrategy):
         self._indicator_engine = IndicatorEngine()
         self._model_server: ModelServer | None = None
         self._confidence_threshold: float = 0.6
+        self._disabled: bool = False
 
     def set_model_server(self, server: ModelServer) -> None:
         """Inject the ML model server (called by StrategyExecutionEngine)."""
@@ -53,6 +54,8 @@ class MLSignalStrategy(BaseStrategy):
         self._confidence_threshold = config.params.get("confidence_threshold", 0.6)
 
     def on_tick(self, tick: NormalizedTick) -> Signal | None:
+        if getattr(self, "_disabled", False):
+            return None
         if self._model_server is None:
             return None
 
@@ -79,6 +82,25 @@ class MLSignalStrategy(BaseStrategy):
             confidence=confidence,
             metadata={"prediction": prediction},
         )
+
+    def adjust_for_regime(self, regime: Any, hurst: float = 0.5) -> None:
+        """Adjust ML confidence threshold based on market regime.
+
+        CRISIS: Disable strategy entirely.
+        LOW_VOL_RANGE: Raise confidence threshold (+0.1) for stricter filtering.
+        Other: Restore config defaults.
+        """
+        self._disabled = regime == MarketRegime.CRISIS
+        if self._disabled:
+            return
+
+        cfg = self.config.params if self.config else {}
+        default_thresh = cfg.get("confidence_threshold", 0.6)
+
+        if regime == MarketRegime.LOW_VOL_RANGE:
+            self._confidence_threshold = default_thresh + 0.1
+        else:
+            self._confidence_threshold = default_thresh
 
     def on_stop(self) -> None:
         self._model_server = None

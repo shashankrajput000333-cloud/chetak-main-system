@@ -7,6 +7,8 @@ Combines ADX for trend strength with RSI for optimal entry timing.
 """
 from __future__ import annotations
 
+from typing import Any
+
 from chetak_models import NormalizedTick, StrategyConfig
 from chetak_models.enums import SignalType
 from chetak_strategies.base import BaseStrategy, Signal
@@ -40,6 +42,7 @@ class RSIADXTrendStrategy(BaseStrategy):
         self._rsi_sell_high: float = 65.0
         self._min_interval_ms: int = 300_000
         self._last_signal_at: dict[str, int] = {}
+        self._disabled: bool = False
 
     def on_start(self, config: StrategyConfig) -> None:
         self.config = config
@@ -52,6 +55,8 @@ class RSIADXTrendStrategy(BaseStrategy):
         self._min_interval_ms = config.params.get("min_signal_interval_ms", 300_000)
 
     def on_tick(self, tick: NormalizedTick) -> Signal | None:
+        if getattr(self, "_disabled", False):
+            return None
         indicators = self._indicator_state or self._indicator_engine.on_tick(tick)
         if not indicators:
             return None
@@ -111,6 +116,26 @@ class RSIADXTrendStrategy(BaseStrategy):
             )
 
         return None
+
+    def adjust_for_regime(self, regime: Any, hurst: float = 0.5) -> None:
+        """Adjust ADX threshold based on market regime.
+
+        CRISIS: Disable strategy entirely.
+        LOW_VOL_RANGE: Lower ADX threshold to 20 (more sensitive trend detection).
+        TRENDING_UP/DOWN: Use default threshold of 25.
+        Other: Restore config defaults.
+        """
+        self._disabled = regime == MarketRegime.CRISIS
+        if self._disabled:
+            return
+
+        cfg = self.config.params if self.config else {}
+        default_adx = cfg.get("adx_threshold", 25.0)
+
+        if regime == MarketRegime.LOW_VOL_RANGE:
+            self._adx_threshold = 20.0
+        else:
+            self._adx_threshold = default_adx
 
     def on_stop(self) -> None:
         self._last_signal_at.clear()

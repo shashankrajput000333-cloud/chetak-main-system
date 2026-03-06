@@ -6,6 +6,8 @@ Confidence: proportional to MACD histogram magnitude.
 """
 from __future__ import annotations
 
+from typing import Any
+
 from chetak_models import NormalizedTick, StrategyConfig
 from chetak_models.enums import SignalType
 from chetak_strategies.base import BaseStrategy, Signal
@@ -35,13 +37,22 @@ class MACDMomentumStrategy(BaseStrategy):
         self._min_interval_ms: int = 300_000
         self._last_signal_at: dict[str, int] = {}
         self._prev_macd_above: dict[str, bool | None] = {}
+        self._fast_period: int = 12
+        self._slow_period: int = 26
+        self._signal_period: int = 9
+        self._disabled: bool = False
 
     def on_start(self, config: StrategyConfig) -> None:
         self.config = config
         self._volume_threshold = config.params.get("volume_threshold", 1.2)
         self._min_interval_ms = config.params.get("min_signal_interval_ms", 300_000)
+        self._fast_period = config.params.get("fast_period", 12)
+        self._slow_period = config.params.get("slow_period", 26)
+        self._signal_period = config.params.get("signal_period", 9)
 
     def on_tick(self, tick: NormalizedTick) -> Signal | None:
+        if getattr(self, "_disabled", False):
+            return None
         indicators = self._indicator_state or self._indicator_engine.on_tick(tick)
         if not indicators:
             return None
@@ -109,6 +120,32 @@ class MACDMomentumStrategy(BaseStrategy):
             )
 
         return None
+
+    def adjust_for_regime(self, regime: Any, hurst: float = 0.5) -> None:
+        """Adjust MACD periods based on market regime.
+
+        CRISIS: Disable strategy entirely.
+        LOW_VOL_RANGE: Widen periods (16, 34, 12) to filter noise.
+        TRENDING_UP/DOWN: Tighten periods (10, 22, 7) for faster reaction.
+        Other: Restore config defaults.
+        """
+        self._disabled = regime == MarketRegime.CRISIS
+        if self._disabled:
+            return
+
+        cfg = self.config.params if self.config else {}
+        if regime == MarketRegime.LOW_VOL_RANGE:
+            self._fast_period = 16
+            self._slow_period = 34
+            self._signal_period = 12
+        elif regime in (MarketRegime.TRENDING_UP, MarketRegime.TRENDING_DOWN):
+            self._fast_period = 10
+            self._slow_period = 22
+            self._signal_period = 7
+        else:
+            self._fast_period = cfg.get("fast_period", 12)
+            self._slow_period = cfg.get("slow_period", 26)
+            self._signal_period = cfg.get("signal_period", 9)
 
     def on_stop(self) -> None:
         self._prev_macd_above.clear()

@@ -7,6 +7,7 @@ Uses ATR from indicator engine; tracks candle high/low from tick buffer.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any
 
 from chetak_models import NormalizedTick, StrategyConfig
 from chetak_models.enums import SignalType
@@ -70,10 +71,12 @@ class SupertrendFollowStrategy(BaseStrategy):
         self._supertrend_multiplier: float = 3.0
         self._min_interval_ms: int = 300_000
         self._candle_ticks: int = 10
+        self._multiplier: float = 3.0
         self._last_signal_at: dict[str, int] = {}
         self._supertrends: dict[str, Supertrend] = {}
         self._candle_buffers: dict[str, _CandleBuffer] = {}
         self._prev_trend: dict[str, int] = {}
+        self._disabled: bool = False
 
     def on_start(self, config: StrategyConfig) -> None:
         self.config = config
@@ -81,6 +84,7 @@ class SupertrendFollowStrategy(BaseStrategy):
         self._supertrend_multiplier = config.params.get(
             "supertrend_multiplier", 3.0
         )
+        self._multiplier = self._supertrend_multiplier
         self._min_interval_ms = config.params.get("min_signal_interval_ms", 300_000)
         self._candle_ticks = config.params.get("candle_ticks", 10)
 
@@ -102,6 +106,8 @@ class SupertrendFollowStrategy(BaseStrategy):
         return self._candle_buffers[symbol]
 
     def on_tick(self, tick: NormalizedTick) -> Signal | None:
+        if getattr(self, "_disabled", False):
+            return None
         indicators = self._indicator_state or self._indicator_engine.on_tick(tick)
 
         # Accumulate ticks into candle buffer
@@ -177,6 +183,32 @@ class SupertrendFollowStrategy(BaseStrategy):
             )
 
         return None
+
+    def adjust_for_regime(self, regime: Any, hurst: float = 0.5) -> None:
+        """Adjust Supertrend parameters based on market regime.
+
+        CRISIS: Disable strategy entirely.
+        LOW_VOL_RANGE: More candle ticks (+5), higher multiplier (+0.5).
+        TRENDING_UP/DOWN: Lower multiplier (-0.5, min 1.5) for tighter bands.
+        Other: Restore config defaults.
+        """
+        self._disabled = regime == MarketRegime.CRISIS
+        if self._disabled:
+            return
+
+        cfg = self.config.params if self.config else {}
+        default_candle = cfg.get("candle_ticks", 10)
+        default_mult = cfg.get("supertrend_multiplier", 3.0)
+
+        if regime == MarketRegime.LOW_VOL_RANGE:
+            self._candle_ticks = default_candle + 5
+            self._multiplier = default_mult + 0.5
+        elif regime in (MarketRegime.TRENDING_UP, MarketRegime.TRENDING_DOWN):
+            self._candle_ticks = default_candle
+            self._multiplier = max(1.5, default_mult - 0.5)
+        else:
+            self._candle_ticks = default_candle
+            self._multiplier = default_mult
 
     def on_stop(self) -> None:
         self._supertrends.clear()

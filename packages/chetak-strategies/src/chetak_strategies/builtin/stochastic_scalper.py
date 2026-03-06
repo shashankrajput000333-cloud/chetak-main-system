@@ -6,6 +6,8 @@ Confidence: proportional to how extreme the readings are.
 """
 from __future__ import annotations
 
+from typing import Any
+
 from chetak_models import NormalizedTick, StrategyConfig
 from chetak_models.enums import SignalType
 from chetak_strategies.base import BaseStrategy, Signal
@@ -37,16 +39,23 @@ class StochasticScalperStrategy(BaseStrategy):
         self._rsi_overbought: float = 65.0
         self._min_interval_ms: int = 300_000
         self._last_signal_at: dict[str, int] = {}
+        self._oversold: float = 20.0
+        self._overbought: float = 80.0
+        self._disabled: bool = False
 
     def on_start(self, config: StrategyConfig) -> None:
         self.config = config
         self._stoch_oversold = config.params.get("stoch_oversold", 20.0)
         self._stoch_overbought = config.params.get("stoch_overbought", 80.0)
+        self._oversold = self._stoch_oversold
+        self._overbought = self._stoch_overbought
         self._rsi_oversold = config.params.get("rsi_oversold", 35.0)
         self._rsi_overbought = config.params.get("rsi_overbought", 65.0)
         self._min_interval_ms = config.params.get("min_signal_interval_ms", 300_000)
 
     def on_tick(self, tick: NormalizedTick) -> Signal | None:
+        if getattr(self, "_disabled", False):
+            return None
         indicators = self._indicator_state or self._indicator_engine.on_tick(tick)
         if not indicators:
             return None
@@ -106,6 +115,37 @@ class StochasticScalperStrategy(BaseStrategy):
             )
 
         return None
+
+    def adjust_for_regime(self, regime: Any, hurst: float = 0.5) -> None:
+        """Adjust stochastic bands based on market regime.
+
+        CRISIS: Disable strategy entirely.
+        LOW_VOL_RANGE: Tighten bands (15/85) for higher quality signals.
+        TRENDING_UP/DOWN: Widen bands (25/75) to reduce false signals.
+        Other: Restore config defaults.
+        """
+        self._disabled = regime == MarketRegime.CRISIS
+        if self._disabled:
+            return
+
+        cfg = self.config.params if self.config else {}
+        if regime == MarketRegime.LOW_VOL_RANGE:
+            self._oversold = 15.0
+            self._overbought = 85.0
+            self._stoch_oversold = 15.0
+            self._stoch_overbought = 85.0
+        elif regime in (MarketRegime.TRENDING_UP, MarketRegime.TRENDING_DOWN):
+            self._oversold = 25.0
+            self._overbought = 75.0
+            self._stoch_oversold = 25.0
+            self._stoch_overbought = 75.0
+        else:
+            default_os = cfg.get("stoch_oversold", 20.0)
+            default_ob = cfg.get("stoch_overbought", 80.0)
+            self._oversold = default_os
+            self._overbought = default_ob
+            self._stoch_oversold = default_os
+            self._stoch_overbought = default_ob
 
     def on_stop(self) -> None:
         self._last_signal_at.clear()

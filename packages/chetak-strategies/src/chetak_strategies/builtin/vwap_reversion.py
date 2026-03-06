@@ -7,6 +7,8 @@ Cooldown:   configurable minimum interval between signals per symbol.
 """
 from __future__ import annotations
 
+from typing import Any
+
 from chetak_models import NormalizedTick, StrategyConfig
 from chetak_models.enums import SignalType
 from chetak_strategies.base import BaseStrategy, Signal
@@ -35,6 +37,7 @@ class VWAPReversionStrategy(BaseStrategy):
         self._vwap_std_multiplier: float = 2.0
         self._min_interval_ms: int = 300_000
         self._last_signal_at: dict[str, int] = {}
+        self._disabled: bool = False
 
     def on_start(self, config: StrategyConfig) -> None:
         self.config = config
@@ -42,6 +45,8 @@ class VWAPReversionStrategy(BaseStrategy):
         self._min_interval_ms = config.params.get("min_signal_interval_ms", 300_000)
 
     def on_tick(self, tick: NormalizedTick) -> Signal | None:
+        if getattr(self, "_disabled", False):
+            return None
         indicators = self._indicator_state or self._indicator_engine.on_tick(tick)
         if not indicators:
             return None
@@ -103,6 +108,28 @@ class VWAPReversionStrategy(BaseStrategy):
             )
 
         return None
+
+    def adjust_for_regime(self, regime: Any, hurst: float = 0.5) -> None:
+        """Adjust VWAP deviation multiplier based on market regime.
+
+        CRISIS: Disable strategy entirely.
+        LOW_VOL_RANGE: Reduce multiplier (tighter bands, more signals).
+        TRENDING_UP/DOWN: Increase multiplier (wider bands, fewer false reversions).
+        Other: Restore config defaults.
+        """
+        self._disabled = regime == MarketRegime.CRISIS
+        if self._disabled:
+            return
+
+        cfg = self.config.params if self.config else {}
+        default_mult = cfg.get("vwap_std_multiplier", 2.0)
+
+        if regime == MarketRegime.LOW_VOL_RANGE:
+            self._vwap_std_multiplier = default_mult * 0.75
+        elif regime in (MarketRegime.TRENDING_UP, MarketRegime.TRENDING_DOWN):
+            self._vwap_std_multiplier = default_mult * 1.5
+        else:
+            self._vwap_std_multiplier = default_mult
 
     def on_stop(self) -> None:
         self._last_signal_at.clear()

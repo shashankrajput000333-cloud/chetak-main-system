@@ -7,6 +7,8 @@ Opposite of vwap_reversion.py which fades moves away from VWAP.
 """
 from __future__ import annotations
 
+from typing import Any
+
 from chetak_models import NormalizedTick, StrategyConfig
 from chetak_models.enums import SignalType
 from chetak_strategies.base import BaseStrategy, Signal
@@ -33,17 +35,22 @@ class VWAPMomentumStrategy(BaseStrategy):
         super().__init__()
         self._indicator_engine = IndicatorEngine()
         self._ema_period: int = 9
+        self._momentum_threshold: float = 0.0
         self._min_interval_ms: int = 300_000
         self._last_signal_at: dict[str, int] = {}
         self._prev_above_vwap: dict[str, bool | None] = {}
         self._prev_ema: dict[str, float | None] = {}
+        self._disabled: bool = False
 
     def on_start(self, config: StrategyConfig) -> None:
         self.config = config
         self._ema_period = config.params.get("ema_period", 9)
+        self._momentum_threshold = config.params.get("momentum_threshold", 0.0)
         self._min_interval_ms = config.params.get("min_signal_interval_ms", 300_000)
 
     def on_tick(self, tick: NormalizedTick) -> Signal | None:
+        if getattr(self, "_disabled", False):
+            return None
         indicators = self._indicator_state or self._indicator_engine.on_tick(tick)
         if not indicators:
             return None
@@ -103,6 +110,26 @@ class VWAPMomentumStrategy(BaseStrategy):
             )
 
         return None
+
+    def adjust_for_regime(self, regime: Any, hurst: float = 0.5) -> None:
+        """Adjust momentum threshold based on market regime.
+
+        CRISIS: Disable strategy entirely.
+        LOW_VOL_RANGE: Require stronger momentum threshold to filter weak signals.
+        TRENDING_UP/DOWN: Use default threshold.
+        Other: Restore config defaults.
+        """
+        self._disabled = regime == MarketRegime.CRISIS
+        if self._disabled:
+            return
+
+        cfg = self.config.params if self.config else {}
+        default_thresh = cfg.get("momentum_threshold", 0.0)
+
+        if regime == MarketRegime.LOW_VOL_RANGE:
+            self._momentum_threshold = default_thresh + 0.002
+        else:
+            self._momentum_threshold = default_thresh
 
     def on_stop(self) -> None:
         self._last_signal_at.clear()

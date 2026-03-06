@@ -8,6 +8,8 @@ Opposite of mean_reversion.py which fades BB extremes.
 """
 from __future__ import annotations
 
+from typing import Any
+
 from chetak_models import NormalizedTick, StrategyConfig
 from chetak_models.enums import SignalType
 from chetak_strategies.base import BaseStrategy, Signal
@@ -36,6 +38,7 @@ class BollingerBreakoutStrategy(BaseStrategy):
         self._volume_mult: float = 1.2
         self._min_interval_ms: int = 300_000
         self._last_signal_at: dict[str, int] = {}
+        self._disabled: bool = False
 
     def on_start(self, config: StrategyConfig) -> None:
         self.config = config
@@ -43,6 +46,8 @@ class BollingerBreakoutStrategy(BaseStrategy):
         self._min_interval_ms = config.params.get("min_signal_interval_ms", 300_000)
 
     def on_tick(self, tick: NormalizedTick) -> Signal | None:
+        if getattr(self, "_disabled", False):
+            return None
         indicators = self._indicator_state or self._indicator_engine.on_tick(tick)
         if not indicators:
             return None
@@ -101,6 +106,26 @@ class BollingerBreakoutStrategy(BaseStrategy):
             )
 
         return None
+
+    def adjust_for_regime(self, regime: Any, hurst: float = 0.5) -> None:
+        """Adjust volume confirmation threshold based on market regime.
+
+        CRISIS: Disable strategy entirely.
+        LOW_VOL_RANGE: Require 1.5x default volume for higher confirmation.
+        TRENDING_UP/DOWN: Use default volume requirement.
+        Other: Restore config defaults.
+        """
+        self._disabled = regime == MarketRegime.CRISIS
+        if self._disabled:
+            return
+
+        cfg = self.config.params if self.config else {}
+        default_vol = cfg.get("volume_multiplier", 1.2)
+
+        if regime == MarketRegime.LOW_VOL_RANGE:
+            self._volume_mult = default_vol * 1.5
+        else:
+            self._volume_mult = default_vol
 
     def on_stop(self) -> None:
         self._last_signal_at.clear()
