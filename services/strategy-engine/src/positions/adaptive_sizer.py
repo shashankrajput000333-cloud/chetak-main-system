@@ -127,12 +127,19 @@ class AdaptiveSizer:
         avg_win: float,
         avg_loss: float,
     ) -> float:
-        """Half-Kelly fraction clamped to [0, 1]."""
+        """Half-Kelly fraction clamped to [0, 1].
+
+        Cold-start floor: when no trades exist yet (win_rate=0.5,
+        avg_win=avg_loss=1.0), Kelly is exactly 0.  We apply a 0.25
+        floor so the system can bootstrap its first trades.
+        """
         fraction = half_kelly(win_rate, avg_win, avg_loss)
         # Scale up: half_kelly returns a fraction of capital (e.g. 0.05)
         # We normalize to [0, 1] where 1.0 = "full" sizing
         # A half_kelly of 0.10 or higher = full allocation
-        return min(1.0, float(fraction) * 10.0)
+        scaled = min(1.0, float(fraction) * 10.0)
+        # Floor at 0.25 to prevent cold-start deadlock (no trades -> 0 Kelly -> 0 qty -> no trades)
+        return max(0.25, scaled)
 
     def _volatility_scale(self, price: float, atr: float) -> float:
         """Inverse ATR scaling -- lower volatility = larger size.

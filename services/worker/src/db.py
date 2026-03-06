@@ -7,6 +7,8 @@ Production-grade defaults:
 """
 from __future__ import annotations
 
+import asyncio
+
 import asyncpg
 
 from .config import WorkerConfig
@@ -54,11 +56,27 @@ async def create_worker_pool(
 # ---------------------------------------------------------------------------
 
 _shared_pool: asyncpg.Pool | None = None
+_shared_pool_loop: asyncio.AbstractEventLoop | None = None
 
 
 async def get_shared_pool(config: WorkerConfig | None = None) -> asyncpg.Pool:
-    """Lazy singleton pool for worker tasks. Created once, reused across invocations."""
-    global _shared_pool
-    if _shared_pool is None or _shared_pool._closed:
+    """Lazy singleton pool for worker tasks, scoped to the current event loop.
+
+    Each ``asyncio.run()`` in a Celery fork worker creates a new event loop
+    then destroys it.  Connections from a previous loop are dead, so we must
+    recreate the pool whenever the loop changes.
+    """
+    global _shared_pool, _shared_pool_loop
+    loop = asyncio.get_running_loop()
+    if _shared_pool is None or _shared_pool._closed or _shared_pool_loop is not loop:
+        # Silently discard the stale pool (connections are already dead).
+        # terminate() may fail with RuntimeError if the old event loop is
+        # already closed — that's fine, the OS will reclaim the sockets.
+        if _shared_pool is not None and not _shared_pool._closed:
+            try:
+                _shared_pool.terminate()
+            except RuntimeError:
+                pass
         _shared_pool = await create_worker_pool(config)
+        _shared_pool_loop = loop
     return _shared_pool

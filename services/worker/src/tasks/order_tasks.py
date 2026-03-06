@@ -20,7 +20,7 @@ from ..db import create_worker_pool
 logger = logging.getLogger(__name__)
 
 # The backend runs in the same Docker Compose network as the worker.
-_BACKEND_BASE_URL = "http://backend:8000"
+_BACKEND_BASE_URL = "http://forge:8000"
 
 
 def _get_config() -> WorkerConfig:
@@ -87,7 +87,7 @@ async def _async_reconcile() -> dict:
             # ----- phase 1: active orders from DB ----------------------------
             rows = await conn.fetch(
                 """
-                SELECT id, broker_order_id, status, broker_id, strategy_id, symbol
+                SELECT id, broker_order_id, status, broker, strategy_id, symbol
                 FROM orders
                 WHERE status IN ('submitted', 'partial')
                   AND created_at > NOW() - INTERVAL '1 day'
@@ -103,7 +103,7 @@ async def _async_reconcile() -> dict:
                     order_id = str(row["id"])
                     broker_order_id = row["broker_order_id"]
                     local_status = row["status"]
-                    broker_name = row.get("broker_id", "")
+                    broker_name = row.get("broker", "")
 
                     if not broker_order_id:
                         continue
@@ -194,14 +194,10 @@ async def _async_eod_settlement() -> dict:
             # Compute daily P&L per strategy session
             rows = await conn.fetch(
                 """
-                SELECT ss.id, ss.strategy_id,
-                       COALESCE(SUM(f.fill_price_paisa * f.quantity), 0) as total_value
+                SELECT ss.id, ss.strategy_id
                 FROM strategy_sessions ss
-                LEFT JOIN orders o ON o.strategy_session_id = ss.id
-                LEFT JOIN fills f ON f.order_id = o.id
-                WHERE ss.started_at::date = CURRENT_DATE
-                  AND ss.status = 'active'
-                GROUP BY ss.id, ss.strategy_id
+                WHERE ss.created_at::date = CURRENT_DATE
+                  AND ss.state = 'active'
                 """
             )
             for row in rows:
@@ -210,33 +206,30 @@ async def _async_eod_settlement() -> dict:
                 await conn.execute(
                     """
                     UPDATE strategy_sessions
-                    SET status = 'completed', ended_at = NOW()
+                    SET state = 'completed', stopped_at = NOW()
                     WHERE id = $1
                     """,
                     session_id,
                 )
                 settled += 1
 
-            # Insert daily performance snapshot
+            # Insert daily performance snapshot per strategy
             await conn.execute(
                 """
                 INSERT INTO analytics.strategy_performance (
-                    strategy_id, session_date, gross_pnl, net_pnl,
-                    total_trades, win_count, loss_count
+                    timestamp, strategy_id, pnl, trades_count
                 )
                 SELECT
-                    s.strategy_id,
-                    CURRENT_DATE,
+                    NOW(),
+                    o.strategy_id,
                     COALESCE(SUM(CASE WHEN o.side = 'SELL' THEN f.fill_price_paisa * f.quantity
                                       ELSE -f.fill_price_paisa * f.quantity END), 0) / 100.0,
-                    0, -- net_pnl computed separately with fees
-                    COUNT(DISTINCT o.id),
-                    0, 0  -- win/loss computed separately
-                FROM strategy_sessions s
-                JOIN orders o ON o.strategy_session_id = s.id
-                JOIN fills f ON f.order_id = o.id
-                WHERE s.started_at::date = CURRENT_DATE
-                GROUP BY s.strategy_id
+                    COUNT(DISTINCT o.id)
+                FROM orders o
+                JOIN fills f ON f.order_id = o.order_id
+                WHERE o.created_at::date = CURRENT_DATE
+                  AND o.strategy_id IS NOT NULL
+                GROUP BY o.strategy_id
                 ON CONFLICT DO NOTHING
                 """
             )

@@ -67,7 +67,7 @@ class OTRCalculator:
 
         active_query = text("""
             SELECT
-                o.algo_id,
+                o.strategy_id as algo_id,
                 COUNT(*) as total_orders,
                 COUNT(*) FILTER (WHERE o.status = 'cancelled') as cancel_count,
                 COUNT(*) FILTER (WHERE o.status = 'filled') as filled_count,
@@ -76,12 +76,13 @@ class OTRCalculator:
             LEFT JOIN LATERAL (
                 SELECT COUNT(*) as mod_count
                 FROM order_state_log sl
-                WHERE sl.order_id = o.id
-                  AND sl.new_status = 'modified'
-                  AND sl.changed_at >= :start_time
+                WHERE sl.order_id = o.order_id
+                  AND sl.to_state = 'modified'
+                  AND sl.created_at >= :start_time
             ) m ON true
             WHERE o.created_at >= :start_time
-            GROUP BY o.algo_id, m.mod_count
+              AND o.strategy_id IS NOT NULL
+            GROUP BY o.strategy_id, m.mod_count
         """)
 
         try:

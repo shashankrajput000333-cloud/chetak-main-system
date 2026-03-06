@@ -40,16 +40,17 @@ class TestKellyScale:
         scale = s._kelly_scale(0.80, 5.0, 1.0)
         assert scale <= 1.0
 
-    def test_zero_win_rate_returns_zero(self):
+    def test_zero_win_rate_hits_floor(self):
         s = AdaptiveSizer()
         scale = s._kelly_scale(0.0, 1.0, 1.0)
-        assert scale == 0.0
+        # Kelly = 0 but cold-start floor = 0.25
+        assert scale == 0.25
 
-    def test_balanced_returns_moderate(self):
+    def test_balanced_returns_hits_floor(self):
         s = AdaptiveSizer()
         scale = s._kelly_scale(0.50, 1.0, 1.0)
-        # 50% win rate, 1:1 -> Kelly = 0, half_kelly = 0
-        assert scale == 0.0
+        # 50% win rate, 1:1 -> Kelly = 0, cold-start floor = 0.25
+        assert scale == 0.25
 
 
 class TestVolatilityScale:
