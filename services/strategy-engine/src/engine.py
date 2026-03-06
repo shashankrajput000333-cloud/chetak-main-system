@@ -171,6 +171,19 @@ class StrategyExecutionEngine:
             "fundamental_provider": self._fundamental_provider,
         }
 
+        # IV Surface for options strategies (C7 — dormant activation)
+        # scipy is optional — lazy import to avoid hard dependency
+        try:
+            from .risk.iv_surface import VolatilitySurface
+            self._iv_surface: object = VolatilitySurface(
+                underlying_symbol="NSE:NIFTY50-INDEX",
+                expiry_date="",
+                risk_free_rate=0.07,
+            )
+        except ImportError:
+            self._iv_surface = None
+        self._dep_registry["iv_surface"] = self._iv_surface
+
         # Identity Service
         self._identity_service = IdentityService(
             redis_manager=self._redis_manager,
@@ -206,6 +219,22 @@ class StrategyExecutionEngine:
         # MWCB monitor (Phase 4)
         from .services.mwcb_monitor import MWCBMonitor
         self._mwcb_monitor = MWCBMonitor()
+
+        # Strategy scheduler (C2 — dormant activation)
+        from .lifecycle.strategy_scheduler import StrategyScheduler
+        self._strategy_scheduler = StrategyScheduler(self)
+
+        # A/B Tester (C1 — dormant activation)
+        from .lifecycle.ab_tester import ABTester
+        self._ab_tester = ABTester(self)
+
+        # Signal Aggregator (C3 — dormant activation, passthrough default)
+        from .signal_pipeline.signal_aggregator import SignalAggregator
+        self._signal_aggregator = SignalAggregator()
+
+        # Chartink Scanner (C5 — dormant activation)
+        from .external.chartink_scanner import ChartInkScanner
+        self._chartink_scanner = ChartInkScanner()
 
         # Position auto-rectifier
         self._rectifier = PositionRectifier(
@@ -412,6 +441,12 @@ class StrategyExecutionEngine:
         self._health_task = asyncio.create_task(
             self._health_monitor.run(), name="health-monitor"
         )
+
+        # Chartink 9:20 scanner task
+        scanner_task = asyncio.create_task(
+            self._chartink_scanner.schedule(self), name="chartink-scanner"
+        )
+        self._strategy_tasks.setdefault("__system__", []).append(scanner_task)
 
         logger.info("Strategy Execution Engine started")
 
