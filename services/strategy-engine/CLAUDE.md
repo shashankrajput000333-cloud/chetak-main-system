@@ -131,6 +131,13 @@ Available DI deps: `model_server` (ML inference), `fundamental_provider` (compan
 ## Module Notes
 
 - **RegimeDetector** (`chetak_strategies/regime/detector.py`): Pure math (QCLAW Logic). Wired into `tick_evaluation.py:_evaluate_tick()` before strategy eval. Strategies access `self._current_regime`. Reset daily in `_pre_market()`. Sizing: crisis -> 50%, high_vol -> 75% position reduction.
+- **Regime affinity pipeline** (`signal_service.py:142`): Full 5-regime matrix replaces old 2-case switch. Flow: `get_regime(symbol)` → `strategy.regime_affinity[regime]` → adaptive factor from `performance_tracker.get_regime_win_rate()` → `combined_penalty *= affinity * adaptive`. Win-rate < 0.3 → tighten (0.1 floor). Win-rate > 0.7 → loosen (1.3 cap).
+- **Regime outcome recording** (`fill_processing.py`): On trade completion, calls `performance_tracker.record_regime_outcome(strategy_id, regime, win=(pnl > 0))`. Rolling 50-trade deque per `{strategy_id}:{regime}`.
+- **Sector rotation now wired** (`tick_evaluation.py`): Return value stored in `_sector_phases`, published on phase change via `regime_publisher.publish_sector()`, injected into strategies as `strategy._current_sector_phase`.
+- **Dormant components activated in engine.py**: StrategyScheduler, ABTester, SignalAggregator, ChartInkScanner, VolatilitySurface — each wrapped in try/except (graceful degradation). Chartink runs as background task. IV Surface registered in `_dep_registry["iv_surface"]`.
+- **FillQualityScorer** (`analytics/fill_quality_scorer.py`): Tracks slippage_bps + time_to_fill_ms per trade. `reset_daily()` in pre_market. Instantiated in `engine.py`.
+- **Champion/challenger auto-promotion**: `_eod()` calls `model_server.get_champion_accuracy()` vs `get_challenger_accuracy()`. If challenger > champion by 2%+ with 100+ predictions, promotes automatically.
+- **TradeJournal incremental flush**: `flush_trade()` pushes single trade to Redis `trade_journal:buffer` after each completion. Full `flush()` still runs at post_market.
 - **CorrelationRiskMonitor** (`chetak_strategies/risk/correlation_monitor.py`): Pure math. Penalty (0.3-1.0 multiplier) applied in `signal_service.py:handle_signal()`. Cache invalidated on every `update()`. Reset daily.
 - **PerformanceStore** (`analytics/performance_store.py`): Redis DB 2. Keys: `perf:{strategy_id}:daily_returns` (list), `perf:{strategy_id}:{date}` (hash). 90-day TTL. Restore on boot, save at EOD/post-market.
 - **AnomalyDetector** (`risk/anomaly_detector.py`): Mahalanobis distance on feature vectors. Threshold 4.5 (8D chi-squared 99th). Needs 200-tick warmup. Uses normalized relative features (not raw prices).

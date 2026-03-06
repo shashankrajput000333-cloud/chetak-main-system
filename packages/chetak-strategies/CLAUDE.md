@@ -5,7 +5,7 @@
 ## Quick Start
 
 ```bash
-pytest tests/ -v                     # 147 tests expected
+pytest tests/ -v                     # 204 tests expected
 ruff check src/ tests/
 ```
 
@@ -113,6 +113,36 @@ class MyStrategy(BaseStrategy):
 - Optional numba JIT (`_HAS_NUMBA` flag) for ~5-10x speedup on EMA
 - Rolling `deque(maxlen=500)` candles per symbol per timeframe
 - `sliding_window_view` for O(n) Stochastic instead of O(n*k) loop
+
+## Regime Affinity System
+
+Every strategy declares a `regime_affinity` dict mapping `MarketRegime → float` multiplier (0.0-1.2):
+
+```python
+class MyStrategy(BaseStrategy):
+    regime_affinity = {
+        MarketRegime.TRENDING: 1.0,
+        MarketRegime.HIGH_VOL: 0.6,
+        MarketRegime.LOW_VOL_RANGE: 0.2,  # suppress in choppy markets
+        MarketRegime.CRISIS: 0.0,          # dual defense: affinity + _disabled
+        MarketRegime.NORMAL: 0.8,
+    }
+
+    def adjust_for_regime(self, regime: MarketRegime) -> None:
+        """Adjust internal parameters for current regime. Called per tick."""
+        if regime == MarketRegime.CRISIS:
+            self._disabled = True  # on_tick() checks this and returns None
+            return
+        self._disabled = False
+        # Optionally tighten/loosen thresholds per regime
+```
+
+**Gotchas:**
+- `regime_affinity` defaults on BaseStrategy: 0.5 for all regimes, 0.0 for CRISIS
+- CRISIS affinity=0.0 does NOT fully suppress signals — `max(1, int(qty * penalty))` floor gives qty=1. Must also set `self._disabled = True` in `adjust_for_regime()` + guard in `on_tick()`
+- Affinity > 1.0 (e.g., 1.2) boosts position size for strategies that thrive in that regime
+- `signal_service.py` combines: `combined_penalty *= static_affinity * adaptive_factor`
+- Adaptive factor auto-adjusts after 50 trades per (strategy, regime) pair based on win-rate
 
 ## Gotchas
 

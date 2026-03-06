@@ -417,7 +417,7 @@ All documentation MUST use cavalry codenames (ADR-008). Quick reference:
 |------|---------------|
 | Modify order flow | `order_publisher.py` (brain) → `redis_order_subscriber.py` (forge) → `order_lifecycle.py` → `fill_tracker.py` → back to `order_publisher.py` |
 | Add API endpoint | `api/v1/endpoints/` + `api/v1/router.py` + `api/deps.py` + `repositories/base.py` + `repositories/postgres.py` |
-| Add strategy | `packages/chetak-strategies/builtin/` + `@register_strategy` + `required_deps` for DI |
+| Add strategy | `packages/chetak-strategies/builtin/` + `@register_strategy` + `required_deps` for DI + `regime_affinity` dict + `adjust_for_regime()` |
 | Add broker | `oms/execution/adapters/` + `@register_execution_adapter` + `broker_adapters/` (scout) |
 | Add risk check | `packages/chetak-risk-common/checks.py` + `@register_risk_check` |
 | Add Celery task | `services/worker/src/tasks/` + beat schedule in `celery_app.py` |
