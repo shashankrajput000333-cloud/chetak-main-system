@@ -18,6 +18,13 @@ class MeanReversionStrategy(BaseStrategy):
 
     name = "mean_reversion"
     version = "1.0.0"
+    regime_affinity = {
+        MarketRegime.LOW_VOL_RANGE: 1.2,
+        MarketRegime.HIGH_VOL_RANGE: 0.6,
+        MarketRegime.TRENDING_UP: 0.3,
+        MarketRegime.TRENDING_DOWN: 0.3,
+        MarketRegime.CRISIS: 0.0,
+    }
 
     def __init__(self) -> None:
         super().__init__()

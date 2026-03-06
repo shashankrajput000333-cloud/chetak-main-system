@@ -12,6 +12,7 @@ from chetak_models import NormalizedTick, StrategyConfig
 from chetak_models.enums import SignalType
 from chetak_strategies.base import BaseStrategy, Signal
 from chetak_strategies.indicators import IndicatorEngine, Supertrend
+from chetak_strategies.regime import MarketRegime
 from chetak_strategies.registry import register_strategy
 
 
@@ -54,6 +55,13 @@ class SupertrendFollowStrategy(BaseStrategy):
 
     name = "supertrend_follow"
     version = "1.0.0"
+    regime_affinity = {
+        MarketRegime.LOW_VOL_RANGE: 0.2,
+        MarketRegime.HIGH_VOL_RANGE: 0.5,
+        MarketRegime.TRENDING_UP: 1.0,
+        MarketRegime.TRENDING_DOWN: 1.0,
+        MarketRegime.CRISIS: 0.0,
+    }
 
     def __init__(self) -> None:
         super().__init__()

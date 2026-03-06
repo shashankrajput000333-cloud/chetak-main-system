@@ -11,6 +11,7 @@ from chetak_models import NormalizedTick, StrategyConfig
 from chetak_models.enums import SignalType
 from chetak_strategies.base import BaseStrategy, Signal
 from chetak_strategies.indicators import IndicatorEngine
+from chetak_strategies.regime import MarketRegime
 from chetak_strategies.registry import register_strategy
 
 
@@ -20,6 +21,13 @@ class VWAPReversionStrategy(BaseStrategy):
 
     name = "vwap_reversion"
     version = "1.0.0"
+    regime_affinity = {
+        MarketRegime.LOW_VOL_RANGE: 1.2,
+        MarketRegime.HIGH_VOL_RANGE: 0.8,
+        MarketRegime.TRENDING_UP: 0.3,
+        MarketRegime.TRENDING_DOWN: 0.3,
+        MarketRegime.CRISIS: 0.0,
+    }
 
     def __init__(self) -> None:
         super().__init__()
