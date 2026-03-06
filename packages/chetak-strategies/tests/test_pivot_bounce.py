@@ -7,7 +7,6 @@ from chetak_strategies.builtin.pivot_bounce import PivotBounceStrategy
 from chetak_strategies.regime import MarketRegime
 from chetak_strategies.registry import STRATEGY_REGISTRY
 
-
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------

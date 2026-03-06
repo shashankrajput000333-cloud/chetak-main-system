@@ -7,8 +7,8 @@ from chetak_strategies.builtin.gap_and_go import GapAndGoStrategy
 from chetak_strategies.builtin.macd_momentum import MACDMomentumStrategy
 from chetak_strategies.builtin.mean_reversion import MeanReversionStrategy
 from chetak_strategies.builtin.ml_signal import MLSignalStrategy
-from chetak_strategies.builtin.mtf_confluence import MTFConfluenceStrategy
 from chetak_strategies.builtin.momentum_intraday import MomentumIntradayStrategy
+from chetak_strategies.builtin.mtf_confluence import MTFConfluenceStrategy
 from chetak_strategies.builtin.obv_divergence import OBVDivergenceStrategy
 from chetak_strategies.builtin.opening_range_breakout import (
     OpeningRangeBreakoutStrategy,
