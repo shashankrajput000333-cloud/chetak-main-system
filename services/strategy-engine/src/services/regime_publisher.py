@@ -110,8 +110,8 @@ class RegimeStatePublisher:
         self,
         sector: str,
         phase: str,
-        rs: float,
-        momentum: float,
+        rs: float = 0.0,
+        momentum: float = 0.0,
     ) -> None:
         """Write sector rotation phase for *sector* to Redis.
 

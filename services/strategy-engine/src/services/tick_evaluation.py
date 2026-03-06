@@ -91,6 +91,7 @@ class TickEvaluationService:
         self._sector_rotation = sector_rotation
         self._regime_publisher = regime_publisher
         self._mwcb_monitor = mwcb_monitor
+        self._sector_phases: dict[str, str] = {}
 
     async def _publish_daily_pnl(self) -> None:
         """Publish aggregate daily P&L to Redis (throttled to every 5s).
@@ -217,7 +218,19 @@ class TickEvaluationService:
             # Sector rotation — feed tick price to detector (isolated)
             if self._sector_rotation is not None:
                 try:
-                    self._sector_rotation.on_tick(tick.symbol, tick.price)
+                    phase = self._sector_rotation.on_tick(tick.symbol, tick.price)
+                    if phase is not None:
+                        prev = self._sector_phases.get(tick.symbol)
+                        self._sector_phases[tick.symbol] = phase.value
+                        if phase.value != prev and self._regime_publisher is not None:
+                            try:
+                                await self._regime_publisher.publish_sector(
+                                    tick.symbol, phase.value,
+                                )
+                            except Exception:
+                                logger.exception(
+                                    "Sector phase publish error for %s", tick.symbol,
+                                )
                 except Exception:
                     logger.exception("Sector rotation error for %s", tick.symbol)
 
@@ -289,6 +302,7 @@ class TickEvaluationService:
 
             strategy._indicator_state = shared_indicators
             strategy._current_regime = current_regime
+            strategy._current_sector_phase = self._sector_phases.get(tick.symbol)
 
             # Regime-aware parameter adjustment
             try:
