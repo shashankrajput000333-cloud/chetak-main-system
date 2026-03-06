@@ -5,7 +5,7 @@
 ## Quick Start
 
 ```bash
-pytest tests/ -v                     # 204 tests expected
+pytest tests/ -v                     # 270 tests expected
 ruff check src/ tests/
 ```
 
@@ -20,18 +20,26 @@ src/chetak_strategies/
 ├── options.py           # OptionsStrategy base (no concrete impls yet)
 ├── indicators/
 │   └── engine.py        # IndicatorEngine (multi-timeframe, numpy, optional numba)
-├── builtin/             # 11 registered strategies
-│   ├── ema_crossover.py
-│   ├── mean_reversion.py
-│   ├── momentum_intraday.py
-│   ├── vwap_reversion.py
-│   ├── macd_momentum.py
-│   ├── supertrend_follow.py
-│   ├── stochastic_scalper.py
-│   ├── ml_signal.py
+├── builtin/             # 19 registered strategies
 │   ├── bollinger_breakout.py
+│   ├── chartink_momentum.py
+│   ├── ema_crossover.py
+│   ├── gap_and_go.py
+│   ├── macd_momentum.py
+│   ├── mean_reversion.py
+│   ├── ml_signal.py
+│   ├── momentum_intraday.py
+│   ├── mtf_confluence.py
+│   ├── obv_divergence.py
+│   ├── opening_range_breakout.py
+│   ├── pair_trading.py
+│   ├── pivot_bounce.py
 │   ├── rsi_adx_trend.py
-│   └── vwap_momentum.py
+│   ├── stochastic_scalper.py
+│   ├── supertrend_follow.py
+│   ├── volume_breakout.py
+│   ├── vwap_momentum.py
+│   └── vwap_reversion.py
 ├── regime/
 │   ├── __init__.py
 │   ├── detector.py      # RegimeDetector (pure math)
@@ -147,8 +155,8 @@ class MyStrategy(BaseStrategy):
 ## Gotchas
 
 ### Strategy Development
-- **`on_signal()` returns OrderRequest**: Default returns `OrderRequest(quantity=0)` which tells the adaptive sizer to compute quantity. Override to set explicit quantity. Returning `None` silently drops the signal (was a 9-day bug pre-bf2e03b). All 11 builtin strategies rely on the default.
-- **`_indicator_state` pattern**: All 11 builtin strategies MUST use `self._indicator_state or self._indicator_engine.on_tick(tick)`. Engine injects shared indicators per tick. If you skip this check, backtesting breaks (backtester doesn't inject shared state).
+- **`on_signal()` returns OrderRequest**: Default returns `OrderRequest(quantity=0)` which tells the adaptive sizer to compute quantity. Override to set explicit quantity. Returning `None` silently drops the signal (was a 9-day bug pre-bf2e03b). All 19 builtin strategies rely on the default.
+- **`_indicator_state` pattern**: All 19 builtin strategies MUST use `self._indicator_state or self._indicator_engine.on_tick(tick)`. Engine injects shared indicators per tick. If you skip this check, backtesting breaks (backtester doesn't inject shared state).
 - **`get_param()` helper**: Use `self.get_param("fast_period", 9)` for safe config access with defaults. Never raw `self.config["key"]` which throws on missing keys.
 - **`required_deps` tuple**: Strategies declare DI dependencies. Engine injects from `_dep_registry`. Available: `model_server` (ML inference), `fundamental_provider` (company financials). Missing deps log warning, not crash.
 - **Cooldown pattern**: All builtin strategies use `_last_signal_time` with a cooldown window to prevent signal spam. Typical: 5-minute cooldown. New strategies should follow this pattern.

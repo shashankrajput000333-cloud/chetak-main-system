@@ -78,10 +78,10 @@ cd services/backend && uvicorn src.main:app --reload --port 8000
 # Frontend
 cd services/frontend && npm run dev
 
-# Tests — see "Test Count Baseline" table below for all 16 suites (1988 total)
+# Tests — see "Test Count Baseline" table below for all 16 suites (2157 total)
 # Example: cd services/backend && pytest tests/ -v
 
-# Local CI (runs lint + QCLAW + all ~1988 tests)
+# Local CI (runs lint + QCLAW + all ~2157 tests)
 bash scripts/ci-local.sh              # Full pipeline
 bash scripts/ci-local.sh --lint-only  # Lint + QCLAW only
 bash scripts/ci-local.sh --skip-frontend  # Python-only
@@ -235,10 +235,10 @@ bash scripts/doc-lint.sh
 | Suite | Expected | Command |
 |-------|----------|---------|
 | Backend (forge) | 424 | `cd services/backend && pytest tests/ -v` |
-| Strategy Engine (brain) | 407 | `cd services/strategy-engine && pytest tests/ -v` |
+| Strategy Engine (brain) | 412 | `cd services/strategy-engine && pytest tests/ -v` |
 | Feed Processor (scout) | 125 | `cd services/feed-processor && pytest tests/ -v` |
 | Simulation (arena) | 106 | `cd services/simulation && pytest tests/ -v` |
-| Strategies | 204 | `cd packages/chetak-strategies && pytest tests/ -v` |
+| Strategies | 270 | `cd packages/chetak-strategies && pytest tests/ -v` |
 | Events | 7 | `cd packages/chetak-events && pytest tests/ -v` |
 | Projections | 15 | `cd packages/chetak-projections && pytest tests/ -v` |
 | Risk Common | 34 | `cd packages/chetak-risk-common && pytest tests/ -v` |
@@ -250,7 +250,7 @@ bash scripts/doc-lint.sh
 | Broker Common | 7 | `cd packages/chetak-broker-common && pytest tests/ -v` |
 | Worker (rider) | 145 | `cd services/worker && pytest tests/ -v` |
 | Frontend (visor) | 467 | `cd services/frontend && npm test` |
-| **Total** | **2,086** | |
+| **Total** | **2,157** | |
 
 ## Redis Pub/Sub Channels
 
@@ -422,7 +422,7 @@ All documentation MUST use cavalry codenames (ADR-008). Quick reference:
 | Add risk check | `packages/chetak-risk-common/checks.py` + `@register_risk_check` |
 | Add Celery task | `services/worker/src/tasks/` + beat schedule in `celery_app.py` |
 | Modify tick pipeline | `processor.py` → `dispatcher.py` → `grpc_service.py` (scout) |
-| First-run setup | `scripts/bootstrap.sh` — seeds admin password, 8 of 11 strategies, 8 instruments, market data, Redis mappings |
+| First-run setup | `scripts/bootstrap.sh` — seeds admin password, 8 of 19 strategies, 8 instruments, market data, Redis mappings |
 | Modify daily lifecycle | `lifecycle/daily_orchestrator.py` (brain) — phases call engine internals; `_kafka_producer` set by `main.py` |
 | Modify kill switch | `oms/guards/kill_switch.py` (Logic) + `oms/adapters/kill_switch_sync.py` (OMS) + `communication/kill_switch_sync.py` (engine) + `chetak_models/kill_switch.py` (shared) |
 | Add options strategy | `packages/chetak-strategies/options.py` (base) + `builtin/` + `@register_strategy` |

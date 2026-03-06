@@ -172,7 +172,7 @@ Available DI deps: `model_server` (ML inference), `fundamental_provider` (compan
 - **Engine tick loop ordering** (`_evaluate_tick`): regime detection -> ML safety (drift/anomaly) -> correlation update -> strategy eval. New pre-strategy checks must respect this order.
 - **DailyOrchestrator pre_market isolation**: Each step individually wrapped in try/except. One failure must NOT cascade. New steps must follow this pattern.
 - **PreTradeValidator attribute path**: Duplicate tracker is at `_pre_trade._dup_check._recent_keys`, NOT `_pre_trade._recent_orders` (never existed).
-- **Strategy shared indicators**: All 11 builtin strategies MUST use `self._indicator_state or self._indicator_engine.on_tick(tick)`. Engine sets `strategy._indicator_state = shared_indicators` per tick.
+- **Strategy shared indicators**: All 19 builtin strategies MUST use `self._indicator_state or self._indicator_engine.on_tick(tick)`. Engine sets `strategy._indicator_state = shared_indicators` per tick.
 - **Tick evaluation error isolation**: Shared indicators, regime detector, correlation monitor, and ML safety are each wrapped in their own try/except. Never collapse into a single try block.
 - **Partial fill PnL**: Records PnL on full close, side flip, AND partial reduction. `close_qty = before_qty - after_qty` for partials.
 - **Position snapshot completeness**: `position_reporter.py` serializes `last_price` and `daily_realized_pnl`. Both critical for recovery: `last_price` drives exposure, `daily_realized_pnl` drives loss limits.
