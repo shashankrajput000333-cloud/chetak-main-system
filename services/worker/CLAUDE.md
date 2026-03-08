@@ -7,7 +7,7 @@
 ```bash
 celery -A src.celery_app worker -l info         # rider (general tasks, default queue only)
 celery -A src.celery_app beat -l info            # Beat scheduler (standalone)
-pytest tests/ -v                                  # 150 tests expected (135 pass + 15 skip without ML libs)
+pytest tests/ -v                                  # 161 tests expected (146 pass + 15 skip without ML libs)
 ruff check src/ tests/
 
 # Docker (rider) — must use -B for Beat + -Q for ALL routed queues:
@@ -109,13 +109,25 @@ rider worker process
 
 ### Task Modules
 - **`tasks/__init__.py`**: Imports all 10 task modules for Celery autodiscovery. New task files MUST be added here or they won't be registered.
-- **Modules**: `data_tasks`, `historical_data`, `historical_writer`, `maintenance_tasks`, `notification_tasks`, `order_tasks`, `ml_tasks`, `simulation_tasks`, `daily_narrative`, `compliance_report`, `backtest_tasks`, `instrument_tasks`, `nse_holidays`, `autopilot_tasks`.
+- **Modules**: `data_tasks`, `historical_data`, `historical_writer`, `maintenance_tasks`, `notification_tasks`, `order_tasks`, `ml_tasks`, `simulation_tasks`, `daily_narrative`, `compliance_report`, `backtest_tasks`, `instrument_tasks`, `nse_holidays`, `autopilot_tasks`, `reconciliation_tasks`.
 
 ### AutoPilot (`tasks/autopilot_tasks.py`)
 - **`autopilot_daily`**: Celery task scheduled at 17:30 IST (after auto_backtest at 17:00). Reads backtest results + live performance, computes half-Kelly allocations via `StrategyAllocator` logic, updates strategies table (is_active + risk_budget), publishes `config:strategy_updated` for changed strategies.
 - **Redis keys**: `autopilot:snapshot:{date}` (DB 3, 30-day TTL), `autopilot:log:{date}` (DB 3, 30-day TTL), `autopilot:config` (DB 3, persistent).
 - **Queue**: `simulation` (same as backtest tasks).
 - **Type duplication**: Contains lightweight copies of `StrategyScore`/`AllocationDecision` dataclasses from strategy-engine's `StrategyAllocator` — avoids cross-service import across Docker containers.
+
+### Reconciliation (`tasks/reconciliation_tasks.py`)
+- **Task name**: `worker.reconcile_intraday`
+- **Schedule**: Every 5 min via Celery Beat
+- **Queue**: `data`
+- **Tiered approach**:
+  - Tier 1: Open position symbols — reconciled every cycle
+  - Tier 2: Strategy symbols (not in Tier 1) — reconciled every 3rd cycle
+- **Reconciliation method**: Full broker OHLCV overwrite (NOT GREATEST/LEAST merge). Fetches candles from broker `get_historical()` and replaces `ohlcv_1m` rows.
+- **Logging**: Corrections logged to `market_data.data_quality` table with before/after values.
+- **Notifications**: Publishes summary to `recon:corrections` Redis pub/sub channel.
+- **11 new tests** covering tiered scheduling, overwrite logic, data_quality logging, and pub/sub notification.
 
 ## ML Pipeline (`src/ml/`)
 

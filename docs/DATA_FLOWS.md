@@ -1,6 +1,6 @@
 # Chetak Trading Platform — Data Flows Reference
 
-> Authoritative reference for all inter-service communication. Updated 2026-03-01.
+> Authoritative reference for all inter-service communication. Updated 2026-03-09.
 
 ---
 
@@ -44,7 +44,7 @@
 | 0 | Celery/Worker | (Celery internal) | Varies | Celery | rider, guru, scribe, sentinel |
 | 1 | Feed/Ticks | `tick:{symbol}` (Redis Streams) | ~10K items/symbol (MAXLEN) | scout | brain, arena (paper trading) |
 | 2 | Sessions/Engine | `sub:sym:{symbol}`, `sub:strat:{strategy_id}`, `config:strategy_updated` (pub/sub), `perf:{strategy_id}:daily_returns` (list), `perf:{strategy_id}:{date}` (hash), `journal:{strategy_id}:{date}` (stream), `engine:daily_pnl` (30s TTL), `identity:session:{broker}` | 90 days (perf), 30s (daily_pnl), None (sub/config/identity) | forge, brain, scout | forge, brain |
-| 3 | Cache/Sim | `cache:{key}`, `backtest:result:{id}`, `backtest:index` | Configurable | forge, arena | forge, arena |
+| 3 | Cache/Sim/AutoPilot | `cache:{key}`, `backtest:result:{id}`, `backtest:index`, `autopilot:snapshot:{date}` (30-day TTL), `autopilot:log:{date}` (30-day TTL), `autopilot:config` (persistent) | Configurable | forge, arena, rider | forge, arena, brain |
 | 4 | ML | `ml:model:{type}:champion`, `ml:model:{type}:meta`, `ml:model:updated` (pub/sub) | None (overwrite) | guru | brain (ModelServer) |
 | 5 | OMS | `oms:book:{symbol}`, `oms:heartbeat` (3s write, 8s TTL), `engine:heartbeat`, `engine:positions:snapshot` (v2 with entries), `auth:refresh:revoked:{jti}`, `ws:session:{id}`, `ws:user_sessions:{user}`, `positions:{user_id}`, `position_details:{user_id}:{symbol}`, `open_orders:{user_id}` | Various (8s heartbeat, 30s snapshot, 3600s sessions) | forge, brain, scribe | forge, brain, visor |
 
@@ -71,6 +71,7 @@
 | `identity:token_refreshed` | JSON (broker, session) | scout (IdentityService) | forge (token subscriber) | Broker token refresh — forge re-inits adapter on receive |
 | `instruments:updated` | String (exchange) | forge (InstrumentSyncer) | brain (SymbolMapper) | Hot-swap instrument cache after daily sync |
 | `ticks:*` (pattern sub) | JSON (NormalizedTick) | forge (tick-relay task) | visor (WebSocket) | Relays ticks from Redis DB 1 to frontend WS `symbol` subscribers |
+| `recon:corrections` | JSON (symbol, timeframe, corrections) | rider (reconciliation_tasks) | (subscribers) | OHLCV candle correction notifications after intra-day reconciliation |
 
 Order channels (`orders:*`) and `killswitch:state` operate on **Redis DB 5** (OMS). Engine/session channels (`config:*`, `killswitch:strategy`, `identity:*`, `instruments:*`) use **Redis DB 2**. ML model notifications use **DB 4**. `ticks:*` pattern subscription reads from **DB 1**.
 
@@ -382,6 +383,32 @@ EODHandler
   |
   +---> PerformanceTracker.end_of_day()      --> Analytics
 ```
+
+---
+
+## 10b. Intra-Day Reconciliation Flow
+
+```
+QuoteValidator (scout)                     Reconciliation Task (rider)
+  |                                          |
+  | polls get_quote() every 30s              | Celery Beat every 5 min
+  | for position symbols                     |
+  v                                          v
+Correction tick                            Tier 1: open position symbols (every cycle)
+  |                                        Tier 2: strategy symbols (every 3rd cycle)
+  | dispatcher.broadcast_tick()              |
+  v                                          | broker get_historical() → full overwrite
+brain receives corrected price               |
+                                             v
+                                           ohlcv_1m (TimescaleDB)
+                                             |
+                                             +---> market_data.data_quality (log)
+                                             +---> Redis PUBLISH recon:corrections
+```
+
+**QuoteValidator** (scout): Runs as background task in `processor.start()`. Uses `run_in_executor` for sync broker HTTP calls. Only polls symbols with open positions.
+
+**Reconciliation Task** (rider): `worker.reconcile_intraday` on `data` queue. Full broker OHLCV overwrite (NOT GREATEST/LEAST merge). Logs corrections to `market_data.data_quality` table, publishes summary to `recon:corrections` Redis channel.
 
 ---
 

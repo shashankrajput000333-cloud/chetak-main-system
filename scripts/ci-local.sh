@@ -122,6 +122,16 @@ stage_qclaw() {
     python scripts/ci_audit.py
 }
 
+# ---- Stage 2.5: Contract Tests ---------------------------------------------
+stage_contracts() {
+    cd "$REPO_ROOT"
+    local output
+    output=$(python -m pytest tests/contract/ -v --tb=short 2>&1) || { echo "$output"; return 1; }
+    local count=$(echo "$output" | grep -oE '[0-9]+ passed' | grep -oE '[0-9]+' | tail -1)
+    [[ -n "$count" ]] && TOTAL_TESTS=$((TOTAL_TESTS + count))
+    echo "$output" | tail -3
+}
+
 # ---- Stage 3: Backend Tests (forge) ----------------------------------------
 stage_backend() {
     cd "$REPO_ROOT/services/backend"
@@ -247,6 +257,8 @@ echo ""
 # Stages 1-2: Always run
 run_stage 1 "Lint (ruff)" stage_lint
 run_stage 2 "QCLAW Audit" stage_qclaw
+
+run_stage "2.5" "Contract Tests" stage_contracts
 
 if $LINT_ONLY; then
     # Skip all test stages

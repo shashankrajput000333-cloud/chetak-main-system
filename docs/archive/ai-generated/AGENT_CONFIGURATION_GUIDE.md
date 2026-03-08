@@ -1,3 +1,5 @@
+> **ARCHIVED** — This document reflects early exploration (2024–2025), not current implementation. For current state, see `CLAUDE.md` and `docs/TECHNICAL_SPEC.md`.
+
 # Agent Configuration Guide
 
 > Complete guide for configuring AI agents (Claude Code, Cursor, etc.) for optimal performance on the Chetak Trading Platform.

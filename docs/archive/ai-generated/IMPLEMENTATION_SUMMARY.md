@@ -1,3 +1,5 @@
+> **ARCHIVED** — This document reflects early exploration (2024–2025), not current implementation. For current state, see `CLAUDE.md` and `docs/TECHNICAL_SPEC.md`.
+
 # ✅ Implementation Summary - UI Refactoring Phases 1-3
 
 **Date**: 2026-01-25  

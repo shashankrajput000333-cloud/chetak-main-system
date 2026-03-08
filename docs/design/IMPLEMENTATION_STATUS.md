@@ -1,6 +1,6 @@
 # Chetak Trading Platform -- Implementation Status
 
-> **Last Updated:** 2026-03-04 | **Version:** QCLAW v2.3 Cavalry Edition | **Phase 3+4 Regime Intelligence + Option C/A Dormant Feature Activation**
+> **Last Updated:** 2026-03-09 | **Version:** QCLAW v2.3 Cavalry Edition | **Intelligence Center + Cash Equity + Reconciliation + Doc Cleanup**
 
 ---
 
@@ -9,15 +9,15 @@
 | Metric | Value |
 |--------|-------|
 | **Version** | v2.3.0 (QCLAW Cavalry Edition) |
-| **Service Tests** | 1,166 unit (forge 421, brain 369, scout 125, arena 106, rider 145) + 69 integration = 1,235 |
-| **Frontend Tests** | 467 (vitest, 49 files) — full page coverage |
-| **Package Tests** | 355 (10 packages: strategies 147, config-common 51, analytics-common 57, infra-common 17, projections 15, events 7, risk-common 34, models 8, features 12, broker-common 7) |
+| **Service Tests** | 1,257 unit (forge 436, brain 434, scout 131, arena 106, rider 161) + 69 integration = 1,326 |
+| **Frontend Tests** | 496 (vitest, 49 files) — full page coverage |
+| **Package Tests** | 478 (10 packages: strategies 270, config-common 51, analytics-common 57, infra-common 17, projections 15, events 7, risk-common 34, models 8, features 12, broker-common 7) |
 | **Contract Tests** | 43 (cross-service type boundary + schema verification) |
-| **Total Unit Tests** | 1,988 + 43 contract (services 1,166 + frontend 467 + packages 355 + contracts 43) |
+| **Total Unit Tests** | 2,231 + 43 contract (services 1,257 + frontend 496 + packages 478 + contracts 43) |
 | **Docker Containers** | 15 (all healthy) |
 | **Shared Packages** | 11 |
-| **Registered Strategies** | 11 (8 seeded by bootstrap, 3 newer: bollinger_breakout, rsi_adx_trend, vwap_momentum) |
-| **Build Phases** | All complete (Phases 0-12 + Hardening Waves 1-5 + Enhancements E-I + Power E1-E6 + Phase 3+4 + Option C/A) |
+| **Registered Strategies** | 19 (11 original + 8 cash equity, 17 active + 2 inactive: ml_signal, pair_trading) |
+| **Build Phases** | All complete (Phases 0-12 + Hardening Waves 1-5 + Enhancements E-I + Power E1-E6 + Phase 3+4 + Option C/A + Intelligence Center + Cash Equity + Reconciliation) |
 | **Live Verified** | 2026-03-06 full session (Fyers 103K ticks, 8 signals, 7 paper fills, 15/15 containers) |
 
 ### Status Label Convention
@@ -99,6 +99,27 @@ Analyzed 392 documentation files across the codebase, identified 9 recurring pat
 **Contract tests cover**: OrderRequest/Ack/Fill schema invariants, Decimal/float type boundary documentation, Kafka event roundtrips and topic routing, Redis channel name consistency (grep-based source verification), common misspelling detection.
 
 **New scripts**: `sync-doc-values.sh`, `deferred-backlog.sh`, `archive-deprecation.sh`, `helpers/collect_test_counts.py`, `helpers/parse_docker_compose.py`, `helpers/update_claude_tables.py`
+
+### Documentation Cleanup (2026-03-09)
+
+Consolidated 350+ documentation files down to ~33 active files. Stale/duplicate docs archived to `docs/archive/`. Living docs (TECHNICAL_SPEC, DATA_FLOWS, IMPLEMENTATION_STATUS, CLAUDE.md) updated to reflect all recent features.
+
+### Intra-Day Reconciliation + QuoteValidator (2026-03-09)
+
+- **QuoteValidator** (scout): Background task polling broker `get_quote()` every 30s for position symbols, injecting correction ticks via dispatcher. 6 new tests.
+- **Reconciliation Task** (rider): `worker.reconcile_intraday` Celery Beat task every 5 min. Tiered: Tier 1 (open positions) every cycle, Tier 2 (strategy symbols) every 3rd cycle. Full broker OHLCV overwrite, logs to `market_data.data_quality`, publishes to `recon:corrections`. 11 new tests.
+
+### Intelligence Center + AutoPilot (2026-03-08)
+
+8 tasks, 7 commits, +62 tests. `StrategyAllocator` (half-Kelly + correlation penalty, pure Q-Logic), `AutoPilotTask` (17:30 IST daily Celery Beat), Intelligence Center API (6 endpoints in `intelligence.py`), Frontend Intelligence Center page (leaderboard + allocation donut + ML comparison + autopilot log), 3 advanced backtest tabs. Redis DB 3 for autopilot snapshots/logs (30-day TTL).
+
+### DailyOHLC Wiring + 19 Strategy Bootstrap (2026-03-08)
+
+`DailyOHLCProvider` instantiated in `engine.py`, injected per-tick via `tick_evaluation.py`, loaded in `_pre_market()` + `main.py` startup, reset in `_overnight()`. Bootstrap updated to 19 strategies (17 active + 2 inactive).
+
+### Cash Equity Strategies (2026-03-06)
+
+8 new cash equity strategies: `opening_range_breakout`, `volume_breakout`, `gap_and_go`, `pivot_bounce`, `mtf_confluence`, `obv_divergence`, `chartink_momentum`, `pair_trading`. All follow `@register_strategy` + `regime_affinity` + `adjust_for_regime()` pattern. 19 total strategies (11 original + 8 new). +71 tests.
 
 ### First Live Docker Session — Full Stack Verification (2026-03-06)
 

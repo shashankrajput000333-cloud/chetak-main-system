@@ -1,3 +1,5 @@
+> **ARCHIVED** — This document reflects early exploration (2024–2025), not current implementation. For current state, see `CLAUDE.md` and `docs/TECHNICAL_SPEC.md`.
+
 # 📚 Strategy Education Guide
 
 **Inspired by**: [ATJ Algo Trading Edu](https://github.com/atj-khactu/atj-algotrading-edu)  

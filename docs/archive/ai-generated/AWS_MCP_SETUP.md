@@ -1,3 +1,5 @@
+> **ARCHIVED** — This document reflects early exploration (2024–2025), not current implementation. For current state, see `CLAUDE.md` and `docs/TECHNICAL_SPEC.md`.
+
 # AWS MCP Server Setup for Cursor
 
 This guide explains how to configure AWS MCP (Model Context Protocol) servers in Cursor to enhance AWS deployment capabilities.

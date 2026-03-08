@@ -254,7 +254,7 @@ bash scripts/archive-deprecation.sh --verify       # Check only, don't modify
 |-------|----------|---------|
 | Backend (forge) | 436 | `cd services/backend && pytest tests/ -v` |
 | Strategy Engine (brain) | 434 | `cd services/strategy-engine && pytest tests/ -v` |
-| Feed Processor (scout) | 125 | `cd services/feed-processor && pytest tests/ -v` |
+| Feed Processor (scout) | 131 | `cd services/feed-processor && pytest tests/ -v` |
 | Simulation (arena) | 106 | `cd services/simulation && pytest tests/ -v` |
 | Strategies | 270 | `cd packages/chetak-strategies && pytest tests/ -v` |
 | Events | 7 | `cd packages/chetak-events && pytest tests/ -v` |
@@ -266,10 +266,10 @@ bash scripts/archive-deprecation.sh --verify       # Check only, don't modify
 | Analytics Common | 57 | `cd packages/chetak-analytics-common && pytest tests/ -v` |
 | Features | 12 | `cd packages/chetak-features && pytest tests/ -v` |
 | Broker Common | 7 | `cd packages/chetak-broker-common && pytest tests/ -v` |
-| Worker (rider) | 150 | `cd services/worker && pytest tests/ -v` |
+| Worker (rider) | 161 | `cd services/worker && pytest tests/ -v` |
 | Frontend (visor) | 496 | `cd services/frontend && npm test` |
 | Monitor (hawkeye) | 46 | `cd services/monitor && pytest tests/ -v` |
-| **Total** | **2,271** | |
+| **Total** | **2,288** | |
 
 ## Redis Pub/Sub Channels
 
@@ -287,6 +287,7 @@ bash scripts/archive-deprecation.sh --verify       # Check only, don't modify
 | `identity:token_refreshed` | Scout → Forge (via IdentityService) | Broker token refresh notification — forge re-inits adapter on receive |
 | `killswitch:strategy` | Forge API → Engine | Per-strategy halt/resume |
 | `ticks:*` (pattern sub) | Forge tick-relay → Frontend WS | Relays ticks from Redis DB 1 to WebSocket symbol subscribers |
+| `recon:corrections` | Worker → subscribers | OHLCV candle correction notifications from intra-day reconciliation |
 
 ## Redis DB Allocation
 
@@ -295,7 +296,7 @@ bash scripts/archive-deprecation.sh --verify       # Check only, don't modify
 | 0 | Celery/Worker |
 | 1 | Feed/Ticks |
 | 2 | Sessions/Engine (incl. `engine:daily_pnl` — 30s TTL, read by OMS DailyLossGuard) |
-| 3 | Cache/Sim/Instruments |
+| 3 | Cache/Sim/Instruments/AutoPilot |
 | 4 | ML |
 | 5 | OMS |
 

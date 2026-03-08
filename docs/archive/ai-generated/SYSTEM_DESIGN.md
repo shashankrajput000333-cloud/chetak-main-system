@@ -1,3 +1,5 @@
+> **ARCHIVED** — This document reflects early exploration (2024–2025), not current implementation. For current state, see `CLAUDE.md` and `docs/TECHNICAL_SPEC.md`.
+
 # System Design Documentation
 
 > **QCLAW v2.0** (Feb 2026): This document is supplemented by the QCLAW architecture. See `SYSTEM_ARCHITECTURE.md` v3.0 for Event Sourcing, CQRS, and SEBI compliance details.

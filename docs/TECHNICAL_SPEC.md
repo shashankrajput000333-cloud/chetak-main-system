@@ -1,8 +1,8 @@
 # Chetak Trading Platform — Technical Specification
 
-> **Authoritative module-by-module reference. Updated 2026-02-23.**
+> **Authoritative module-by-module reference. Updated 2026-03-09.**
 > Authoritative module reference for all services and packages.
-> Architecture: QCLAW v2.2 "Cavalry Edition" — Quantitative Command-Logic-Adapter-Worker.
+> Architecture: QCLAW v2.3 "Cavalry Edition" — Quantitative Command-Logic-Adapter-Worker.
 
 ---
 
@@ -67,6 +67,7 @@
 | `algo_management.py` | `/algo/register`, `/algo/` | Command | SEBI algo ID management |
 | `journal.py` | `/journal/` | Command | Audit log queries |
 | `queries.py` | `/queries/` | Command | Custom SQL queries (admin) |
+| `intelligence.py` | `/intelligence/leaderboard`, `/intelligence/allocations`, `/intelligence/ml-comparison`, `/intelligence/autopilot-log`, `/intelligence/strategy-scores`, `/intelligence/run-autopilot` | Command | Intelligence Center — strategy leaderboard, allocation recommendations, ML model comparison, autopilot execution log |
 
 ### 2.3 OMS Core — `src/oms/`
 
@@ -226,6 +227,7 @@
 | `src/broker_adapters/zerodha_adapter.py` | Zerodha/Kite WebSocket feed + REST | Adapter | `ZerodhaAdapter` — `get_quote()` (kite.quote), `get_historical()` (kite.historical_data) |
 | `src/broker_adapters/upstox_adapter.py` | Upstox WebSocket + REST (`_rest_client`) + instrument sync | Adapter | `UpstoxAdapter` — `get_quote()`, `get_historical()`, `_fetch_instruments()` on connect |
 | `src/broker_adapters/shoonya_adapter.py` | Shoonya WebSocket feed + reconnection | Adapter | `ShoonyaAdapter` — daemon thread `_run_ws()` with retry loop + TOTP re-login, `get_historical()` |
+| `src/processing/quote_validator.py` | Live broker quote polling + correction tick injection | Logic | `QuoteValidator` — polls `get_quote()` every 30s for position symbols via `run_in_executor`, injects correction ticks via `dispatcher.broadcast_tick()`. Metrics: `feed_quote_corrections_total`, `feed_quote_cycles_total`, `feed_quote_errors_total` |
 
 **Live Pipeline**: Fyers WS --> Feed Processor --> gRPC --> Strategy Engine (verified end-to-end).
 **Dynamic Subscription**: gRPC Subscribe/Unsubscribe RPCs -> TickServicer -> BrokerConnectionManager -> Adapter -> Broker SDK (verified live 2026-02-23).
@@ -355,6 +357,8 @@
 | Path | Description | QCLAW | Key Classes |
 |------|-------------|-------|-------------|
 | `src/data/fundamental_provider.py` | HTTP client to forge:8000 for fundamentals | Adapter | `FundamentalProvider` |
+| `src/data/daily_ohlc_provider.py` | Daily OHLCV data provider (asyncpg) | Adapter | `DailyOHLCProvider` — wired into engine.py, tick_evaluation.py, daily_orchestrator.py; loaded in `_pre_market()` + `main.py` startup, reset in `_overnight()` |
+| `src/analytics/strategy_allocator.py` | Half-Kelly allocation with correlation penalty | Logic | `StrategyAllocator` — pure Q-Logic, computes risk-adjusted budget allocations for AutoPilot |
 | `src/optimization/param_optimizer.py` | Grid/random parameter search | Logic | `ParamOptimizer` (requires `name` in StrategyConfig) |
 | `src/external/chartink_scanner.py` | ChartInk HTTP scraper | Adapter | `ChartInkScanner` |
 
@@ -387,6 +391,8 @@
 | `simulation_tasks.py` | Background simulation jobs | Worker | Async backtest execution |
 | `daily_narrative.py` | Daily trading summary | Worker | AI-generated market narrative |
 | `compliance_report.py` | SEBI compliance reports | Worker | OTR reports, audit summaries |
+| `reconciliation_tasks.py` | Intra-day OHLCV candle reconciliation | Worker | `worker.reconcile_intraday` — tiered (Tier 1: open positions every 5 min, Tier 2: strategy symbols every 3rd cycle), full broker overwrite, logs to `market_data.data_quality`, publishes to `recon:corrections` |
+| `autopilot_tasks.py` | Daily strategy allocation optimizer | Worker | `autopilot_daily` — 17:30 IST via Celery Beat, half-Kelly allocations via StrategyAllocator, updates strategies table, Redis DB 3 snapshots (30-day TTL) |
 
 ### 5.3 ML — `src/ml/`
 
@@ -632,7 +638,7 @@ All packages installed once in `chetak/deps-base:dev` image. **Never list in ser
 | **chetak-models** | `packages/chetak-models/` | Logic | `NormalizedTick` (use `.price` not `.ltp`), `OrderRequest` (Decimal prices), `OrderAck`, `OrderFill` (Decimal fill_price), `Position`, `StrategyConfig`, `IndianMarketCalendar`, `KillSwitchSyncMessage`, `KillSwitchSource`, enums | All services | None |
 | **chetak-config-common** | `packages/chetak-config-common/` | Config | `ChetakBaseSettings`, `create_health_router`, `@async_retry()`, `Registry[T]`, `configure_logging()`, `get_logger()`, `trace_span()` | All services | pydantic-settings, structlog |
 | **chetak-infra-common** | `packages/chetak-infra-common/` | Adapter | `RedisManager` (multi-DB lazy connections), `KafkaProducerManager` (`.publish()` durable, `.fire_and_forget()` low-latency) | All services | redis, aiokafka |
-| **chetak-strategies** | `packages/chetak-strategies/` | Logic | `BaseStrategy`, `Signal` (requires `strategy_id` as first arg), `IndicatorEngine`, position sizing (Kelly, fixed, ATR-based), `STRATEGY_REGISTRY`, builtin strategies (VwapReversion, MacdMomentum, SupertrendFollow, StochasticScalper), `SupertrendIndicator`, `RegimeDetector`/`MarketRegime` (regime/), `CorrelationRiskMonitor`/`ConcentrationWarning` (risk/) | brain, arena | chetak-models, numpy |
+| **chetak-strategies** | `packages/chetak-strategies/` | Logic | `BaseStrategy`, `Signal` (requires `strategy_id` as first arg), `IndicatorEngine`, position sizing (Kelly, fixed, ATR-based), `STRATEGY_REGISTRY`, 19 builtin strategies: 11 original (VwapReversion, MacdMomentum, SupertrendFollow, StochasticScalper, EMACrossover, MeanReversion, MomentumIntraday, BollingerBreakout, RsiAdxTrend, VwapMomentum, MLSignal) + 8 cash equity (OpeningRangeBreakout, VolumeBreakout, GapAndGo, PivotBounce, MtfConfluence, ObvDivergence, ChartinkMomentum, PairTrading), `SupertrendIndicator`, `RegimeDetector`/`MarketRegime` (regime/), `CorrelationRiskMonitor`/`ConcentrationWarning` (risk/) | brain, arena | chetak-models, numpy |
 | **chetak-features** | `packages/chetak-features/` | Logic | `CORE_FEATURES` (18 features), `FeatureComputer`, `FeatureRegistry` | brain (ML), guru | numpy |
 | **chetak-risk-common** | `packages/chetak-risk-common/` | Logic | `RiskCheck` (ABC), `RiskContext`, `RiskPipeline`, 4 builtin checks, `RiskPolicy`, `RiskThresholds` | forge, brain | chetak-models |
 | **chetak-broker-common** | `packages/chetak-broker-common/` | Logic | `BrokerName`, `BrokerCredentials`, `BrokerHealth`, `CircuitBreaker` | scout | None |
