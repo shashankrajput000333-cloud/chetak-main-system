@@ -6,7 +6,7 @@
 
 ```bash
 python -m src.main                  # Start feed processor
-pytest tests/ -v                    # 125 tests expected
+pytest tests/ -v                    # 131 tests expected
 ruff check src/ tests/
 ```
 
@@ -158,6 +158,20 @@ Previously `start_websocket()` blocked in the connect thread — when the WS die
 | **Zerodha** | `last_price`, `volume`, `last_trade_time`, `depth.buy[].price`, `depth.sell[].price` | MODE_FULL has depth; MODE_QUOTE/LTP do not; no sequence field |
 | **Upstox** | `ff.ltpc.ltp`, `ff.v` (volume), `ff.bp` (bid), `ff.ap` (ask), `exchange_timestamp` | Protobuf feed; `instrument_key` = exchange\|isin format; no sequence field |
 | **Shoonya** | `lp` (last price), `v` (volume), `bp1` (bid), `sp1` (ask), `ft` (feed time, epoch s) | Touchline only; no L1/L2 mode param; no sequence field |
+
+## QuoteValidator (`src/processing/quote_validator.py`)
+
+Live broker quote polling for position symbols, with correction tick injection.
+
+- **Polling interval**: Every 30s for symbols with open positions
+- **Execution model**: Uses `run_in_executor` for sync broker `get_quote()` HTTP calls (avoids blocking asyncio loop)
+- **Correction mechanism**: When quote price deviates from last tick beyond threshold, injects a correction tick via `dispatcher.broadcast_tick()`
+- **Wiring**: Background task in `processor.start()` following `_background_tasks` pattern
+- **Prometheus metrics**:
+  - `feed_quote_corrections_total` — number of correction ticks injected
+  - `feed_quote_cycles_total` — number of polling cycles completed
+  - `feed_quote_errors_total` — number of polling errors (broker timeout, etc.)
+- **6 new tests** covering polling logic, correction injection, error handling, and metrics.
 
 ## Gotchas
 

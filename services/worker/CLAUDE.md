@@ -48,6 +48,8 @@ All times are IST (Asia/Kolkata, UTC+5:30, no DST). Rationale for each timing:
 | `compliance.otr-check` | Every 15 min (09:15-15:30) | During market hours only. SEBI OTR < 50 mandate |
 | `compliance.audit-reconciliation` | 17:00 daily | After all settlements. Reconcile orders vs fills |
 | `data.eod-settlement` | 15:35 daily | NOT 15:30 — 5min buffer for last trades to settle. T+1 starts here |
+| `data.reconcile-intraday` | Every 5 min (09:15-15:30) | Tiered OHLCV reconciliation during market hours. `data` queue |
+| `simulation.autopilot-daily` | 17:30 daily | After auto_backtest (17:00). Strategy allocation via StrategyAllocator |
 
 ## Queue Routing
 

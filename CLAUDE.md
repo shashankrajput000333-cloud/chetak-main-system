@@ -365,12 +365,10 @@ Skills are auto-discovered by Claude Code. Use `/help` to see available skills i
 |-------------|-------------------|
 | Feature/Fix | `CHANGELOG.md`, `docs/design/IMPLEMENTATION_STATUS.md` |
 | Architecture Decision | Create `docs/adr/ADR-NNN-title.md`, update CHANGELOG |
-| Enhancement/Tuning | Create `docs/enhancements/ENH-NNN-title.md`, update CHANGELOG |
-| Session Work | Create `docs/progress/YYYY-MM-DD-NN.md` |
+| Enhancement/Tuning | Create `docs/adr/ADR-NNN-title.md` (use ADR format), update CHANGELOG |
 
 Quick commands:
 - ADR template: `docs/adr/_TEMPLATE.md`
-- Enhancement template: `docs/enhancements/_TEMPLATE.md`
 
 ## Documentation Hygiene — NEVER Create Duplicate Docs
 
