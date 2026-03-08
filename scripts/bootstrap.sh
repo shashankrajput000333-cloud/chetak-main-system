@@ -11,9 +11,9 @@
 #   1. Check Docker prerequisites (vault, pulse, forge containers)
 #   2. Set admin password (bcrypt hash via forge container)
 #   3. Seed 19 strategies into DB
-#   4. Seed 11 instruments into DB
+#   4. Seed Nifty 200 instruments into DB (202 from JSON)
 #   5. Seed synthetic market data (30 days OHLCV)
-#   6. Seed Redis symbol-broker mappings
+#   6. Seed Redis symbol-broker mappings (Nifty 200)
 #   7. Verify everything
 # =============================================================================
 
@@ -211,7 +211,28 @@ ok "Strategies: $ACTIVE active / $TOTAL total"
 # =================================================================
 # Step 4: Seed instruments
 # =================================================================
-step 4 "Seeding instruments (11 equities)"
+step 4 "Seeding instruments (Nifty 200)"
+
+SYMBOLS_FILE="$SCRIPT_DIR/nifty200_symbols.json"
+if [[ ! -f "$SYMBOLS_FILE" ]]; then
+  fail "Missing $SYMBOLS_FILE — run from repo root"
+fi
+
+# Build SQL VALUES from JSON using Python (jq may not be installed)
+VALUES_SQL=$(python3 -c "
+import json, sys
+data = json.load(sys.stdin)
+rows = []
+for item in data.get('indices', []) + data.get('equities', []):
+    s = item['symbol'].replace(\"'\", \"''\")
+    e = item['exchange']
+    seg = item['segment']
+    lot = item['lot_size']
+    tick = item['tick_size']
+    sec = item.get('sector', 'Other').replace(\"'\", \"''\")
+    rows.append(f\"('{s}','{e}','{seg}',{lot},'{tick}','{sec}')\")
+print(',\n  '.join(rows))
+" < "$SYMBOLS_FILE")
 
 # instruments unique constraint includes nullable columns (expiry_date, strike_price,
 # option_type) which are NULL for equities. PostgreSQL treats NULLs as distinct in
@@ -220,17 +241,7 @@ psql_batch "
 INSERT INTO instruments (symbol, exchange, segment, lot_size, tick_size, sector)
 SELECT v.symbol, v.exchange, v.segment, v.lot_size, v.tick_size::numeric, v.sector
 FROM (VALUES
-  ('NSE:NIFTY50',   'NSE', 'IDX', 50, '0.05', 'Index'),
-  ('NSE:NIFTYBANK', 'NSE', 'IDX', 25, '0.05', 'Index'),
-  ('NSE:RELIANCE',  'NSE', 'EQ',   1, '0.05', 'Energy'),
-  ('NSE:HDFCBANK',  'NSE', 'EQ',   1, '0.05', 'Banking'),
-  ('NSE:TCS',       'NSE', 'EQ',   1, '0.05', 'IT'),
-  ('NSE:INFY',      'NSE', 'EQ',   1, '0.05', 'IT'),
-  ('NSE:SBIN',      'NSE', 'EQ',   1, '0.05', 'Banking'),
-  ('NSE:ICICIBANK', 'NSE', 'EQ',   1, '0.05', 'Banking'),
-  ('NSE:KOTAKBANK', 'NSE', 'EQ',   1, '0.05', 'Banking'),
-  ('NSE:WIPRO',     'NSE', 'EQ',   1, '0.05', 'IT'),
-  ('NSE:HCLTECH',   'NSE', 'EQ',   1, '0.05', 'IT')
+  $VALUES_SQL
 ) AS v(symbol, exchange, segment, lot_size, tick_size, sector)
 WHERE NOT EXISTS (
   SELECT 1 FROM instruments i
@@ -278,18 +289,20 @@ if command -v redis-cli &> /dev/null; then
 else
   info "redis-cli not on host, using docker exec"
 
-  # Symbol-broker mappings (Redis DB 2)
-  docker exec "$REDIS_CONTAINER" redis-cli -n 2 HSET symbol:NSE:NIFTY50    primary fyers   secondary zerodha > /dev/null
-  docker exec "$REDIS_CONTAINER" redis-cli -n 2 HSET symbol:NSE:NIFTYBANK  primary fyers   secondary zerodha > /dev/null
-  docker exec "$REDIS_CONTAINER" redis-cli -n 2 HSET symbol:NSE:RELIANCE   primary zerodha secondary fyers   > /dev/null
-  docker exec "$REDIS_CONTAINER" redis-cli -n 2 HSET symbol:NSE:HDFCBANK   primary zerodha secondary fyers   > /dev/null
-  docker exec "$REDIS_CONTAINER" redis-cli -n 2 HSET symbol:NSE:TCS        primary zerodha secondary fyers   > /dev/null
-  docker exec "$REDIS_CONTAINER" redis-cli -n 2 HSET symbol:NSE:INFY       primary zerodha secondary fyers   > /dev/null
-  docker exec "$REDIS_CONTAINER" redis-cli -n 2 HSET symbol:NSE:SBIN       primary zerodha secondary fyers   > /dev/null
-  docker exec "$REDIS_CONTAINER" redis-cli -n 2 HSET symbol:NSE:ICICIBANK  primary zerodha secondary fyers   > /dev/null
-  docker exec "$REDIS_CONTAINER" redis-cli -n 2 HSET symbol:NSE:KOTAKBANK  primary zerodha secondary fyers   > /dev/null
-  docker exec "$REDIS_CONTAINER" redis-cli -n 2 HSET symbol:NSE:WIPRO      primary zerodha secondary fyers   > /dev/null
-  docker exec "$REDIS_CONTAINER" redis-cli -n 2 HSET symbol:NSE:HCLTECH    primary zerodha secondary fyers   > /dev/null
+  # Symbol-broker mappings from Nifty 200 JSON (Redis DB 2)
+  python3 -c "
+import json, sys
+data = json.load(sys.stdin)
+for item in data.get('indices', []) + data.get('equities', []):
+    sym = item['symbol']
+    # Indices use fyers as primary, equities use zerodha
+    if item['segment'] == 'IDX':
+        print(f'HSET symbol:{sym} primary fyers secondary zerodha')
+    else:
+        print(f'HSET symbol:{sym} primary zerodha secondary fyers')
+" < "$SYMBOLS_FILE" | while IFS= read -r cmd; do
+    docker exec "$REDIS_CONTAINER" redis-cli -n 2 $cmd > /dev/null
+  done
 
   # Strategy configs
   docker exec "$REDIS_CONTAINER" redis-cli -n 2 HSET strategy:ema-crossover \
