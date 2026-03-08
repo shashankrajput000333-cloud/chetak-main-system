@@ -782,6 +782,49 @@ services:
           cpus: "0.25"
           memory: 256M
 
+  # Hawkeye Monitor (real-time trading decision dashboard) -- "monitor"
+  # Only starts with: docker compose --profile monitor up -d
+  monitor:
+    profiles: [ "monitor" ]
+    build:
+      context: ../..
+      dockerfile: services/monitor/Dockerfile
+    image: chetak/monitor:dev
+    container_name: chetak-monitor
+    environment:
+      REDIS_URL: redis://pulse:6379
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+      MONITOR_API_USER: ${ADMIN_USER:-admin}
+      MONITOR_API_PASSWORD: ${ADMIN_PASSWORD:-admin123}
+      SCOUT_URL: http://scout:8001
+      BRAIN_URL: http://brain:8002
+      FORGE_URL: http://forge:8000
+      MONITOR_PORTFOLIO_INTERVAL: ${MONITOR_PORTFOLIO_INTERVAL:-60}
+      MONITOR_DASHBOARD_INTERVAL: ${MONITOR_DASHBOARD_INTERVAL:-300}
+      MONITOR_TELEGRAM_DIGEST_INTERVAL: ${MONITOR_TELEGRAM_DIGEST_INTERVAL:-900}
+      MONITOR_TOP_STRATEGIES: ${MONITOR_TOP_STRATEGIES:-5}
+      MONITOR_SHOW_POSITIONS: ${MONITOR_SHOW_POSITIONS:-true}
+      MONITOR_METRICS_POLL_INTERVAL: ${MONITOR_METRICS_POLL_INTERVAL:-5}
+      ENGINE_ORDER_TRANSPORT: ${ENGINE_ORDER_TRANSPORT:-}
+      TZ: Asia/Kolkata
+    depends_on:
+      pulse:
+        condition: service_healthy
+      forge:
+        condition: service_healthy
+      brain:
+        condition: service_healthy
+    networks:
+      - chetak-infra
+      - chetak-app
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M
+
 volumes:
   vault-data:
   pulse-data:
