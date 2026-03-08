@@ -18,7 +18,7 @@ from prometheus_client import Counter
 
 from ..celery_app import app
 from ..db import get_shared_pool
-from .nse_holidays import NSE_HOLIDAYS_2026, is_market_window
+from .nse_holidays import is_market_window
 
 if TYPE_CHECKING:
     import asyncpg
