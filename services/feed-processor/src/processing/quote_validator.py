@@ -12,8 +12,11 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import date as _date_type, datetime, timedelta, timezone
 from typing import Any
+
+import orjson
+from prometheus_client import Counter
 
 from chetak_infra_common import RedisManager
 
@@ -21,9 +24,46 @@ from ..broker_adapters.base import BrokerAdapterBase
 from ..models import NormalizedTick
 from .dispatcher import TieredDispatcher
 
+QUOTE_CORRECTIONS_TOTAL = Counter(
+    "feed_quote_corrections_total",
+    "Correction ticks injected by QuoteValidator",
+    ["symbol", "reason"],
+)
+QUOTE_CYCLES_TOTAL = Counter(
+    "feed_quote_cycles_total",
+    "QuoteValidator polling cycles executed",
+)
+QUOTE_ERRORS_TOTAL = Counter(
+    "feed_quote_errors_total",
+    "QuoteValidator cycle errors",
+    ["error_type"],
+)
+
 logger = logging.getLogger(__name__)
 
 IST = timezone(timedelta(hours=5, minutes=30))
+
+# NSE holidays 2026 — update from circular in Dec 2025
+_NSE_HOLIDAYS_2026: frozenset[_date_type] = frozenset({
+    _date_type(2026, 1, 26),   # Republic Day
+    _date_type(2026, 2, 17),   # Mahashivratri
+    _date_type(2026, 3, 10),   # Holi
+    _date_type(2026, 3, 30),   # Id-ul-Fitr
+    _date_type(2026, 4, 2),    # Ram Navami
+    _date_type(2026, 4, 3),    # Good Friday
+    _date_type(2026, 4, 14),   # Dr. Ambedkar Jayanti
+    _date_type(2026, 5, 1),    # Maharashtra Day
+    _date_type(2026, 6, 5),    # Id-ul-Zuha
+    _date_type(2026, 7, 6),    # Muharram
+    _date_type(2026, 8, 15),   # Independence Day
+    _date_type(2026, 9, 4),    # Milad-un-Nabi
+    _date_type(2026, 10, 2),   # Mahatma Gandhi Jayanti
+    _date_type(2026, 10, 20),  # Dussehra
+    _date_type(2026, 11, 9),   # Diwali (Laxmi Pujan)
+    _date_type(2026, 11, 10),  # Diwali (Balipratipada)
+    _date_type(2026, 11, 30),  # Guru Nanak Jayanti
+    _date_type(2026, 12, 25),  # Christmas
+})
 
 # Default thresholds
 DEFAULT_LTP_THRESHOLD_PCT: float = 0.1   # 0.1 % price divergence
@@ -35,6 +75,8 @@ def _is_market_hours() -> bool:
     """Return True if current IST time is within NSE trading hours (weekday 09:15-15:30)."""
     now = datetime.now(IST)
     if now.weekday() >= 5:  # Saturday=5, Sunday=6
+        return False
+    if now.date() in _NSE_HOLIDAYS_2026:
         return False
     market_open = now.replace(hour=9, minute=15, second=0, microsecond=0)
     market_close = now.replace(hour=15, minute=30, second=0, microsecond=0)
@@ -88,8 +130,6 @@ class QuoteValidator:
     async def _get_position_symbols(self) -> list[str]:
         """Read ``engine:positions`` from Redis DB 2, return symbols with qty != 0."""
         try:
-            import orjson
-
             r = await self._redis_manager.get(2)
             raw = await r.get("engine:positions")
             if not raw:
@@ -165,7 +205,11 @@ class QuoteValidator:
             )
             try:
                 await self._dispatcher.dispatch(tick)
-                self.update_last_price(symbol, tick.price, tick.volume)
+                # NOTE: update_last_price is called by processor._process_tick()
+                # after dispatch — no need to call it here (avoids double update).
+                QUOTE_CORRECTIONS_TOTAL.labels(
+                    symbol=symbol, reason=correction["reason"],
+                ).inc()
                 logger.info(
                     "Correction tick injected for %s (%s, deviation=%.2f%%)",
                     symbol,
@@ -184,11 +228,16 @@ class QuoteValidator:
             return
 
         try:
-            quotes = self._broker_adapter.get_quote(symbols)
+            loop = asyncio.get_running_loop()
+            quotes = await loop.run_in_executor(
+                None, self._broker_adapter.get_quote, symbols,
+            )
         except Exception:
             logger.warning("Broker get_quote failed (token expired?)", exc_info=True)
+            QUOTE_ERRORS_TOTAL.labels(error_type="broker_quote_failed").inc()
             return
 
+        QUOTE_CYCLES_TOTAL.inc()
         corrections = self._detect_divergences(quotes)
         if corrections:
             await self._inject_corrections(corrections, quotes)
