@@ -2,8 +2,6 @@ from __future__ import annotations
 
 import time
 
-import pytest
-
 from src.protocols import Event
 from src.sinks.telegram_sink import (
     DigestAccumulator,

@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
@@ -143,7 +143,6 @@ class TestSkipConditions:
         from src.tasks.reconciliation_tasks import _is_trading_time
 
         # Holi 2026 is March 10 — should return False even during market hours
-        holi = datetime(2026, 3, 10, 10, 0, tzinfo=IST)
         with patch("src.tasks.reconciliation_tasks.is_market_window", return_value=False) as mock_mw:
-            result = _is_trading_time()
+            assert _is_trading_time() is False
             mock_mw.assert_called_once()

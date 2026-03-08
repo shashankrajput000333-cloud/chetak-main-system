@@ -12,7 +12,6 @@ from src.sinks.cli_sink import (
     penalty_bar,
 )
 
-
 # -- penalty_bar -----------------------------------------------------------
 
 def test_penalty_bar_full() -> None:

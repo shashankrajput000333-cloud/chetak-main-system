@@ -6,12 +6,11 @@ import time
 import pytest
 
 from src.event_router import (
-    EventRouter,
     TELEGRAM_DISPATCH,
+    EventRouter,
     classify_tier,
 )
 from src.protocols import Event, Tier
-
 
 # -- classify_tier ---------------------------------------------------------
 
