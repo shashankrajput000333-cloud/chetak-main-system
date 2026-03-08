@@ -11,6 +11,7 @@ from .endpoints import (
     chat,
     dashboard,
     instruments,
+    intelligence,
     journal,
     market_data,
     ml,
@@ -53,4 +54,5 @@ api_router.include_router(instruments.router, prefix="/instruments", tags=["inst
 api_router.include_router(dashboard.router, prefix="/dashboard", tags=["dashboard"])
 api_router.include_router(ml.router, prefix="/ml", tags=["ml"])
 api_router.include_router(chat.router, prefix="/chat", tags=["chat"])
+api_router.include_router(intelligence.router, prefix="/intelligence", tags=["intelligence"])
 api_router.include_router(risk.admin_router, prefix="/admin", tags=["admin"])
