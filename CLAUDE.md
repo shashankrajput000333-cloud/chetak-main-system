@@ -27,6 +27,7 @@ Python 3.12+ (FastAPI, Celery, pytest, ruff) | TypeScript 5.x (React, Vite, vite
 | 9 | Frontend | **visor** | 3000 | `services/frontend/src/` |
 | 10 | Monitoring | **watchtower/mirror/bugle** | 9090/3001/9094 | `monitoring/` |
 | 11 | Telegram Bot | **messenger** | - | `services/telegram-bot/src/` |
+| 12 | Monitor | **hawkeye** | - | `services/monitor/src/` |
 
 ## Architecture: QCLAW (Quantitative CLAW)
 
@@ -267,7 +268,8 @@ bash scripts/archive-deprecation.sh --verify       # Check only, don't modify
 | Broker Common | 7 | `cd packages/chetak-broker-common && pytest tests/ -v` |
 | Worker (rider) | 150 | `cd services/worker && pytest tests/ -v` |
 | Frontend (visor) | 496 | `cd services/frontend && npm test` |
-| **Total** | **2,225** | |
+| Monitor (hawkeye) | 36 | `cd services/monitor && pytest tests/ -v` |
+| **Total** | **2,261** | |
 
 ## Redis Pub/Sub Channels
 

@@ -7,6 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Hawkeye Monitor Bot (2026-03-09)
+
+Real-time trading decision monitor and dashboard service (`chetak-monitor`). Observes all system events and reports via CLI stdout + Telegram.
+
+#### Added
+- **Monitor service** (`services/monitor/`): 27-event real-time trading monitor
+  - 4 input subsystems: Redis subscriber (10 channels), Redis key watcher (regime, ML, sector), API reporter (15 forge endpoints), Metrics scraper (Prometheus counters)
+  - 2 output sinks: CLI (ANSI colors, penalty bars, IST timestamps) + Telegram (rate-limited alerts + 15-min dashboard digest)
+  - Plugin-based Source/Sink protocol architecture with EventRouter dispatch
+  - StateStore with Redis persistence (DB 0, hash `monitor:state`) for restart resilience
+  - Docker profile: `docker compose --profile monitor up -d`
+  - 36 unit tests across 4 test files
+- **Hawkeye prompt doc** (`docs/plans/2026-03-06-hawkeye-monitor-bot-prompt.md`): Updated from 15 to 27 events with full dashboard coverage, AI/ML decision chain documentation, Telegram digest spec
+- **Design doc** (`docs/plans/2026-03-09-hawkeye-monitor-design.md`): Approved architecture with key decisions
+
+### Documentation Pattern Analysis & Hardening (2026-03-08)
+
+Analyzed 392 documentation files, identified 9 recurring patterns (Decimal/float boundaries, unit-test blind spots, doc drift, deferred accumulation, etc.), and implemented 5 actionable recommendations.
+
+#### Added
+- **Contract tests** (`tests/contract/`): 43 tests covering OrderRequest/Ack/Fill schema invariants, Decimal/float type boundary documentation, Kafka event roundtrips + topic routing, Redis channel name consistency (source-grep verification), common misspelling detection
+- **Doc auto-sync** (`scripts/sync-doc-values.sh`): Auto-generates CLAUDE.md "Test Count Baseline" table from code. `--check` mode for CI gating. 3 helper scripts: `collect_test_counts.py`, `parse_docker_compose.py`, `update_claude_tables.py`
+- **Deferred-work scanner** (`scripts/deferred-backlog.sh`): Scans docs + source for DEFERRED/TODO/FIXME/PENDING items, calculates age in days, color-coded output. Flags: `--age N`, `--output FILE`, `--code-only`, `--docs-only`
+- **Archive deprecation** (`scripts/archive-deprecation.sh`): Added deprecation banner to all 194 AI-generated archive docs. Idempotent with `--verify` check mode
+- **CI Stage 2.5**: Contract tests added to `scripts/ci-local.sh` pipeline between QCLAW Audit and Backend Tests
+
+#### Changed
+- **CLAUDE.md**: Added new scripts to Key Commands section
+- **IMPLEMENTATION_STATUS.md**: Added Documentation Pattern Analysis section
+
 ### First Live Docker Session — Full Stack Verification (2026-03-06)
 
 First end-to-end live session with real Fyers market data (full 09:15-15:30 IST session). 15/15 containers healthy, 103K+ ticks, 8 signals, 7 paper fills. Discovered and fixed 7 runtime bugs invisible to unit tests.

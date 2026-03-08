@@ -12,7 +12,8 @@
 | **Service Tests** | 1,166 unit (forge 421, brain 369, scout 125, arena 106, rider 145) + 69 integration = 1,235 |
 | **Frontend Tests** | 467 (vitest, 49 files) — full page coverage |
 | **Package Tests** | 355 (10 packages: strategies 147, config-common 51, analytics-common 57, infra-common 17, projections 15, events 7, risk-common 34, models 8, features 12, broker-common 7) |
-| **Total Unit Tests** | 1,988 (services 1,166 + frontend 467 + packages 355) |
+| **Contract Tests** | 43 (cross-service type boundary + schema verification) |
+| **Total Unit Tests** | 1,988 + 43 contract (services 1,166 + frontend 467 + packages 355 + contracts 43) |
 | **Docker Containers** | 15 (all healthy) |
 | **Shared Packages** | 11 |
 | **Registered Strategies** | 11 (8 seeded by bootstrap, 3 newer: bollinger_breakout, rsi_adx_trend, vwap_momentum) |
@@ -82,6 +83,22 @@ Complete UI rewrite of the visor frontend — surgical approach keeping data lay
 - `GET/POST /api/v1/ml/status`, `/ml/drift/{id}`, `/ml/inference/{id}` — ML Dashboard (3 endpoints)
 - `POST /api/v1/chat/message`, `/chat/confirm/{id}`, `/chat/reject/{id}` — AI Chat SSE (multi-provider Claude/GPT)
 - Telegram bot (`messenger`) wired to forge AI chat API
+
+### Documentation Pattern Analysis & Hardening (2026-03-08)
+
+Analyzed 392 documentation files across the codebase, identified 9 recurring patterns, and implemented 5 actionable recommendations addressing type-boundary bugs invisible to unit tests, documentation drift, and accumulated deferred work.
+
+| Recommendation | Deliverable | Status |
+|---------------|-------------|--------|
+| Contract tests at type boundaries | `tests/contract/` — 4 test files, 43 tests | DONE |
+| Doc auto-sync from code | `scripts/sync-doc-values.sh` + 3 helpers | DONE |
+| Deferred-work resurfacing | `scripts/deferred-backlog.sh` | DONE |
+| Archive 194 AI-generated docs | `scripts/archive-deprecation.sh` — all 194 files updated | DONE |
+| CI integration | `ci-local.sh` Stage 2.5 contract tests | DONE |
+
+**Contract tests cover**: OrderRequest/Ack/Fill schema invariants, Decimal/float type boundary documentation, Kafka event roundtrips and topic routing, Redis channel name consistency (grep-based source verification), common misspelling detection.
+
+**New scripts**: `sync-doc-values.sh`, `deferred-backlog.sh`, `archive-deprecation.sh`, `helpers/collect_test_counts.py`, `helpers/parse_docker_compose.py`, `helpers/update_claude_tables.py`
 
 ### First Live Docker Session — Full Stack Verification (2026-03-06)
 
@@ -558,6 +575,7 @@ Production infrastructure modules following the antigravity pattern: standalone 
 | ~~Telegram AI chat~~ | ~~Bot wired to forge chat API~~ | ~~Medium~~ | DONE |
 | ~~Frontend test coverage~~ | ~~249/249 tests passing~~ | ~~Medium~~ | DONE |
 | ~~Local CI pipeline~~ | ~~`scripts/ci-local.sh` + pre-push hook~~ | ~~High~~ | DONE |
+| ~~Hawkeye monitor bot~~ | ~~27-event real-time dashboard (CLI + Telegram)~~ | ~~High~~ | DONE |
 | @nivo/heatmap integration | Correlation matrix + monthly returns heatmap | Low | PENDING |
 | Production deployment guide | Docker Swarm / K8s manifests, TLS, secrets management | Medium | PENDING |
 | Storybook component catalog | Visual testing for 25+ shadcn components + trading widgets | Low | PENDING |
