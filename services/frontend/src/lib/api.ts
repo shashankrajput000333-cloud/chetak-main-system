@@ -252,6 +252,12 @@ export const simulationApi = {
     api.get<Array<Record<string, unknown>>>("/paper-trading/sessions"),
   runScan: (data: Record<string, unknown>) =>
     api.post<{ results: Array<Record<string, unknown>> }>("/scanner/run", data),
+  runPortfolioBacktest: (data: Record<string, unknown>) =>
+    api.post("/backtest/portfolio", data),
+  runStressTest: (data: Record<string, unknown>) =>
+    api.post("/backtest/stress", data),
+  runMlBacktest: (data: Record<string, unknown>) =>
+    api.post("/backtest/ml", data),
 };
 
 export const intelligenceApi = {
