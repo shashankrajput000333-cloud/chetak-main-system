@@ -6,7 +6,7 @@
 
 ```bash
 uvicorn src.main:app --reload --port 8000
-pytest tests/ -v                    # 421 tests expected
+pytest tests/ -v                    # 436 tests expected
 ruff check src/ tests/
 ```
 
@@ -70,6 +70,12 @@ All 4 adapters in `oms/execution/adapters/` implement the `BrokerExecutionBase` 
 - **Auth flow**: `core/broker_auth.py:FyersAuthFlow` -- manual OAuth code exchange only. `refresh_token()` is `NotImplementedError`
 - **NO auto-login in backend** -- unlike feed processor (scout), forge does NOT have TOTP auto-login. The backend requires a pre-generated `FYERS_ACCESS_TOKEN` in `.env` OR relies on scout's auto-generated token being shared
 - **Token sharing**: Scout auto-generates tokens and shares via IdentityService (Redis DB 2). Forge reads at startup + subscribes to `identity:token_refreshed` pub/sub. See root `CLAUDE.md` IdentityService section.
+
+### Intelligence Center API (`api/v1/endpoints/intelligence.py`)
+- **6 endpoints** at `/api/v1/intelligence/`: leaderboard, allocation, ml-comparison, autopilot-log, override, config
+- **Redis reads**: `autopilot:snapshot:{date}` + `autopilot:log:*` from DB 3, `ml:model:*:meta` from DB 4, `autopilot:config` from DB 3
+- **Override**: POST sets 24h TTL override key in Redis DB 3, publishes `config:strategy_updated`
+- **Auth**: All endpoints require `get_current_user` (JWT)
 
 ## Gotchas
 

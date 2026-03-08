@@ -134,6 +134,23 @@ mypy services/backend/src/
 
 # Doc lint (naming, paths, sprawl detection)
 bash scripts/doc-lint.sh
+
+# Contract tests (cross-service type boundary verification)
+pytest tests/contract/ -v                          # All contract tests
+
+# Doc auto-sync (generate CLAUDE.md tables from code)
+bash scripts/sync-doc-values.sh                    # Update CLAUDE.md tables in-place
+bash scripts/sync-doc-values.sh --check            # CI mode: exit 1 if stale
+bash scripts/sync-doc-values.sh --counts-only      # Show test counts only
+
+# Deferred work backlog scanner
+bash scripts/deferred-backlog.sh                   # Print aged TODO/FIXME/DEFERRED items
+bash scripts/deferred-backlog.sh --age 14          # Flag items >14 days old
+bash scripts/deferred-backlog.sh --output FILE     # Save markdown report
+
+# Archive deprecation header (idempotent)
+bash scripts/archive-deprecation.sh                # Add headers to AI-generated archive docs
+bash scripts/archive-deprecation.sh --verify       # Check only, don't modify
 ```
 
 ## File Patterns
@@ -234,8 +251,8 @@ bash scripts/doc-lint.sh
 
 | Suite | Expected | Command |
 |-------|----------|---------|
-| Backend (forge) | 424 | `cd services/backend && pytest tests/ -v` |
-| Strategy Engine (brain) | 418 | `cd services/strategy-engine && pytest tests/ -v` |
+| Backend (forge) | 436 | `cd services/backend && pytest tests/ -v` |
+| Strategy Engine (brain) | 434 | `cd services/strategy-engine && pytest tests/ -v` |
 | Feed Processor (scout) | 125 | `cd services/feed-processor && pytest tests/ -v` |
 | Simulation (arena) | 106 | `cd services/simulation && pytest tests/ -v` |
 | Strategies | 270 | `cd packages/chetak-strategies && pytest tests/ -v` |
@@ -248,9 +265,9 @@ bash scripts/doc-lint.sh
 | Analytics Common | 57 | `cd packages/chetak-analytics-common && pytest tests/ -v` |
 | Features | 12 | `cd packages/chetak-features && pytest tests/ -v` |
 | Broker Common | 7 | `cd packages/chetak-broker-common && pytest tests/ -v` |
-| Worker (rider) | 145 | `cd services/worker && pytest tests/ -v` |
-| Frontend (visor) | 467 | `cd services/frontend && npm test` |
-| **Total** | **2,163** | |
+| Worker (rider) | 150 | `cd services/worker && pytest tests/ -v` |
+| Frontend (visor) | 496 | `cd services/frontend && npm test` |
+| **Total** | **2,225** | |
 
 ## Redis Pub/Sub Channels
 
@@ -404,6 +421,7 @@ All documentation MUST use cavalry codenames (ADR-008). Quick reference:
 | [`docs/SYSTEM_PRINCIPLES.md`](docs/SYSTEM_PRINCIPLES.md) | Defense-in-depth, signal pipeline, kill switch, lifecycle, QCLAW |
 | [`docs/QUANT_FINANCE_REFERENCE.md`](docs/QUANT_FINANCE_REFERENCE.md) | Position sizing, risk math, PnL formulas, Indian market constants |
 | [`docs/VERIFICATION_FRAMEWORK.md`](docs/VERIFICATION_FRAMEWORK.md) | Invariants, verification commands, checklists |
+| [`docs/ARCHITECTURE_DIAGRAMS.md`](docs/ARCHITECTURE_DIAGRAMS.md) | 21 Mermaid diagrams — all platform flows end-to-end |
 | `services/*/README.md` | Per-service agent landing pages (architecture, modules, patterns) |
 | `services/*/CLAUDE.md` | Per-service gotchas, patterns, and module notes |
 | `docs/design/IMPLEMENTATION_STATUS.md` | Current implementation status |
@@ -422,7 +440,7 @@ All documentation MUST use cavalry codenames (ADR-008). Quick reference:
 | Add risk check | `packages/chetak-risk-common/checks.py` + `@register_risk_check` |
 | Add Celery task | `services/worker/src/tasks/` + beat schedule in `celery_app.py` |
 | Modify tick pipeline | `processor.py` → `dispatcher.py` → `grpc_service.py` (scout) |
-| First-run setup | `scripts/bootstrap.sh` — seeds admin password, 19 strategies, 11 instruments, market data, Redis mappings |
+| First-run setup | `scripts/bootstrap.sh` — seeds admin password, 19 strategies, Nifty 200 instruments (202 from JSON), market data, Redis mappings |
 | Modify daily lifecycle | `lifecycle/daily_orchestrator.py` (brain) — phases call engine internals; `_kafka_producer` set by `main.py` |
 | Modify kill switch | `oms/guards/kill_switch.py` (Logic) + `oms/adapters/kill_switch_sync.py` (OMS) + `communication/kill_switch_sync.py` (engine) + `chetak_models/kill_switch.py` (shared) |
 | Add options strategy | `packages/chetak-strategies/options.py` (base) + `builtin/` + `@register_strategy` |
