@@ -80,7 +80,7 @@ export default function AllocationChart() {
                     <Cell key={i} fill={COLORS[i % COLORS.length]} />
                   ))}
                 </Pie>
-                <Tooltip formatter={(v: number) => formatINR(v)} />
+                <Tooltip formatter={(v) => formatINR(Number(v))} />
                 <Legend />
               </PieChart>
             </ResponsiveContainer>
