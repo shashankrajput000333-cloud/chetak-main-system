@@ -68,6 +68,7 @@ class TickEvaluationService:
         sector_rotation: SectorRotationDetector | None = None,
         regime_publisher: RegimeStatePublisher | None = None,
         mwcb_monitor: MWCBMonitor | None = None,
+        daily_ohlc_provider=None,
     ) -> None:
         self._strategies = strategies
         self._strategy_states = strategy_states
@@ -91,6 +92,7 @@ class TickEvaluationService:
         self._sector_rotation = sector_rotation
         self._regime_publisher = regime_publisher
         self._mwcb_monitor = mwcb_monitor
+        self._daily_ohlc_provider = daily_ohlc_provider
         self._sector_phases: dict[str, str] = {}
 
     async def _publish_daily_pnl(self) -> None:
@@ -303,6 +305,10 @@ class TickEvaluationService:
             strategy._indicator_state = shared_indicators
             strategy._current_regime = current_regime
             strategy._current_sector_phase = self._sector_phases.get(tick.symbol)
+
+            # Inject previous-day OHLC for daily-data strategies
+            if self._daily_ohlc_provider is not None:
+                strategy._daily_ohlc = self._daily_ohlc_provider.get(tick.symbol)
 
             # Regime-aware parameter adjustment
             try:

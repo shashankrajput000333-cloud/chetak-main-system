@@ -293,6 +293,15 @@ class DailyOrchestrator:
                 db_configs = await db_reader.load_strategies()
                 await self._sync_strategies(db_configs)
 
+                # 8b. Load previous-day OHLC for daily-data strategies
+                try:
+                    all_syms = list({s for cfg in db_configs for s in cfg.symbols})
+                    engine._daily_ohlc_provider.reset()
+                    await engine._daily_ohlc_provider.load(db_reader._pool, all_syms)
+                    logger.info("DailyOHLC loaded for %d symbols", len(all_syms))
+                except Exception:
+                    logger.exception("PRE-MARKET: DailyOHLC load failed -- gap/pivot strategies degrade gracefully")
+
                 # 9. Reload risk policies
                 policies = await db_reader.load_risk_policies()
                 for policy in policies:
@@ -620,6 +629,12 @@ class DailyOrchestrator:
 
         # 2. Clear shared indicator buffers (will be re-warmed at pre-open)
         engine._shared_indicators.reset()
+
+        # 3. Clear daily OHLC cache
+        try:
+            engine._daily_ohlc_provider.reset()
+        except Exception:
+            logger.exception("OVERNIGHT: DailyOHLC reset failed")
 
         logger.info("OVERNIGHT complete")
 

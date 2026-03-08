@@ -34,6 +34,7 @@ from .communication.order_publisher import OrderPublisher
 from .communication.order_transport import PubSubTransport, StreamTransport
 from .communication.position_reporter import PositionReporter
 from .config import EngineConfig
+from .data.daily_ohlc_provider import DailyOHLCProvider
 from .data.fundamental_provider import FundamentalDataProvider
 from .lifecycle.health_monitor import HealthConfig, HealthMonitor
 from .metrics import (
@@ -147,6 +148,9 @@ class StrategyExecutionEngine:
         self._fundamental_provider = FundamentalDataProvider(
             base_url="http://forge:8000",
         )
+
+        # Previous-day OHLC for daily-data strategies (gap_and_go, pivot_bounce)
+        self._daily_ohlc_provider = DailyOHLCProvider()
 
         # Kafka event producer (set by main.py after creation)
         self._kafka_producer: KafkaEventProducer | None = None
@@ -284,6 +288,7 @@ class StrategyExecutionEngine:
             sector_rotation=self._sector_rotation,
             regime_publisher=self._regime_publisher,
             mwcb_monitor=self._mwcb_monitor,
+            daily_ohlc_provider=self._daily_ohlc_provider,
         )
 
         self._fill_service = FillProcessingService(

@@ -10,8 +10,8 @@
 # Steps performed:
 #   1. Check Docker prerequisites (vault, pulse, forge containers)
 #   2. Set admin password (bcrypt hash via forge container)
-#   3. Seed 8 strategies into DB
-#   4. Seed 8 instruments into DB
+#   3. Seed 19 strategies into DB
+#   4. Seed 11 instruments into DB
 #   5. Seed synthetic market data (30 days OHLCV)
 #   6. Seed Redis symbol-broker mappings
 #   7. Verify everything
@@ -140,7 +140,7 @@ ok "Admin password set (user: admin)"
 # =================================================================
 # Step 3: Seed strategies
 # =================================================================
-step 3 "Seeding strategies (8 types)"
+step 3 "Seeding strategies (19 types)"
 
 psql_batch "
 INSERT INTO strategies (strategy_id, strategy_type, name, parameters, is_active) VALUES
@@ -167,7 +167,40 @@ INSERT INTO strategies (strategy_id, strategy_type, name, parameters, is_active)
     TRUE),
   ('stochastic-scalper-1',  'stochastic_scalper', 'Stochastic Scalper',
     '{\"symbols\":[\"NSE:NIFTYBANK\"],\"k_period\":14,\"d_period\":3,\"risk_budget\":50000}',
-    TRUE)
+    TRUE),
+  ('bollinger-breakout-1',  'bollinger_breakout', 'Bollinger Breakout',
+    '{\"symbols\":[\"NSE:RELIANCE\",\"NSE:TCS\"],\"period\":20,\"std_dev\":2.0,\"risk_budget\":50000}',
+    TRUE),
+  ('rsi-adx-trend-1',      'rsi_adx_trend',      'RSI ADX Trend',
+    '{\"symbols\":[\"NSE:HDFCBANK\",\"NSE:INFY\"],\"rsi_period\":14,\"adx_period\":14,\"risk_budget\":50000}',
+    TRUE),
+  ('vwap-momentum-1',      'vwap_momentum',       'VWAP Momentum',
+    '{\"symbols\":[\"NSE:SBIN\",\"NSE:RELIANCE\"],\"risk_budget\":50000}',
+    TRUE),
+  ('orb-1',                 'opening_range_breakout', 'Opening Range Breakout',
+    '{\"symbols\":[\"NSE:RELIANCE\",\"NSE:HDFCBANK\",\"NSE:TCS\"],\"range_minutes\":15,\"risk_budget\":50000}',
+    TRUE),
+  ('volume-breakout-1',    'volume_breakout',     'Volume Breakout',
+    '{\"symbols\":[\"NSE:RELIANCE\",\"NSE:TCS\"],\"lookback\":20,\"volume_ratio\":2.0,\"risk_budget\":50000}',
+    TRUE),
+  ('gap-and-go-1',         'gap_and_go',          'Gap and Go',
+    '{\"symbols\":[\"NSE:RELIANCE\",\"NSE:HDFCBANK\"],\"min_gap_pct\":1.0,\"risk_budget\":50000}',
+    TRUE),
+  ('pivot-bounce-1',       'pivot_bounce',        'Pivot Bounce',
+    '{\"symbols\":[\"NSE:SBIN\",\"NSE:ICICIBANK\"],\"proximity_pct\":0.3,\"risk_budget\":50000}',
+    TRUE),
+  ('mtf-confluence-1',     'mtf_confluence',      'MTF Confluence',
+    '{\"symbols\":[\"NSE:RELIANCE\",\"NSE:TCS\"],\"risk_budget\":50000}',
+    TRUE),
+  ('obv-divergence-1',     'obv_divergence',      'OBV Divergence',
+    '{\"symbols\":[\"NSE:HDFCBANK\",\"NSE:INFY\"],\"lookback\":20,\"risk_budget\":50000}',
+    TRUE),
+  ('chartink-momentum-1',  'chartink_momentum',   'Chartink Momentum',
+    '{\"symbols\":[\"NSE:RELIANCE\",\"NSE:TCS\",\"NSE:HDFCBANK\"],\"volume_threshold\":1.5,\"risk_budget\":50000}',
+    TRUE),
+  ('pair-trading-1',       'pair_trading',        'Pair Trading',
+    '{\"symbols\":[\"NSE:HDFCBANK\",\"NSE:ICICIBANK\",\"NSE:TCS\",\"NSE:INFY\",\"NSE:SBIN\",\"NSE:KOTAKBANK\",\"NSE:WIPRO\",\"NSE:HCLTECH\"],\"pairs\":[[\"NSE:HDFCBANK\",\"NSE:ICICIBANK\"],[\"NSE:SBIN\",\"NSE:KOTAKBANK\"],[\"NSE:TCS\",\"NSE:INFY\"],[\"NSE:WIPRO\",\"NSE:HCLTECH\"]],\"z_entry\":2.0,\"z_stop\":3.0,\"lookback\":20,\"risk_budget\":50000}',
+    FALSE)
 ON CONFLICT (strategy_id) DO NOTHING;
 "
 
@@ -178,7 +211,7 @@ ok "Strategies: $ACTIVE active / $TOTAL total"
 # =================================================================
 # Step 4: Seed instruments
 # =================================================================
-step 4 "Seeding instruments (8 equities)"
+step 4 "Seeding instruments (11 equities)"
 
 # instruments unique constraint includes nullable columns (expiry_date, strike_price,
 # option_type) which are NULL for equities. PostgreSQL treats NULLs as distinct in
@@ -194,7 +227,10 @@ FROM (VALUES
   ('NSE:TCS',       'NSE', 'EQ',   1, '0.05', 'IT'),
   ('NSE:INFY',      'NSE', 'EQ',   1, '0.05', 'IT'),
   ('NSE:SBIN',      'NSE', 'EQ',   1, '0.05', 'Banking'),
-  ('NSE:ICICIBANK', 'NSE', 'EQ',   1, '0.05', 'Banking')
+  ('NSE:ICICIBANK', 'NSE', 'EQ',   1, '0.05', 'Banking'),
+  ('NSE:KOTAKBANK', 'NSE', 'EQ',   1, '0.05', 'Banking'),
+  ('NSE:WIPRO',     'NSE', 'EQ',   1, '0.05', 'IT'),
+  ('NSE:HCLTECH',   'NSE', 'EQ',   1, '0.05', 'IT')
 ) AS v(symbol, exchange, segment, lot_size, tick_size, sector)
 WHERE NOT EXISTS (
   SELECT 1 FROM instruments i
@@ -251,6 +287,9 @@ else
   docker exec "$REDIS_CONTAINER" redis-cli -n 2 HSET symbol:NSE:INFY       primary zerodha secondary fyers   > /dev/null
   docker exec "$REDIS_CONTAINER" redis-cli -n 2 HSET symbol:NSE:SBIN       primary zerodha secondary fyers   > /dev/null
   docker exec "$REDIS_CONTAINER" redis-cli -n 2 HSET symbol:NSE:ICICIBANK  primary zerodha secondary fyers   > /dev/null
+  docker exec "$REDIS_CONTAINER" redis-cli -n 2 HSET symbol:NSE:KOTAKBANK  primary zerodha secondary fyers   > /dev/null
+  docker exec "$REDIS_CONTAINER" redis-cli -n 2 HSET symbol:NSE:WIPRO      primary zerodha secondary fyers   > /dev/null
+  docker exec "$REDIS_CONTAINER" redis-cli -n 2 HSET symbol:NSE:HCLTECH    primary zerodha secondary fyers   > /dev/null
 
   # Strategy configs
   docker exec "$REDIS_CONTAINER" redis-cli -n 2 HSET strategy:ema-crossover \

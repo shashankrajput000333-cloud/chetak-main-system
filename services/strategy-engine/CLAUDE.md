@@ -6,7 +6,7 @@
 
 ```bash
 python -m src.main                  # Start engine
-pytest tests/ -v                    # 369 tests expected
+pytest tests/ -v                    # 418 tests expected
 ruff check src/ tests/
 ```
 
@@ -179,3 +179,4 @@ Available DI deps: `model_server` (ML inference), `fundamental_provider` (compan
 - **Tracing configured in main.py only**: `configure_tracing()` is called once in `main.py:_run()` with a conditional `if otlp_endpoint`. `engine.py` does NOT call `configure_tracing()`. Do not add duplicate tracing setup.
 - **`killswitch:strategy` listener wired**: Brain subscribes to `killswitch:strategy` (DB 2) via `KillSwitchSync.start_strategy_listener()`. Forge publishes halt/resume from API. Global kill switch remains on `killswitch:state` (DB 5).
 - **MWCB opening price dual source**: `_market_open()` reads NIFTY LTP from Redis DB 1 (`ticks:NSE:NIFTY50-INDEX`). First-tick fallback in `tick_evaluation.py` sets opening price from first NIFTY tick (excludes BANKNIFTY). Both paths call `mwcb_monitor.set_opening_price()`.
+- **DailyOHLCProvider** (`data/daily_ohlc_provider.py`): Loads previous-day `ohlcv_daily` into in-memory cache. Injected per-tick as `strategy._daily_ohlc` via `tick_evaluation.py`. Load: `_pre_market()` step 8b (reuses DB pool) + `main.py` startup (for mid-day restarts). Reset: `_overnight()`. Strategies `gap_and_go` and `pivot_bounce` depend on this — they return `None` from `on_tick()` if `_daily_ohlc` is unset.

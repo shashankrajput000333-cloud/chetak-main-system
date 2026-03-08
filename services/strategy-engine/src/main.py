@@ -207,6 +207,18 @@ async def _run(config: EngineConfig) -> None:
         except Exception:
             logger.warning("Strategy warm-up failed -- starting cold")
 
+        # ── Load previous-day OHLC for daily-data strategies ──────────
+        try:
+            import asyncpg as _apg
+            _pool = await _apg.create_pool(config.database_url, min_size=1, max_size=2, command_timeout=15)
+            try:
+                all_syms = list({s for cfg in engine._strategy_configs.values() for s in cfg.symbols})
+                await engine._daily_ohlc_provider.load(_pool, all_syms)
+            finally:
+                await _pool.close()
+        except Exception:
+            logger.warning("DailyOHLC initial load failed -- gap/pivot skip signals until next pre-market")
+
         # ── Start consuming ticks from Pod 4 ──────────────────────────
         all_symbols: list[str] = []
         for cfg in engine._strategy_configs.values():
