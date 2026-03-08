@@ -23,6 +23,7 @@ import {
   Plug,
   FileText,
   ScrollText,
+  Brain,
   BrainCircuit,
   BookOpen,
   MessageSquareMore,
@@ -56,6 +57,7 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       { icon: LineChart, label: "Strategies", path: "/strategies" },
       { icon: Radio, label: "Orchestrator", path: "/orchestrator" },
+      { icon: Brain, label: "Intelligence", path: "/intelligence" },
     ],
   },
   {

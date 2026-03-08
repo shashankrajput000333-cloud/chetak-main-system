@@ -253,3 +253,16 @@ export const simulationApi = {
   runScan: (data: Record<string, unknown>) =>
     api.post<{ results: Array<Record<string, unknown>> }>("/scanner/run", data),
 };
+
+export const intelligenceApi = {
+  getLeaderboard: () => api.get("/intelligence/leaderboard"),
+  getAllocation: () => api.get("/intelligence/allocation"),
+  getMlComparison: () => api.get("/intelligence/ml-comparison"),
+  getAutopilotLog: (page = 1, limit = 50) =>
+    api.get(`/intelligence/autopilot-log?page=${page}&limit=${limit}`),
+  override: (data: { strategy_type: string; symbol: string; active: boolean }) =>
+    api.post("/intelligence/override", data),
+  getConfig: () => api.get("/intelligence/config"),
+  updateConfig: (data: Record<string, unknown>) =>
+    api.put("/intelligence/config", data),
+};

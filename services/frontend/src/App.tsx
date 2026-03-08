@@ -41,6 +41,9 @@ const AuditPage = lazy(() => import("@/pages/audit/AuditPage"));
 const MlDashboardPage = lazy(() => import("@/pages/ml/MlDashboardPage"));
 const JournalPage = lazy(() => import("@/pages/journal/JournalPage"));
 const ChatPage = lazy(() => import("@/pages/chat/ChatPage"));
+const IntelligenceCenterPage = lazy(
+  () => import("@/pages/intelligence/IntelligenceCenterPage"),
+);
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -254,6 +257,14 @@ export default function App() {
                   element={
                     <RequireRole roles={["admin", "trader"]}>
                       <ChatPage />
+                    </RequireRole>
+                  }
+                />
+                <Route
+                  path="intelligence"
+                  element={
+                    <RequireRole roles={["admin", "trader"]}>
+                      <IntelligenceCenterPage />
                     </RequireRole>
                   }
                 />
