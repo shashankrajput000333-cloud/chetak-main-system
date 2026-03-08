@@ -237,6 +237,9 @@ class QuoteValidator:
             QUOTE_ERRORS_TOTAL.labels(error_type="broker_quote_failed").inc()
             return
 
+        if not quotes:
+            return
+
         QUOTE_CYCLES_TOTAL.inc()
         corrections = self._detect_divergences(quotes)
         if corrections:
