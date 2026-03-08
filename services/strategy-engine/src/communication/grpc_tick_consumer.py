@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from datetime import datetime, timedelta, timezone
 
 import grpc
 
@@ -240,12 +241,25 @@ class GrpcTickConsumer:
                 if not self._reconnect_event.is_set():
                     backoff = min(backoff * 2, self._max_reconnect_delay)
 
+    @staticmethod
+    def _is_market_hours() -> bool:
+        """Check if current time is within NSE market hours (09:10-15:35 IST, weekdays)."""
+        _IST = timezone(timedelta(hours=5, minutes=30))
+        now = datetime.now(_IST)
+        if now.weekday() >= 5:  # Saturday/Sunday
+            return False
+        t = now.hour * 60 + now.minute
+        return 550 <= t <= 935  # 09:10 to 15:35
+
     async def _heartbeat_watchdog(self) -> None:
         """Detect silent feed failures and trigger reconnect.
 
         If no ticks are received within ``heartbeat_timeout_ms`` while the
         stream is active, this indicates a silent feed failure (network issue,
         frozen broker websocket, etc). Triggers a reconnect to recover.
+
+        Suppresses reconnect attempts outside NSE market hours to avoid
+        futile reconnect spam when no ticks are expected.
         """
         while not self._shutdown.is_set():
             try:
@@ -255,6 +269,10 @@ class GrpcTickConsumer:
                 if self._last_tick_time > 0:
                     silence = time.monotonic() - self._last_tick_time
                     if silence > self._heartbeat_timeout_s * 10:  # 5s at default
+                        if not self._is_market_hours():
+                            # Outside market hours — sleep longer, don't reconnect
+                            await asyncio.sleep(60)
+                            continue
                         logger.warning(
                             "SILENT FEED FAILURE: no ticks for %.1fs, triggering reconnect",
                             silence,
