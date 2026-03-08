@@ -121,7 +121,7 @@ class StateStore:
   - `ml:pipeline:status` — champion change → Event 13, penalty thresholds → Event 14
   - `ml:drift:__global__` — severity changes → Event 11, penalty crossings → Event 14
   - `ml:inferences:*` — LINDEX 0, compare timestamp → Event 12, regime_penalty < 0.75 → Event 24
-  - `ml:sector_phase:*` — phase changes → Event 25
+  - `regime:sector:*` — phase changes → Event 25
   - `engine:positions:snapshot` (DB 5) — cache for portfolio enrichment
   - `perf:*:YYYY-MM-DD` (DB 2) — cache for leaderboard enrichment
 - All comparisons use StateStore for persistence
