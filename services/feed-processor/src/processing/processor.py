@@ -44,6 +44,7 @@ from ..metrics import (
 from ..models import NormalizedTick
 from .codec import BinaryTickCodec
 from .dispatcher import TieredDispatcher
+from .quote_validator import QuoteValidator
 
 logger = logging.getLogger(__name__)
 
@@ -98,6 +99,9 @@ class OptimizedFeedProcessor:
 
         # Background tasks (gap recovery etc.) -- tracked for shutdown cancellation
         self._background_tasks: set[asyncio.Task] = set()
+
+        # Quote validator (initialised in start())
+        self._quote_validator: QuoteValidator | None = None
 
         # Control
         self._shutdown_event = asyncio.Event()
@@ -185,6 +189,19 @@ class OptimizedFeedProcessor:
         regime_task = asyncio.create_task(self._poll_regime_state())
         self._background_tasks.add(regime_task)
         regime_task.add_done_callback(self._background_tasks.discard)
+
+        # 8. QuoteValidator -- correction ticks from broker REST quotes
+        if self._broker_mgr is not None and self._dispatcher is not None:
+            primary_adapter = self._broker_mgr.get_primary_adapter()
+            if primary_adapter is not None:
+                self._quote_validator = QuoteValidator(
+                    dispatcher=self._dispatcher,
+                    redis_manager=self._redis_manager,
+                    broker_adapter=primary_adapter,
+                )
+                qv_task = asyncio.create_task(self._quote_validator.run())
+                self._background_tasks.add(qv_task)
+                qv_task.add_done_callback(self._background_tasks.discard)
 
         self._started = True
         logger.info("Feed Processor started (all components ready)")
@@ -414,6 +431,8 @@ class OptimizedFeedProcessor:
         try:
             await self._dispatcher.dispatch(tick)
             TICKS_PROCESSED.labels(broker=tick.broker).inc()
+            if self._quote_validator is not None:
+                self._quote_validator.update_last_price(tick.symbol, tick.price, tick.volume)
         except Exception as exc:
             logger.error("Dispatch error for %s: %s", symbol, exc)
             await self._send_to_dlq(tick, exc)

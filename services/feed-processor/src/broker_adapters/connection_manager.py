@@ -257,6 +257,14 @@ class BrokerConnectionManager:
             if adapter.is_connected()
         ]
 
+    def get_primary_adapter(self) -> BrokerAdapterBase | None:
+        """Return the first connected adapter, or first adapter if none connected."""
+        for adapter in self._adapters.values():
+            if adapter.is_connected():
+                return adapter
+        # Fallback: return first adapter even if not yet connected
+        return next(iter(self._adapters.values()), None)
+
     # ── IdentityService helpers ──────────────────────────────────────────
 
     @staticmethod
