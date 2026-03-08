@@ -1,0 +1,398 @@
+"""AutoPilotTask — daily strategy rotation via StrategyAllocator.
+
+Schedule: 17:30 IST daily (after auto_backtest at 17:00)
+Flow:
+  1. Read Nifty 200 symbols from JSON
+  2. Read backtest results from Redis (written by auto_backtest at 17:00)
+  3. Read live PerformanceStore data from Redis
+  4. Compute allocations via StrategyAllocator
+  5. Store snapshot + log to Redis
+  6. Apply changed allocations to DB
+  7. Publish config:strategy_updated for changed strategies
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import math
+import os
+from dataclasses import asdict, dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+
+logger = logging.getLogger(__name__)
+
+
+# ── Lightweight copy of StrategyAllocator types (avoid cross-service import) ──
+
+
+@dataclass(frozen=True, slots=True)
+class StrategyScore:
+    strategy_type: str
+    symbol: str
+    sharpe_20d: float
+    sharpe_backtest: float
+    pnl_20d: float
+    win_rate_20d: float
+    consecutive_losses: int
+    correlation_penalty: float
+    regime_affinity: float
+
+
+@dataclass(frozen=True, slots=True)
+class AllocationDecision:
+    strategy_type: str
+    symbol: str
+    allocation: float
+    blended_sharpe: float
+    active: bool
+    reason: str
+
+
+_MANUAL_ONLY = frozenset({"pair_trading"})
+
+
+def _compute_autopilot_allocations(
+    *,
+    backtest_results: dict[tuple[str, str], dict],
+    live_perf: dict[tuple[str, str], dict],
+    risk_budget: float,
+    min_sharpe: float = 0.3,
+    active_ml_symbols: set[str] | None = None,
+) -> list[AllocationDecision]:
+    """Transform backtest + live data into allocation decisions."""
+    scores: list[StrategyScore] = []
+
+    for (strategy_type, symbol), bt in backtest_results.items():
+        live = live_perf.get((strategy_type, symbol), {})
+        scores.append(StrategyScore(
+            strategy_type=strategy_type,
+            symbol=symbol,
+            sharpe_20d=live.get("sharpe", bt.get("sharpe_ratio", 0.0)),
+            sharpe_backtest=bt.get("sharpe_ratio", 0.0),
+            pnl_20d=live.get("pnl", 0.0),
+            win_rate_20d=live.get("win_rate", bt.get("win_rate", 0.0)),
+            consecutive_losses=live.get("consecutive_losses", 0),
+            correlation_penalty=live.get("correlation_penalty", 1.0),
+            regime_affinity=live.get("regime_affinity", 1.0),
+        ))
+
+    return _allocate(
+        scores,
+        risk_budget=risk_budget,
+        min_sharpe=min_sharpe,
+        active_ml_symbols=active_ml_symbols,
+    )
+
+
+def _allocate(
+    scores: list[StrategyScore],
+    *,
+    risk_budget: float,
+    min_sharpe: float = 0.3,
+    max_single_pct: float = 0.30,
+    max_type_pct: float = 0.50,
+    active_ml_symbols: set[str] | None = None,
+) -> list[AllocationDecision]:
+    """Pure-function allocator (same algorithm as StrategyAllocator)."""
+    if not scores:
+        return []
+
+    ml_symbols = active_ml_symbols or set()
+    candidates: list[tuple[StrategyScore, float, str]] = []
+
+    for s in scores:
+        if s.consecutive_losses >= 3:
+            candidates.append((s, 0.0, "emergency_disable"))
+            continue
+        if s.strategy_type in _MANUAL_ONLY:
+            candidates.append((s, 0.0, "manual_only"))
+            continue
+        if s.strategy_type == "ml_signal" and s.symbol not in ml_symbols:
+            candidates.append((s, 0.0, "no_ml_model"))
+            continue
+        if math.isnan(s.sharpe_20d) or math.isnan(s.sharpe_backtest):
+            candidates.append((s, 0.0, "insufficient_data"))
+            continue
+        blended = 0.6 * s.sharpe_20d + 0.4 * s.sharpe_backtest
+        if blended < min_sharpe:
+            candidates.append((s, blended, "low_sharpe"))
+            continue
+        candidates.append((s, blended, "active"))
+
+    active = [(s, b) for s, b, r in candidates if r == "active"]
+    inactive = [(s, b, r) for s, b, r in candidates if r != "active"]
+
+    if not active:
+        return [
+            AllocationDecision(s.strategy_type, s.symbol, 0.0, b, False, r)
+            for s, b, r in candidates
+        ]
+
+    max_blended = max(b for _, b in active)
+    fractions = []
+    for s, b in active:
+        frac = 0.5 * (b / max_blended) if max_blended > 0 else 0.0
+        frac *= s.correlation_penalty
+        fractions.append(frac)
+
+    total_frac = sum(fractions) or 1.0
+    max_alloc = risk_budget * max_single_pct
+    raw_allocs = [risk_budget * f / total_frac for f in fractions]
+    capped = [min(a, max_alloc) for a in raw_allocs]
+
+    type_totals: dict[str, float] = {}
+    for (s, _), alloc in zip(active, capped):
+        type_totals[s.strategy_type] = type_totals.get(s.strategy_type, 0) + alloc
+    type_cap = risk_budget * max_type_pct
+    type_scale = {
+        st: min(1.0, type_cap / t) if t > 0 else 1.0
+        for st, t in type_totals.items()
+    }
+
+    final = [
+        a * type_scale.get(s.strategy_type, 1.0) for (s, _), a in zip(active, capped)
+    ]
+    final_total = sum(final) or 1.0
+    final = [a * risk_budget / final_total for a in final]
+
+    results = [
+        AllocationDecision(
+            s.strategy_type, s.symbol, round(a, 2), round(b, 4), True, "promoted",
+        )
+        for (s, b), a in zip(active, final)
+    ]
+    results.extend(
+        AllocationDecision(s.strategy_type, s.symbol, 0.0, round(b, 4), False, r)
+        for s, b, r in inactive
+    )
+    results.sort(key=lambda r: (-r.allocation, r.strategy_type, r.symbol))
+    return results
+
+
+async def _store_autopilot_snapshot(
+    redis_conn: object,
+    decisions: list[AllocationDecision],
+    date_str: str,
+) -> None:
+    """Store allocation snapshot in Redis DB 3 with 30-day TTL."""
+    payload = json.dumps([asdict(d) for d in decisions])
+    await redis_conn.set(f"autopilot:snapshot:{date_str}", payload, ex=30 * 86400)  # type: ignore[union-attr]
+
+
+async def _store_autopilot_log(
+    redis_conn: object,
+    decisions: list[AllocationDecision],
+    date_str: str,
+) -> None:
+    """Store decision log in Redis DB 3 with 30-day TTL."""
+    log_entries = []
+    for d in decisions:
+        action = "Promoted" if d.active else "Disabled"
+        log_entries.append({
+            "timestamp": datetime.now(UTC).isoformat(),
+            "action": action,
+            "strategy_type": d.strategy_type,
+            "symbol": d.symbol,
+            "allocation": d.allocation,
+            "blended_sharpe": d.blended_sharpe,
+            "reason": d.reason,
+        })
+    await redis_conn.set(  # type: ignore[union-attr]
+        f"autopilot:log:{date_str}",
+        json.dumps(log_entries),
+        ex=30 * 86400,
+    )
+
+
+async def _apply_allocations(
+    pool: object,
+    decisions: list[AllocationDecision],
+) -> None:
+    """Update strategies table: is_active + risk_budget in parameters JSONB."""
+    async with pool.acquire() as conn:  # type: ignore[union-attr]
+        for d in decisions:
+            await conn.execute(
+                """
+                UPDATE strategies
+                SET is_active = $1,
+                    parameters = jsonb_set(
+                        COALESCE(parameters, '{}'::jsonb),
+                        '{risk_budget}',
+                        to_jsonb($2::numeric)
+                    ),
+                    updated_at = NOW()
+                WHERE strategy_type = $3
+                  AND parameters->>'symbols' LIKE '%' || $4 || '%'
+                """,
+                d.active,
+                d.allocation,
+                d.strategy_type,
+                d.symbol,
+            )
+
+
+async def _publish_allocation_changes(
+    redis_conn: object,
+    decisions: list[AllocationDecision],
+    current_state: dict,
+) -> None:
+    """Publish config:strategy_updated for strategies that changed."""
+    for d in decisions:
+        key = f"{d.strategy_type}:{d.symbol}"
+        prev = current_state.get(key, {})
+        if prev.get("active") != d.active or prev.get("allocation") != d.allocation:
+            await redis_conn.publish(  # type: ignore[union-attr]
+                "config:strategy_updated",
+                json.dumps({
+                    "strategy_type": d.strategy_type,
+                    "symbol": d.symbol,
+                    "active": d.active,
+                    "allocation": d.allocation,
+                    "reason": d.reason,
+                }),
+            )
+
+
+def _load_nifty200_symbols() -> list[dict]:
+    """Load Nifty 200 symbols from JSON file."""
+    json_path = (
+        Path(__file__).resolve().parents[4] / "scripts" / "nifty200_symbols.json"
+    )
+    if not json_path.exists():
+        logger.warning("nifty200_symbols.json not found at %s", json_path)
+        return []
+    with open(json_path) as f:
+        data = json.load(f)
+    return data.get("indices", []) + data.get("equities", [])
+
+
+# ── Celery task ──────────────────────────────────────────────────────────
+
+try:
+    from src.celery_app import app
+
+    @app.task(name="worker.autopilot_daily", bind=True, max_retries=2)
+    def autopilot_daily(self: object, risk_budget: float = 500_000) -> dict:
+        """Daily auto-pilot: compute allocations and apply changes."""
+        return asyncio.run(_autopilot_daily_async(risk_budget))
+
+except ImportError:
+    pass  # Allow import without celery (for testing helper functions)
+
+
+async def _autopilot_daily_async(risk_budget: float) -> dict:
+    """Async implementation of autopilot daily task."""
+    import aioredis
+
+    date_str = datetime.now(UTC).strftime("%Y-%m-%d")
+    symbols = _load_nifty200_symbols()
+    logger.info("AutoPilot: loaded %d symbols", len(symbols))
+
+    # Connect to Redis DB 3 (cache/sim/instruments)
+    redis_url = os.environ.get("REDIS_URL", "redis://localhost:6379")
+    redis = await aioredis.from_url(f"{redis_url}/3")
+
+    try:
+        # Read backtest results (written by auto_backtest at 17:00)
+        backtest_results: dict[tuple[str, str], dict] = {}
+        for sym_data in symbols:
+            sym = sym_data["symbol"]
+            for strategy_type in [
+                "ema_crossover", "macd_momentum", "supertrend_follow",
+                "momentum_intraday", "mean_reversion", "stochastic_scalper",
+                "breakout_range", "bollinger_breakout", "rsi_adx_trend",
+                "vwap_momentum", "opening_range_breakout", "volume_breakout",
+                "gap_and_go", "pivot_bounce", "mtf_confluence",
+                "obv_divergence", "chartink_momentum", "ml_signal",
+            ]:
+                key = f"backtest:{date_str}:{strategy_type}:{sym}"
+                raw = await redis.get(key)
+                if raw:
+                    try:
+                        backtest_results[(strategy_type, sym)] = json.loads(raw)
+                    except json.JSONDecodeError:
+                        pass
+
+        # Read live performance from Redis DB 2
+        redis2 = await aioredis.from_url(f"{redis_url}/2")
+        live_perf: dict[tuple[str, str], dict] = {}
+        try:
+            keys = await redis2.keys("perf:*:daily_returns")
+            for perf_key in keys:
+                parts = (
+                    perf_key.decode() if isinstance(perf_key, bytes) else perf_key
+                )
+                # perf:{strategy_id}:daily_returns
+                strategy_id = parts.split(":")[1]
+                raw = await redis2.get(
+                    parts.replace(":daily_returns", f":{date_str}"),
+                )
+                if raw:
+                    try:
+                        data = json.loads(raw)
+                        st = data.get("strategy_type", strategy_id)
+                        sym = data.get("symbol", "")
+                        if st and sym:
+                            live_perf[(st, sym)] = data
+                    except json.JSONDecodeError:
+                        pass
+        finally:
+            await redis2.close()
+
+        # Compute allocations
+        decisions = _compute_autopilot_allocations(
+            backtest_results=backtest_results,
+            live_perf=live_perf,
+            risk_budget=risk_budget,
+        )
+
+        if not decisions:
+            logger.warning(
+                "AutoPilot: no strategies scored — keeping current allocation",
+            )
+            return {"status": "no_changes", "date": date_str}
+
+        active_count = sum(1 for d in decisions if d.active)
+        logger.info(
+            "AutoPilot: %d active / %d total strategies",
+            active_count,
+            len(decisions),
+        )
+
+        # Store snapshot + log
+        await _store_autopilot_snapshot(redis, decisions, date_str)
+        await _store_autopilot_log(redis, decisions, date_str)
+
+        # Apply to DB if we have a database URL
+        db_url = os.environ.get("DATABASE_URL")
+        if db_url:
+            try:
+                import asyncpg
+
+                pool = await asyncpg.create_pool(
+                    db_url, min_size=1, max_size=3, command_timeout=30,
+                )
+                try:
+                    await _apply_allocations(pool, decisions)
+                finally:
+                    await pool.close()
+            except Exception:
+                logger.exception(
+                    "AutoPilot: DB apply failed"
+                    " — snapshot saved but strategies not updated",
+                )
+
+        # Publish changes
+        current_state: dict = {}
+        await _publish_allocation_changes(redis, decisions, current_state)
+
+        return {
+            "status": "applied",
+            "date": date_str,
+            "active_count": active_count,
+            "total_count": len(decisions),
+        }
+    finally:
+        await redis.close()

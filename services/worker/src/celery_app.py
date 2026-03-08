@@ -204,6 +204,15 @@ app.conf.update(
             "options": {"queue": "simulation"},
         },
 
+        # ── Auto-Pilot Strategy Rotation ────────────────────────────────────
+        # Auto-pilot: daily at 17:30 IST (after auto-backtest at 17:00)
+        "autopilot-daily": {
+            "task": "worker.autopilot_daily",
+            "schedule": crontab(hour=17, minute=30),
+            "kwargs": {"risk_budget": 500_000},
+            "options": {"queue": "simulation"},
+        },
+
         # ── ML Training Pipeline ──────────────────────────────────────────
         # ML batch training: 16:00 IST daily (after market close + 30min buffer)
         # Fan-out across all configured symbols in parallel via Celery group()
@@ -236,6 +245,7 @@ app.conf.update(
     task_routes={
         "worker.sync_instruments": {"queue": "data"},
         "worker.auto_backtest": {"queue": "simulation"},
+        "worker.autopilot_daily": {"queue": "simulation"},
         "worker.reconcile_orders": {"queue": "orders"},
         "worker.eod_settlement": {"queue": "orders"},
         "worker.aggregate_ohlcv": {"queue": "data"},
