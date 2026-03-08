@@ -231,6 +231,14 @@ app.conf.update(
             "options": {"queue": "notifications"},
         },
 
+        # ── Intra-Day DB Reconciliation ───────────────────────────────────
+        # Tiered OHLCV reconciliation: every 5 min during market hours
+        "reconcile-intraday": {
+            "task": "worker.reconcile_intraday",
+            "schedule": 300.0,  # Every 5 minutes
+            "options": {"queue": "data"},
+        },
+
         # ── Weekly Compliance Report ───────────────────────────────────────
         # SEBI compliance report: Friday 16:00 IST
         "weekly-compliance-report": {
@@ -257,6 +265,7 @@ app.conf.update(
         "worker.detect_data_gaps": {"queue": "data"},
         "worker.apply_corporate_actions": {"queue": "data"},
         "worker.reconcile_candles": {"queue": "data"},
+        "worker.reconcile_intraday": {"queue": "data"},
         "worker.train_model": {"queue": "ml"},
         "worker.train_models_batch": {"queue": "ml"},
         "worker.run_walk_forward": {"queue": "data"},

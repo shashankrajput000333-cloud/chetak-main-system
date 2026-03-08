@@ -14,5 +14,6 @@ from . import (
     ml_tasks,  # noqa: F401
     notification_tasks,  # noqa: F401
     order_tasks,  # noqa: F401
+    reconciliation_tasks,  # noqa: F401
     simulation_tasks,  # noqa: F401
 )
