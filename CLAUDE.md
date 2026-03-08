@@ -268,8 +268,8 @@ bash scripts/archive-deprecation.sh --verify       # Check only, don't modify
 | Broker Common | 7 | `cd packages/chetak-broker-common && pytest tests/ -v` |
 | Worker (rider) | 150 | `cd services/worker && pytest tests/ -v` |
 | Frontend (visor) | 496 | `cd services/frontend && npm test` |
-| Monitor (hawkeye) | 36 | `cd services/monitor && pytest tests/ -v` |
-| **Total** | **2,261** | |
+| Monitor (hawkeye) | 46 | `cd services/monitor && pytest tests/ -v` |
+| **Total** | **2,271** | |
 
 ## Redis Pub/Sub Channels
 

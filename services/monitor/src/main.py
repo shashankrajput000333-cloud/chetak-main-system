@@ -93,7 +93,7 @@ async def main() -> None:
 
     # Wire accumulator
     if telegram is not None:
-        api_reporter.set_accumulator(telegram._accumulator)
+        api_reporter.set_accumulator(telegram.accumulator)
 
     # Start sources
     await redis_sub.start(queue)
@@ -108,7 +108,7 @@ async def main() -> None:
 
     # Send online message
     if telegram is not None:
-        await telegram._send("_Hawkeye monitor online_")
+        await telegram.send_notification("_Hawkeye monitor online_")
 
     # -- Signal handling ----------------------------------------------------
     stop_event = asyncio.Event()

@@ -10,21 +10,13 @@ from src.protocols import Event
 # -- Dispatch rule sets ----------------------------------------------------
 
 _IMMEDIATE_TYPES: frozenset[str] = frozenset({
-    "kill_switch", "error", "heartbeat_lost",
-    "daily_loss_alert", "otr_alert", "margin_alert",
-    "strategy_halt", "strategy_resume",
+    "kill_switch", "strategy_halt", "strategy_resume",
+    "ml_penalty_crossing", "signal_rejected", "ack_rejected",
 })
 
 _DIGEST_TYPES: frozenset[str] = frozenset({
     "portfolio", "strategy_board", "risk_summary",
-    "system_health", "ml_retrain", "pnl_update",
-})
-
-_BATCHED_TYPES: frozenset[str] = frozenset({
-    "signal", "fill", "rejection", "regime_change",
-    "ml_decision", "anomaly", "drift", "correlation_alert",
-    "heartbeat", "connection_status", "token_refresh",
-    "instruments_updated", "config_update",
+    "health", "broker_health", "ml_decision",
 })
 
 _MAX_MSG_LEN = 4000
@@ -76,7 +68,7 @@ class DigestAccumulator:
             self.risk = d
         elif t == "ml_decision":
             self.ml = d
-        elif t == "system_health":
+        elif t == "health":
             self.system = d
         self.recent.append(event)
 
@@ -89,6 +81,16 @@ def _truncate(text: str, limit: int = _MAX_MSG_LEN) -> str:
     return text[: limit - 3] + "..."
 
 
+def _safe_float(val: Any, default: float = 0.0) -> float:
+    """Convert string/int/float to float safely."""
+    if val is None:
+        return default
+    try:
+        return float(val)
+    except (TypeError, ValueError):
+        return default
+
+
 def format_telegram(event: Event) -> str:
     """Markdown-formatted single event for Telegram."""
     d = event["data"]
@@ -99,13 +101,14 @@ def format_telegram(event: Event) -> str:
             return (
                 f"*NEW SIGNAL*\n"
                 f"{d.get('side','?')} {d.get('symbol','?')} qty={d.get('quantity',0)} "
-                f"@ {d.get('price',0):.2f}\n"
+                f"@ {_safe_float(d.get('price')):.2f}\n"
                 f"Strategy: `{d.get('strategy_id','?')}`"
             )
         case "fill":
             return (
                 f"*FILL* {d.get('side','?')} {d.get('symbol','?')} "
-                f"qty={d.get('quantity',0)} @ {d.get('price',0):.2f}\n"
+                f"qty={d.get('fill_qty', d.get('quantity', 0))} "
+                f"@ {_safe_float(d.get('fill_price', d.get('price'))):.2f}\n"
                 f"Order: `{d.get('order_id','?')}`"
             )
         case "kill_switch":
@@ -114,22 +117,16 @@ def format_telegram(event: Event) -> str:
                 f"Source: {d.get('source','?')}\n"
                 f"Reason: {d.get('reason','?')}"
             )
-        case "error":
-            return f"*ERROR* `{d.get('service','?')}`: {d.get('message','?')}"
-        case "heartbeat_lost":
-            return f"*HEARTBEAT LOST* `{d.get('service','?')}`"
-        case "daily_loss_alert":
-            return f"*DAILY LOSS ALERT* {d.get('loss',0):+,.2f}"
-        case "otr_alert":
-            return f"*OTR ALERT* ratio={d.get('ratio',0):.1f}"
-        case "margin_alert":
-            return f"*MARGIN ALERT* used={d.get('used_pct',0):.0f}%"
+        case "ack_rejected":
+            return f"*ORDER REJECTED* `{d.get('order_id','?')}` {d.get('reason', d.get('message', '?'))}"
+        case "signal_rejected":
+            return f"*SIGNAL REJECTED* delta={d.get('delta',0)}"
+        case "ml_penalty_crossing":
+            return f"*ML PENALTY BELOW 0.5* {_safe_float(d.get('old')):.2f} -> {_safe_float(d.get('new')):.2f}"
         case "regime_change":
             return f"*REGIME* {d.get('old','?')} -> {d.get('new','?')}"
         case _:
             return _truncate(f"*{t.upper()}*\n{d}")
-
-    return _truncate(text)  # type: ignore[unreachable]
 
 
 def compose_digest(acc: DigestAccumulator) -> str:
@@ -149,15 +146,19 @@ def compose_digest(acc: DigestAccumulator) -> str:
         sections.append("\n".join(lines))
 
     if acc.risk is not None:
+        var_data = acc.risk.get("var", {})
+        margin_data = acc.risk.get("margin", {})
         sections.append(
-            f"*RISK*\nOTR: {acc.risk.get('otr',0):.1f} | "
-            f"Margin: {acc.risk.get('margin_pct',0):.0f}%"
+            f"*RISK*\nVaR95: {_safe_float(var_data.get('var_95')):+,.0f} | "
+            f"Margin: {_safe_float(margin_data.get('used_pct')):.0f}%"
         )
 
     if acc.system is not None:
+        scout_ok = bool(acc.system.get("scout"))
+        brain_ok = bool(acc.system.get("brain"))
         sections.append(
-            f"*SYSTEM*\nCPU: {acc.system.get('cpu',0):.0f}% | "
-            f"Mem: {acc.system.get('mem',0):.0f}%"
+            f"*SYSTEM*\nScout: {'up' if scout_ok else 'down'} | "
+            f"Brain: {'up' if brain_ok else 'down'}"
         )
 
     if acc.recent:
@@ -207,24 +208,47 @@ class TelegramSink:
             self._accumulator.ingest(event)
             self._batch_buffer.append(format_telegram(event))
 
-    async def _send(self, text: str) -> None:
-        if self._bot is None or not self._limiter.can_send():
-            return
-        await self._bot.send_message(
-            chat_id=self._chat_id,
-            text=_truncate(text),
-            parse_mode="Markdown",
-        )
-        self._limiter.record_send()
+    async def _send(self, text: str, *, force: bool = False) -> bool:
+        """Send a message. Returns True if sent, False if queued/skipped."""
+        if self._bot is None:
+            return False
+        if not force and not self._limiter.can_send():
+            # Queue for next digest cycle instead of dropping
+            self._batch_buffer.append(text)
+            return False
+        try:
+            await self._bot.send_message(
+                chat_id=self._chat_id,
+                text=_truncate(text),
+                parse_mode="Markdown",
+            )
+            self._limiter.record_send()
+            return True
+        except Exception:
+            return False
+
+    async def send_notification(self, text: str) -> None:
+        """Public interface for sending ad-hoc notifications (e.g., online/offline)."""
+        await self._send(text, force=True)
+
+    @property
+    def accumulator(self) -> DigestAccumulator:
+        """Public access for wiring accumulator to API reporter."""
+        return self._accumulator
 
     async def _digest_loop(self) -> None:
         while True:
             await asyncio.sleep(self._digest_interval)
             digest = compose_digest(self._accumulator)
-            await self._send(digest)
-            self._flush_batch()
+            await self._send(digest, force=True)
+            await self._flush_batch()
 
-    def _flush_batch(self) -> None:
+    async def _flush_batch(self) -> None:
+        """Send accumulated batch messages, then clear buffer."""
+        if not self._batch_buffer:
+            return
+        combined = "\n\n".join(self._batch_buffer[-10:])
+        await self._send(combined, force=True)
         self._batch_buffer.clear()
 
     async def close(self) -> None:
@@ -234,7 +258,5 @@ class TelegramSink:
                 await self._digest_task
             except asyncio.CancelledError:
                 pass
-        if self._batch_buffer:
-            combined = "\n".join(self._batch_buffer[-10:])
-            await self._send(combined)
-        await self._send("_Hawkeye monitor offline_")
+        await self._flush_batch()
+        await self._send("_Hawkeye monitor offline_", force=True)

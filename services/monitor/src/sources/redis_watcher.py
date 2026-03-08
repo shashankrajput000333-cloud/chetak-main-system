@@ -14,7 +14,7 @@ logger = logging.getLogger(__name__)
 
 
 class RedisWatcher:
-    """Polls Redis keys for regime, ML pipeline, drift, and sector changes."""
+    """Polls Redis keys for regime, ML pipeline, drift, positions, and sector changes."""
 
     def __init__(
         self,
@@ -26,8 +26,14 @@ class RedisWatcher:
         self._state = state
         self._poll_interval = poll_interval
         self._task: asyncio.Task[None] | None = None
+        self._r2: Any = None  # persistent connection — DB 2 (sessions/engine/ML)
+        self._r5: Any = None  # persistent connection — DB 5 (OMS)
 
     async def start(self, queue: asyncio.Queue[Event]) -> None:
+        import redis.asyncio as aioredis
+
+        self._r2 = aioredis.from_url(self._url, db=2, decode_responses=True)
+        self._r5 = aioredis.from_url(self._url, db=5, decode_responses=True)
         self._task = asyncio.create_task(
             self._poll_loop(queue), name="redis-watcher"
         )
@@ -41,27 +47,26 @@ class RedisWatcher:
             except asyncio.CancelledError:
                 pass
             self._task = None
+        for conn in (self._r2, self._r5):
+            if conn is not None:
+                try:
+                    await conn.aclose()
+                except Exception:
+                    pass
+        self._r2 = self._r5 = None
         logger.info("Redis watcher stopped")
 
     async def _poll_loop(self, queue: asyncio.Queue[Event]) -> None:
-        import redis.asyncio as aioredis
-
         while True:
             try:
-                r2 = aioredis.from_url(self._url, db=2, decode_responses=True)
-                try:
-                    await self._check_regimes(r2, queue)
-                    await self._check_sectors(r2, queue)
-                finally:
-                    await r2.aclose()
-
-                r4 = aioredis.from_url(self._url, db=4, decode_responses=True)
-                try:
-                    await self._check_ml_pipeline(r4, queue)
-                    await self._check_ml_drift(r4, queue)
-                    await self._check_inferences(r4, queue)
-                finally:
-                    await r4.aclose()
+                # DB 2: regime, sectors, ML pipeline/drift/inferences
+                await self._check_regimes(self._r2, queue)
+                await self._check_sectors(self._r2, queue)
+                await self._check_ml_pipeline(self._r2, queue)
+                await self._check_ml_drift(self._r2, queue)
+                await self._check_inferences(self._r2, queue)
+                # DB 5: position snapshots
+                await self._check_positions(self._r5, queue)
             except asyncio.CancelledError:
                 raise
             except Exception:
@@ -120,8 +125,12 @@ class RedisWatcher:
         except Exception:
             return
 
-        # Detect champion model change
-        champion = data.get("champion_model", "")
+        # Detect champion model change (nested: model_server.champion.name)
+        model_server = data.get("model_server", {})
+        champion_info = model_server.get("champion", {}) if isinstance(model_server, dict) else {}
+        champion_name = champion_info.get("name", "") if isinstance(champion_info, dict) else ""
+        champion_ver = champion_info.get("version", "") if isinstance(champion_info, dict) else ""
+        champion = f"{champion_name}:{champion_ver}" if champion_name else ""
         prev_champion = await self._state.get("ml:champion")
         if prev_champion is not None and prev_champion != champion and champion:
             event: Event = {
@@ -237,6 +246,31 @@ class RedisWatcher:
                 await self._state.set(state_key, ts_str)
             if str(cursor) == "0":
                 break
+
+    # -- Position snapshot (DB 5) -------------------------------------------
+
+    async def _check_positions(
+        self, r: Any, queue: asyncio.Queue[Event]
+    ) -> None:
+        raw = await r.get("engine:positions:snapshot")
+        if raw is None:
+            return
+        try:
+            data = orjson.loads(raw)
+        except Exception:
+            return
+        content_hash = hashlib.md5(
+            orjson.dumps(data, option=orjson.OPT_SORT_KEYS)
+        ).hexdigest()
+        prev_hash = await self._state.get("positions:hash")
+        if prev_hash is not None and prev_hash != content_hash:
+            await queue.put({
+                "type": "position_snapshot",
+                "tier": "",
+                "timestamp": time.time(),
+                "data": data,
+            })
+        await self._state.set("positions:hash", content_hash)
 
     # -- Sector phases ------------------------------------------------------
 

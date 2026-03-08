@@ -11,69 +11,81 @@ logger = logging.getLogger(__name__)
 # -- Tier classification ---------------------------------------------------
 
 _TIER_MAP: dict[str, str] = {
-    # RICH — high-value trading events
+    # RICH — high-value trading events (from redis_subscriber)
     "signal": Tier.RICH,
     "fill": Tier.RICH,
-    "rejection": Tier.RICH,
+    "ack_rejected": Tier.RICH,
     "kill_switch": Tier.RICH,
     "strategy_halt": Tier.RICH,
     "strategy_resume": Tier.RICH,
+    # RICH — from redis_watcher
     "regime_change": Tier.RICH,
     "ml_decision": Tier.RICH,
-    "ml_retrain": Tier.RICH,
-    "anomaly": Tier.RICH,
-    "drift": Tier.RICH,
-    "pnl_update": Tier.RICH,
+    "ml_model_swap": Tier.RICH,
+    "ml_penalty_crossing": Tier.RICH,
+    "ml_drift": Tier.RICH,
+    "regime_affinity": Tier.RICH,
+    # RICH — from api_reporter
     "portfolio": Tier.RICH,
     "strategy_board": Tier.RICH,
     "risk_summary": Tier.RICH,
-    "otr_alert": Tier.RICH,
-    "margin_alert": Tier.RICH,
-    "daily_loss_alert": Tier.RICH,
-    "correlation_alert": Tier.RICH,
-    "heartbeat_lost": Tier.RICH,
-    "error": Tier.RICH,
+    "broker_health": Tier.RICH,
+    # RICH — from metrics_scraper
+    "signal_rejected": Tier.RICH,
     # MINIMAL — low-value / housekeeping
-    "heartbeat": Tier.MINIMAL,
-    "connection_status": Tier.MINIMAL,
+    "ack_accepted": Tier.MINIMAL,
+    "eod_cancel": Tier.MINIMAL,
+    "eod_cancel_ack": Tier.MINIMAL,
     "token_refresh": Tier.MINIMAL,
     "instruments_updated": Tier.MINIMAL,
     "config_update": Tier.MINIMAL,
-    "system_health": Tier.MINIMAL,
+    "ml_penalty_recovery": Tier.MINIMAL,
+    "ml_pipeline": Tier.MINIMAL,
+    "sector_phase": Tier.MINIMAL,
+    "position_snapshot": Tier.MINIMAL,
+    "health": Tier.MINIMAL,
+    "sim_status": Tier.MINIMAL,
+    "data_pipeline": Tier.MINIMAL,
+    "signal_pipeline": Tier.MINIMAL,
 }
 
 # -- Telegram dispatch classification -------------------------------------
 
 TELEGRAM_DISPATCH: dict[str, str] = {
+    # immediate — high-urgency alerts
     "kill_switch": "immediate",
-    "error": "immediate",
-    "heartbeat_lost": "immediate",
-    "daily_loss_alert": "immediate",
-    "otr_alert": "immediate",
-    "margin_alert": "immediate",
     "strategy_halt": "immediate",
     "strategy_resume": "immediate",
-    # digest
+    "ml_penalty_crossing": "immediate",
+    "signal_rejected": "immediate",
+    "ack_rejected": "immediate",
+    # digest — included in periodic dashboard
     "portfolio": "digest",
     "strategy_board": "digest",
     "risk_summary": "digest",
-    "system_health": "digest",
-    "ml_retrain": "digest",
-    "pnl_update": "digest",
-    # batched (everything else)
+    "health": "digest",
+    "broker_health": "digest",
+    "ml_decision": "digest",
+    # batched — grouped on digest cycle
     "signal": "batched",
     "fill": "batched",
-    "rejection": "batched",
     "regime_change": "batched",
-    "ml_decision": "batched",
-    "anomaly": "batched",
-    "drift": "batched",
-    "correlation_alert": "batched",
-    "heartbeat": "batched",
-    "connection_status": "batched",
+    "regime_affinity": "batched",
+    "sector_phase": "batched",
+    "ml_model_swap": "batched",
+    "ml_drift": "batched",
+    "ml_penalty_recovery": "batched",
+    "ml_pipeline": "batched",
+    "ack_accepted": "batched",
+    "eod_cancel": "batched",
+    "eod_cancel_ack": "batched",
     "token_refresh": "batched",
     "instruments_updated": "batched",
     "config_update": "batched",
+    "sim_status": "batched",
+    "data_pipeline": "batched",
+    "signal_pipeline": "batched",
+    "position_snapshot": "batched",
 }
 
 

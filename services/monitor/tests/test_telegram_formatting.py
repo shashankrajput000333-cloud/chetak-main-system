@@ -44,11 +44,25 @@ def test_format_telegram_signal() -> None:
     assert "ema-crossover-1" in text
 
 
+def test_format_telegram_fill() -> None:
+    text = format_telegram(_ev("fill", {
+        "side": "BUY", "symbol": "NSE:RELIANCE", "fill_qty": 10,
+        "fill_price": "2848.0", "order_id": "ORD-123",
+    }))
+    assert "FILL" in text
+    assert "2848.00" in text
+
+
 def test_format_telegram_kill_switch() -> None:
     text = format_telegram(_ev("kill_switch", {
         "source": "oms", "reason": "daily_loss",
     }))
     assert "KILL SWITCH" in text
+
+
+def test_format_telegram_signal_rejected() -> None:
+    text = format_telegram(_ev("signal_rejected", {"delta": 2}))
+    assert "SIGNAL REJECTED" in text
 
 
 def test_format_telegram_truncates_long_messages() -> None:
@@ -86,8 +100,8 @@ def test_compose_digest_includes_sections() -> None:
     acc.ingest(_ev("strategy_board", {
         "strategies": [{"id": "ema1", "pnl": 300, "trades": 10}],
     }))
-    acc.ingest(_ev("risk_summary", {"otr": 5.2, "margin_pct": 40}))
-    acc.ingest(_ev("system_health", {"cpu": 32, "mem": 55}))
+    acc.ingest(_ev("risk_summary", {"var": {"var_95": -12500}, "margin": {"used_pct": 40}}))
+    acc.ingest(_ev("health", {"scout": {"status": "ok"}, "brain": {"status": "ok"}}))
 
     digest = compose_digest(acc)
     assert "CHETAK DASHBOARD" in digest

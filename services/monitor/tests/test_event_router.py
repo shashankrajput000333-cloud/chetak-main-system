@@ -23,6 +23,10 @@ def test_classify_tier_config_is_minimal() -> None:
     assert classify_tier("config_update") == Tier.MINIMAL
 
 
+def test_classify_tier_signal_rejected_is_rich() -> None:
+    assert classify_tier("signal_rejected") == Tier.RICH
+
+
 def test_classify_tier_portfolio_is_rich() -> None:
     assert classify_tier("portfolio") == Tier.RICH
 
@@ -43,6 +47,10 @@ def test_telegram_dispatch_portfolio_is_digest() -> None:
 
 def test_telegram_dispatch_config_is_batched() -> None:
     assert TELEGRAM_DISPATCH["config_update"] == "batched"
+
+
+def test_telegram_dispatch_signal_rejected_is_immediate() -> None:
+    assert TELEGRAM_DISPATCH["signal_rejected"] == "immediate"
 
 
 # -- EventRouter -----------------------------------------------------------
