@@ -7,7 +7,7 @@
 ```bash
 celery -A src.celery_app worker -l info         # rider (general tasks, default queue only)
 celery -A src.celery_app beat -l info            # Beat scheduler (standalone)
-pytest tests/ -v                                  # 161 tests expected (146 pass + 15 skip without ML libs)
+pytest tests/ -v                                  # 194 tests expected (176 pass + 18 skip without ML libs)
 ruff check src/ tests/
 
 # Docker (rider) — must use -B for Beat + -Q for ALL routed queues:
@@ -129,7 +129,9 @@ rider worker process
 - **Reconciliation method**: Full broker OHLCV overwrite (NOT GREATEST/LEAST merge). Fetches candles from broker `get_historical()` and replaces `ohlcv_1m` rows.
 - **Logging**: Corrections logged to `market_data.data_quality` table with before/after values.
 - **Notifications**: Publishes summary to `recon:corrections` Redis pub/sub channel.
-- **11 new tests** covering tiered scheduling, overwrite logic, data_quality logging, and pub/sub notification.
+- **Broker credentials via IdentityService**: Uses `_redis_hgetall()` to read `identity:session:{broker}` HASH keys from Redis DB 2 (IdentityService format). Merges `access_token` (top-level field) with `metadata` JSON (broker-specific: `app_id` for Fyers, `api_key` for Zerodha). **Bug fixed 2026-03-09**: Previously used `GET` (string command) on HASH keys → always returned None → `no_broker_token` skip.
+- **Fyers symbol suffix**: `_fetch_fyers_candles()` in `historical_data.py` converts canonical symbols to Fyers format (`-EQ`/`-INDEX` suffix) via `_to_fyers_symbol()`. Uses `date_format=0` (epoch seconds).
+- **18 tests** covering tiered scheduling, overwrite logic, data_quality logging, pub/sub notification, HGETALL credential reading, and Fyers symbol conversion.
 
 ## ML Pipeline (`src/ml/`)
 

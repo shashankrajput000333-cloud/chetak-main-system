@@ -306,6 +306,7 @@ class FillRecord:
     id: int = 0
     fill_id: str = ""
     order_id: str = ""
+    strategy_id: str = ""
     symbol: str = ""
     side: str = ""
     quantity: int = 0

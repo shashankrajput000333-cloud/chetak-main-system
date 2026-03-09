@@ -146,3 +146,103 @@ class TestSkipConditions:
         with patch("src.tasks.reconciliation_tasks.is_market_window", return_value=False) as mock_mw:
             assert _is_trading_time() is False
             mock_mw.assert_called_once()
+
+
+class TestBrokerCredentials:
+    """Verify _get_broker_credentials reads IdentityService HASH keys correctly."""
+
+    @pytest.mark.asyncio
+    async def test_reads_identity_hash_with_metadata(self):
+        """Session stored as Redis HASH with JSON metadata is parsed correctly."""
+        from src.tasks.reconciliation_tasks import _get_broker_credentials
+
+        # Simulate IdentityService HSET data (what _redis_hgetall returns)
+        fake_hash = {
+            "broker": "fyers",
+            "access_token": "eyJhbGciOiJIUzI1NiJ9.test",
+            "refresh_token": "",
+            "expires_at": "1741564800.0",
+            "metadata": '{"app_id": "ABCDEF-100"}',
+        }
+
+        async def _mock_hgetall(url, db, key):
+            if key == "identity:session:fyers":
+                return fake_hash
+            return {}
+
+        with patch("src.tasks.reconciliation_tasks._redis_hgetall", side_effect=_mock_hgetall):
+            broker, creds = await _get_broker_credentials("redis://test")
+
+        assert broker == "fyers"
+        assert creds["access_token"] == "eyJhbGciOiJIUzI1NiJ9.test"
+        assert creds["app_id"] == "ABCDEF-100"
+
+    @pytest.mark.asyncio
+    async def test_empty_hash_returns_no_broker(self):
+        """No session data in Redis -> returns empty."""
+        from src.tasks.reconciliation_tasks import _get_broker_credentials
+
+        async def _mock_hgetall(url, db, key):
+            return {}
+
+        with patch("src.tasks.reconciliation_tasks._redis_hgetall", side_effect=_mock_hgetall):
+            broker, creds = await _get_broker_credentials("redis://test")
+
+        assert broker == ""
+        assert creds == {}
+
+    @pytest.mark.asyncio
+    async def test_empty_access_token_skips_broker(self):
+        """Session without access_token is skipped."""
+        from src.tasks.reconciliation_tasks import _get_broker_credentials
+
+        async def _mock_hgetall(url, db, key):
+            if key == "identity:session:fyers":
+                return {"broker": "fyers", "access_token": ""}
+            return {}
+
+        with patch("src.tasks.reconciliation_tasks._redis_hgetall", side_effect=_mock_hgetall):
+            broker, creds = await _get_broker_credentials("redis://test")
+
+        assert broker == ""
+
+    @pytest.mark.asyncio
+    async def test_bad_metadata_json_still_returns_token(self):
+        """Malformed metadata JSON doesn't prevent credential return."""
+        from src.tasks.reconciliation_tasks import _get_broker_credentials
+
+        async def _mock_hgetall(url, db, key):
+            if key == "identity:session:fyers":
+                return {
+                    "broker": "fyers",
+                    "access_token": "valid_token",
+                    "metadata": "not-valid-json{",
+                }
+            return {}
+
+        with patch("src.tasks.reconciliation_tasks._redis_hgetall", side_effect=_mock_hgetall):
+            broker, creds = await _get_broker_credentials("redis://test")
+
+        assert broker == "fyers"
+        assert creds["access_token"] == "valid_token"
+
+
+class TestFyersSymbolConversion:
+    """Verify Fyers symbol suffix in historical_data._to_fyers_symbol."""
+
+    def test_equity_gets_eq_suffix(self):
+        from src.tasks.historical_data import _to_fyers_symbol
+
+        assert _to_fyers_symbol("NSE:RELIANCE") == "NSE:RELIANCE-EQ"
+
+    def test_index_gets_index_suffix(self):
+        from src.tasks.historical_data import _to_fyers_symbol
+
+        assert _to_fyers_symbol("NSE:NIFTY50") == "NSE:NIFTY50-INDEX"
+        assert _to_fyers_symbol("NSE:NIFTYBANK") == "NSE:NIFTYBANK-INDEX"
+
+    def test_already_suffixed_unchanged(self):
+        from src.tasks.historical_data import _to_fyers_symbol
+
+        assert _to_fyers_symbol("NSE:RELIANCE-EQ") == "NSE:RELIANCE-EQ"
+        assert _to_fyers_symbol("NSE:NIFTY50-INDEX") == "NSE:NIFTY50-INDEX"

@@ -68,3 +68,11 @@ class OMSGateway(ABC):
     @abstractmethod
     def total_orders(self) -> int:
         """Total number of orders tracked by this gateway."""
+
+    @property
+    def order_router(self):
+        """Return the OrderRouter instance for advanced order routing.
+
+        Default returns None -- subclasses override when router is available.
+        """
+        return None

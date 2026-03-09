@@ -141,6 +141,26 @@ async def _redis_get(redis_url: str, db: int, key: str) -> bytes | None:
         await client.aclose()
 
 
+async def _redis_hgetall(redis_url: str, db: int, key: str) -> dict[str, str]:
+    """One-shot Redis HGETALL — returns decoded hash dict or empty dict.
+
+    IdentityService stores broker sessions as Redis HASHes via HSET.
+    Must use HGETALL (not GET) to read them.
+    """
+    try:
+        import redis.asyncio as aioredis
+    except ImportError:
+        return {}
+    client = aioredis.from_url(f"{redis_url}/{db}", decode_responses=True)
+    try:
+        result = await client.hgetall(key)
+        return result if isinstance(result, dict) else {}
+    except Exception:
+        return {}
+    finally:
+        await client.aclose()
+
+
 async def _get_position_symbols(redis_url: str) -> list[str]:
     """Read symbols with open positions from Redis DB 2."""
     data = await _redis_get(redis_url, 2, "engine:positions")
@@ -188,15 +208,26 @@ async def _fetch_broker_candles(symbol: str, broker: str, creds: dict) -> list[d
 
 
 async def _get_broker_credentials(redis_url: str) -> tuple[str, dict]:
-    """Read active broker session from IdentityService (Redis DB 2)."""
+    """Read active broker session from IdentityService (Redis DB 2).
+
+    IdentityService stores sessions as Redis HASHes (HSET), not strings.
+    Fields: broker, access_token, refresh_token, expires_at, metadata (JSON).
+    Returns (broker_name, creds_dict) where creds_dict merges access_token
+    with broker-specific metadata (e.g. app_id for Fyers).
+    """
     for broker in ("fyers", "zerodha", "upstox", "shoonya"):
-        data = await _redis_get(redis_url, 2, f"identity:session:{broker}")
-        if data:
+        raw = await _redis_hgetall(redis_url, 2, f"identity:session:{broker}")
+        if raw and raw.get("access_token"):
+            creds: dict[str, str] = {"access_token": raw["access_token"]}
+            # Parse metadata JSON — IdentityService stores it as json.dumps()
+            meta_str = raw.get("metadata", "{}")
             try:
-                session = orjson.loads(data)
-                return broker, session.get("metadata", {})
+                meta = orjson.loads(meta_str) if meta_str else {}
+                if isinstance(meta, dict):
+                    creds.update(meta)
             except Exception:
-                continue
+                pass
+            return broker, creds
     return "", {}
 
 

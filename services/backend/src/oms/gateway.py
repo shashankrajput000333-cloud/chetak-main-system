@@ -202,6 +202,11 @@ class LocalOMSGateway(OMSGateway):
     def total_orders(self) -> int:
         return len(self._orders)
 
+    @property
+    def order_router(self):
+        """Expose OrderRouter for advanced order routing."""
+        return self._router
+
     # ── Configuration ─────────────────────────────────────────────────
 
     def configure(

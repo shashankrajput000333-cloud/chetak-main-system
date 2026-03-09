@@ -818,9 +818,9 @@ class PgFillRepository(FillRepository):
 
     async def insert(self, dto: FillRecord) -> int:
         row = await self._pool.fetchrow(
-            """INSERT INTO fills (fill_id, order_id, symbol, side, quantity, price_paisa, timestamp, broker_fill_id)
-               VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id""",
-            dto.fill_id, dto.order_id, dto.symbol, dto.side,
+            """INSERT INTO fills (fill_id, order_id, strategy_id, symbol, side, quantity, price_paisa, timestamp, broker_fill_id)
+               VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id""",
+            dto.fill_id, dto.order_id, dto.strategy_id or None, dto.symbol, dto.side,
             dto.quantity, dto.price_paisa, dto.timestamp, dto.broker_fill_id,
         )
         return int(row["id"])
@@ -852,6 +852,7 @@ class PgFillRepository(FillRepository):
     def _to_fill(r: asyncpg.Record) -> FillRecord:
         return FillRecord(
             id=r["id"], fill_id=r["fill_id"], order_id=r["order_id"],
+            strategy_id=r.get("strategy_id", ""),
             symbol=r["symbol"], side=r["side"], quantity=r["quantity"],
             price_paisa=r["price_paisa"], timestamp=r.get("timestamp"),
             broker_fill_id=r.get("broker_fill_id", ""),

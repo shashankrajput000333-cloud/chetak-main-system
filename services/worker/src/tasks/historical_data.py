@@ -37,6 +37,28 @@ def _get_config() -> WorkerConfig:
 # Fyers Historical API
 # ---------------------------------------------------------------------------
 
+# Index symbols needing -INDEX suffix for Fyers REST API
+_FYERS_INDEX_SYMBOLS = frozenset({
+    "NIFTY50", "NIFTYBANK", "NIFTY", "BANKNIFTY", "FINNIFTY",
+    "MIDCPNIFTY", "NIFTY100", "NIFTYNXT50", "INDIA VIX",
+})
+
+
+def _to_fyers_symbol(canonical: str) -> str:
+    """Convert canonical symbol to Fyers REST API format.
+
+    ``NSE:RELIANCE`` → ``NSE:RELIANCE-EQ``, ``NSE:NIFTY50`` → ``NSE:NIFTY50-INDEX``.
+    Already-suffixed symbols pass through unchanged.
+    """
+    if canonical.endswith(("-EQ", "-INDEX")):
+        return canonical
+    parts = canonical.split(":", 1)
+    tradingsymbol = parts[1] if len(parts) == 2 else canonical
+    if tradingsymbol in _FYERS_INDEX_SYMBOLS:
+        return f"{canonical}-INDEX"
+    return f"{canonical}-EQ"
+
+
 async def _fetch_fyers_candles(
     symbol: str,
     start: datetime,
@@ -45,12 +67,20 @@ async def _fetch_fyers_candles(
     app_id: str = "",
     access_token: str = "",
 ) -> list[dict]:
-    """Fetch historical candles from Fyers API v3."""
+    """Fetch historical candles from Fyers API v3.
+
+    Fyers REST API ``date_format``:
+      - ``0`` = epoch seconds for ``range_from``/``range_to``
+      - ``1`` = YYYY-MM-DD strings
+    We use ``date_format=0`` with epoch seconds (natural from datetime objects).
+    Symbols must include ``-EQ`` or ``-INDEX`` suffix for Fyers REST.
+    """
     url = "https://api-t1.fyers.in/data/history"
+    fyers_sym = _to_fyers_symbol(symbol)
     params = {
-        "symbol": symbol,
+        "symbol": fyers_sym,
         "resolution": resolution,
-        "date_format": "1",
+        "date_format": "0",
         "range_from": str(int(start.timestamp())),
         "range_to": str(int(end.timestamp())),
         "cont_flag": "1",

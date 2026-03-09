@@ -1,7 +1,7 @@
 """Advanced order endpoints -- bracket, cover, GTT, iceberg, TWAP."""
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
 from ....core.auth import require_roles, verify_trading_pin
@@ -10,6 +10,13 @@ from ....oms.advanced_orders import AdvancedOrderEngine
 
 router = APIRouter()
 order_limiter = rate_limiter.dependency("advanced_orders", max_requests=20, window_seconds=60)
+
+
+def _get_engine(request: Request) -> AdvancedOrderEngine:
+    """Build AdvancedOrderEngine with real OrderRouter when available."""
+    gateway = getattr(request.app.state, "oms_gateway", None)
+    order_router = getattr(gateway, "order_router", None) if gateway else None
+    return AdvancedOrderEngine(order_router=order_router)
 
 
 # ---------------------------------------------------------------------------
@@ -85,12 +92,13 @@ class AdvancedOrderResponse(BaseModel):
 @router.post("/bracket", response_model=AdvancedOrderResponse)
 async def place_bracket_order(
     req: BracketOrderRequest,
+    request: Request,
     _: dict = Depends(require_roles("admin", "trader")),
     __: None = Depends(verify_trading_pin),
     ___: None = Depends(order_limiter),
 ):
     """Place a bracket order (entry + target + stop-loss)."""
-    engine = AdvancedOrderEngine()
+    engine = _get_engine(request)
     result = await engine.place_bracket_order(
         symbol=req.symbol, side=req.side, qty=req.qty,
         entry_price=req.entry_price, stop_loss=req.stop_loss, target=req.target,
@@ -107,12 +115,13 @@ async def place_bracket_order(
 @router.post("/cover", response_model=AdvancedOrderResponse)
 async def place_cover_order(
     req: CoverOrderRequest,
+    request: Request,
     _: dict = Depends(require_roles("admin", "trader")),
     __: None = Depends(verify_trading_pin),
     ___: None = Depends(order_limiter),
 ):
     """Place a cover order (entry + mandatory stop-loss)."""
-    engine = AdvancedOrderEngine()
+    engine = _get_engine(request)
     result = await engine.place_cover_order(
         symbol=req.symbol, side=req.side, qty=req.qty,
         price=req.price, stop_loss=req.stop_loss,
@@ -129,12 +138,13 @@ async def place_cover_order(
 @router.post("/gtt", response_model=AdvancedOrderResponse)
 async def place_gtt_order(
     req: GTTOrderRequest,
+    request: Request,
     _: dict = Depends(require_roles("admin", "trader")),
     __: None = Depends(verify_trading_pin),
     ___: None = Depends(order_limiter),
 ):
     """Place a GTT (Good Till Trigger) order."""
-    engine = AdvancedOrderEngine()
+    engine = _get_engine(request)
     result = await engine.place_gtt_order(
         symbol=req.symbol, side=req.side, qty=req.qty,
         trigger_price=req.trigger_price, limit_price=req.limit_price,
@@ -148,12 +158,13 @@ async def place_gtt_order(
 @router.post("/iceberg", response_model=AdvancedOrderResponse)
 async def place_iceberg_order(
     req: IcebergOrderRequest,
+    request: Request,
     _: dict = Depends(require_roles("admin", "trader")),
     __: None = Depends(verify_trading_pin),
     ___: None = Depends(order_limiter),
 ):
     """Place an iceberg order (large order split into chunks)."""
-    engine = AdvancedOrderEngine()
+    engine = _get_engine(request)
     result = await engine.place_iceberg_order(
         symbol=req.symbol, side=req.side, qty=req.qty,
         price=req.price, chunk_size=req.chunk_size,
@@ -170,12 +181,13 @@ async def place_iceberg_order(
 @router.post("/twap", response_model=AdvancedOrderResponse)
 async def place_twap_order(
     req: TWAPOrderRequest,
+    request: Request,
     _: dict = Depends(require_roles("admin", "trader")),
     __: None = Depends(verify_trading_pin),
     ___: None = Depends(order_limiter),
 ):
     """Place a TWAP (Time-Weighted Average Price) order."""
-    engine = AdvancedOrderEngine()
+    engine = _get_engine(request)
     result = await engine.place_twap_order(
         symbol=req.symbol, side=req.side, qty=req.qty,
         price=req.price, duration_sec=req.duration_sec, num_slices=req.num_slices,
@@ -192,10 +204,11 @@ async def place_twap_order(
 @router.get("/{order_id}", response_model=AdvancedOrderResponse)
 async def get_advanced_order(
     order_id: str,
+    request: Request,
     _: dict = Depends(require_roles("admin", "trader", "viewer")),
 ):
     """Get status of an advanced order."""
-    engine = AdvancedOrderEngine()
+    engine = _get_engine(request)
     order = engine.get_order(order_id)
     if order is None:
         raise HTTPException(status_code=404, detail="Advanced order not found")

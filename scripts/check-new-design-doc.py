@@ -1,39 +1,39 @@
-"""PreToolUse hook: blocks creation of new docs in docs/design/.
+"""Hook: Block new .md files in docs/design/ (doc sprawl guard).
 
-Exit 0 = allow, Exit 1 = block.
-Reads CLAUDE_TOOL_INPUT env var (JSON with file_path key).
+Checks CLAUDE_TOOL_INPUT for Write operations targeting docs/design/*.md.
+Allows all other paths. Exit 0 = allow, exit 1 = block.
 """
-from __future__ import annotations
-
 import json
 import os
 import sys
 
 
-def main() -> None:
+def main() -> int:
     raw = os.environ.get("CLAUDE_TOOL_INPUT", "")
-    if not raw.startswith("{"):
-        sys.exit(0)
+    if not raw:
+        return 0
+
     try:
         data = json.loads(raw)
-    except json.JSONDecodeError:
-        sys.exit(0)
+    except (json.JSONDecodeError, TypeError):
+        return 0
 
-    fp = data.get("file_path", "")
-    # Normalize to forward slashes
-    fp = fp.replace("\\", "/")
+    file_path = data.get("file_path", "")
+    if not file_path:
+        return 0
 
-    # Only block NEW files in docs/design/
-    if "docs/design/" in fp and fp.endswith(".md"):
-        if not os.path.exists(data.get("file_path", "")):
-            print(
-                "BLOCKED: Do not create new docs in docs/design/. "
-                "Update TECHNICAL_SPEC.md or DATA_FLOWS.md instead. "
-                "Use docs/adr/ for decisions, docs/enhancements/ for proposals."
-            )
-            sys.exit(1)
-    sys.exit(0)
+    # Normalize path separators
+    normalized = file_path.replace("\\", "/")
+
+    # Block new .md files in docs/design/ only
+    if "/docs/design/" in normalized and normalized.endswith(".md"):
+        # Check if file already exists (edits to existing files are OK)
+        if not os.path.exists(file_path):
+            print(f"BLOCKED: Do not create new .md files in docs/design/. Update existing docs instead.", file=sys.stderr)
+            return 1
+
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

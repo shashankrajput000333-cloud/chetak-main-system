@@ -234,7 +234,7 @@ bash scripts/archive-deprecation.sh --verify       # Check only, don't modify
 - **Zerodha instrument cache**: `zerodha_adapter.py:_fetch_instruments()` fetches NSE + NFO (~52K instruments) on `connect()`. Required for `subscribe()` to work.
 - **SHOONYA_USER_ID env var**: `ShoonyaCredentials.user_id` with `SHOONYA_` prefix → env var is `SHOONYA_USER_ID` (not `SHOONYA_USER`).
 - **Fyers NIFTYBANK symbol**: Fyers uses `NSE:NIFTYBANK` (not `NSE:BANKNIFTY`). All seed scripts and strategy configs must use `NSE:NIFTYBANK`. Mismatch causes health monitor auto-halt (no ticks → 30s heartbeat timeout).
-- **Fyers REST vs WebSocket auth**: WebSocket gets full `CLIENT_ID:ACCESS_TOKEN` token. REST `FyersModel` gets raw token only (SDK internally prepends `client_id:`). Pass wrong format → "Could not authenticate". REST also needs suffixed symbols (`-EQ`/`-INDEX`) and `date_format=1` (int) for YYYY-MM-DD. See `fyers_adapter.py`.
+- **Fyers REST vs WebSocket auth**: WebSocket gets full `CLIENT_ID:ACCESS_TOKEN` token. REST `FyersModel` gets raw token only (SDK internally prepends `client_id:`). Pass wrong format → "Could not authenticate". REST also needs suffixed symbols (`-EQ`/`-INDEX`) and `date_format` matching range format: `0`=epoch seconds, `1`=YYYY-MM-DD strings. `cont_flag` must also be `int` not `str`. See `fyers_adapter.py`.
 - **Gap recovery unreachable**: All 4 brokers set `sequence=0` → `if seq > 0` guard prevents gap detection. Code kept for forward compat.
 - **Upstox protobuf fallback**: Raw wire-format decoder (`_decode_protobuf_raw`) activates when SDK stubs unavailable. Less accurate but prevents tick drops.
 
@@ -267,10 +267,10 @@ bash scripts/archive-deprecation.sh --verify       # Check only, don't modify
 | Analytics Common | 57 | `cd packages/chetak-analytics-common && pytest tests/ -v` |
 | Features | 12 | `cd packages/chetak-features && pytest tests/ -v` |
 | Broker Common | 7 | `cd packages/chetak-broker-common && pytest tests/ -v` |
-| Worker (rider) | 161 | `cd services/worker && pytest tests/ -v` |
+| Worker (rider) | 176 | `cd services/worker && pytest tests/ -v` |
 | Frontend (visor) | 496 | `cd services/frontend && npm test` |
 | Monitor (hawkeye) | 46 | `cd services/monitor && pytest tests/ -v` |
-| **Total** | **2,304** | |
+| **Total** | **2,319** | |
 
 ## Redis Pub/Sub Channels
 
@@ -303,6 +303,7 @@ bash scripts/archive-deprecation.sh --verify       # Check only, don't modify
 
 ### Shared Broker Token Cache (IdentityService)
 - Scout stores `BrokerSession` via `IdentityService.store_session()` after auto-login (Redis DB 2, key `identity:session:{broker}`)
+- **Storage is Redis HASH (HSET), not STRING (SET)**: Must read with `HGETALL`, never `GET`. Fields: `broker`, `access_token`, `refresh_token`, `expires_at`, `metadata` (JSON string). `GET` on a HASH key returns `None` silently.
 - Forge reads via `IdentityService.get_active_sessions()` at startup
 - Forge subscribes to `identity:token_refreshed` pub/sub for live updates (no polling)
 - `BrokerSession.metadata` carries broker-specific creds (app_id, api_key, etc.)
