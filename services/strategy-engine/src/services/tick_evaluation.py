@@ -69,6 +69,7 @@ class TickEvaluationService:
         regime_publisher: RegimeStatePublisher | None = None,
         mwcb_monitor: MWCBMonitor | None = None,
         daily_ohlc_provider=None,
+        meta_labeler=None,
     ) -> None:
         self._strategies = strategies
         self._strategy_states = strategy_states
@@ -93,6 +94,7 @@ class TickEvaluationService:
         self._regime_publisher = regime_publisher
         self._mwcb_monitor = mwcb_monitor
         self._daily_ohlc_provider = daily_ohlc_provider
+        self._meta_labeler = meta_labeler
         self._sector_phases: dict[str, str] = {}
 
     async def _publish_daily_pnl(self) -> None:
@@ -327,6 +329,21 @@ class TickEvaluationService:
                     continue
 
                 if signal is not None:
+                    # MetaLabeler gate — filter signals via secondary ML model
+                    if self._meta_labeler is not None and self._meta_labeler.is_active:
+                        meta_result = self._meta_labeler.evaluate(
+                            signal=signal,
+                            features=self._extract_features(tick, shared_indicators),
+                            regime=(
+                                getattr(self, '_current_regime', 'low_vol')
+                                if hasattr(self, '_current_regime')
+                                else 'low_vol'
+                            ),
+                            strategy_win_rate=0.5,
+                            volatility=0.0,
+                        )
+                        if not meta_result.should_trade:
+                            continue
                     await self._signal_service.handle_signal(signal, sid, ml_penalty=ml_penalty)
             else:
                 self._health_monitor.heartbeat(sid)

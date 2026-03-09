@@ -251,6 +251,10 @@ class StrategyExecutionEngine:
             db_index=config.redis_session_db,
         )
 
+        # MetaLabeler — secondary ML signal gate (Q-Logic, zero infra)
+        from .ml.meta_labeler import MetaLabeler
+        self._meta_labeler = MetaLabeler()
+
         # ── Application Services ────────────────────────────────────────
         self._signal_service = SignalService(
             strategies=self._strategies,
@@ -289,6 +293,7 @@ class StrategyExecutionEngine:
             regime_publisher=self._regime_publisher,
             mwcb_monitor=self._mwcb_monitor,
             daily_ohlc_provider=self._daily_ohlc_provider,
+            meta_labeler=self._meta_labeler,
         )
 
         self._fill_service = FillProcessingService(
