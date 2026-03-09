@@ -1,0 +1,29 @@
+/* Density system — compact/normal/relaxed via data attribute */
+
+/* Default: normal */
+:root {
+  --density-font-size: 14px;
+  --density-row-height: 36px;
+  --density-padding-x: 12px;
+  --density-padding-y: 8px;
+  --density-gap: 12px;
+  --density-icon-size: 16px;
+}
+
+[data-density="compact"] {
+  --density-font-size: 13px;
+  --density-row-height: 28px;
+  --density-padding-x: 8px;
+  --density-padding-y: 4px;
+  --density-gap: 8px;
+  --density-icon-size: 14px;
+}
+
+[data-density="relaxed"] {
+  --density-font-size: 15px;
+  --density-row-height: 44px;
+  --density-padding-x: 16px;
+  --density-padding-y: 12px;
+  --density-gap: 16px;
+  --density-icon-size: 18px;
+}
