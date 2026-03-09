@@ -41,4 +41,4 @@ export function getWsUrl(): string {
 
 export const IS_PRODUCTION = env.ENVIRONMENT === "production";
 export const AI_CHAT_ENABLED = env.AI_CHAT_ENABLED === "true";
-export const AUTH_DISABLED = env.DISABLE_AUTH === "true" || import.meta.env.DEV;
+export const AUTH_DISABLED = env.DISABLE_AUTH === "true";

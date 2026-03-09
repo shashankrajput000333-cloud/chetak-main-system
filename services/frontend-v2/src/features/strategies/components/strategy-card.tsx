@@ -26,7 +26,7 @@ export function StrategyCard({ strategy, status }: StrategyCardProps) {
 
   const toggleMutation = useMutation({
     mutationFn: () =>
-      strategy.is_active
+      (strategy.enabled ?? strategy.is_active)
         ? strategiesApi.disable(strategy.id)
         : strategiesApi.enable(strategy.id),
     onSuccess: () => {
@@ -38,7 +38,8 @@ export function StrategyCard({ strategy, status }: StrategyCardProps) {
     ? `${strategy.symbols.slice(0, 3).join(", ")} +${strategy.symbols.length - 3}`
     : strategy.symbols.join(", ");
 
-  const statusKey = status?.status ?? (strategy.is_active ? "running" : "stopped");
+  const isActive = strategy.enabled ?? strategy.is_active;
+  const statusKey = status?.status ?? (isActive ? "running" : "stopped");
 
   return (
     <Card
@@ -99,11 +100,11 @@ export function StrategyCard({ strategy, status }: StrategyCardProps) {
           onClick={(e) => e.stopPropagation()}
         >
           <span className="text-xs text-[var(--color-text-secondary)]">
-            {strategy.is_active ? "Active" : "Inactive"}
+            {isActive ? "Active" : "Inactive"}
           </span>
           <Switch
             size="sm"
-            checked={strategy.is_active}
+            checked={isActive}
             disabled={toggleMutation.isPending}
             onCheckedChange={() => toggleMutation.mutate()}
           />

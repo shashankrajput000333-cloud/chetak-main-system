@@ -12,8 +12,8 @@ export const mlApi = {
   getTrainingStatus: () => api.get<TrainingStatus>("/autonomous/training-status"),
   getBattlePlan: () => api.get<BattlePlan>("/autonomous/battle-plan"),
   getReportCard: () => api.get<ReportCard>("/autonomous/report-card"),
-  getLearningLog: () => api.get<LearningEntry[]>("/autonomous/learning-log"),
-  getModels: () => api.get<ModelInfo[]>("/autonomous/models"),
+  getLearningLog: () => api.get<LearningEntry[]>("/autonomous/learning-log/"),
+  getModels: () => api.get<ModelInfo[]>("/autonomous/models/"),
   toggleRealMoney: (enabled: boolean) =>
     api.post("/autonomous/real-money/toggle", { enabled }),
 };

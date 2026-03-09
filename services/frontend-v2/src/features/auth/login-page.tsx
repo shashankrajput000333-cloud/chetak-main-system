@@ -19,7 +19,7 @@ export function LoginPage() {
     setLoading(true);
     try {
       const res = await authApi.login({ username, password });
-      login(res.data.access_token, res.data.username, res.data.role);
+      login(res.data.access_token, username, res.data.role);
     } catch (err: unknown) {
       const msg = (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail;
       setError(msg || "Login failed");

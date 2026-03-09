@@ -8,11 +8,11 @@ import type {
 } from "@/types/intelligence";
 
 export const intelligenceApi = {
-  getLeaderboard: () => api.get<LeaderboardEntry[]>("/intelligence/leaderboard"),
-  getAllocation: () => api.get<AllocationEntry[]>("/intelligence/allocation"),
+  getLeaderboard: () => api.get<LeaderboardEntry[]>("/intelligence/leaderboard/"),
+  getAllocation: () => api.get<AllocationEntry[]>("/intelligence/allocation/"),
   getMLComparison: () => api.get<MLComparison>("/intelligence/ml-comparison"),
   getAutopilotLog: (page = 1) =>
-    api.get<AutopilotLogEntry[]>("/intelligence/autopilot-log", { params: { page } }),
+    api.get<AutopilotLogEntry[]>("/intelligence/autopilot-log/", { params: { page } }),
   override: (strategyId: string, enabled: boolean) =>
     api.post("/intelligence/override", { strategy_id: strategyId, enabled }),
   getConfig: () => api.get<AutopilotConfig>("/intelligence/config"),

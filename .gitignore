@@ -88,5 +88,8 @@ docs/broker-documentation/zerodha/kiteconnect-sdk/
 docs/broker-documentation/zerodha/github-repo/
 nul
 
+# Screenshots (UI verification artifacts)
+screenshots/
+
 # Git worktrees
 .worktrees/

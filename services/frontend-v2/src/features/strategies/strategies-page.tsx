@@ -34,7 +34,7 @@ export default function StrategiesPage() {
   }, [strategies, search]);
 
   const totalCount = strategies?.length ?? 0;
-  const activeCount = strategies?.filter((s) => s.is_active).length ?? 0;
+  const activeCount = strategies?.filter((s) => s.enabled ?? s.is_active).length ?? 0;
   const pausedCount = totalCount - activeCount;
 
   return (

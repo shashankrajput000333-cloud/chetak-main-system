@@ -10,7 +10,7 @@ export interface InstrumentSearchResult {
 
 export const instrumentsApi = {
   search: (query: string, exchange?: string) =>
-    api.get<InstrumentSearchResult[]>("/instruments/search", {
+    api.get<InstrumentSearchResult[]>("/instruments/search/", {
       params: { q: query, exchange },
     }),
 };
