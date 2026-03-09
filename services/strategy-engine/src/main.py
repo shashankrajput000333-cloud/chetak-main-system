@@ -194,6 +194,23 @@ async def _run(config: EngineConfig) -> None:
         except Exception:
             logger.warning("Failed to load risk policies from DB -- using config defaults")
 
+        # ── Catch-up backfill: fetch today's missed candles from broker ──
+        try:
+            from .data.catchup_backfill import catchup_backfill
+
+            all_syms_for_backfill = list({
+                s for cfg in engine._strategy_configs.values() for s in cfg.symbols
+            })
+            backfill_results = await catchup_backfill(
+                db_url=config.database_url,
+                symbols=all_syms_for_backfill,
+            )
+            backfill_total = sum(backfill_results.values())
+            if backfill_total > 0:
+                logger.info("Catch-up backfill: %d candles inserted", backfill_total)
+        except Exception:
+            logger.warning("Catch-up backfill failed -- warmup uses whatever DB has")
+
         # ── Warm up strategies with historical data ──────────────────
         try:
             warmup_mgr = WarmupManager(db_url=config.database_url)

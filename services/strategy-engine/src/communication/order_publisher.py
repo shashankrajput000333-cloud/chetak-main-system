@@ -100,6 +100,7 @@ class OrderPublisher:
         ack_channel: str = "orders:ack",
         paper_mode: bool = False,
         paper_slippage_bps: float = 5.0,
+        paper_capital: float = 1_000.0,
         redis_manager: RedisManager | None = None,
         redis_db: int = 5,
         rate_limit_per_strategy: int = 10,
@@ -113,6 +114,10 @@ class OrderPublisher:
         self._ack_channel = ack_channel
         self._paper_mode = paper_mode
         self._paper_slippage_bps = paper_slippage_bps
+        self._paper_capital = paper_capital
+        self._paper_starting_capital = paper_capital
+        self._paper_realized_pnl = 0.0
+        self._paper_used_margin = 0.0
         self._redis: Redis | None = None
         self._pubsub = None
         self._fill_task: asyncio.Task | None = None
@@ -127,6 +132,22 @@ class OrderPublisher:
             aggregate_limit=rate_limit_aggregate,
         )
         self._oms_available: bool = True
+
+    # ── Paper capital tracking ────────────────────────────────────────
+
+    @property
+    def paper_equity(self) -> float:
+        """Current equity = starting capital + realized P&L."""
+        return self._paper_starting_capital + self._paper_realized_pnl
+
+    @property
+    def paper_available(self) -> float:
+        """Available margin for new trades."""
+        return max(0.0, self.paper_equity - self._paper_used_margin)
+
+    def record_paper_pnl(self, realized_pnl: float) -> None:
+        """Called when a round-trip completes to update equity."""
+        self._paper_realized_pnl += realized_pnl
 
     async def connect(self) -> None:
         """Connect to Redis and start fill + ack subscriptions."""
@@ -279,6 +300,22 @@ class OrderPublisher:
         else:
             fill_price = price_d * (1 - slippage_mult)
         fill_price = fill_price.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+        # Paper capital check — reject fills that exceed available margin
+        notional = float(order.quantity) * float(fill_price)
+        if order.side == OrderSide.BUY:
+            if notional > self.paper_available:
+                logger.warning(
+                    "[PAPER] Fill REJECTED: insufficient capital. "
+                    "needed=%.2f available=%.2f equity=%.2f strategy=%s symbol=%s",
+                    notional, self.paper_available, self.paper_equity,
+                    order.strategy_id, order.symbol,
+                )
+                return
+            self._paper_used_margin += notional
+        else:
+            # Sell releases margin
+            self._paper_used_margin = max(0.0, self._paper_used_margin - notional)
 
         fill = OrderFill(
             order_id=f"paper-{self._paper_order_counter}",

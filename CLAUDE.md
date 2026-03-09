@@ -234,6 +234,7 @@ bash scripts/archive-deprecation.sh --verify       # Check only, don't modify
 - **Zerodha instrument cache**: `zerodha_adapter.py:_fetch_instruments()` fetches NSE + NFO (~52K instruments) on `connect()`. Required for `subscribe()` to work.
 - **SHOONYA_USER_ID env var**: `ShoonyaCredentials.user_id` with `SHOONYA_` prefix → env var is `SHOONYA_USER_ID` (not `SHOONYA_USER`).
 - **Fyers NIFTYBANK symbol**: Fyers uses `NSE:NIFTYBANK` (not `NSE:BANKNIFTY`). All seed scripts and strategy configs must use `NSE:NIFTYBANK`. Mismatch causes health monitor auto-halt (no ticks → 30s heartbeat timeout).
+- **Fyers REST vs WebSocket auth**: WebSocket gets full `CLIENT_ID:ACCESS_TOKEN` token. REST `FyersModel` gets raw token only (SDK internally prepends `client_id:`). Pass wrong format → "Could not authenticate". REST also needs suffixed symbols (`-EQ`/`-INDEX`) and `date_format=1` (int) for YYYY-MM-DD. See `fyers_adapter.py`.
 - **Gap recovery unreachable**: All 4 brokers set `sequence=0` → `if seq > 0` guard prevents gap detection. Code kept for forward compat.
 - **Upstox protobuf fallback**: Raw wire-format decoder (`_decode_protobuf_raw`) activates when SDK stubs unavailable. Less accurate but prevents tick drops.
 
@@ -248,13 +249,13 @@ bash scripts/archive-deprecation.sh --verify       # Check only, don't modify
 - **gRPC codegen**: Use `grpcio-tools>=1.68.0,<1.69`. Codegen deps in `scripts/requirements-codegen.txt`, NOT runtime requirements.
 - **Service file counts drift**: Service READMEs have file counts that silently become stale. Always verify with `Glob`.
 
-## Test Count Baseline (2026-03-08)
+## Test Count Baseline (2026-03-09)
 
 | Suite | Expected | Command |
 |-------|----------|---------|
 | Backend (forge) | 436 | `cd services/backend && pytest tests/ -v` |
 | Strategy Engine (brain) | 434 | `cd services/strategy-engine && pytest tests/ -v` |
-| Feed Processor (scout) | 131 | `cd services/feed-processor && pytest tests/ -v` |
+| Feed Processor (scout) | 147 | `cd services/feed-processor && pytest tests/ -v` |
 | Simulation (arena) | 106 | `cd services/simulation && pytest tests/ -v` |
 | Strategies | 270 | `cd packages/chetak-strategies && pytest tests/ -v` |
 | Events | 7 | `cd packages/chetak-events && pytest tests/ -v` |
@@ -269,7 +270,7 @@ bash scripts/archive-deprecation.sh --verify       # Check only, don't modify
 | Worker (rider) | 161 | `cd services/worker && pytest tests/ -v` |
 | Frontend (visor) | 496 | `cd services/frontend && npm test` |
 | Monitor (hawkeye) | 46 | `cd services/monitor && pytest tests/ -v` |
-| **Total** | **2,288** | |
+| **Total** | **2,304** | |
 
 ## Redis Pub/Sub Channels
 

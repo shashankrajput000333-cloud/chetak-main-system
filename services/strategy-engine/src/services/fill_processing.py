@@ -173,6 +173,10 @@ class FillProcessingService:
                                 )
                             )
 
+                            # Update paper capital tracker with realized P&L
+                            if hasattr(self._order_publisher, "record_paper_pnl"):
+                                self._order_publisher.record_paper_pnl(float(pnl))
+
                             # Record regime outcome for adaptive penalty learning
                             try:
                                 if self._regime_detector is not None:

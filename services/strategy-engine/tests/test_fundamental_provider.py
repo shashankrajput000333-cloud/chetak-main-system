@@ -110,4 +110,4 @@ async def test_close(provider):
     provider._client = mock_client
 
     await provider.close()
-    mock_client.close.assert_awaited_once()
+    mock_client.aclose.assert_awaited_once()

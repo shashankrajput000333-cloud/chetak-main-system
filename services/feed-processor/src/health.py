@@ -9,8 +9,11 @@ Exposes on ``FEED_METRICS_PORT`` (default 8001).
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import TYPE_CHECKING
+
+from fastapi import Query
 
 from chetak_config_common.health import create_health_router
 
@@ -87,3 +90,49 @@ async def status() -> dict:
         "dispatcher": dispatcher_info,
         "grpc": grpc_info,
     }
+
+
+# ── Historical candle endpoint (for brain catch-up backfill) ─────────────
+
+
+@app.get("/api/v1/historical")
+async def get_historical(
+    symbol: str = Query(..., description="Symbol, e.g. NSE:RELIANCE"),
+    interval: str = Query("1m", description="1m | 5m | 15m | 1h | 1d"),
+    from_ts: str = Query(..., alias="from", description="From epoch seconds"),
+    to_ts: str = Query(..., alias="to", description="To epoch seconds"),
+) -> dict:
+    """Fetch historical OHLCV candles from the connected broker.
+
+    Used by brain's catch-up backfill to fill today's candle gaps before
+    warmup.  Calls the first available broker's ``get_historical()`` method
+    via ``run_in_executor`` (sync SDK call).
+    """
+    if _processor is None or _processor._broker_mgr is None:
+        return {"candles": [], "error": "processor not ready"}
+
+    broker_mgr = _processor._broker_mgr
+    connected = broker_mgr.connected_brokers
+    if not connected:
+        return {"candles": [], "error": "no brokers connected"}
+
+    # Use the first connected broker
+    broker_name = connected[0]
+    adapter = broker_mgr.get_primary_adapter()
+    if adapter is None:
+        return {"candles": [], "error": "no adapter available"}
+
+    loop = asyncio.get_event_loop()
+    try:
+        candles = await loop.run_in_executor(
+            None,
+            adapter.get_historical,
+            symbol,
+            interval,
+            from_ts,
+            to_ts,
+        )
+        return {"candles": candles, "broker": broker_name, "count": len(candles)}
+    except Exception as exc:
+        logger.exception("Historical fetch failed for %s", symbol)
+        return {"candles": [], "error": str(exc)}
