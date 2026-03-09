@@ -141,6 +141,7 @@ class StrategyExecutionEngine:
         self._drift_monitor = DriftMonitor()
         self._anomaly_detector = AnomalyDetector()
         self._adaptive_sizer = AdaptiveSizer(
+            base_capital=config.paper_capital if config.paper_mode else 1_000_000.0,
             max_drawdown_limit=config.max_drawdown_pct,
         )
 
@@ -397,6 +398,7 @@ class StrategyExecutionEngine:
             fill_channel=self._config.fill_channel,
             paper_mode=self._config.paper_mode,
             paper_slippage_bps=self._config.paper_slippage_bps,
+            paper_capital=getattr(self._config, "paper_capital", 1_000.0),
             redis_manager=self._redis_manager,
             redis_db=5,
         )

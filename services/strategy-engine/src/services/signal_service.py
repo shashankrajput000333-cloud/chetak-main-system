@@ -121,6 +121,13 @@ class SignalService:
                 dd = max(0.0, peak - total_pnl)
                 dd_pct = (dd / peak * 100) if peak > 0 else 0.0
 
+                # Get current position for this symbol
+                current_pos = pm.get_position(signal.symbol)
+                current_qty = current_pos.current_qty if current_pos else 0
+
+                # Compute live equity (starting capital + realized PnL)
+                current_equity = self._adaptive_sizer._base_capital + snap.total_realized_pnl
+
                 qty = self._adaptive_sizer.compute(
                     price=float(signal.price),
                     atr=atr,
@@ -129,6 +136,8 @@ class SignalService:
                     avg_loss=perf.avg_loss,
                     current_drawdown_pct=dd_pct,
                     max_position_size=config.max_position_size if config else 0,
+                    current_position=current_qty,
+                    current_equity=current_equity,
                 )
 
                 # Combine all penalties multiplicatively, apply single floor.

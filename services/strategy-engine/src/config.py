@@ -1,4 +1,5 @@
 """Pod 6: Strategy Engine configuration via ChetakBaseSettings."""
+from __future__ import annotations
 
 from chetak_config_common.base import ChetakBaseSettings
 
@@ -23,12 +24,12 @@ class EngineConfig(ChetakBaseSettings):
     order_transport: str = "pubsub"  # "pubsub" or "stream"
 
     # Risk limits
-    max_position_size: int = 1000
-    max_order_value: float = 500_000.0
+    max_position_size: int = 5
+    max_order_value: float = 5_000.0
     max_price_deviation_pct: float = 5.0
     daily_loss_limit: float = 50_000.0
     max_drawdown_pct: float = 10.0
-    max_exposure: float = 2_000_000.0
+    max_exposure: float = 10_000.0
     kill_switch_heartbeat_timeout_sec: int = 120
 
     # ML inference
@@ -41,6 +42,7 @@ class EngineConfig(ChetakBaseSettings):
     # Paper trading
     paper_mode: bool = False
     paper_slippage_bps: float = 5.0  # simulated slippage in basis points
+    paper_capital: float = 1_000.0  # starting capital for paper mode
 
     # Metrics (override base default of 8000)
     metrics_port: int = 8002

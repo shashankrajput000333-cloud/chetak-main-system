@@ -71,6 +71,8 @@ class AdaptiveSizer:
         avg_loss: float = 1.0,
         current_drawdown_pct: float = 0.0,
         max_position_size: int = 100,
+        current_position: int = 0,
+        current_equity: float | None = None,
     ) -> int:
         """Compute adaptive position quantity.
 
@@ -82,6 +84,8 @@ class AdaptiveSizer:
             avg_loss: Average losing trade P&L (positive).
             current_drawdown_pct: Current portfolio drawdown as %.
             max_position_size: Hard cap on quantity.
+            current_position: Existing position qty (signed or unsigned).
+            current_equity: Live equity (capital + PnL).  None = use base_capital.
 
         Returns:
             Integer quantity (0 if sizing is impossible).
@@ -105,9 +109,14 @@ class AdaptiveSizer:
         combined = min(kelly_scale, vol_scale, dd_scale)
 
         # Convert fraction to quantity
-        risk_capital = self._base_capital * combined * self._target_risk_pct
+        capital = current_equity if current_equity is not None else self._base_capital
+        risk_capital = capital * combined * self._target_risk_pct
         qty = int(risk_capital / price)
         qty = max(0, min(qty, max_position_size))
+
+        # Subtract existing position — don't exceed max
+        remaining = max(0, max_position_size - abs(current_position))
+        qty = min(qty, remaining)
 
         logger.debug(
             "AdaptiveSizer: price=%.1f kelly=%.3f vol=%.3f dd=%.3f -> qty=%d",

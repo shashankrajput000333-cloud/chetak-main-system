@@ -104,6 +104,20 @@ class TestDrawdownBrake:
         assert scale == pytest.approx(0.55)
 
 
+class TestPositionTracking:
+    def test_sizer_returns_zero_at_max_position(self):
+        sizer = AdaptiveSizer(base_capital=1000.0)
+        qty = sizer.compute(price=100.0, max_position_size=5, current_position=5)
+        assert qty == 0
+
+    def test_sizer_reduces_qty_by_existing_position(self):
+        sizer = AdaptiveSizer(base_capital=1000.0)
+        qty_fresh = sizer.compute(price=100.0, max_position_size=5, current_position=0)
+        qty_holding = sizer.compute(price=100.0, max_position_size=5, current_position=3)
+        assert qty_holding <= qty_fresh
+        assert qty_holding <= 2  # max_position_size(5) - current(3)
+
+
 class TestAdaptiveSizerIntegration:
     def test_drawdown_reduces_position(self):
         """More drawdown = fewer shares."""
