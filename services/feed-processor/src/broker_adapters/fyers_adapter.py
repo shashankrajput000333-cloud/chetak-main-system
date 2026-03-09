@@ -45,6 +45,29 @@ def _normalize_fyers_symbol(raw_symbol: str) -> str:
     return raw_symbol
 
 
+# Known index symbols that need -INDEX suffix for Fyers REST API
+_INDEX_SYMBOLS = frozenset({"NIFTY50", "NIFTYBANK", "NIFTY", "BANKNIFTY", "FINNIFTY",
+                            "MIDCPNIFTY", "NIFTY100", "NIFTYNXT50", "INDIA VIX"})
+
+
+def _to_fyers_symbol(canonical: str) -> str:
+    """Convert canonical symbol to Fyers REST API format.
+
+    Reverse of ``_normalize_fyers_symbol()``:
+      ``NSE:RELIANCE``  → ``NSE:RELIANCE-EQ``    (equity)
+      ``NSE:NIFTY50``   → ``NSE:NIFTY50-INDEX``  (index)
+    Symbols that already have -EQ/-INDEX suffix are unchanged.
+    """
+    if canonical.endswith(("-EQ", "-INDEX")):
+        return canonical
+    # Extract tradingsymbol part after exchange prefix
+    parts = canonical.split(":", 1)
+    tradingsymbol = parts[1] if len(parts) == 2 else canonical
+    if tradingsymbol in _INDEX_SYMBOLS:
+        return f"{canonical}-INDEX"
+    return f"{canonical}-EQ"
+
+
 class FyersAdapter(BrokerAdapterBase):
     """Wraps ``fyers_apiv3.FyersWebsocket.data_ws.FyersDataSocket``."""
 
@@ -70,12 +93,16 @@ class FyersAdapter(BrokerAdapterBase):
         token = f"{client_id}:{access_token}" if client_id and ":" not in access_token else access_token
 
         # Initialise Fyers REST client for quotes + historical data
+        # FyersModel internally constructs header as "client_id:token", so pass
+        # only the raw access_token (without client_id: prefix) to avoid
+        # double-prefixing.  WebSocket uses the full "client_id:access_token".
+        raw_token = token.split(":", 1)[1] if ":" in token else token
         try:
             from fyers_apiv3 import fyersModel
 
             self._fyers_model = fyersModel.FyersModel(
                 client_id=client_id,
-                token=token,
+                token=raw_token,
                 is_async=False,
                 log_path="",
             )
@@ -187,7 +214,9 @@ class FyersAdapter(BrokerAdapterBase):
         if self._fyers_model is None:
             raise NotImplementedError("Fyers REST client not initialised")
         try:
-            data = {"symbols": ",".join(symbols)}
+            # Convert canonical symbols to Fyers format (NSE:RELIANCE → NSE:RELIANCE-EQ)
+            fyers_symbols = [_to_fyers_symbol(s) for s in symbols]
+            data = {"symbols": ",".join(fyers_symbols)}
             resp = self._fyers_model.quotes(data)
             if resp.get("s") != "ok":
                 logger.warning("[fyers] quotes() failed: %s", resp.get("message"))
@@ -214,20 +243,32 @@ class FyersAdapter(BrokerAdapterBase):
     def get_historical(
         self, symbol: str, interval: str, from_date: str, to_date: str,
     ) -> list[dict]:
-        """Fetch historical OHLCV candles via Fyers REST API."""
+        """Fetch historical OHLCV candles via Fyers REST API.
+
+        Args:
+            from_date/to_date: Either epoch seconds (str) or YYYY-MM-DD strings.
+        """
         if self._fyers_model is None:
             raise NotImplementedError("Fyers REST client not initialised")
         # Map interval to Fyers resolution string
-        resolution_map = {"1m": "1", "5m": "5", "15m": "15", "1h": "60", "1d": "D"}
-        resolution = resolution_map.get(interval, "D")
+        resolution_map = {"1m": "1", "5m": "5", "15m": "15", "1h": "60", "1d": "1D"}
+        resolution = resolution_map.get(interval, "1D")
         try:
+            # Convert canonical symbol to Fyers format (NSE:RELIANCE → NSE:RELIANCE-EQ)
+            fyers_symbol = _to_fyers_symbol(symbol)
+
+            # Fyers SDK: date_format=1 expects YYYY-MM-DD strings.
+            # Callers may pass epoch seconds — convert if numeric.
+            range_from = self._to_date_str(from_date)
+            range_to = self._to_date_str(to_date)
+
             data = {
-                "symbol": symbol,
+                "symbol": fyers_symbol,
                 "resolution": resolution,
-                "date_format": "1",  # epoch format
-                "range_from": from_date,
-                "range_to": to_date,
-                "cont_flag": "1",
+                "date_format": 1,  # 1 = YYYY-MM-DD strings
+                "range_from": range_from,
+                "range_to": range_to,
+                "cont_flag": 1,
             }
             resp = self._fyers_model.history(data)
             if resp.get("s") != "ok":
@@ -249,6 +290,20 @@ class FyersAdapter(BrokerAdapterBase):
         except Exception:
             logger.exception("[fyers] get_historical error")
             return []
+
+    @staticmethod
+    def _to_date_str(value: str) -> str:
+        """Convert epoch seconds (as string) to YYYY-MM-DD, or pass through."""
+        try:
+            epoch = int(value)
+            if epoch > 1_000_000_000:  # looks like epoch seconds
+                from datetime import datetime, timezone, timedelta
+
+                IST = timezone(timedelta(hours=5, minutes=30))
+                return datetime.fromtimestamp(epoch, tz=IST).strftime("%Y-%m-%d")
+        except (ValueError, TypeError):
+            pass
+        return value  # Already a date string
 
     # ── Normalisation ──────────────────────────────────────────────────
 
