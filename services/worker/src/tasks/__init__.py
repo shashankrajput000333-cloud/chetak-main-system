@@ -2,8 +2,8 @@
 from __future__ import annotations
 
 from . import (
-    autopilot_tasks,  # noqa: F401
     autonomous_tasks,  # noqa: F401
+    autopilot_tasks,  # noqa: F401
     backtest_tasks,  # noqa: F401
     compliance_report,  # noqa: F401
     daily_narrative,  # noqa: F401

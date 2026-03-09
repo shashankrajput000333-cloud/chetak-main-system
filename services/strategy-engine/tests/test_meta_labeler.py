@@ -7,7 +7,7 @@ from unittest.mock import MagicMock
 import numpy as np
 import pytest
 
-from src.ml.meta_labeler import MetaLabeler, MetaLabelResult
+from src.ml.meta_labeler import MetaLabeler
 
 
 @pytest.fixture

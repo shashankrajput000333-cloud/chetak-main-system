@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from src.risk.real_money_guard import GuardResult, RealMoneyGuard
+from src.risk.real_money_guard import RealMoneyGuard
 
 
 class TestRealMoneyGuard:

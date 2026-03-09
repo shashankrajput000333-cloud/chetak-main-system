@@ -7,7 +7,7 @@ and generates regime x strategy insights. Pure Q-Logic, zero infra imports.
 from __future__ import annotations
 
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import date
 
 

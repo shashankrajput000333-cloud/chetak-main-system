@@ -1,11 +1,7 @@
 """Tests for TripleBarrierLabeler (Lopez de Prado triple barrier method)."""
 from __future__ import annotations
 
-import math
-
-import pytest
-
-from src.ml.labeling import BarrierConfig, Label, TripleBarrierLabeler
+from src.ml.labeling import BarrierConfig, TripleBarrierLabeler
 
 
 class TestTripleBarrierLabeler:

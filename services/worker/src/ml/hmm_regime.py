@@ -6,7 +6,6 @@ import io
 from dataclasses import dataclass
 from typing import ClassVar
 
-
 _REGIME_LABELS: tuple[str, ...] = ("low_vol", "trending", "high_vol", "crisis")
 
 
