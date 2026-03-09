@@ -878,3 +878,69 @@ CREATE INDEX IF NOT EXISTS idx_historical_pnl_user_time
 
 CREATE INDEX IF NOT EXISTS idx_historical_pnl_symbol
     ON historical_pnl (symbol, time DESC);
+
+-- =============================================================================
+-- Schema: ml_features (autonomous pipeline tables)
+-- =============================================================================
+
+CREATE TABLE IF NOT EXISTS ml_features.download_log (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    symbol TEXT NOT NULL,
+    interval TEXT NOT NULL DEFAULT '1m',
+    start_date DATE NOT NULL,
+    end_date DATE NOT NULL,
+    candles_inserted INTEGER DEFAULT 0,
+    gaps_detected INTEGER DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'pending',
+    error_message TEXT,
+    started_at TIMESTAMPTZ DEFAULT NOW(),
+    completed_at TIMESTAMPTZ,
+    UNIQUE(symbol, interval, start_date, end_date)
+);
+
+CREATE TABLE IF NOT EXISTS ml_features.labels (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    symbol TEXT NOT NULL,
+    timestamp TIMESTAMPTZ NOT NULL,
+    label INTEGER NOT NULL,
+    barrier_hit TEXT NOT NULL,
+    return_pct DOUBLE PRECISION,
+    holding_bars INTEGER,
+    volatility DOUBLE PRECISION,
+    config_json JSONB,
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    UNIQUE(symbol, timestamp)
+);
+
+CREATE TABLE IF NOT EXISTS ml_features.models (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    symbol TEXT NOT NULL,
+    model_type TEXT NOT NULL,
+    model_version TEXT NOT NULL UNIQUE,
+    cv_log_loss DOUBLE PRECISION,
+    cv_brier_score DOUBLE PRECISION,
+    cv_accuracy DOUBLE PRECISION,
+    feature_importance JSONB,
+    hyperparams JSONB,
+    train_samples INTEGER,
+    train_start TIMESTAMPTZ,
+    train_end TIMESTAMPTZ,
+    training_time_sec DOUBLE PRECISION,
+    status TEXT DEFAULT 'active',
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS ml_features.learning_log (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    date DATE NOT NULL UNIQUE,
+    accuracy DOUBLE PRECISION,
+    profit_factor DOUBLE PRECISION,
+    sharpe_estimate DOUBLE PRECISION,
+    total_trades INTEGER,
+    winning_trades INTEGER,
+    model_degraded BOOLEAN DEFAULT FALSE,
+    retrain_triggered BOOLEAN DEFAULT FALSE,
+    insights JSONB,
+    adjustments JSONB,
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
