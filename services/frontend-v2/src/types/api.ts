@@ -40,10 +40,32 @@ export interface LoginResponse {
   role: string;
 }
 
-export interface OrchestratorStatus {
+export interface OrchestratorSession {
+  session_id: string;
+  strategy_id: string;
   state: string;
-  phase: string;
+  symbols: string[];
+  broker: string;
+}
+
+export interface OrchestratorStatus {
+  active_sessions: number;
+  total_sessions: number;
+  total_strategies: number;
+  sessions: OrchestratorSession[];
   subscriptions: string[];
   conflicts: string[];
-  total_strategies: number;
+}
+
+export interface DeployRequest {
+  strategy_id: string;
+  symbols?: string[];
+  broker?: string;
+  params?: Record<string, unknown>;
+}
+
+export interface DeployResponse {
+  session_id: string;
+  status: string;
+  message: string;
 }

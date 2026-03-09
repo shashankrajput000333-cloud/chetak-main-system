@@ -18,8 +18,18 @@ const StrategyDetailPage = lazy(() => import("@/features/strategies/strategy-det
 const RiskPage = lazy(() => import("@/features/risk/risk-page"));
 const AnalyticsPage = lazy(() => import("@/features/analytics/analytics-page"));
 const JournalPage = lazy(() => import("@/features/journal/journal-page"));
-// Placeholder for future pages
-const PlaceholderPage = lazy(() => import("@/features/placeholder-page"));
+const OrchestratorPage = lazy(() => import("@/features/orchestrator/orchestrator-page"));
+const SimulationPage = lazy(() => import("@/features/simulation/simulation-page"));
+const SettingsPage = lazy(() => import("@/features/settings/settings-page"));
+const BrokersPage = lazy(() => import("@/features/brokers/brokers-page"));
+const AuditPage = lazy(() => import("@/features/audit/audit-page"));
+const ReportsPage = lazy(() => import("@/features/reports/reports-page"));
+const OptionsPage = lazy(() => import("@/features/options/options-page"));
+const MonteCarloPage = lazy(() => import("@/features/monte-carlo/monte-carlo-page"));
+const WalkForwardPage = lazy(() => import("@/features/walk-forward/walk-forward-page"));
+const MLPage = lazy(() => import("@/features/ml/ml-page"));
+const IntelligencePage = lazy(() => import("@/features/intelligence/intelligence-page"));
+const ChatPage = lazy(() => import("@/features/chat/chat-page"));
 
 const PAGE_MAP: Record<string, React.LazyExoticComponent<React.ComponentType<{ params?: Record<string, unknown> }>>> = {
   [TabType.Dashboard]: DashboardPage,
@@ -29,10 +39,22 @@ const PAGE_MAP: Record<string, React.LazyExoticComponent<React.ComponentType<{ p
   [TabType.Risk]: RiskPage,
   [TabType.Analytics]: AnalyticsPage,
   [TabType.Journal]: JournalPage,
+  [TabType.Orchestrator]: OrchestratorPage,
+  [TabType.Simulation]: SimulationPage,
+  [TabType.Settings]: SettingsPage,
+  [TabType.Brokers]: BrokersPage,
+  [TabType.Audit]: AuditPage,
+  [TabType.Reports]: ReportsPage,
+  [TabType.Options]: OptionsPage,
+  [TabType.MonteCarlo]: MonteCarloPage,
+  [TabType.WalkForward]: WalkForwardPage,
+  [TabType.ML]: MLPage,
+  [TabType.Intelligence]: IntelligencePage,
+  [TabType.Chat]: ChatPage,
 };
 
 function getPageComponent(type: TabType) {
-  return PAGE_MAP[type] ?? PlaceholderPage;
+  return PAGE_MAP[type] ?? DashboardPage;
 }
 
 export function AppShell() {
