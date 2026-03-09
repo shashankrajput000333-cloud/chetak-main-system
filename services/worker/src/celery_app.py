@@ -247,6 +247,37 @@ app.conf.update(
             "args": [7],
             "options": {"queue": "notifications"},
         },
+
+        # ── Autonomous Pipeline ─────────────────────────────────────────
+        "bulk-historical-download": {
+            "task": "worker.bulk_historical_download",
+            "schedule": crontab(hour=22, minute=0),
+            "kwargs": {"days": 180, "broker": "fyers"},
+            "options": {"queue": "data"},
+        },
+        "train-autonomous-pipeline": {
+            "task": "worker.train_autonomous_pipeline",
+            "schedule": crontab(hour=22, minute=30),
+            "kwargs": {"lookback_days": 180},
+            "options": {"queue": "ml_training"},
+        },
+        "daily-learning": {
+            "task": "worker.daily_learning",
+            "schedule": crontab(hour=16, minute=45),
+            "options": {"queue": "ml_training"},
+        },
+        "walk-forward-validation": {
+            "task": "worker.walk_forward_validate",
+            "schedule": crontab(hour=23, minute=0),
+            "kwargs": {"lookback_days": 180},
+            "options": {"queue": "ml_training"},
+        },
+        "train-hmm-regime": {
+            "task": "worker.train_hmm_regime",
+            "schedule": crontab(hour=23, minute=30),
+            "kwargs": {"lookback_days": 180},
+            "options": {"queue": "ml_training"},
+        },
     },
 
     # Task routing
@@ -278,6 +309,11 @@ app.conf.update(
         "worker.send_eod_summary": {"queue": "notifications"},
         "worker.send_daily_narrative": {"queue": "notifications"},
         "worker.generate_compliance_report": {"queue": "notifications"},
+        "worker.bulk_historical_download": {"queue": "data"},
+        "worker.train_autonomous_pipeline": {"queue": "ml_training"},
+        "worker.daily_learning": {"queue": "ml_training"},
+        "worker.walk_forward_validate": {"queue": "ml_training"},
+        "worker.train_hmm_regime": {"queue": "ml_training"},
     },
 )
 
