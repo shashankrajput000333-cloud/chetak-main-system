@@ -297,7 +297,7 @@ class FyersAdapter(BrokerAdapterBase):
         try:
             epoch = int(value)
             if epoch > 1_000_000_000:  # looks like epoch seconds
-                from datetime import datetime, timezone, timedelta
+                from datetime import datetime, timedelta, timezone
 
                 IST = timezone(timedelta(hours=5, minutes=30))
                 return datetime.fromtimestamp(epoch, tz=IST).strftime("%Y-%m-%d")

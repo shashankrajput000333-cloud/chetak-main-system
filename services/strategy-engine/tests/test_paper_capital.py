@@ -8,7 +8,6 @@ import pytest
 
 from chetak_models.enums import OrderSide, OrderType
 from chetak_models.order import OrderRequest
-
 from src.communication.order_publisher import OrderPublisher
 
 
