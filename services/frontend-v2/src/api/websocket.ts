@@ -170,9 +170,13 @@ class WebSocketManager {
 
   private handleMessage(raw: string): void {
     try {
-      const message = JSON.parse(raw) as { type: string; data?: unknown };
+      const message = JSON.parse(raw) as { type: string; data?: unknown; payload?: unknown };
+      // Clear pong timeout on any pong response
+      if (message.type === "pong") {
+        if (this.pongTimeout) { clearTimeout(this.pongTimeout); this.pongTimeout = null; }
+      }
       const handler = DISPATCH[message.type];
-      if (handler) handler(message.data);
+      if (handler) handler(message.data ?? message.payload);
     } catch { /* ignore parse errors */ }
   }
 
