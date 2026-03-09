@@ -28,7 +28,7 @@ class TestSignalServiceWiring:
 
         sizer = MagicMock()
         sizer.compute.return_value = 3
-        sizer._base_capital = 1_000.0
+        sizer.base_capital = 1_000.0
 
         position = MagicMock()
         position.current_qty = 2  # existing position

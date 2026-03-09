@@ -126,7 +126,7 @@ class SignalService:
                 current_qty = current_pos.current_qty if current_pos else 0
 
                 # Compute live equity (starting capital + realized PnL)
-                current_equity = self._adaptive_sizer._base_capital + snap.total_realized_pnl
+                current_equity = self._adaptive_sizer.base_capital + snap.total_realized_pnl
 
                 qty = self._adaptive_sizer.compute(
                     price=float(signal.price),

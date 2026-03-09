@@ -398,7 +398,7 @@ class StrategyExecutionEngine:
             fill_channel=self._config.fill_channel,
             paper_mode=self._config.paper_mode,
             paper_slippage_bps=self._config.paper_slippage_bps,
-            paper_capital=getattr(self._config, "paper_capital", 1_000.0),
+            paper_capital=self._config.paper_capital,
             redis_manager=self._redis_manager,
             redis_db=5,
         )

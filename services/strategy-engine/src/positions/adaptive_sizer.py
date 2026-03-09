@@ -62,6 +62,11 @@ class AdaptiveSizer:
         self._target_risk_pct = target_risk_pct / 100.0
         self._max_dd_limit = max_drawdown_limit
 
+    @property
+    def base_capital(self) -> float:
+        """Starting capital (public accessor for signal service equity calc)."""
+        return self._base_capital
+
     def compute(
         self,
         price: float,
