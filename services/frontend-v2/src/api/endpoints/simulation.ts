@@ -25,7 +25,7 @@ export const simulationApi = {
   getResult: (id: string) =>
     api.get<BacktestResult>(`/backtest/results/${id}`),
   listResults: () =>
-    api.get<BacktestResult[]>("/backtest/list/"),
+    api.get<BacktestResult[]>("/backtest/list"),
 
   // Paper trading
   startPaper: (data: { strategy_type: string; symbols: string[]; initial_capital?: number }) =>
@@ -35,7 +35,7 @@ export const simulationApi = {
   stopPaper: (sessionId: string) =>
     api.post(`/paper-trading/${sessionId}/stop`),
   listPaperSessions: () =>
-    api.get<PaperSession[]>("/paper-trading/sessions/"),
+    api.get<PaperSession[]>("/paper-trading/sessions"),
 
   // Scanner
   runScanner: (data: ScannerRequest) =>

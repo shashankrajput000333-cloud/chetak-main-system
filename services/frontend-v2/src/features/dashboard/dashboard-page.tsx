@@ -64,11 +64,11 @@ export default function DashboardPage() {
         <KPISkeleton />
       ) : (
         <KPIStrip
-          totalPnl={summary?.total_pnl ?? 0}
+          totalPnl={summary?.total_pnl ?? summary?.total_realized_pnl ?? 0}
           equity={summary?.equity ?? 0}
           marginUsed={summary?.margin_used ?? 0}
           activeStrategies={summary?.active_strategies ?? 0}
-          positionsCount={positions.length}
+          positionsCount={summary?.total_positions ?? positions.length}
         />
       )}
 
