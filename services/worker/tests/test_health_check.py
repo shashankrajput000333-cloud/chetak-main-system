@@ -1,7 +1,7 @@
 """Tests for startup data health check."""
 from __future__ import annotations
 
-from datetime import date, datetime, timezone
+from datetime import date
 from unittest.mock import AsyncMock, MagicMock
 
 
@@ -18,6 +18,7 @@ class TestRunHealthCheck:
     def test_healthy_db(self) -> None:
         """Full data returns healthy report."""
         import asyncio
+
         from src.data.health_check import run_health_check
 
         mock_conn = AsyncMock()
@@ -40,6 +41,7 @@ class TestRunHealthCheck:
     def test_needs_backfill(self) -> None:
         """Low symbol count triggers needs_backfill."""
         import asyncio
+
         from src.data.health_check import run_health_check
 
         mock_conn = AsyncMock()
@@ -60,6 +62,7 @@ class TestRunHealthCheck:
     def test_empty_db(self) -> None:
         """Empty database returns needs_backfill with no-data issue."""
         import asyncio
+
         from src.data.health_check import run_health_check
 
         mock_conn = AsyncMock()

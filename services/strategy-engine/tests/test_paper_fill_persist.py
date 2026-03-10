@@ -6,14 +6,12 @@ FillProcessingService._persist_trade_log() publishes to ``trade_log:persist``.
 """
 from __future__ import annotations
 
-import asyncio
 from decimal import Decimal
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
 from src.models import OrderFill, OrderRequest, OrderSide, OrderType
-
 
 # ---------------------------------------------------------------------------
 # OrderPublisher._persist_paper_fill

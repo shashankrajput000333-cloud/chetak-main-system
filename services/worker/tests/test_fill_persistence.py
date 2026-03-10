@@ -1,12 +1,9 @@
 """Tests for fill persistence pipeline — Redis Stream drain to DB."""
 from __future__ import annotations
 
-import asyncio
-from datetime import datetime, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -308,7 +305,7 @@ class TestDrainFills:
              patch("redis.asyncio.from_url", return_value=mock_redis), \
              patch("src.tasks.fill_persistence.get_shared_pool", new_callable=AsyncMock, return_value=pool):
             mock_config.return_value.redis_url = "redis://localhost:6379"
-            count = await _drain_fills()
+            await _drain_fills()
 
         # Only the second message should succeed (1 ack)
         assert mock_redis.xack.call_count == 1

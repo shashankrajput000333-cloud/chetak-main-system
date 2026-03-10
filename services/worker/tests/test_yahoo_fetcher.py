@@ -224,6 +224,7 @@ class TestOHLCVValidation:
     def test_high_less_than_low_skipped(self, mock_download, mock_sleep):
         """Candles where High < Low are skipped."""
         import pandas as pd
+
         from src.data.yahoo_fetcher import fetch_daily_ohlcv
 
         dates = pd.date_range("2025-01-01", periods=2, freq="B", tz=IST)
@@ -252,6 +253,7 @@ class TestOHLCVValidation:
     def test_high_less_than_max_oc_skipped(self, mock_download, mock_sleep):
         """Candles where High < max(Open, Close) are skipped."""
         import pandas as pd
+
         from src.data.yahoo_fetcher import fetch_daily_ohlcv
 
         dates = pd.date_range("2025-01-01", periods=2, freq="B", tz=IST)

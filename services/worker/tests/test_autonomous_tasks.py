@@ -502,6 +502,7 @@ class TestGapAwareDownload:
     def test_skips_up_to_date_symbols(self) -> None:
         """Symbols with data up to end_date are skipped entirely."""
         import asyncio
+
         from src.tasks.autonomous_tasks import _async_bulk_download
 
         mock_conn = AsyncMock()
@@ -535,6 +536,7 @@ class TestGapAwareDownload:
     def test_partial_gap_downloads_missing_range(self) -> None:
         """Symbol with data up to Mar 5 downloads from Mar 6 onwards."""
         import asyncio
+
         from src.tasks.autonomous_tasks import _async_bulk_download
 
         mock_conn = AsyncMock()
@@ -571,6 +573,7 @@ class TestGapAwareDownload:
     def test_full_gap_downloads_from_start(self) -> None:
         """Symbol with no data downloads from start_date."""
         import asyncio
+
         from src.tasks.autonomous_tasks import _async_bulk_download
 
         mock_conn = AsyncMock()

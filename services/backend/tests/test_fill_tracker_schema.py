@@ -5,14 +5,13 @@ Verifies that _persist_fill() generates SQL matching the actual DB schema
 """
 from __future__ import annotations
 
-import asyncio
 from decimal import Decimal
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
 from src.oms.lifecycle.fill_tracker import FillTracker
-from src.oms.models import FillRecord, ManagedOrder, OrderStatus
+from src.oms.models import FillRecord
 
 
 def _make_async_cm(conn):
