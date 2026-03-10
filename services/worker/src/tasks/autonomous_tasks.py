@@ -23,10 +23,13 @@ IST = timezone(timedelta(hours=5, minutes=30))
 # Resolve nifty200_symbols.json relative to repo root.
 # In Docker: /app/scripts/nifty200_symbols.json
 # Locally: <repo>/scripts/nifty200_symbols.json
-_SYMBOLS_PATHS = [
-    Path("/app/scripts/nifty200_symbols.json"),
-    Path(__file__).resolve().parents[4] / "scripts" / "nifty200_symbols.json",
-]
+_SYMBOLS_PATHS = [Path("/app/scripts/nifty200_symbols.json")]
+try:
+    _SYMBOLS_PATHS.append(
+        Path(__file__).resolve().parents[4] / "scripts" / "nifty200_symbols.json"
+    )
+except IndexError:
+    pass  # Docker: path too shallow, /app path already covers it
 
 
 def _load_nifty200_symbols() -> list[str]:

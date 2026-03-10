@@ -37,6 +37,7 @@ Thumbs.db
 .claude/
 .github/
 scripts/
+!scripts/nifty200_symbols.json
 CHANGELOG.md
 CONTRIBUTING.md
 .gitleaks.toml

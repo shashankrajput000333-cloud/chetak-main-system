@@ -43,6 +43,7 @@ class StrategyHealth:
     restart_count: int = 0
     max_restarts: int = 3
     cooldown_until: float = 0.0
+    received_first_heartbeat: bool = False
 
     def record_error(self) -> None:
         now = time.monotonic()
@@ -126,6 +127,7 @@ class HealthMonitor:
         """Record a strategy heartbeat."""
         health = self._strategies.get(strategy_id)
         if health:
+            health.received_first_heartbeat = True
             health.heartbeat()
 
     def get_health(self, strategy_id: str) -> StrategyHealth | None:
@@ -156,8 +158,14 @@ class HealthMonitor:
     def _check_all(self) -> None:
         """Check health of all registered strategies."""
         for health in self._strategies.values():
-            # Check heartbeat timeout
-            if health.seconds_since_heartbeat > self._config.heartbeat_timeout:
+            # Check heartbeat timeout — only after the strategy has received
+            # at least one tick-driven heartbeat.  Before that, there are no
+            # ticks flowing (pre-market / no broker connected) and the timeout
+            # would fire immediately after the 30s registration grace period.
+            if (
+                health.received_first_heartbeat
+                and health.seconds_since_heartbeat > self._config.heartbeat_timeout
+            ):
                 if health.level < HealthLevel.PAUSED:
                     health.level = HealthLevel.PAUSED
                     logger.warning(

@@ -13,6 +13,7 @@ FROM python:3.12-slim
 WORKDIR /app
 COPY --from=builder /install /usr/local
 COPY services/worker/src/ ./src/
+COPY scripts/nifty200_symbols.json ./scripts/nifty200_symbols.json
 ENV PYTHONUNBUFFERED=1
 ENV PYTHONPATH=/app
 HEALTHCHECK --interval=30s --timeout=10s --retries=3 \

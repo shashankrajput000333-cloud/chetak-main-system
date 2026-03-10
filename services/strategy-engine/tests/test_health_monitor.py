@@ -131,10 +131,22 @@ class TestHealthMonitor:
         cfg = HealthConfig(heartbeat_timeout=0.01)
         monitor, _ = _make_monitor(cfg)
         monitor.register("s1")
-        # Set heartbeat far in the past
+        # Simulate a strategy that was receiving ticks then stopped
+        health = monitor.get_health("s1")
+        health.received_first_heartbeat = True
+        health.last_heartbeat = time.monotonic() - 100
+        monitor._check_all()
+        assert health.level >= HealthLevel.PAUSED
+
+    def test_heartbeat_timeout_skipped_before_first_tick(self) -> None:
+        """Strategies that never received a tick should NOT be paused."""
+        cfg = HealthConfig(heartbeat_timeout=0.01)
+        monitor, _ = _make_monitor(cfg)
+        monitor.register("s1")
+        # Heartbeat expired but no tick ever arrived
         monitor.get_health("s1").last_heartbeat = time.monotonic() - 100
         monitor._check_all()
-        assert monitor.get_health("s1").level >= HealthLevel.PAUSED
+        assert monitor.get_health("s1").level == HealthLevel.HEALTHY
 
     def test_recovery_to_healthy(self) -> None:
         cfg = HealthConfig(warn_errors=3, heartbeat_timeout=60)

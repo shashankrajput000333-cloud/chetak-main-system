@@ -7,8 +7,8 @@ import pytest
 
 
 @pytest.mark.asyncio
-async def test_kafka_retries_five_times() -> None:
-    """Kafka connection should retry 5 times before giving up."""
+async def test_kafka_retries_eight_times() -> None:
+    """Kafka connection should retry 8 times before giving up."""
     attempts = []
 
     class FailingKafkaManager:
@@ -24,7 +24,7 @@ async def test_kafka_retries_five_times() -> None:
 
         result = await _kafka_connect("herald:9092", initial_delay=0)
         assert result is None  # Failed to connect
-        assert len(attempts) == 5  # Retried 5 times
+        assert len(attempts) == 8  # Retried 8 times
 
 
 @pytest.mark.asyncio

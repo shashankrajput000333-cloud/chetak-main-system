@@ -19,15 +19,26 @@ _xnse_calendar = None
 
 
 def _get_xnse():
-    """Lazy-load XNSE calendar (avoids import-time cost)."""
+    """Lazy-load NSE/BSE calendar (avoids import-time cost).
+
+    Tries XNSE first, then XBOM (BSE shares same holidays).
+    Returns None if exchange_calendars is unavailable or calendar not found.
+    """
     global _xnse_calendar  # noqa: PLW0603
     if _xnse_calendar is None:
         try:
             import exchange_calendars as xcals
-            _xnse_calendar = xcals.get_calendar("XNSE")
+            for name in ("XNSE", "XBOM"):
+                try:
+                    _xnse_calendar = xcals.get_calendar(name)
+                    log.info("Loaded exchange calendar %s", name)
+                    break
+                except Exception:
+                    continue
+            if _xnse_calendar is None:
+                log.warning("No XNSE/XBOM calendar found, using hardcoded holidays")
         except ImportError:
             log.warning("exchange_calendars not installed, using hardcoded holidays")
-            _xnse_calendar = None
     return _xnse_calendar
 
 

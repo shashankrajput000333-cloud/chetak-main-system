@@ -421,7 +421,7 @@ def _on_worker_ready(**_kwargs) -> None:
 
         report = _aio.run(_run_check())
         if report.needs_backfill:
-            _hc_log.warning("Data gaps detected: %s", report.issues)
+            _hc_log.info("Data gaps (will resolve after bulk download): %s", report.issues)
         _hc_log.info(
             "Data health: %d daily symbols, latest=%s, %d 1m symbols",
             report.daily_symbols, report.daily_latest, report.intraday_symbols,

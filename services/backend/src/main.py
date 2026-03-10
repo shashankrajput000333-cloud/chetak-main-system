@@ -140,14 +140,14 @@ def _build_broker_creds(broker_name: str, session: BrokerSession) -> dict[str, s
 
 async def _kafka_connect(
     bootstrap_servers: str,
-    max_retries: int = 5,
-    initial_delay: float = 3.0,
+    max_retries: int = 8,
+    initial_delay: float = 5.0,
 ) -> tuple[KafkaProducerManager, EventPublisher] | None:
     """Connect to Kafka with retries. Returns (manager, publisher) or None.
 
     Waits ``initial_delay`` seconds before first attempt (gives herald
-    time to stabilize after docker restart). Retries with exponential
-    backoff: 2s, 4s, 6s, 8s.
+    time to stabilize after docker restart). Retries with linear
+    backoff: 2s, 4s, 6s, ... Total window ~73s with defaults.
     """
     if initial_delay > 0:
         await asyncio.sleep(initial_delay)
