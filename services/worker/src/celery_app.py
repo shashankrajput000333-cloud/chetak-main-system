@@ -278,6 +278,20 @@ app.conf.update(
             "kwargs": {"lookback_days": 180},
             "options": {"queue": "ml_training"},
         },
+
+        # ── Fill Persistence Pipeline ──────────────────────────────────────
+        # Drain paper fills from Redis Stream to DB (every 5s)
+        "persist-fills-5s": {
+            "task": "worker.persist_fills",
+            "schedule": 5.0,
+            "options": {"queue": "data"},
+        },
+        # Drain trade log entries from Redis Stream to DB (every 5s)
+        "persist-trade-log-5s": {
+            "task": "worker.persist_trade_log",
+            "schedule": 5.0,
+            "options": {"queue": "data"},
+        },
     },
 
     # Task routing
@@ -314,6 +328,8 @@ app.conf.update(
         "worker.daily_learning": {"queue": "ml_training"},
         "worker.walk_forward_validate": {"queue": "ml_training"},
         "worker.train_hmm_regime": {"queue": "ml_training"},
+        "worker.persist_fills": {"queue": "data"},
+        "worker.persist_trade_log": {"queue": "data"},
     },
 )
 

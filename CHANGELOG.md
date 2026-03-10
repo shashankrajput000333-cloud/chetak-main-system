@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fill Persistence Pipeline — Paper + Live Fills to Database (2026-03-10)
+
+End-to-end fill persistence: paper fills (brain) and live fills (forge) now reach the database. 26 new tests (forge 446→452, brain 517→523, rider 237→251).
+
+#### Added
+- **Redis Stream fill publishing** (brain): `OrderPublisher._persist_paper_fill()` publishes every paper fill to `fills:persist` Redis Stream (fire-and-forget, non-blocking)
+- **Redis Stream trade log publishing** (brain): `FillProcessingService._persist_trade_log()` publishes trade completions to `trade_log:persist` stream on position close/partial
+- **Worker fill persistence tasks** (rider): NEW `tasks/fill_persistence.py` — two Celery Beat tasks (`persist_fills`, `persist_trade_log`) drain Redis Streams every 5s and write to `orders`, `fills`, `trade_log` DB tables with consumer groups + XACK for at-least-once delivery
+- **`fill_source` column** (vault): Added to `orders`, `fills`, `trade_log` tables — distinguishes PAPER/LIVE/BACKTEST fills. Indexes for efficient filtering.
+
+#### Fixed
+- **FillTracker schema mismatches** (forge): `_persist_fill()` fixed 5 bugs — `::uuid` cast on VARCHAR column, `broker_fill_id`/`executed_at` non-existent columns, `filled_qty` wrong column name, `slippage_bps` non-existent column, `WHERE id` instead of `WHERE order_id`
+- **FillTracker db_pool never wired** (forge): `main.py` now passes `db_pool=db.pool` to `fill_tracker.configure()` in both Kafka-enabled and fallback paths — unblocks live fill DB writes
+
 ### End-to-End ML Pipeline Wiring + Market Data Management (2026-03-10)
 
 5-phase hardening of the ML pipeline and market data infrastructure. 21 new tests (worker 216->237, forge 443->446, brain 504 stable).

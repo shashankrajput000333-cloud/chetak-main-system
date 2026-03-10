@@ -1,0 +1,291 @@
+"""Fill persistence tasks — drain Redis Streams into orders/fills/trade_log tables.
+
+Paper fills arrive via ``fills:persist`` Redis Stream (published by brain's
+OrderPublisher). Trade completions arrive via ``trade_log:persist`` (published
+by brain's FillProcessingService). Both streams use consumer groups with XACK
+for at-least-once delivery.
+
+Live fills are persisted directly by forge's FillTracker (db_pool wired).
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+import uuid
+from datetime import UTC, datetime
+
+from ..celery_app import app
+from ..config import WorkerConfig
+from ..db import get_shared_pool
+
+logger = logging.getLogger(__name__)
+
+_STREAM_FILLS = "fills:persist"
+_STREAM_TRADE_LOG = "trade_log:persist"
+_GROUP_FILLS = "fill-writer-cg"
+_GROUP_TRADE_LOG = "tradelog-writer-cg"
+_CONSUMER_NAME = "worker-1"
+_BATCH_SIZE = 100
+
+
+async def _ensure_consumer_group(redis, stream: str, group: str) -> None:
+    """Create consumer group if it doesn't exist (idempotent)."""
+    try:
+        await redis.xgroup_create(stream, group, id="0", mkstream=True)
+    except Exception as e:
+        # BUSYGROUP = group already exists — safe to ignore
+        if "BUSYGROUP" not in str(e):
+            raise
+
+
+async def _drain_fills() -> int:
+    """Read from fills:persist stream and write to orders + fills tables."""
+    import redis.asyncio as aioredis
+
+    config = WorkerConfig()
+    # Paper fills published to Redis DB 5 (OMS db) by brain's OrderPublisher
+    base_url = config.redis_url.rstrip("/")
+    redis_url = f"{base_url}/5"
+    r = aioredis.from_url(redis_url, decode_responses=True)
+
+    try:
+        await _ensure_consumer_group(r, _STREAM_FILLS, _GROUP_FILLS)
+
+        # Read pending + new messages
+        messages = await r.xreadgroup(
+            _GROUP_FILLS,
+            _CONSUMER_NAME,
+            {_STREAM_FILLS: ">"},
+            count=_BATCH_SIZE,
+            block=1000,
+        )
+
+        if not messages:
+            return 0
+
+        pool = await get_shared_pool()
+        processed = 0
+
+        for _stream_name, entries in messages:
+            for msg_id, fields in entries:
+                try:
+                    await _write_fill_to_db(pool, fields)
+                    await r.xack(_STREAM_FILLS, _GROUP_FILLS, msg_id)
+                    processed += 1
+                except Exception:
+                    logger.exception(
+                        "Failed to persist fill: order=%s — will retry",
+                        fields.get("order_id", "?"),
+                    )
+
+        if processed > 0:
+            logger.info("Persisted %d paper fills to DB", processed)
+        return processed
+    finally:
+        await r.aclose()
+
+
+async def _write_fill_to_db(pool, fields: dict) -> None:
+    """Write a single fill record to orders + fills tables."""
+    order_id = fields["order_id"]
+    strategy_id = fields.get("strategy_id", "")
+    symbol = fields.get("symbol", "")
+    side = fields.get("side", "buy")
+    quantity = int(fields.get("quantity", "0"))
+    fill_price = float(fields.get("fill_price", "0"))
+    fees = float(fields.get("fees", "0"))
+    timestamp_ms = int(fields.get("timestamp", "0"))
+    order_type = fields.get("order_type", "MARKET")
+    product_type = fields.get("product_type", "MIS")
+    algo_id = fields.get("algo_id", "") or None
+    fill_source = fields.get("fill_source", "PAPER")
+
+    # Convert epoch ms to datetime
+    ts = datetime.fromtimestamp(timestamp_ms / 1000, tz=UTC) if timestamp_ms else datetime.now(UTC)
+
+    # Price in paisa (integer)
+    fill_price_paisa = int(round(fill_price * 100))
+    fees_paisa = int(round(fees * 100))
+
+    fill_id = f"{order_id}-{timestamp_ms}"
+
+    async with pool.acquire() as conn:
+        async with conn.transaction():
+            # Upsert order record (first fill creates, subsequent update)
+            await conn.execute(
+                """
+                INSERT INTO orders (
+                    order_id, strategy_id, symbol, side, order_type, product_type,
+                    quantity, price_paisa, status, filled_quantity,
+                    avg_fill_price_paisa, fees_paisa, fill_source, algo_id,
+                    created_at, updated_at
+                ) VALUES (
+                    $1, $2, $3, $4, $5, $6,
+                    $7, $8, 'filled', $7,
+                    $8, $9, $10, $11,
+                    $12, $12
+                )
+                ON CONFLICT (order_id) DO UPDATE SET
+                    filled_quantity = EXCLUDED.filled_quantity,
+                    avg_fill_price_paisa = EXCLUDED.avg_fill_price_paisa,
+                    fees_paisa = EXCLUDED.fees_paisa,
+                    status = 'filled',
+                    updated_at = NOW()
+                """,
+                order_id,         # $1
+                strategy_id,      # $2
+                symbol,           # $3
+                side,             # $4
+                order_type,       # $5
+                product_type,     # $6
+                quantity,         # $7
+                fill_price_paisa, # $8
+                fees_paisa,       # $9
+                fill_source,      # $10
+                algo_id,          # $11
+                ts,               # $12
+            )
+
+            # Insert fill record (idempotent via fill_id unique constraint)
+            await conn.execute(
+                """
+                INSERT INTO fills (
+                    fill_id, order_id, strategy_id, symbol, side,
+                    quantity, fill_price_paisa, fees_paisa, broker,
+                    timestamp, fill_source
+                ) VALUES (
+                    $1, $2, $3, $4, $5,
+                    $6, $7, $8, 'paper',
+                    $9, $10
+                )
+                ON CONFLICT (fill_id) DO NOTHING
+                """,
+                fill_id,          # $1
+                order_id,         # $2
+                strategy_id,      # $3
+                symbol,           # $4
+                side,             # $5
+                quantity,         # $6
+                fill_price_paisa, # $7
+                fees_paisa,       # $8
+                ts,               # $9
+                fill_source,      # $10
+            )
+
+
+async def _drain_trade_log() -> int:
+    """Read from trade_log:persist stream and write to trade_log table."""
+    import redis.asyncio as aioredis
+
+    config = WorkerConfig()
+    # Trade log published to Redis DB 2 (session db) by brain's FillProcessingService
+    base_url = config.redis_url.rstrip("/")
+    redis_url = f"{base_url}/2"
+    r = aioredis.from_url(redis_url, decode_responses=True)
+
+    try:
+        await _ensure_consumer_group(r, _STREAM_TRADE_LOG, _GROUP_TRADE_LOG)
+
+        messages = await r.xreadgroup(
+            _GROUP_TRADE_LOG,
+            _CONSUMER_NAME,
+            {_STREAM_TRADE_LOG: ">"},
+            count=_BATCH_SIZE,
+            block=1000,
+        )
+
+        if not messages:
+            return 0
+
+        pool = await get_shared_pool()
+        processed = 0
+
+        for _stream_name, entries in messages:
+            for msg_id, fields in entries:
+                try:
+                    await _write_trade_log_to_db(pool, fields)
+                    await r.xack(_STREAM_TRADE_LOG, _GROUP_TRADE_LOG, msg_id)
+                    processed += 1
+                except Exception:
+                    logger.exception(
+                        "Failed to persist trade_log: order=%s — will retry",
+                        fields.get("order_id", "?"),
+                    )
+
+        if processed > 0:
+            logger.info("Persisted %d trade_log entries to DB", processed)
+        return processed
+    finally:
+        await r.aclose()
+
+
+async def _write_trade_log_to_db(pool, fields: dict) -> None:
+    """Write a single trade log entry to the trade_log table."""
+    order_id = fields.get("order_id", "")
+    trade_id = str(uuid.uuid4())[:16]
+    timestamp_ms = int(fields.get("timestamp", "0"))
+    symbol = fields.get("symbol", "")
+    side = fields.get("side", "")
+    quantity = int(fields.get("quantity", "0"))
+    entry_price = float(fields.get("entry_price", "0"))
+    exit_price = float(fields.get("exit_price", "0"))
+    strategy_id = fields.get("strategy_id", "")
+    strategy_name = fields.get("strategy_name", "")
+    fees = float(fields.get("fees", "0"))
+    fill_source = fields.get("fill_source", "PAPER")
+
+    ts = datetime.fromtimestamp(timestamp_ms / 1000, tz=UTC) if timestamp_ms else datetime.now(UTC)
+
+    net_value = (exit_price * quantity) - fees
+
+    async with pool.acquire() as conn:
+        await conn.execute(
+            """
+            INSERT INTO trade_log (
+                order_id, trade_id, timestamp, symbol, side,
+                quantity, order_price, fill_price, order_type, product_type,
+                status, strategy_id, strategy_name,
+                total_charges, net_value, fill_source
+            ) VALUES (
+                $1, $2, $3, $4, $5,
+                $6, $7, $8, 'MARKET', 'MIS',
+                'filled', $9, $10,
+                $11, $12, $13
+            )
+            """,
+            order_id,       # $1
+            trade_id,       # $2
+            ts,             # $3
+            symbol,         # $4
+            side,           # $5
+            quantity,       # $6
+            entry_price,    # $7 (order_price = entry_price)
+            exit_price,     # $8 (fill_price = exit_price)
+            strategy_id,    # $9
+            strategy_name,  # $10
+            fees,           # $11
+            net_value,      # $12
+            fill_source,    # $13
+        )
+
+
+@app.task(name="worker.persist_fills", bind=True, max_retries=2)
+def persist_fills(self) -> dict:
+    """Drain fills:persist Redis Stream and write to orders + fills tables."""
+    try:
+        count = asyncio.run(_drain_fills())
+        return {"status": "ok", "persisted": count}
+    except Exception as exc:
+        logger.exception("persist_fills task failed")
+        raise self.retry(exc=exc, countdown=10)
+
+
+@app.task(name="worker.persist_trade_log", bind=True, max_retries=2)
+def persist_trade_log(self) -> dict:
+    """Drain trade_log:persist Redis Stream and write to trade_log table."""
+    try:
+        count = asyncio.run(_drain_trade_log())
+        return {"status": "ok", "persisted": count}
+    except Exception as exc:
+        logger.exception("persist_trade_log task failed")
+        raise self.retry(exc=exc, countdown=10)

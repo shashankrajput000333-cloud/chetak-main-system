@@ -354,6 +354,46 @@ class OrderPublisher:
             self._paper_slippage_bps,
         )
 
+        # Persist paper fill to Redis Stream for worker DB writer
+        await self._persist_paper_fill(order, fill, fill_price)
+
+    async def _persist_paper_fill(
+        self, order: OrderRequest, fill: OrderFill, fill_price,
+    ) -> None:
+        """Publish paper fill to Redis Stream for async DB persistence.
+
+        Fire-and-forget — failure must NOT block the paper fill path.
+        The worker drains ``fills:persist`` and writes to orders + fills tables.
+        """
+        if self._redis is None:
+            return
+        try:
+            from chetak_analytics_common.fill_math import slippage_bps
+
+            slip = float(slippage_bps(fill_price, order.price, is_buy=(order.side == OrderSide.BUY)))
+            await self._redis.xadd(
+                "fills:persist",
+                {
+                    "order_id": fill.order_id,
+                    "strategy_id": order.strategy_id,
+                    "symbol": order.symbol,
+                    "side": order.side.value,
+                    "quantity": str(order.quantity),
+                    "fill_price": str(fill_price),
+                    "fees": str(fill.fees),
+                    "timestamp": str(fill.timestamp),
+                    "order_type": order.order_type.value,
+                    "product_type": order.product_type.value,
+                    "algo_id": order.algo_id or "",
+                    "fill_source": "PAPER",
+                    "slippage_bps": str(round(slip, 2)),
+                },
+                maxlen=100_000,
+                approximate=True,
+            )
+        except Exception:
+            logger.warning("Paper fill stream publish failed (non-blocking)", exc_info=True)
+
     async def _fill_listener(self) -> None:
         """Listen for fill and ack messages from OMS."""
         assert self._pubsub is not None

@@ -245,6 +245,12 @@ class FillTracker:
         if self._db_pool is None:
             return
         try:
+            # Extract context from event_data for fill record
+            strategy_id = (event_data or {}).get("strategy_id", "")
+            symbol = (event_data or {}).get("symbol", "")
+            side = (event_data or {}).get("side", "")
+            broker = ""  # Live fills come from broker adapter
+
             async with self._db_pool.acquire() as conn:
                 # Wrap both operations in a single transaction to guarantee
                 # atomicity -- either the fill AND the order update succeed
@@ -252,40 +258,48 @@ class FillTracker:
                 async with conn.transaction():
                     # Lock the order row to prevent concurrent fill races
                     await conn.fetchrow(
-                        "SELECT id FROM orders WHERE id = $1::uuid FOR UPDATE",
+                        "SELECT id FROM orders WHERE order_id = $1 FOR UPDATE",
                         record.order_id,
                     )
 
-                    # Insert fill record
+                    # Generate fill_id from broker_fill_id or order_id + timestamp
+                    fill_id = record.broker_fill_id or f"{record.order_id}-{record.timestamp}"
+
+                    # Insert fill record (ON CONFLICT for idempotency)
                     await conn.execute(
                         """
                         INSERT INTO fills (
-                            order_id, fill_price_paisa, quantity,
-                            fees_paisa, broker_fill_id, executed_at
+                            fill_id, order_id, strategy_id, symbol, side,
+                            quantity, fill_price_paisa, fees_paisa, broker,
+                            timestamp, fill_source
                         ) VALUES (
-                            $1::uuid, $2, $3, $4, $5, NOW()
+                            $1, $2, $3, $4, $5, $6, $7, $8, $9,
+                            NOW(), 'LIVE'
                         )
+                        ON CONFLICT (fill_id) DO NOTHING
                         """,
+                        fill_id,
                         record.order_id,
-                        int(record.fill_price * Decimal("100")),  # convert to paisa
+                        strategy_id,
+                        symbol,
+                        side,
                         record.fill_qty,
+                        int(record.fill_price * Decimal("100")),  # convert to paisa
                         int(record.fees * Decimal("100")),
-                        record.broker_fill_id,
+                        broker,
                     )
 
-                    # Update order: avg_fill_price, filled_qty
+                    # Update order: avg_fill_price, filled_quantity
                     await conn.execute(
                         """
                         UPDATE orders
-                        SET filled_qty = $1,
+                        SET filled_quantity = $1,
                             avg_fill_price_paisa = $2,
-                            slippage_bps = $3,
                             updated_at = NOW()
-                        WHERE id = $4::uuid
+                        WHERE order_id = $3
                         """,
                         total_qty,
                         int(avg_price * Decimal("100")),
-                        float(slippage_bps),
                         record.order_id,
                     )
 

@@ -177,6 +177,15 @@ class FillProcessingService:
                             if hasattr(self._order_publisher, "record_paper_pnl"):
                                 self._order_publisher.record_paper_pnl(float(pnl))
 
+                            # Persist trade completion to Redis Stream for DB writer
+                            await self._persist_trade_log(
+                                fill=fill,
+                                entry_price=entry_price,
+                                exit_price=exit_price,
+                                quantity=close_qty,
+                                pnl=pnl,
+                            )
+
                             # Record regime outcome for adaptive penalty learning
                             try:
                                 if self._regime_detector is not None:
@@ -236,3 +245,43 @@ class FillProcessingService:
                     }, maxlen=10000)
                 except Exception:
                     logger.exception("Failed to write fill to DLQ — fill is lost")
+
+    async def _persist_trade_log(
+        self,
+        *,
+        fill,
+        entry_price: float,
+        exit_price: float,
+        quantity: int,
+        pnl: float,
+    ) -> None:
+        """Publish trade completion to Redis Stream for async DB persistence.
+
+        Fire-and-forget — failure must NOT block the fill processing path.
+        The worker drains ``trade_log:persist`` and writes to the trade_log table.
+        """
+        try:
+            r = await self._redis_manager.get(self._redis_session_db)
+            strategy = self._strategies.get(fill.strategy_id)
+            strategy_name = getattr(strategy, "name", fill.strategy_id) if strategy else fill.strategy_id
+            await r.xadd(
+                "trade_log:persist",
+                {
+                    "order_id": fill.order_id,
+                    "timestamp": str(fill.timestamp),
+                    "symbol": fill.symbol,
+                    "side": fill.side.value if hasattr(fill.side, "value") else str(fill.side),
+                    "quantity": str(quantity),
+                    "entry_price": str(entry_price),
+                    "exit_price": str(exit_price),
+                    "strategy_id": fill.strategy_id,
+                    "strategy_name": strategy_name,
+                    "fees": str(float(fill.fees)),
+                    "pnl": str(pnl),
+                    "fill_source": "PAPER",
+                },
+                maxlen=100_000,
+                approximate=True,
+            )
+        except Exception:
+            logger.warning("Trade log stream publish failed (non-blocking)", exc_info=True)

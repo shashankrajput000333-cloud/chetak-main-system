@@ -371,14 +371,18 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         result = await _kafka_connect(config.kafka_bootstrap_servers)
         if result is not None:
             kafka_manager, event_publisher = result
-            fill_tracker.configure(event_publisher=event_publisher, redis_client=oms_redis)
+            fill_tracker.configure(
+                event_publisher=event_publisher,
+                redis_client=oms_redis,
+                db_pool=db.pool if db else None,
+            )
             order_lifecycle.configure(event_publisher=event_publisher, redis_client=oms_redis)
             logger.info("Event sourcing enabled (Kafka: %s)", config.kafka_bootstrap_servers)
 
     # Wire Redis for lifecycle/fill pub/sub even if Kafka is disabled
     if event_publisher is None and oms_redis is not None:
         order_lifecycle.configure(redis_client=oms_redis)
-        fill_tracker.configure(redis_client=oms_redis)
+        fill_tracker.configure(redis_client=oms_redis, db_pool=db.pool if db else None)
 
     # Wire AlgoRegistryValidator for SEBI algo_id compliance
     algo_validator = None

@@ -253,8 +253,8 @@ bash scripts/archive-deprecation.sh --verify       # Check only, don't modify
 
 | Suite | Expected | Command |
 |-------|----------|---------|
-| Backend (forge) | 446 | `cd services/backend && pytest tests/ -v` |
-| Strategy Engine (brain) | 504 | `cd services/strategy-engine && pytest tests/ -v` |
+| Backend (forge) | 452 | `cd services/backend && pytest tests/ -v` |
+| Strategy Engine (brain) | 523 | `cd services/strategy-engine && pytest tests/ -v` |
 | Feed Processor (scout) | 147 | `cd services/feed-processor && pytest tests/ -v` |
 | Simulation (arena) | 106 | `cd services/simulation && pytest tests/ -v` |
 | Strategies | 270 | `cd packages/chetak-strategies && pytest tests/ -v` |
@@ -267,10 +267,10 @@ bash scripts/archive-deprecation.sh --verify       # Check only, don't modify
 | Analytics Common | 57 | `cd packages/chetak-analytics-common && pytest tests/ -v` |
 | Features | 12 | `cd packages/chetak-features && pytest tests/ -v` |
 | Broker Common | 7 | `cd packages/chetak-broker-common && pytest tests/ -v` |
-| Worker (rider) | 237 | `cd services/worker && pytest tests/ -v` |
+| Worker (rider) | 251 | `cd services/worker && pytest tests/ -v` |
 | Frontend (visor) | 496 | `cd services/frontend && npm test` |
 | Monitor (hawkeye) | 46 | `cd services/monitor && pytest tests/ -v` |
-| **Total** | **2,460** | |
+| **Total** | **2,499** | |
 
 ## Redis Pub/Sub Channels
 

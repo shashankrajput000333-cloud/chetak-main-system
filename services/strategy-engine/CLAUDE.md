@@ -6,7 +6,7 @@
 
 ```bash
 python -m src.main                  # Start engine
-pytest tests/ -v                    # 434 tests expected
+pytest tests/ -v                    # 523 tests expected
 ruff check src/ tests/
 ```
 

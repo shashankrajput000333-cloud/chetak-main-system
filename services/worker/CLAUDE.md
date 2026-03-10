@@ -7,7 +7,7 @@
 ```bash
 celery -A src.celery_app worker -l info         # rider (general tasks, default queue only)
 celery -A src.celery_app beat -l info            # Beat scheduler (standalone)
-pytest tests/ -v                                  # 237 tests expected (219 pass + 18 skip without ML libs)
+pytest tests/ -v                                  # 251 tests expected (233 pass + 18 skip without ML libs)
 ruff check src/ tests/
 
 # Docker (rider) — must use -B for Beat + -Q for ALL routed queues:
@@ -111,7 +111,7 @@ rider worker process
 
 ### Task Modules
 - **`tasks/__init__.py`**: Imports all 10 task modules for Celery autodiscovery. New task files MUST be added here or they won't be registered.
-- **Modules**: `data_tasks`, `historical_data`, `historical_writer`, `maintenance_tasks`, `notification_tasks`, `order_tasks`, `ml_tasks`, `simulation_tasks`, `daily_narrative`, `compliance_report`, `backtest_tasks`, `instrument_tasks`, `nse_holidays`, `autopilot_tasks`, `reconciliation_tasks`, `autonomous_tasks`.
+- **Modules**: `data_tasks`, `historical_data`, `historical_writer`, `maintenance_tasks`, `notification_tasks`, `order_tasks`, `ml_tasks`, `simulation_tasks`, `daily_narrative`, `compliance_report`, `backtest_tasks`, `instrument_tasks`, `nse_holidays`, `autopilot_tasks`, `reconciliation_tasks`, `autonomous_tasks`, `fill_persistence`.
 
 ### AutoPilot (`tasks/autopilot_tasks.py`)
 - **`autopilot_daily`**: Celery task scheduled at 17:30 IST (after auto_backtest at 17:00). Reads backtest results + live performance, computes half-Kelly allocations via `StrategyAllocator` logic, updates strategies table (is_active + risk_budget), publishes `config:strategy_updated` for changed strategies.

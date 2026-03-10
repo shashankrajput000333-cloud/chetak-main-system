@@ -43,10 +43,10 @@
 |----|---------|-------------|-----|-----------|-----------|
 | 0 | Celery/Worker | (Celery internal) | Varies | Celery | rider, guru, scribe, sentinel |
 | 1 | Feed/Ticks | `tick:{symbol}` (Redis Streams) | ~10K items/symbol (MAXLEN) | scout | brain, arena (paper trading) |
-| 2 | Sessions/Engine | `sub:sym:{symbol}`, `sub:strat:{strategy_id}`, `config:strategy_updated` (pub/sub), `perf:{strategy_id}:daily_returns` (list), `perf:{strategy_id}:{date}` (hash), `journal:{strategy_id}:{date}` (stream), `engine:daily_pnl` (30s TTL), `identity:session:{broker}` | 90 days (perf), 30s (daily_pnl), None (sub/config/identity) | forge, brain, scout | forge, brain |
+| 2 | Sessions/Engine | `sub:sym:{symbol}`, `sub:strat:{strategy_id}`, `config:strategy_updated` (pub/sub), `perf:{strategy_id}:daily_returns` (list), `perf:{strategy_id}:{date}` (hash), `journal:{strategy_id}:{date}` (stream), `engine:daily_pnl` (30s TTL), `identity:session:{broker}`, `trade_log:persist` (Redis Stream, consumer group `tradelog-writer-cg`) | 90 days (perf), 30s (daily_pnl), None (sub/config/identity) | forge, brain, scout | forge, brain, rider |
 | 3 | Cache/Sim/AutoPilot | `cache:{key}`, `backtest:result:{id}`, `backtest:index`, `autopilot:snapshot:{date}` (30-day TTL), `autopilot:log:{date}` (30-day TTL), `autopilot:config` (persistent), `autonomous:download:status` (hash) | Configurable | forge, arena, rider | forge, arena, brain |
 | 4 | ML | `ml:model:{type}:champion`, `ml:model:{type}:meta`, `ml:model:updated` (pub/sub), `ml:challenger:{type}:shadow_log` (list), `ml:challenger:{type}:start_date`, `ml:drift_reference:{symbol}` (30-day TTL) | None (overwrite), 30 days (drift ref) | guru | brain (ModelServer) |
-| 5 | OMS | `oms:book:{symbol}`, `oms:heartbeat` (3s write, 8s TTL), `engine:heartbeat`, `engine:positions:snapshot` (v2 with entries), `auth:refresh:revoked:{jti}`, `ws:session:{id}`, `ws:user_sessions:{user}`, `positions:{user_id}`, `position_details:{user_id}:{symbol}`, `open_orders:{user_id}` | Various (8s heartbeat, 30s snapshot, 3600s sessions) | forge, brain, scribe | forge, brain, visor |
+| 5 | OMS | `oms:book:{symbol}`, `oms:heartbeat` (3s write, 8s TTL), `engine:heartbeat`, `engine:positions:snapshot` (v2 with entries), `auth:refresh:revoked:{jti}`, `ws:session:{id}`, `ws:user_sessions:{user}`, `positions:{user_id}`, `position_details:{user_id}:{symbol}`, `open_orders:{user_id}`, `fills:persist` (Redis Stream, consumer group `fill-writer-cg`) | Various (8s heartbeat, 30s snapshot, 3600s sessions) | forge, brain, scribe | forge, brain, visor, rider |
 
 **Access Pattern**: All services use `RedisManager` from `chetak-infra-common` for multi-DB lazy connections. Never use raw `aioredis.from_url()`.
 
@@ -419,6 +419,8 @@ brain receives corrected price               |
 | Data Type | Storage | Retention | Cleanup Method |
 |-----------|---------|-----------|----------------|
 | Live ticks | Redis Streams (DB 1) | ~10K items/symbol | MAXLEN approximate trim |
+| Paper fills | Redis Streams `fills:persist` (DB 5) | ~100K items | MAXLEN approximate trim + XACK |
+| Trade log | Redis Streams `trade_log:persist` (DB 2) | ~100K items | MAXLEN approximate trim + XACK |
 | Tick archive | Kafka `market-data.ticks` | 7 days | Kafka topic retention |
 | Historical ticks | TimescaleDB hypertable | 90 days | TimescaleDB retention policy |
 | 1m/5m/15m/1h/daily candles | TimescaleDB hypertables | Permanent | None |

@@ -8,6 +8,7 @@ from . import (
     compliance_report,  # noqa: F401
     daily_narrative,  # noqa: F401
     data_tasks,  # noqa: F401
+    fill_persistence,  # noqa: F401
     historical_data,  # noqa: F401
     historical_writer,  # noqa: F401
     instrument_tasks,  # noqa: F401

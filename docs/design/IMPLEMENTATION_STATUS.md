@@ -9,11 +9,11 @@
 | Metric | Value |
 |--------|-------|
 | **Version** | v2.3.0 (QCLAW Cavalry Edition) |
-| **Service Tests** | 1,440 unit (forge 446, brain 504, scout 147, arena 106, rider 237) + 69 integration = 1,509 |
+| **Service Tests** | 1,466 unit (forge 452, brain 523, scout 147, arena 106, rider 251) + 69 integration = 1,535 |
 | **Frontend Tests** | 496 (vitest, 49 files) — full page coverage |
 | **Package Tests** | 478 (10 packages: strategies 270, config-common 51, analytics-common 57, infra-common 17, projections 15, events 7, risk-common 34, models 8, features 12, broker-common 7) |
 | **Contract Tests** | 43 (cross-service type boundary + schema verification) |
-| **Total Unit Tests** | 2,414 + 43 contract (services 1,440 + frontend 496 + packages 478 + contracts 43) |
+| **Total Unit Tests** | 2,440 + 43 contract (services 1,466 + frontend 496 + packages 478 + contracts 43) |
 | **Docker Containers** | 15 (all healthy) |
 | **Shared Packages** | 11 |
 | **Registered Strategies** | 19 (11 original + 8 cash equity, 17 active + 2 inactive: ml_signal, pair_trading) |
