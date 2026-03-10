@@ -72,8 +72,8 @@ class TestMarketWindow:
 
 class TestNseHolidays:
     def test_holiday_count(self):
-        """2026 calendar should have 18 holidays."""
-        assert len(NSE_HOLIDAYS_2026) == 18
+        """2026 calendar should have 14 weekday closures."""
+        assert len(NSE_HOLIDAYS_2026) == 14
 
     def test_all_holidays_are_dates(self):
         """All entries should be date objects."""
@@ -81,8 +81,8 @@ class TestNseHolidays:
             assert isinstance(h, date)
 
     def test_diwali_in_holidays(self):
-        """Diwali (Nov 9) should be in holidays."""
-        assert date(2026, 11, 9) in NSE_HOLIDAYS_2026
+        """Diwali Balipratipada (Nov 10) should be in holidays."""
+        assert date(2026, 11, 10) in NSE_HOLIDAYS_2026
 
 
 class TestSharedPool:

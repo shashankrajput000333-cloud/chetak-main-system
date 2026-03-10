@@ -1,4 +1,4 @@
-"""AnomalyDetector -- multivariate outlier detection on feature vectors.
+"""AnomalyDetector -- per-symbol multivariate outlier detection.
 
 Uses Mahalanobis distance to detect outlier feature vectors that may
 indicate data glitches, model extrapolation, or flash-crash conditions.
@@ -10,20 +10,27 @@ order pipeline.
 
 Design:
   * Pure Q-Logic -- no infrastructure imports
-  * Rolling covariance estimated from the last N observations
-  * Warmup period: no detection until >= min_samples collected
+  * **Per-symbol** rolling covariance -- each symbol has its own
+    distribution (different price levels, volatility profiles, and
+    feature scales make a single global covariance meaningless)
+  * Auto-calibrated threshold from chi-squared p99 quantile when no
+    explicit threshold is provided (adapts to feature dimensionality)
+  * Proportional regularization (5% of avg variance) instead of fixed
+    1e-6 -- stable across different feature scales
+  * Warmup period: no detection until >= min_samples collected per symbol
   * Prometheus counter for anomaly events
 
 Usage::
 
-    detector = AnomalyDetector(threshold_sigma=3.0, min_samples=200)
-    penalty = detector.check(feature_vector)
+    detector = AnomalyDetector(min_samples=500)
+    penalty = detector.check(feature_vector, symbol="NSE:RELIANCE")
     # 1.0 = normal, 0.5 = anomalous
 """
 
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass, field
 
 import numpy as np
 
@@ -31,12 +38,10 @@ from ..metrics import ANOMALIES_DETECTED
 
 logger = logging.getLogger(__name__)
 
-# Default threshold: for 8 normalized features, chi2(8) p99 ≈ sqrt(20.09) ≈ 4.5
-# Use 4.5 as a dimensionality-aware default
-_DEFAULT_THRESHOLD = 4.5
-
-# Minimum observations before detection activates
-_DEFAULT_MIN_SAMPLES = 200
+# Minimum observations per symbol before detection activates.
+# For D-dimensional features, covariance estimation needs at least 5-10x D
+# samples for stability.  500 is conservative for 8D (62.5x).
+_DEFAULT_MIN_SAMPLES = 500
 
 # Rolling window size for covariance estimation
 _DEFAULT_WINDOW = 1000
@@ -44,38 +49,79 @@ _DEFAULT_WINDOW = 1000
 # Confidence penalty for anomalous vectors
 _ANOMALY_PENALTY = 0.5
 
+# chi2.ppf(0.99, D) -> sqrt() lookup table for D=1..20.
+# Pre-computed to avoid scipy dependency.  Used to auto-calibrate
+# threshold based on feature dimensionality.
+_CHI2_P99_SQRT: dict[int, float] = {
+    1: 2.58, 2: 3.03, 3: 3.37, 4: 3.64, 5: 3.88,
+    6: 4.10, 7: 4.30, 8: 4.48, 9: 4.66, 10: 4.82,
+    11: 4.97, 12: 5.12, 13: 5.26, 14: 5.40, 15: 5.53,
+    16: 5.66, 17: 5.78, 18: 5.90, 19: 6.02, 20: 6.13,
+}
+
+
+def _auto_threshold(ndim: int) -> float:
+    """Compute Mahalanobis distance threshold for the given dimensionality.
+
+    Returns sqrt(chi2.ppf(0.99, ndim)) -- the 99th percentile of the
+    chi-squared distribution with ndim degrees of freedom, square-rooted
+    to match the Mahalanobis distance scale.
+    """
+    if ndim in _CHI2_P99_SQRT:
+        return _CHI2_P99_SQRT[ndim]
+    # Wilson-Hilferty approximation for ndim > 20
+    z = 2.326  # z for p=0.99
+    ratio = 2.0 / (9.0 * ndim)
+    x = ndim * (1.0 - ratio + z * ratio**0.5) ** 3
+    return float(np.sqrt(max(0.0, x)))
+
+
+@dataclass
+class _SymbolState:
+    """Per-symbol rolling statistics for anomaly detection."""
+
+    buffer: list[np.ndarray] = field(default_factory=list)
+    mean: np.ndarray | None = None
+    inv_cov: np.ndarray | None = None
+    obs_count: int = 0
+
 
 class AnomalyDetector:
-    """Mahalanobis-distance outlier detector for feature vectors.
+    """Per-symbol Mahalanobis-distance outlier detector for feature vectors.
 
-    Maintains a rolling covariance matrix and mean vector.  On each
-    ``check()`` call, computes the Mahalanobis distance of the new
-    observation and returns a penalty if anomalous.
+    Each symbol maintains its own rolling buffer and covariance matrix.
+    This prevents cross-symbol distribution mixing that makes a single
+    global covariance meaningless (e.g., RELIANCE at Rs 3000 vs TCS at
+    Rs 4000 have different MACD histogram and BB bandwidth scales).
+
+    The threshold is auto-computed from the chi-squared p99 quantile
+    for the feature dimensionality on the first ``check()`` call,
+    unless an explicit threshold is provided.
     """
 
     def __init__(
         self,
-        threshold_sigma: float = _DEFAULT_THRESHOLD,
+        threshold_sigma: float | None = None,
         min_samples: int = _DEFAULT_MIN_SAMPLES,
         window_size: int = _DEFAULT_WINDOW,
     ) -> None:
-        self._threshold = threshold_sigma
+        self._explicit_threshold = threshold_sigma
+        self._threshold: float | None = threshold_sigma
         self._min_samples = min_samples
         self._window_size = window_size
 
-        self._buffer: list[np.ndarray] = []
-        self._mean: np.ndarray | None = None
-        self._inv_cov: np.ndarray | None = None
-        self._obs_count: int = 0
+        self._symbols: dict[str, _SymbolState] = {}
         self._anomaly_count: int = 0
 
     # ── Public API ────────────────────────────────────────────────────
 
-    def check(self, features: np.ndarray) -> float:
+    def check(self, features: np.ndarray, *, symbol: str = "") -> float:
         """Check a feature vector for anomalies.
 
         Args:
             features: 1-D float array of feature values.
+            symbol: Trading symbol (e.g. ``"NSE:RELIANCE"``).  Each
+                symbol maintains its own distribution statistics.
 
         Returns:
             Penalty multiplier: 1.0 (normal) or 0.5 (anomalous).
@@ -85,31 +131,46 @@ class AnomalyDetector:
         # Replace NaN with 0 (safe default for distance calc)
         features = np.nan_to_num(features, nan=0.0)
 
-        # Add to rolling buffer
-        self._buffer.append(features)
-        if len(self._buffer) > self._window_size:
-            self._buffer.pop(0)
-        self._obs_count += 1
+        # Auto-compute threshold from dimensionality on first call
+        if self._threshold is None:
+            self._threshold = _auto_threshold(len(features))
+            logger.info(
+                "Anomaly threshold auto-set to %.2f for %dD features",
+                self._threshold, len(features),
+            )
 
-        # Warmup: recompute stats periodically
-        if self._obs_count < self._min_samples:
+        # Per-symbol state
+        state = self._symbols.get(symbol)
+        if state is None:
+            state = _SymbolState()
+            self._symbols[symbol] = state
+
+        # Add to rolling buffer
+        state.buffer.append(features)
+        if len(state.buffer) > self._window_size:
+            state.buffer.pop(0)
+        state.obs_count += 1
+
+        # Warmup: need enough data for this specific symbol
+        if state.obs_count < self._min_samples:
             return 1.0
 
-        # Recompute covariance every min_samples observations
-        if self._inv_cov is None or self._obs_count % self._min_samples == 0:
-            self._update_stats()
+        # Recompute covariance periodically
+        if state.inv_cov is None or state.obs_count % self._min_samples == 0:
+            self._update_stats(state)
 
-        if self._inv_cov is None:
+        if state.inv_cov is None:
             return 1.0
 
         # Mahalanobis distance
-        distance = self._mahalanobis(features)
+        distance = self._mahalanobis(features, state)
 
         if distance > self._threshold:
             self._anomaly_count += 1
             ANOMALIES_DETECTED.inc()
             logger.warning(
-                "Anomalous feature vector: Mahalanobis=%.2f > %.1f (count=%d)",
+                "Anomalous feature vector [%s]: Mahalanobis=%.2f > %.1f (count=%d)",
+                symbol,
                 distance,
                 self._threshold,
                 self._anomaly_count,
@@ -126,40 +187,60 @@ class AnomalyDetector:
 
     @property
     def is_warmed_up(self) -> bool:
-        return self._inv_cov is not None
+        """True if at least one symbol has a valid covariance matrix."""
+        return any(s.inv_cov is not None for s in self._symbols.values())
+
+    @property
+    def total_observations(self) -> int:
+        """Total observations across all symbols."""
+        return sum(s.obs_count for s in self._symbols.values())
+
+    @property
+    def tracked_symbols(self) -> int:
+        """Number of symbols currently tracked."""
+        return len(self._symbols)
 
     # ── Internal ──────────────────────────────────────────────────────
 
-    def _update_stats(self) -> None:
+    def _update_stats(self, state: _SymbolState) -> None:
         """Recompute mean and inverse covariance from buffer."""
-        if len(self._buffer) < self._min_samples:
+        if len(state.buffer) < self._min_samples:
             return
 
-        data = np.array(self._buffer, dtype=np.float64)
-        self._mean = np.mean(data, axis=0)
+        data = np.array(state.buffer, dtype=np.float64)
+        state.mean = np.mean(data, axis=0)
         cov = np.cov(data, rowvar=False)
 
-        # Regularize: add small diagonal to prevent singular matrix
-        cov += np.eye(cov.shape[0]) * 1e-6
+        # Handle 1-D edge case (cov is scalar, not matrix)
+        if cov.ndim == 0:
+            cov = np.array([[float(cov)]])
+
+        # Proportional regularization: 5% of average variance.
+        # This scales with the data magnitude (unlike a fixed 1e-6)
+        # and prevents ill-conditioned matrices when some features
+        # have very low variance.
+        p = cov.shape[0]
+        avg_var = np.trace(cov) / p
+        reg = max(1e-4, 0.05 * avg_var)
+        cov += np.eye(p) * reg
 
         try:
-            self._inv_cov = np.linalg.inv(cov)
+            state.inv_cov = np.linalg.inv(cov)
         except np.linalg.LinAlgError:
-            logger.warning("Covariance matrix is singular -- anomaly detection disabled")
-            self._inv_cov = None
+            logger.warning("Covariance matrix singular for symbol -- skipping")
+            state.inv_cov = None
 
-    def _mahalanobis(self, x: np.ndarray) -> float:
-        """Compute Mahalanobis distance of x from the distribution."""
-        diff = x - self._mean
-        left = diff @ self._inv_cov
+    @staticmethod
+    def _mahalanobis(x: np.ndarray, state: _SymbolState) -> float:
+        """Compute Mahalanobis distance of x from the symbol's distribution."""
+        diff = x - state.mean
+        left = diff @ state.inv_cov
         dist_sq = left @ diff
         # Clamp to avoid sqrt of negative (numerical precision)
         return float(np.sqrt(max(0.0, dist_sq)))
 
     def reset(self) -> None:
-        """Clear all state."""
-        self._buffer.clear()
-        self._mean = None
-        self._inv_cov = None
-        self._obs_count = 0
+        """Clear all per-symbol state (called daily at pre-market)."""
+        self._symbols.clear()
         self._anomaly_count = 0
+        # Keep threshold -- dimensionality doesn't change across days

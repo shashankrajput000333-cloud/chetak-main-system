@@ -139,7 +139,9 @@ class StrategyExecutionEngine:
             redis_db=config.redis_ml_db,
         )
         self._drift_monitor = DriftMonitor()
-        self._anomaly_detector = AnomalyDetector()
+        self._anomaly_detector = AnomalyDetector(
+            threshold_sigma=config.anomaly_threshold or None,
+        )
         self._adaptive_sizer = AdaptiveSizer(
             base_capital=config.paper_capital if config.paper_mode else 1_000_000.0,
             max_drawdown_limit=config.max_drawdown_pct,

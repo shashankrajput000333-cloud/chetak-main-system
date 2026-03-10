@@ -9,26 +9,24 @@ from datetime import date, datetime, timedelta, timezone
 
 IST = timezone(timedelta(hours=5, minutes=30))
 
-# NSE holidays 2026 — update from circular in Dec 2025
+# NSE holidays 2026 — verified against NSE circular (nseindia.com, cleartax.in, profitmart.in)
+# Only weekday closures listed. Weekend holidays (Mahashivratri Sun, Id-Ul-Fitr Sat,
+# Independence Day Sat, Diwali Laxmi Pujan Sun, Christmas Fri→no closure) excluded.
 NSE_HOLIDAYS_2026: frozenset[date] = frozenset({
-    date(2026, 1, 26),   # Republic Day
-    date(2026, 2, 17),   # Mahashivratri
-    date(2026, 3, 10),   # Holi
-    date(2026, 3, 30),   # Id-ul-Fitr
-    date(2026, 4, 2),    # Ram Navami
-    date(2026, 4, 3),    # Good Friday
-    date(2026, 4, 14),   # Dr. Ambedkar Jayanti
-    date(2026, 5, 1),    # Maharashtra Day
-    date(2026, 6, 5),    # Id-ul-Zuha
-    date(2026, 7, 6),    # Muharram
-    date(2026, 8, 15),   # Independence Day
-    date(2026, 9, 4),    # Milad-un-Nabi
-    date(2026, 10, 2),   # Mahatma Gandhi Jayanti
-    date(2026, 10, 20),  # Dussehra
-    date(2026, 11, 9),   # Diwali (Laxmi Pujan)
-    date(2026, 11, 10),  # Diwali (Balipratipada)
-    date(2026, 11, 30),  # Guru Nanak Jayanti
-    date(2026, 12, 25),  # Christmas
+    date(2026, 1, 26),   # Republic Day (Monday)
+    date(2026, 3, 3),    # Holi (Tuesday)
+    date(2026, 3, 26),   # Shri Ram Navami (Thursday)
+    date(2026, 3, 31),   # Shri Mahavir Jayanti (Tuesday)
+    date(2026, 4, 3),    # Good Friday (Friday)
+    date(2026, 4, 14),   # Dr. Ambedkar Jayanti (Tuesday)
+    date(2026, 5, 1),    # Maharashtra Day (Friday)
+    date(2026, 5, 28),   # Bakri Id (Thursday)
+    date(2026, 6, 26),   # Muharram (Friday)
+    date(2026, 9, 14),   # Ganesh Chaturthi (Monday)
+    date(2026, 10, 2),   # Mahatma Gandhi Jayanti (Friday)
+    date(2026, 10, 20),  # Dussehra (Tuesday)
+    date(2026, 11, 10),  # Diwali Balipratipada (Tuesday)
+    date(2026, 11, 24),  # Guru Nanak Jayanti (Tuesday)
 })
 
 

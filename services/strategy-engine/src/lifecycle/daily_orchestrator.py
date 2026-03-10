@@ -429,11 +429,18 @@ class DailyOrchestrator:
 
     async def _market_open(self) -> None:
         """09:15 IST: Activate strategies, begin tick processing."""
-        logger.info("MARKET OPEN: Activating strategies")
+        from ..models import StrategyState
         engine = self._engine
+        already_active = sum(
+            1 for s in engine._strategy_states.values()
+            if s == StrategyState.ACTIVE
+        )
+        logger.info(
+            "MARKET_OPEN phase handler: starting (%d strategies already active)",
+            already_active,
+        )
 
         # 1. Set all deployed strategies to ACTIVE
-        from ..models import StrategyState
         for sid in list(engine._strategies):
             if engine._strategy_states.get(sid) != StrategyState.ACTIVE:
                 engine._strategy_states[sid] = StrategyState.ACTIVE
@@ -509,7 +516,7 @@ class DailyOrchestrator:
             )
 
         logger.info(
-            "MARKET OPEN: %d strategies active, tick processing live",
+            "MARKET_OPEN phase handler: complete (%d strategies active, health_monitor reset, intraday_sync started)",
             engine.active_strategy_count,
         )
 

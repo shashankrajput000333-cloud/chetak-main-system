@@ -259,7 +259,7 @@ class TickEvaluationService:
             try:
                 features = self._extract_features(tick, shared_indicators)
                 drift_penalty = self._drift_monitor.observe(features.astype(np.float32))
-                anomaly_penalty = self._anomaly_detector.check(features)
+                anomaly_penalty = self._anomaly_detector.check(features, symbol=tick.symbol)
                 if not (0.0 <= drift_penalty <= 1.0):
                     drift_penalty = 0.0
                 if not (0.0 <= anomaly_penalty <= 1.0):

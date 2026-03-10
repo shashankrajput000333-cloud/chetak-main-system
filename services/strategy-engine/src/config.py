@@ -36,6 +36,9 @@ class EngineConfig(ChetakBaseSettings):
     ml_inference_enabled: bool = True
     ml_confidence_threshold: float = 0.6
 
+    # Anomaly detection (0.0 = auto-compute from chi-squared p99 for feature dims)
+    anomaly_threshold: float = 0.0
+
     # Multi-timeframe indicators
     indicator_timeframes: list[str] = ["1m", "5m", "15m"]
 

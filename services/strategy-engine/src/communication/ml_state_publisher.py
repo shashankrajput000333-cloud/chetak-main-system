@@ -110,9 +110,10 @@ class MlStatePublisher:
         payload = orjson.dumps({
             "anomaly_detector": {
                 "active": ad.is_warmed_up,
-                "warmup_current": ad._obs_count,
+                "warmup_current": ad.total_observations,
                 "warmup_required": ad._min_samples,
                 "threshold": ad._threshold,
+                "tracked_symbols": ad.tracked_symbols,
             },
             "drift_monitor": {
                 "active": dm.is_active,
