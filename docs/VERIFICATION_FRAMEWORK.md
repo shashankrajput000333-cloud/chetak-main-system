@@ -352,7 +352,7 @@ kafka-console-consumer --bootstrap-server localhost:9092 --topic order-events --
 | # | Check | Command | Expected |
 |---|-------|---------|----------|
 | 1 | All tests pass | `bash scripts/ci-local.sh` | 0 failures |
-| 2 | Docker stack healthy | `bash scripts/docker-verify.sh` | 15 containers healthy |
+| 2 | Docker stack healthy | `bash scripts/docker-verify.sh` | 14 containers healthy |
 | 3 | API smoke test | `bash scripts/smoke-test-api.sh` | All 200 OK |
 | 4 | Paper mode OFF | `grep PAPER_MODE infrastructure/docker/docker-compose.yml` | No matches |
 | 5 | Fyers credentials set | `grep -c "FYERS_" .env` | 6+ entries |

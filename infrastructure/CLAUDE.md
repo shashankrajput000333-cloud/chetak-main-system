@@ -5,7 +5,7 @@
 ## Quick Start
 
 ```bash
-# Full stack (15 containers default, 19 with all profiles)
+# Full stack (14 containers default, 18 with all profiles)
 docker compose -f infrastructure/docker/docker-compose.yml up -d
 
 # Infrastructure only
@@ -27,8 +27,8 @@ docker compose -f infrastructure/docker/docker-compose.yml --profile telegram up
 
 | Profile | Containers Added | When to Use |
 |---------|-----------------|-------------|
-| _(default)_ | 15 containers: vault, pulse, herald + init, 4 services + 2 inits, 4 workers, visor | Development |
-| `monitoring-full` | +4: tracer (Tempo), watchtower (Prometheus), bugle (Alertmanager), mirror (Grafana) | Performance debugging |
+| _(default)_ | 14 containers: vault, pulse, herald + init, 4 services + 2 inits, 4 workers, visor, watchtower, mirror | Development |
+| `monitoring-full` | +3: chronicle (Loki), tracker (Promtail), tracer (Tempo) | Performance debugging |
 | `telegram` | +1: messenger | Notifications |
 
 ## Container Boot Order & Dependencies
@@ -125,7 +125,7 @@ Sub-minute data: 1-day chunks. Daily data: 1-month chunks. Compression enabled a
 - **Scribe depends on forge-init**: `worker-projection` has `forge-init: condition: service_completed_successfully`. Removing this causes table-not-found crashes.
 - **Rider and guru depend on forge-init**: Both need DB tables created by Alembic migrations. Without `forge-init: condition: service_completed_successfully`, cold boot races cause "relation does not exist" errors.
 - **nginx.conf hostnames baked in**: `services/frontend/nginx.conf` has `proxy_pass http://forge:8000`. Must rebuild visor image after hostname changes.
-- **Monitoring config hostnames**: 6 files in `monitoring/` contain Docker hostnames. Check all when renaming services.
+- **Monitoring config hostnames**: 5 files in `monitoring/` contain Docker hostnames. Check all when renaming services.
 - **Project name**: `name: chetak` in docker-compose.yml. All volume/network names are prefixed `chetak_`.
 
 ### Database

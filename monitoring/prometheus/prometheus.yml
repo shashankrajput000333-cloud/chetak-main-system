@@ -10,12 +10,6 @@ global:
 rule_files:
   - /etc/prometheus/alert_rules.yml
 
-# AlertManager integration
-alerting:
-  alertmanagers:
-    - static_configs:
-        - targets: ["bugle:9093"]
-
 scrape_configs:
   # Prometheus self-monitoring
   - job_name: "prometheus"

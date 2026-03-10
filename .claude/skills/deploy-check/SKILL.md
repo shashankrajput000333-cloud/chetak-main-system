@@ -1,6 +1,6 @@
 ---
 name: deploy-check
-description: Verify Docker stack health after rebuild — runs docker-verify.sh which checks containers (15 default, 18 monitoring-full, 16 telegram), Kafka topics, bootstrap, API smoke tests, and container logs
+description: Verify Docker stack health after rebuild — runs docker-verify.sh which checks containers (14 default, 17 monitoring-full, 15 telegram), Kafka topics, bootstrap, API smoke tests, and container logs
 user-invocable: true
 ---
 
@@ -44,9 +44,9 @@ bash scripts/docker-verify.sh --password mypass --timeout 300
 
 ## Expected Container Counts
 
-- Default profile: 15 containers (11 healthy + 4 running-only) + 2 one-shot
-- `--profile monitoring-full`: +3 (chronicle, tracker, tracer) = 18 + 2
-- `--profile telegram`: +1 (messenger) = 16 + 2
+- Default profile: 14 containers (10 healthy + 4 running-only) + 2 one-shot
+- `--profile monitoring-full`: +3 (chronicle, tracker, tracer) = 17 + 2
+- `--profile telegram`: +1 (messenger) = 15 + 2
 
 ## CI Integration
 

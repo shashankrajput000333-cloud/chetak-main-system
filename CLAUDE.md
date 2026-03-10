@@ -25,7 +25,7 @@ Python 3.12+ (FastAPI, Celery, pytest, ruff) | TypeScript 5.x (React, Vite, vite
 | 7d | Compliance | **sentinel** | 9102 | `services/worker/src/` |
 | 8 | Simulation | **arena** | 8003 | `services/simulation/src/` |
 | 9 | Frontend | **visor** | 3000 | `services/frontend/src/` |
-| 10 | Monitoring | **watchtower/mirror/bugle** | 9090/3001/9094 | `monitoring/` |
+| 10 | Monitoring | **watchtower/mirror** | 9090/3001 | `monitoring/` |
 | 11 | Telegram Bot | **messenger** | - | `services/telegram-bot/src/` |
 | 12 | Monitor | **hawkeye** | - | `services/monitor/src/` |
 
@@ -197,12 +197,13 @@ bash scripts/archive-deprecation.sh --verify       # Check only, don't modify
 - **Windows worktree cleanup**: `git worktree remove` fails with "Permission denied" on Windows (file locks). Use `git worktree prune` to clear stale references, then `git branch -d` to delete the branch. The physical directory may need manual removal after IDE restarts.
 - **CI requirements path**: `services/backend/requirements/base.txt` (not root-level `requirements.txt`)
 - **nginx.conf hostnames**: `services/frontend/nginx.conf` has baked-in `proxy_pass` hostnames (e.g., `forge:8000`). Must rebuild visor image after any hostname change.
-- **Monitoring configs**: 6 files in `monitoring/` contain Docker hostnames -- check all when renaming services.
+- **Monitoring configs**: 5 files in `monitoring/` contain Docker hostnames -- check all when renaming services.
 - **Shared packages in requirements.txt**: Local shared packages must NOT be listed in service `requirements.txt` — they are pre-installed in `deps-base` `/install` prefix. Use `requirements-dev.txt` with `-e ../../packages/<name>` for local dev only.
 - **Docker container names**: All containers are project-prefixed: `chetak-vault`, `chetak-pulse`, etc. Never use bare names in skills or docs.
 - **Confluent Kafka binary**: `confluentinc/cp-kafka` uses `kafka-topics` (no `.sh`). Always use `kafka-topics` in scripts targeting `chetak-herald`.
 - **Scribe depends on forge-init**: `worker-projection` (scribe) has `forge-init: condition: service_completed_successfully`. Do not remove this dependency.
 - **OTLP tracing disabled by default**: All `*_OTLP_ENDPOINT` env vars are blank in docker-compose.yml. `configure_tracing()` defaults to empty string (= disabled). Only enable via `--profile monitoring-full` or explicit env override. Do NOT hardcode `http://tracer:4317` in Python code.
+- **Grafana alerting provisioning**: Env vars (`$VAR`) in `provisioning/alerting/` YAML files are expanded by `os.ExpandEnv` BEFORE YAML parsing. Numeric env var values (e.g., chat ID `0`) lose their quotes and become YAML integers → Grafana rejects with "cannot unmarshal number". Use non-numeric defaults: `${VAR:-not-configured}`. Rule group intervals must be multiples of 10s (Grafana scheduler tick).
 - **Visor image staleness**: `chetak/visor:dev` is a snapshot — does NOT auto-update when frontend code changes. After modifying `services/frontend/`, rebuild: `docker compose -f infrastructure/docker/docker-compose.yml build visor && docker compose -f infrastructure/docker/docker-compose.yml up -d visor`.
 
 ### Code & Types

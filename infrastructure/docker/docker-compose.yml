@@ -10,7 +10,7 @@
 # Pod 7:  rider/guru/scribe/sentinel (Workers)           -- Task cavalry
 # Pod 8:  arena            (Simulation)                   -- Trading arena
 # Pod 9:  visor            (React + Nginx)                -- Dashboard visor
-# Pod 10: watchtower/mirror/chronicle/bugle (Monitoring)  -- Observability corps
+# Pod 10: watchtower/mirror/chronicle (Monitoring)         -- Observability corps
 #
 # Usage:
 #   docker compose up -d                                          # Core stack (no Loki/Tempo/telegram)
@@ -637,6 +637,12 @@ services:
     environment:
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-change-me-local}
       GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_UNIFIED_ALERTING_ENABLED: "true"
+      GF_ALERTING_ENABLED: "false"
+      # Non-empty defaults required: Grafana crashes on empty bot token during provisioning.
+      # Placeholder values pass validation; Telegram API rejects them gracefully (alerts still show in UI).
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-not-configured}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-not-configured}
     volumes:
       - ../../monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
       - mirror-data:/var/lib/grafana
@@ -682,30 +688,7 @@ services:
           cpus: "0.25"
           memory: 512M
 
-  # Pod 10d: AlertManager -- "bugle"
-  bugle:
-    image: prom/alertmanager:v0.27.0
-    container_name: chetak-bugle
-    ports:
-      - "9094:9093"
-    volumes:
-      - ../../monitoring/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
-      - ../../monitoring/alertmanager/templates/:/etc/alertmanager/templates/:ro
-    healthcheck:
-      test: [ "CMD-SHELL", "wget --no-verbose --tries=1 --spider http://localhost:9093/-/healthy || exit 1" ]
-      interval: 15s
-      timeout: 5s
-      retries: 3
-    networks:
-      - chetak-infra
-      - chetak-app
-    deploy:
-      resources:
-        limits:
-          cpus: "0.25"
-          memory: 256M
-
-  # Pod 10e: Promtail (log collector -> Loki) -- "tracker"
+  # Pod 10d: Promtail (log collector -> Loki) -- "tracker"
   # Opt-in: docker compose --profile monitoring-full up -d
   tracker:
     profiles: [ "monitoring-full" ]

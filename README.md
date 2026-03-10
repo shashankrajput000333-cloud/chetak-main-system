@@ -18,7 +18,7 @@
 | 7d | Compliance Worker | **sentinel** | 9102 | SEBI OTR monitoring |
 | 8 | Simulation | **arena** | 8003 | Backtesting engine |
 | 9 | Frontend | **visor** | 3000 | React dashboard |
-| 10 | Monitoring | **watchtower/mirror/bugle** | 9090/3001/9094 | Prometheus + Grafana + AlertManager |
+| 10 | Monitoring | **watchtower/mirror** | 9090/3001 | Prometheus + Grafana (unified alerting) |
 | 11 | Telegram Bot | **messenger** | - | Alert notifications |
 
 ## Data Paths

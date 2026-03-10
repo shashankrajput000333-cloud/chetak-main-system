@@ -442,7 +442,7 @@ brain receives corrected price               |
 |---------|---------|---------|
 | `chetak-infra` | Infrastructure services | vault (pg), pulse (redis), herald (kafka) |
 | `chetak-app` | Application services | forge, brain, scout, rider, guru, scribe, sentinel, arena |
-| `chetak-edge` | Edge/external-facing | visor (nginx), messenger (telegram), watchtower, mirror, bugle |
+| `chetak-edge` | Edge/external-facing | visor (nginx), messenger (telegram), watchtower, mirror |
 
 All `chetak-app` services can reach `chetak-infra`. Only `chetak-edge` services expose external ports.
 
@@ -468,20 +468,16 @@ All `chetak-app` services can reach `chetak-infra`. Only `chetak-edge` services 
 +------------------+     /metrics     +--------------+     PromQL     +----------+
 | All services     | --------------> | watchtower   | ------------> | mirror   |
 | (Prometheus      |   :9090 scrape  | (prometheus) |               | (grafana)|
-|  client libs)    |                 +------+-------+               +----------+
-+------------------+                        |
-                                            | alert rules
-                                            v
-                                     +------+-------+
-                                     |    bugle     |
-                                     | (alertmgr)  |
-                                     +------+-------+
-                                            |
-                                            v
-                                     +--------------+
-                                     |  messenger   |
-                                     | (telegram)   |
-                                     +--------------+
+|  client libs)    |                 +--------------+               +----+-----+
++------------------+                                                     |
+                                                              unified alerting
+                                                              (16 rules, 7 groups)
+                                                                     |
+                                                                     v
+                                                              +--------------+
+                                                              |  Telegram    |
+                                                              | (contact pt) |
+                                                              +--------------+
 ```
 
 | Service | Metrics Port | Key Metrics |

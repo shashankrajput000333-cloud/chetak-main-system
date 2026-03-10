@@ -33,7 +33,6 @@
 | **visor** | React Frontend | 3000 |
 | **watchtower** | Prometheus | 9090 |
 | **mirror** | Grafana | 3001 |
-| **bugle** | AlertManager | 9094 |
 | **messenger** | Telegram Bot | - |
 
 Container names follow the pattern `chetak-<codename>` (e.g., `chetak-forge`).

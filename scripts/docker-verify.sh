@@ -71,7 +71,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 # ---- Container categories ---------------------------------------------------
-HEALTHY_CONTAINERS=(vault pulse herald forge scout brain arena visor watchtower mirror bugle)
+HEALTHY_CONTAINERS=(vault pulse herald forge scout brain arena visor watchtower mirror)
 RUNNING_CONTAINERS=(rider guru scribe sentinel)
 ONESHOT_CONTAINERS=(herald-init forge-init)
 

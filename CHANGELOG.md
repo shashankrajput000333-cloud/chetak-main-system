@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Consolidate Monitoring — Replace AlertManager with Grafana Unified Alerting (2026-03-10)
+
+Removed non-functional bugle (AlertManager) container. All 16 alert rules migrated to Grafana 10.3 unified alerting with Telegram notifications. Default containers: 15 to 14. Saves 0.25 CPU + 256M RAM.
+
+#### Added
+- **Grafana alerting provisioning** (mirror): 3 YAML files in `monitoring/grafana/provisioning/alerting/` — `rules.yml` (17 rules, 7 groups), `contactpoints.yml` (Telegram + email), `policies.yml` (severity-based routing)
+- **Telegram contact point**: Native Grafana Telegram integration via `TELEGRAM_BOT_TOKEN` + `TELEGRAM_CHAT_ID` env vars on mirror container
+- **Prometheus datasource UID**: Explicit `uid: prometheus` for stable alerting rule references
+
+#### Removed
+- **bugle container**: AlertManager service removed from docker-compose.yml (was 100% non-functional — all 4 webhook receivers pointed to non-existent forge endpoint)
+- **AlertManager→Prometheus routing**: `alerting:` block removed from prometheus.yml
+
+#### Changed
+- **docker-compose.yml**: Pod 10 header updated, Grafana env vars added (`GF_UNIFIED_ALERTING_ENABLED`, `GF_ALERTING_ENABLED=false`)
+- **docker-verify.sh**: HEALTHY_CONTAINERS reduced from 11 to 10 (bugle removed)
+- **Documentation**: Updated CLAUDE.md, infrastructure/CLAUDE.md, TECHNICAL_SPEC.md, DATA_FLOWS.md, docs/README.md (bugle references removed, container counts updated, monitoring diagram redrawn)
+
+#### Archived
+- `monitoring/alertmanager/` → `monitoring/alertmanager.archived/` (preserved for reference)
+
 ### Fill Persistence Pipeline — Paper + Live Fills to Database (2026-03-10)
 
 End-to-end fill persistence: paper fills (brain) and live fills (forge) now reach the database. 26 new tests (forge 446→452, brain 517→523, rider 237→251).

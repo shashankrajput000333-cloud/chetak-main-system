@@ -24,7 +24,7 @@
 | 9 | Frontend | **visor** | 3000 (dev), 80 (prod) | `services/frontend/src/main.tsx` | React 19 + Vite 6 | _(runtime)_ |
 | 10a | Prometheus | **watchtower** | 9090 | `monitoring/prometheus/` | Prometheus | - |
 | 10b | Grafana | **mirror** | 3001 | `monitoring/grafana/` | Grafana | - |
-| 10c | Alertmanager | **bugle** | 9094 | `monitoring/alertmanager/` | Alertmanager | - |
+| 10c | _(removed)_ | ~~bugle~~ | - | _(replaced by Grafana unified alerting)_ | - | - |
 | 10d | Loki | **chronicle** | 3100 | `monitoring/loki/` | Loki | - |
 | 10e | Promtail | **tracker** | - | `monitoring/promtail/` | Promtail | - |
 | 10f | Tempo | **tracer** | 4317 | `monitoring/tempo/` | Tempo | - |
@@ -720,7 +720,7 @@ Library: `PyJWT[crypto]` (replaced python-jose). Passwords: bcrypt.
 - **Collection**: Each service exposes `/metrics` endpoint
 - **Scraping**: watchtower (Prometheus) scrapes all services — rider (9100), guru (9100), scribe (9101), sentinel (9102)
 - **Dashboards**: mirror (Grafana) with 5 pre-built dashboards: Overview (10 panels), Order Flow (12), Strategy & Risk (13), Feed Pipeline (11), Workers & Simulation (12)
-- **Alerting**: bugle (Alertmanager) routes to messenger (Telegram)
+- **Alerting**: Grafana unified alerting (16 rules provisioned via YAML) routes to Telegram contact point
 - **Gotcha**: `oms/metrics.py` re-exports from `business_metrics.py` — never create duplicate metric names
 
 ### 10.5 Tracing
@@ -843,7 +843,7 @@ All Dockerfiles: multi-stage builds, non-root users, Python 3.12-slim, BuildKit 
 | conftest.py | `tests/conftest.py` imports `src.main`, triggering all OMS imports | New test files inherit all fixtures |
 | Python 3.12 | `get_type_hints()` with `X \| None` returns `types.UnionType` | Handle both `typing.Union` and `types.UnionType` |
 | nginx.conf | `services/frontend/nginx.conf` has baked-in `proxy_pass` hostnames | Rebuild visor image after hostname changes |
-| Monitoring | 6 files in `monitoring/` contain Docker hostnames | Check all when renaming services |
+| Monitoring | 5 files in `monitoring/` contain Docker hostnames | Check all when renaming services |
 | Tempo | `monitoring/tempo/tempo-config.yml` has Prometheus remote_write URL | Easy to miss in hostname sweeps |
 | Signal class | Requires `strategy_id` as first positional arg | Always pass strategy_id |
 | Sandbox | `_restricted_builtins()` must set `__import__` AFTER removal loop | Order matters |
