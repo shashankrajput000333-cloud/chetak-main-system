@@ -286,6 +286,30 @@ class TrainingPipeline:
             except Exception:
                 logger.exception("Failed to publish model for %s", config.symbol)
 
+        # 8b. Seed drift reference distribution for DriftMonitor
+        if redis is not None and best_model is not None:
+            try:
+                import orjson
+
+                # Save feature statistics as drift reference
+                feature_means = np.nanmean(X, axis=0).tolist()
+                feature_stds = np.nanstd(X, axis=0).tolist()
+                drift_ref = {
+                    "means": feature_means,
+                    "stds": feature_stds,
+                    "n_samples": len(X),
+                    "feature_names": feature_names,
+                    "version": version,
+                }
+                await redis.set(
+                    f"ml:drift_reference:{config.symbol}",
+                    orjson.dumps(drift_ref),
+                    ex=30 * 86400,  # 30-day TTL
+                )
+                logger.info("Saved drift reference for %s (%d samples)", config.symbol, len(X))
+            except Exception:
+                logger.debug("Failed to save drift reference for %s", config.symbol)
+
         # 9. Persist training artifacts to DB (non-fatal)
         try:
             await self._persist_model_record(

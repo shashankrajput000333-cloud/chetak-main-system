@@ -79,6 +79,7 @@ CREATE TABLE IF NOT EXISTS orders (
     filled_quantity INTEGER DEFAULT 0,
     avg_fill_price_paisa BIGINT DEFAULT 0,
     fees_paisa BIGINT DEFAULT 0,
+    fill_source VARCHAR(10) DEFAULT 'LIVE',  -- PAPER, LIVE, or BACKTEST
     created_at TIMESTAMPTZ DEFAULT NOW(),
     updated_at TIMESTAMPTZ DEFAULT NOW()
 );
@@ -87,6 +88,7 @@ CREATE INDEX IF NOT EXISTS idx_orders_strategy ON orders (strategy_id, created_a
 CREATE INDEX IF NOT EXISTS idx_orders_symbol ON orders (symbol, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_orders_status ON orders (status) WHERE status NOT IN ('filled', 'cancelled', 'rejected');
 CREATE INDEX IF NOT EXISTS idx_orders_broker_broker_order_id ON orders(broker, broker_order_id);
+CREATE INDEX IF NOT EXISTS idx_orders_fill_source ON orders(fill_source);
 
 -- Fills (immutable fill records from broker -- see OMS_ARCHITECTURE.md Section 10)
 CREATE TABLE IF NOT EXISTS fills (
@@ -102,11 +104,13 @@ CREATE TABLE IF NOT EXISTS fills (
     slippage_paisa BIGINT DEFAULT 0,
     broker VARCHAR(50),
     timestamp TIMESTAMPTZ NOT NULL,
+    fill_source VARCHAR(10) DEFAULT 'LIVE',  -- PAPER, LIVE, or BACKTEST
     created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
 CREATE INDEX IF NOT EXISTS idx_fills_order ON fills (order_id);
 CREATE INDEX IF NOT EXISTS idx_fills_strategy ON fills (strategy_id, timestamp DESC);
+CREATE INDEX IF NOT EXISTS idx_fills_fill_source ON fills(fill_source);
 
 -- Outbox for fill events — ensures at-least-once delivery to Redis/Kafka
 CREATE TABLE IF NOT EXISTS fills_outbox (
@@ -495,6 +499,41 @@ SELECT add_compression_policy(
     if_not_exists => TRUE
 );
 
+-- OHLCV 30-minute candles (aggregated from 1m by worker)
+CREATE TABLE IF NOT EXISTS market_data.ohlcv_30m (
+    ts TIMESTAMPTZ NOT NULL,
+    symbol VARCHAR(50) NOT NULL,
+    o DOUBLE PRECISION NOT NULL,
+    h DOUBLE PRECISION NOT NULL,
+    l DOUBLE PRECISION NOT NULL,
+    c DOUBLE PRECISION NOT NULL,
+    v BIGINT DEFAULT 0
+);
+
+SELECT create_hypertable(
+    'market_data.ohlcv_30m',
+    'ts',
+    chunk_time_interval => INTERVAL '7 days',
+    if_not_exists => TRUE
+);
+
+CREATE INDEX IF NOT EXISTS idx_ohlcv_30m_symbol_time
+    ON market_data.ohlcv_30m (symbol, ts DESC);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_ohlcv_30m_ts_symbol
+    ON market_data.ohlcv_30m (ts, symbol);
+
+ALTER TABLE market_data.ohlcv_30m
+    SET (timescaledb.compress,
+         timescaledb.compress_segmentby = 'symbol',
+         timescaledb.compress_orderby = 'ts DESC');
+
+SELECT add_compression_policy(
+    'market_data.ohlcv_30m',
+    compress_after => INTERVAL '14 days',
+    if_not_exists => TRUE
+);
+
 -- OHLCV daily candles (aggregated from 1m by worker)
 CREATE TABLE IF NOT EXISTS market_data.ohlcv_daily (
     ts TIMESTAMPTZ NOT NULL,
@@ -546,6 +585,45 @@ CREATE TABLE IF NOT EXISTS market_data.data_quality (
     created_at TIMESTAMPTZ DEFAULT NOW(),
     PRIMARY KEY (ts, symbol)
 );
+
+-- ── OHLCV CHECK Constraints (DB-level validation belt-and-suspenders) ──
+-- Only h >= l enforced at DB level. Stricter rules (h >= max(o,c)) enforced in Python
+-- because Yahoo auto_adjust=True can produce fractional rounding near tick size.
+DO $$
+BEGIN
+    ALTER TABLE market_data.ohlcv_1m ADD CONSTRAINT chk_ohlcv_1m_hl CHECK (h >= l);
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+
+DO $$
+BEGIN
+    ALTER TABLE market_data.ohlcv_5m ADD CONSTRAINT chk_ohlcv_5m_hl CHECK (h >= l);
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+
+DO $$
+BEGIN
+    ALTER TABLE market_data.ohlcv_15m ADD CONSTRAINT chk_ohlcv_15m_hl CHECK (h >= l);
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+
+DO $$
+BEGIN
+    ALTER TABLE market_data.ohlcv_30m ADD CONSTRAINT chk_ohlcv_30m_hl CHECK (h >= l);
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+
+DO $$
+BEGIN
+    ALTER TABLE market_data.ohlcv_1h ADD CONSTRAINT chk_ohlcv_1h_hl CHECK (h >= l);
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+
+DO $$
+BEGIN
+    ALTER TABLE market_data.ohlcv_daily ADD CONSTRAINT chk_ohlcv_daily_hl CHECK (h >= l);
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
 
 -- =============================================================================
 -- Schema: ml_features (ML training data -- Pod 7 writes, Pod 6 reads)
@@ -719,6 +797,7 @@ CREATE TABLE IF NOT EXISTS trade_log (
     stamp_duty      NUMERIC(14,4) DEFAULT 0,
     total_charges   NUMERIC(14,4) DEFAULT 0,
     net_value       NUMERIC(14,4) DEFAULT 0,
+    fill_source     VARCHAR(10) DEFAULT 'LIVE',  -- PAPER, LIVE, or BACKTEST
     created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
@@ -886,11 +965,13 @@ CREATE INDEX IF NOT EXISTS idx_historical_pnl_symbol
 CREATE TABLE IF NOT EXISTS ml_features.download_log (
     id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     symbol TEXT NOT NULL,
+    source VARCHAR(20) NOT NULL DEFAULT 'unknown',
     interval TEXT NOT NULL DEFAULT '1m',
     start_date DATE NOT NULL,
     end_date DATE NOT NULL,
     candles_inserted INTEGER DEFAULT 0,
     gaps_detected INTEGER DEFAULT 0,
+    validation_errors INTEGER DEFAULT 0,
     status TEXT NOT NULL DEFAULT 'pending',
     error_message TEXT,
     started_at TIMESTAMPTZ DEFAULT NOW(),

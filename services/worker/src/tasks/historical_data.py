@@ -20,7 +20,7 @@ from ..celery_app import app
 from ..config import WorkerConfig
 from ..db import get_shared_pool
 from .historical_writer import _normalize_symbol
-from .nse_holidays import NSE_HOLIDAYS_2026
+from .nse_holidays import is_trading_day
 
 logger = logging.getLogger(__name__)
 
@@ -166,18 +166,16 @@ async def _store_candles(pool: asyncpg.Pool, symbol: str, candles: list[dict]) -
         inserted = 0
         for batch_start in range(0, len(candles), 500):
             batch = candles[batch_start:batch_start + 500]
-            values = [
-                (
+            values = []
+            for c in batch:
+                o, h, l, cl, v = c["open"], c["high"], c["low"], c["close"], c["volume"]
+                if o <= 0 or h <= 0 or l <= 0 or cl <= 0 or h < l or h < max(o, cl) or l > min(o, cl):
+                    logger.warning("Skipping invalid 1m candle for %s: O=%.2f H=%.2f L=%.2f C=%.2f", symbol, o, h, l, cl)
+                    continue
+                values.append((
                     datetime.fromtimestamp(c["timestamp"], tz=IST),
-                    symbol,
-                    c["open"],
-                    c["high"],
-                    c["low"],
-                    c["close"],
-                    c["volume"],
-                )
-                for c in batch
-            ]
+                    symbol, o, h, l, cl, v,
+                ))
             await conn.executemany(
                 """
                 INSERT INTO market_data.ohlcv_1m (ts, symbol, o, h, l, c, v)
@@ -211,18 +209,14 @@ async def _store_daily_candles(pool: asyncpg.Pool, symbol: str, candles: list[di
         inserted = 0
         for batch_start in range(0, len(candles), 500):
             batch = candles[batch_start:batch_start + 500]
-            values = [
-                (
-                    c["ts"] if isinstance(c["ts"], datetime) else datetime.fromtimestamp(c["ts"], tz=IST),
-                    symbol,
-                    c["open"],
-                    c["high"],
-                    c["low"],
-                    c["close"],
-                    c["volume"],
-                )
-                for c in batch
-            ]
+            values = []
+            for c in batch:
+                o, h, l, cl, v = c["open"], c["high"], c["low"], c["close"], c["volume"]
+                if o <= 0 or h <= 0 or l <= 0 or cl <= 0 or h < l:
+                    logger.warning("Skipping invalid daily candle for %s: O=%.2f H=%.2f L=%.2f C=%.2f", symbol, o, h, l, cl)
+                    continue
+                ts = c["ts"] if isinstance(c["ts"], datetime) else datetime.fromtimestamp(c["ts"], tz=IST)
+                values.append((ts, symbol, o, h, l, cl, v))
             await conn.executemany(
                 """
                 INSERT INTO market_data.ohlcv_daily (ts, symbol, o, h, l, c, v)
@@ -277,7 +271,7 @@ async def _detect_gaps(pool: asyncpg.Pool, symbol: str, start: datetime, end: da
     # Filter out NSE holidays (not actual data gaps)
     gaps = [
         g for g in gaps
-        if datetime.fromisoformat(g["ts"]).date() not in NSE_HOLIDAYS_2026
+        if is_trading_day(datetime.fromisoformat(g["ts"]).date())
     ]
     return gaps
 

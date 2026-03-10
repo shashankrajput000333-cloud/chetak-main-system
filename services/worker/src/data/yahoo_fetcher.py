@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 import math
+import random
 import time
 from datetime import date, timedelta, timezone
 
@@ -108,11 +109,43 @@ def yahoo_to_canonical(ticker: str) -> str:
 # Data fetching
 # ---------------------------------------------------------------------------
 
+def _yf_download_with_retry(
+    batch: list[str],
+    start_str: str,
+    end_str: str,
+    max_retries: int = 3,
+):
+    """Retry yf.download with exponential backoff + jitter."""
+    import yfinance as yf
+
+    for attempt in range(max_retries):
+        try:
+            df = yf.download(
+                tickers=batch,
+                start=start_str,
+                end=end_str,
+                group_by="ticker",
+                auto_adjust=True,
+                rounding=True,
+                repair=True,
+                keepna=False,
+                progress=False,
+            )
+            if df is not None and not df.empty:
+                return df
+        except Exception:
+            if attempt == max_retries - 1:
+                raise
+        wait = (2 ** attempt) + random.uniform(0, 1)
+        time.sleep(wait)
+    return None
+
+
 def fetch_daily_ohlcv(
     symbols: list[str],
     start_date: date,
     end_date: date,
-    batch_size: int = 10,
+    batch_size: int = 5,
 ) -> dict[str, list[dict]]:
     """Download daily OHLCV data from Yahoo Finance.
 
@@ -132,8 +165,6 @@ def fetch_daily_ohlcv(
         Mapping of canonical symbol to list of candle dicts with keys:
         ``ts`` (datetime), ``open``, ``high``, ``low``, ``close``, ``volume``.
     """
-    import yfinance as yf  # lazy import — optional dependency
-
     result: dict[str, list[dict]] = {}
 
     # Build canonical -> yahoo mapping
@@ -150,17 +181,7 @@ def fetch_daily_ohlcv(
         batch = tickers[batch_idx:batch_idx + batch_size]
 
         try:
-            df = yf.download(
-                tickers=batch,
-                start=start_str,
-                end=end_str,
-                group_by="ticker",
-                auto_adjust=True,
-                rounding=True,
-                repair=True,
-                keepna=False,
-                progress=False,
-            )
+            df = _yf_download_with_retry(batch, start_str, end_str)
 
             if df is None or df.empty:
                 logger.warning("Empty result from yf.download for batch %d", batch_idx)
@@ -198,6 +219,17 @@ def fetch_daily_ohlcv(
                         if o <= 0 or h <= 0 or low <= 0 or c <= 0:
                             continue
 
+                        # OHLCV consistency: High >= Low, High >= max(O,C), Low <= min(O,C)
+                        if h < low:
+                            logger.warning("Skipping %s at %s: High %.2f < Low %.2f", canonical, ts_dt, h, low)
+                            continue
+                        if h < max(o, c) or low > min(o, c):
+                            logger.warning(
+                                "Skipping %s at %s: OHLCV consistency fail (H=%.2f L=%.2f O=%.2f C=%.2f)",
+                                canonical, ts_dt, h, low, o, c,
+                            )
+                            continue
+
                         candles.append({
                             "ts": ts_dt,
                             "open": o,
@@ -213,6 +245,18 @@ def fetch_daily_ohlcv(
                             "Fetched %d candles for %s (%s)",
                             len(candles), canonical, yahoo_ticker,
                         )
+
+                        # Check for overnight gaps > 20% (possible split/bonus)
+                        for i in range(1, len(candles)):
+                            prev_c = candles[i - 1]["close"]
+                            curr_o = candles[i]["open"]
+                            if prev_c > 0:
+                                gap_pct = abs(curr_o - prev_c) / prev_c
+                                if gap_pct > 0.20:
+                                    logger.warning(
+                                        "%s at %s: %.1f%% overnight gap — possible split/bonus",
+                                        canonical, candles[i]["ts"], gap_pct * 100,
+                                    )
 
                 except Exception:
                     logger.exception("Error processing %s (%s)", canonical, yahoo_ticker)

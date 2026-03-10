@@ -389,6 +389,30 @@ def _on_worker_ready(**_kwargs) -> None:
     if os.environ.get("HISTORICAL_WRITER_ENABLED", "").lower() == "true":
         _start_historical_writer(config)
 
+    # Startup data health check (best-effort, non-blocking)
+    try:
+        import asyncio as _aio
+        import logging as _logging
+
+        from .data.health_check import run_health_check
+        from .db import get_shared_pool
+
+        _hc_log = _logging.getLogger("chetak.health_check")
+
+        async def _run_check():
+            pool = await get_shared_pool(config)
+            return await run_health_check(pool)
+
+        report = _aio.run(_run_check())
+        if report.needs_backfill:
+            _hc_log.warning("Data gaps detected: %s", report.issues)
+        _hc_log.info(
+            "Data health: %d daily symbols, latest=%s, %d 1m symbols",
+            report.daily_symbols, report.daily_latest, report.intraday_symbols,
+        )
+    except Exception:
+        pass  # health check is best-effort, don't block worker startup
+
 
 @worker_process_shutdown.connect
 def _on_worker_process_shutdown(pid: int, **_kwargs) -> None:

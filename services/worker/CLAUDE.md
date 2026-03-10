@@ -7,7 +7,7 @@
 ```bash
 celery -A src.celery_app worker -l info         # rider (general tasks, default queue only)
 celery -A src.celery_app beat -l info            # Beat scheduler (standalone)
-pytest tests/ -v                                  # 194 tests expected (176 pass + 18 skip without ML libs)
+pytest tests/ -v                                  # 237 tests expected (219 pass + 18 skip without ML libs)
 ruff check src/ tests/
 
 # Docker (rider) — must use -B for Beat + -Q for ALL routed queues:
@@ -107,11 +107,11 @@ rider worker process
 - **MIS squareoff**: Brokers force-close MIS positions 15:15-15:20 IST. EOD tasks must account for this.
 - **T+1 settlement**: India uses T+1 equity settlement (since Jan 2023). `eod-settlement` at 15:35 captures day's activity.
 - **No DST**: IST is fixed UTC+5:30 year-round. No daylight saving adjustments needed in Beat schedule.
-- **Market holidays**: Beat runs every day including holidays. Tasks should check `is_trading_day()` before executing market-dependent logic.
+- **Market holidays**: Beat runs every day including holidays. Tasks should check `is_trading_day()` before executing market-dependent logic. `nse_holidays.py` uses `exchange_calendars` XNSE calendar (lazy singleton with fallback hardcoded list if library unavailable).
 
 ### Task Modules
 - **`tasks/__init__.py`**: Imports all 10 task modules for Celery autodiscovery. New task files MUST be added here or they won't be registered.
-- **Modules**: `data_tasks`, `historical_data`, `historical_writer`, `maintenance_tasks`, `notification_tasks`, `order_tasks`, `ml_tasks`, `simulation_tasks`, `daily_narrative`, `compliance_report`, `backtest_tasks`, `instrument_tasks`, `nse_holidays`, `autopilot_tasks`, `reconciliation_tasks`.
+- **Modules**: `data_tasks`, `historical_data`, `historical_writer`, `maintenance_tasks`, `notification_tasks`, `order_tasks`, `ml_tasks`, `simulation_tasks`, `daily_narrative`, `compliance_report`, `backtest_tasks`, `instrument_tasks`, `nse_holidays`, `autopilot_tasks`, `reconciliation_tasks`, `autonomous_tasks`.
 
 ### AutoPilot (`tasks/autopilot_tasks.py`)
 - **`autopilot_daily`**: Celery task scheduled at 17:30 IST (after auto_backtest at 17:00). Reads backtest results + live performance, computes half-Kelly allocations via `StrategyAllocator` logic, updates strategies table (is_active + risk_budget), publishes `config:strategy_updated` for changed strategies.
@@ -143,6 +143,18 @@ All ML modules are QCLAW Q-Logic (pure Python, no infra imports). ML framework i
 - **BayesianHyperOptimizer** (`ml/hyperopt.py`): Optuna TPE-based hyperparameter search. Per-model search spaces in `_SEARCH_SPACES` dict. Uses PurgedTimeSeriesCV for evaluation, negative log loss as objective. Returns `OptimizationResult` (frozen dataclass).
 - **Scoring** (`ml/scoring.py`): Strictly proper scoring rules — pure numpy. `brier_score()`, `log_loss_score()` (clipped), `calibration_error()` (ECE with weighted bins), `compute_all_scores()` (all 4 metrics). No sklearn dependency.
 - **Auto-retrain** (`tasks/ml_tasks.py:_select_best_model()`): Orchestrates model selection — iterates model types, cross-validates with PurgedTimeSeriesCV, scores with proper scoring rules, selects best by lowest log loss. Called by `train_model` Celery task.
+
+### Data Module (`src/data/`)
+
+- **`health_check.py`**: `DataHealthReport` dataclass + `run_health_check()` — startup diagnostic checking OHLCV table row counts, gap detection, and staleness. Wired via `worker_ready` Celery signal in `celery_app.py`. Logs warnings for stale data (>2 trading days old) or missing symbols.
+- **`yahoo_fetcher.py`**: OHLCV download with validation (H>=L, H>=max(O,C)), retry with exponential backoff + jitter, batch size 5 symbols per request, overnight gap warning logging.
+
+### Autonomous Tasks (`tasks/autonomous_tasks.py`)
+
+- **Gap-aware download**: `daily_learning` queries DB for latest OHLCV date per symbol, skips symbols already up-to-date. Prevents redundant API calls.
+- **`_DownloadCircuitBreaker`**: 3-state (closed/open/half-open), 3 failure threshold, 60s cooldown. Prevents cascade failures when broker API is down. Resets on successful download.
+- **Audit logging**: Downloads logged to `download_log` table (symbol, date range, status, error message).
+- **Challenger promotion**: `daily_learning` checks `model_server.evaluate_challenger_promotion()` after outcome recording — auto-promotes challenger models meeting 20-day/100-prediction criteria.
 
 ### ML Testing
 - Tests use `pytest.importorskip()` for optional ML libs (xgboost, lightgbm, catboost, optuna). 15 tests skip locally but pass in Docker with `requirements-ml.txt`.

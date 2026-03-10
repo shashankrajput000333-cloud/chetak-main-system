@@ -149,7 +149,7 @@ class TestSymbolNormalization:
         from pathlib import Path
 
         source = (Path(__file__).parent.parent / "src" / "tasks" / "historical_data.py").read_text()
-        assert "NSE_HOLIDAYS_2026" in source, "_detect_gaps missing holiday filter"
+        assert "is_trading_day" in source, "_detect_gaps missing holiday filter"
 
 
 class TestBackfillProtection:
@@ -179,3 +179,20 @@ class TestReconcileTask:
         source = (Path(__file__).parent.parent / "src" / "tasks" / "historical_data.py").read_text()
         assert "reconcile_candles" in source, "Missing reconcile_candles task"
         assert "worker.reconcile_candles" in source, "Missing task registration name"
+
+
+class TestCandleValidation:
+    def test_store_candles_has_validation(self):
+        """_store_candles source code includes OHLCV validation."""
+        from pathlib import Path
+
+        source = (Path(__file__).parent.parent / "src" / "tasks" / "historical_data.py").read_text()
+        # Check that the validation logic exists
+        assert "h < l" in source or "h < max" in source, "_store_candles missing OHLCV validation"
+
+    def test_store_daily_candles_has_validation(self):
+        """_store_daily_candles source code includes lenient OHLCV validation."""
+        from pathlib import Path
+
+        source = (Path(__file__).parent.parent / "src" / "tasks" / "historical_data.py").read_text()
+        assert "invalid daily candle" in source or "h < l" in source, "_store_daily_candles missing validation"

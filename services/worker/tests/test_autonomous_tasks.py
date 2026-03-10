@@ -491,3 +491,161 @@ class TestTrainHMMRegime:
         state_data = json.loads(state_call[0][1])
         assert state_data["label"] == "low_vol"
         assert state_data["state_id"] == 0
+
+
+# ---------------------------------------------------------------------------
+# Gap-aware download tests
+# ---------------------------------------------------------------------------
+
+
+class TestGapAwareDownload:
+    def test_skips_up_to_date_symbols(self) -> None:
+        """Symbols with data up to end_date are skipped entirely."""
+        import asyncio
+        from src.tasks.autonomous_tasks import _async_bulk_download
+
+        mock_conn = AsyncMock()
+        mock_conn.fetch.return_value = [
+            {"symbol": "NSE:RELIANCE", "latest": date(2026, 3, 10)},
+            {"symbol": "NSE:TCS", "latest": date(2026, 3, 10)},
+        ]
+        mock_pool = MagicMock()
+        mock_pool.acquire.return_value = _make_async_cm(mock_conn)
+
+        mock_redis = MagicMock()
+
+        with (
+            patch("src.tasks.autonomous_tasks._get_redis_client", return_value=mock_redis),
+            patch("src.db.get_shared_pool", new_callable=AsyncMock, return_value=mock_pool),
+            patch("src.tasks.autonomous_tasks._get_latest_dates", new_callable=AsyncMock,
+                  return_value={"NSE:RELIANCE": date(2026, 3, 10), "NSE:TCS": date(2026, 3, 10)}),
+            patch("src.config.WorkerConfig"),
+        ):
+            result = asyncio.run(
+                _async_bulk_download(
+                    ["NSE:RELIANCE", "NSE:TCS"],
+                    start_date=date(2006, 1, 1),
+                    end_date=date(2026, 3, 10),
+                )
+            )
+
+        assert result["skipped"] == 2
+        assert result["total_candles"] == 0
+
+    def test_partial_gap_downloads_missing_range(self) -> None:
+        """Symbol with data up to Mar 5 downloads from Mar 6 onwards."""
+        import asyncio
+        from src.tasks.autonomous_tasks import _async_bulk_download
+
+        mock_conn = AsyncMock()
+        mock_conn.fetch.return_value = []  # for _get_latest_dates
+        mock_conn.execute = AsyncMock()
+
+        mock_pool = MagicMock()
+        mock_pool.acquire.return_value = _make_async_cm(mock_conn)
+
+        mock_redis = MagicMock()
+        stored_candles = [{"ts": "2026-03-06", "open": 100, "high": 105, "low": 98, "close": 103, "volume": 1000}]
+
+        with (
+            patch("src.tasks.autonomous_tasks._get_redis_client", return_value=mock_redis),
+            patch("src.db.get_shared_pool", new_callable=AsyncMock, return_value=mock_pool),
+            patch("src.tasks.autonomous_tasks._get_latest_dates", new_callable=AsyncMock,
+                  return_value={"NSE:RELIANCE": date(2026, 3, 5)}),
+            patch("src.data.yahoo_fetcher.fetch_daily_ohlcv",
+                  return_value={"NSE:RELIANCE": stored_candles}),
+            patch("src.tasks.historical_data._store_daily_candles", new_callable=AsyncMock, return_value=1),
+            patch("src.config.WorkerConfig"),
+        ):
+            result = asyncio.run(
+                _async_bulk_download(
+                    ["NSE:RELIANCE"],
+                    start_date=date(2006, 1, 1),
+                    end_date=date(2026, 3, 10),
+                )
+            )
+
+        assert result["completed"] >= 1
+        assert result["total_candles"] >= 1
+
+    def test_full_gap_downloads_from_start(self) -> None:
+        """Symbol with no data downloads from start_date."""
+        import asyncio
+        from src.tasks.autonomous_tasks import _async_bulk_download
+
+        mock_conn = AsyncMock()
+        mock_conn.execute = AsyncMock()
+
+        mock_pool = MagicMock()
+        mock_pool.acquire.return_value = _make_async_cm(mock_conn)
+
+        mock_redis = MagicMock()
+
+        with (
+            patch("src.tasks.autonomous_tasks._get_redis_client", return_value=mock_redis),
+            patch("src.db.get_shared_pool", new_callable=AsyncMock, return_value=mock_pool),
+            patch("src.tasks.autonomous_tasks._get_latest_dates", new_callable=AsyncMock,
+                  return_value={}),
+            patch("src.data.yahoo_fetcher.fetch_daily_ohlcv",
+                  return_value={"NSE:RELIANCE": [{"ts": "2026-01-01", "open": 100, "high": 105, "low": 98, "close": 103, "volume": 1000}]}),
+            patch("src.tasks.historical_data._store_daily_candles", new_callable=AsyncMock, return_value=1),
+            patch("src.config.WorkerConfig"),
+        ):
+            result = asyncio.run(
+                _async_bulk_download(
+                    ["NSE:RELIANCE"],
+                    start_date=date(2016, 1, 1),
+                    end_date=date(2026, 3, 10),
+                )
+            )
+
+        assert result["completed"] >= 1
+
+
+# ---------------------------------------------------------------------------
+# Circuit breaker tests
+# ---------------------------------------------------------------------------
+
+
+class TestDownloadCircuitBreaker:
+    def test_opens_after_threshold_failures(self) -> None:
+        """Circuit breaker opens after 3 consecutive failures."""
+        from src.tasks.autonomous_tasks import _DownloadCircuitBreaker
+
+        cb = _DownloadCircuitBreaker(failure_threshold=3, cooldown_sec=60.0)
+        assert cb.allow_request() is True
+
+        cb.record_failure()
+        cb.record_failure()
+        assert cb.allow_request() is True  # Still closed after 2
+
+        cb.record_failure()
+        assert cb.allow_request() is False  # Open after 3
+
+    def test_cooldown_to_half_open(self) -> None:
+        """After cooldown, transitions to half-open and allows one request."""
+        import time
+
+        from src.tasks.autonomous_tasks import _DownloadCircuitBreaker
+
+        cb = _DownloadCircuitBreaker(failure_threshold=1, cooldown_sec=0.01)
+        cb.record_failure()
+        # Breaker is open, but cooldown is very short
+        time.sleep(0.02)
+        # After cooldown elapsed, should transition to half-open and allow one
+        assert cb.allow_request() is True  # Half-open allows one
+        # Second call in half-open should be rejected
+        assert cb.allow_request() is False
+
+    def test_success_closes_breaker(self) -> None:
+        """Recording success resets the breaker to closed."""
+        from src.tasks.autonomous_tasks import _DownloadCircuitBreaker
+
+        cb = _DownloadCircuitBreaker(failure_threshold=2, cooldown_sec=60.0)
+        cb.record_failure()
+        cb.record_failure()
+        # Breaker is open
+        cb.record_success()  # Reset
+        assert cb._state == "closed"
+        assert cb._consecutive_failures == 0
+        assert cb.allow_request() is True

@@ -79,10 +79,10 @@ cd services/backend && uvicorn src.main:app --reload --port 8000
 # Frontend
 cd services/frontend && npm run dev
 
-# Tests — see "Test Count Baseline" table below for all 16 suites (2157 total)
+# Tests — see "Test Count Baseline" table below for all 17 suites (2460 total)
 # Example: cd services/backend && pytest tests/ -v
 
-# Local CI (runs lint + QCLAW + all ~2157 tests)
+# Local CI (runs lint + QCLAW + all ~2460 tests)
 bash scripts/ci-local.sh              # Full pipeline
 bash scripts/ci-local.sh --lint-only  # Lint + QCLAW only
 bash scripts/ci-local.sh --skip-frontend  # Python-only
@@ -249,12 +249,12 @@ bash scripts/archive-deprecation.sh --verify       # Check only, don't modify
 - **gRPC codegen**: Use `grpcio-tools>=1.68.0,<1.69`. Codegen deps in `scripts/requirements-codegen.txt`, NOT runtime requirements.
 - **Service file counts drift**: Service READMEs have file counts that silently become stale. Always verify with `Glob`.
 
-## Test Count Baseline (2026-03-09)
+## Test Count Baseline (2026-03-10)
 
 | Suite | Expected | Command |
 |-------|----------|---------|
-| Backend (forge) | 436 | `cd services/backend && pytest tests/ -v` |
-| Strategy Engine (brain) | 434 | `cd services/strategy-engine && pytest tests/ -v` |
+| Backend (forge) | 446 | `cd services/backend && pytest tests/ -v` |
+| Strategy Engine (brain) | 504 | `cd services/strategy-engine && pytest tests/ -v` |
 | Feed Processor (scout) | 147 | `cd services/feed-processor && pytest tests/ -v` |
 | Simulation (arena) | 106 | `cd services/simulation && pytest tests/ -v` |
 | Strategies | 270 | `cd packages/chetak-strategies && pytest tests/ -v` |
@@ -267,10 +267,10 @@ bash scripts/archive-deprecation.sh --verify       # Check only, don't modify
 | Analytics Common | 57 | `cd packages/chetak-analytics-common && pytest tests/ -v` |
 | Features | 12 | `cd packages/chetak-features && pytest tests/ -v` |
 | Broker Common | 7 | `cd packages/chetak-broker-common && pytest tests/ -v` |
-| Worker (rider) | 176 | `cd services/worker && pytest tests/ -v` |
+| Worker (rider) | 237 | `cd services/worker && pytest tests/ -v` |
 | Frontend (visor) | 496 | `cd services/frontend && npm test` |
 | Monitor (hawkeye) | 46 | `cd services/monitor && pytest tests/ -v` |
-| **Total** | **2,319** | |
+| **Total** | **2,460** | |
 
 ## Redis Pub/Sub Channels
 

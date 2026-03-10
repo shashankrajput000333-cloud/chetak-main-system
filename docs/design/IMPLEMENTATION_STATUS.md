@@ -1,6 +1,6 @@
 # Chetak Trading Platform -- Implementation Status
 
-> **Last Updated:** 2026-03-09 | **Version:** QCLAW v2.3 Cavalry Edition | **Intelligence Center + Cash Equity + Reconciliation + Doc Cleanup**
+> **Last Updated:** 2026-03-10 | **Version:** QCLAW v2.3 Cavalry Edition | **ML Pipeline Wiring + Market Data Management**
 
 ---
 
@@ -9,15 +9,15 @@
 | Metric | Value |
 |--------|-------|
 | **Version** | v2.3.0 (QCLAW Cavalry Edition) |
-| **Service Tests** | 1,257 unit (forge 436, brain 434, scout 131, arena 106, rider 161) + 69 integration = 1,326 |
+| **Service Tests** | 1,440 unit (forge 446, brain 504, scout 147, arena 106, rider 237) + 69 integration = 1,509 |
 | **Frontend Tests** | 496 (vitest, 49 files) — full page coverage |
 | **Package Tests** | 478 (10 packages: strategies 270, config-common 51, analytics-common 57, infra-common 17, projections 15, events 7, risk-common 34, models 8, features 12, broker-common 7) |
 | **Contract Tests** | 43 (cross-service type boundary + schema verification) |
-| **Total Unit Tests** | 2,231 + 43 contract (services 1,257 + frontend 496 + packages 478 + contracts 43) |
+| **Total Unit Tests** | 2,414 + 43 contract (services 1,440 + frontend 496 + packages 478 + contracts 43) |
 | **Docker Containers** | 15 (all healthy) |
 | **Shared Packages** | 11 |
 | **Registered Strategies** | 19 (11 original + 8 cash equity, 17 active + 2 inactive: ml_signal, pair_trading) |
-| **Build Phases** | All complete (Phases 0-12 + Hardening Waves 1-5 + Enhancements E-I + Power E1-E6 + Phase 3+4 + Option C/A + Intelligence Center + Cash Equity + Reconciliation) |
+| **Build Phases** | All complete (Phases 0-12 + Hardening Waves 1-5 + Enhancements E-I + Power E1-E6 + Phase 3+4 + Option C/A + Intelligence Center + Cash Equity + Reconciliation + ML Pipeline Wiring) |
 | **Live Verified** | 2026-03-06 full session (Fyers 103K ticks, 8 signals, 7 paper fills, 15/15 containers) |
 
 ### Status Label Convention
@@ -99,6 +99,18 @@ Analyzed 392 documentation files across the codebase, identified 9 recurring pat
 **Contract tests cover**: OrderRequest/Ack/Fill schema invariants, Decimal/float type boundary documentation, Kafka event roundtrips and topic routing, Redis channel name consistency (grep-based source verification), common misspelling detection.
 
 **New scripts**: `sync-doc-values.sh`, `deferred-backlog.sh`, `archive-deprecation.sh`, `helpers/collect_test_counts.py`, `helpers/parse_docker_compose.py`, `helpers/update_claude_tables.py`
+
+### End-to-End ML Pipeline Wiring + Market Data Management (2026-03-10)
+
+- **exchange_calendars XNSE** (rider): `nse_holidays.py` — dynamic holiday calendar replacing hardcoded list
+- **Yahoo fetcher hardening** (rider): OHLCV validation, retry with jitter, batch size reduction
+- **Gap-aware download** (rider): DB-queried latest dates, circuit breaker, audit logging
+- **Data health check** (rider): `data/health_check.py` startup diagnostic wired in `worker_ready`
+- **ohlcv_30m + CHECK constraints** (vault): New hypertable + data integrity constraints on all OHLCV tables
+- **Shadow predictions + challenger promotion** (brain): `model_server.py` 20-day/100-prediction auto-promotion
+- **Drift reference seeding** (rider): `training_pipeline.py` saves baseline stats to Redis
+- **GET /data-status** (forge): Data pipeline health endpoint
+- 21 new tests (worker 216->237, forge 443->446)
 
 ### Documentation Cleanup (2026-03-09)
 
@@ -531,6 +543,24 @@ Production infrastructure modules following the antigravity pattern: standalone 
 - Removed brittle `"24" in symbol` derivative detection
 - Added fill_tracker null check in update listener
 
+### End-to-End ML Pipeline Wiring + Market Data Management (2026-03-10)
+
+5-phase hardening: queue routing verification, market data management system, ML pipeline wiring. 21 new tests (worker 216->237, forge 443->446).
+
+**Market Data Management (Phase 2):**
+- `exchange_calendars` XNSE integration in `nse_holidays.py` — replaces hardcoded holiday list with library calendar (lazy singleton, fallback for missing lib)
+- Yahoo fetcher OHLCV validation (H>=L, H>=max(O,C)), retry with jitter, batch size 10->5
+- Gap-aware download in `autonomous_tasks.py` — queries DB for latest dates, skips up-to-date symbols, `_DownloadCircuitBreaker` (3-state, 60s cooldown), audit logging to `download_log`
+- `data/health_check.py` — `DataHealthReport` + `run_health_check()` wired via `worker_ready` signal
+- `_derive_higher_tf_bulk()` in `data_tasks.py` for batch 5m/15m/1h derivation
+- `ohlcv_30m` hypertable + CHECK constraints on all 6 OHLCV tables in `init.sql`
+- `GET /data-status` endpoint in forge `autonomous.py`
+
+**ML Pipeline Wiring (Phase 3):**
+- `model_server.py`: `record_shadow_prediction()` + `evaluate_challenger_promotion()` (20-day/100-prediction criteria)
+- `training_pipeline.py`: Drift reference seeding (feature means/stds to Redis after training)
+- `autonomous_tasks.py`: Challenger promotion check in `daily_learning` task
+
 ### ML Pipeline Phase 1 (2026-02-21)
 
 - Live Feature Drift Detection: PSI-based `DriftMonitor` with penalty multipliers
@@ -540,21 +570,21 @@ Production infrastructure modules following the antigravity pattern: standalone 
 
 ---
 
-## Test Summary (verified 2026-03-04)
+## Test Summary (verified 2026-03-10)
 
 | Service | Tests | Status |
 |---------|-------|--------|
-| Backend + OMS (forge) | 421 | PASS |
-| Strategy Engine (brain) | 369 | PASS |
-| Feed Processor (scout) | 125 | PASS |
+| Backend + OMS (forge) | 446 | PASS |
+| Strategy Engine (brain) | 504 | PASS |
+| Feed Processor (scout) | 147 | PASS |
 | Simulation (arena) | 106 | PASS |
-| Worker (rider) | 145 (130 pass + 15 skip) | PASS |
-| Frontend (visor) | 467 | PASS |
-| **Service Total** | **1,633** | **ALL PASS** |
+| Worker (rider) | 237 (219 pass + 18 skip) | PASS |
+| Frontend (visor) | 496 | PASS |
+| **Service Total** | **1,936** | **ALL PASS** |
 
 | Package | Tests | Status |
 |---------|-------|--------|
-| chetak-strategies | 147 | PASS |
+| chetak-strategies | 270 | PASS |
 | chetak-config-common | 51 | PASS |
 | chetak-analytics-common | 57 | PASS |
 | chetak-infra-common | 17 | PASS |
@@ -564,7 +594,7 @@ Production infrastructure modules following the antigravity pattern: standalone 
 | chetak-models | 8 | PASS |
 | chetak-features | 12 | PASS |
 | chetak-broker-common | 7 | PASS |
-| **Package Total** | **355** | **ALL PASS** |
+| **Package Total** | **478** | **ALL PASS** |
 
 | Additional Suite | Tests | Status |
 |------------------|-------|--------|
@@ -572,8 +602,8 @@ Production infrastructure modules following the antigravity pattern: standalone 
 
 | | | |
 |---|---|---|
-| **Unit Total** | **1,988** | **ALL PASS** |
-| **Grand Total (incl. integration)** | **2,057** | **ALL PASS** |
+| **Unit Total** | **2,414** | **ALL PASS** |
+| **Grand Total (incl. integration)** | **2,483** | **ALL PASS** |
 
 ---
 

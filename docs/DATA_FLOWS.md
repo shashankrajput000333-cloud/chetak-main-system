@@ -44,8 +44,8 @@
 | 0 | Celery/Worker | (Celery internal) | Varies | Celery | rider, guru, scribe, sentinel |
 | 1 | Feed/Ticks | `tick:{symbol}` (Redis Streams) | ~10K items/symbol (MAXLEN) | scout | brain, arena (paper trading) |
 | 2 | Sessions/Engine | `sub:sym:{symbol}`, `sub:strat:{strategy_id}`, `config:strategy_updated` (pub/sub), `perf:{strategy_id}:daily_returns` (list), `perf:{strategy_id}:{date}` (hash), `journal:{strategy_id}:{date}` (stream), `engine:daily_pnl` (30s TTL), `identity:session:{broker}` | 90 days (perf), 30s (daily_pnl), None (sub/config/identity) | forge, brain, scout | forge, brain |
-| 3 | Cache/Sim/AutoPilot | `cache:{key}`, `backtest:result:{id}`, `backtest:index`, `autopilot:snapshot:{date}` (30-day TTL), `autopilot:log:{date}` (30-day TTL), `autopilot:config` (persistent) | Configurable | forge, arena, rider | forge, arena, brain |
-| 4 | ML | `ml:model:{type}:champion`, `ml:model:{type}:meta`, `ml:model:updated` (pub/sub) | None (overwrite) | guru | brain (ModelServer) |
+| 3 | Cache/Sim/AutoPilot | `cache:{key}`, `backtest:result:{id}`, `backtest:index`, `autopilot:snapshot:{date}` (30-day TTL), `autopilot:log:{date}` (30-day TTL), `autopilot:config` (persistent), `autonomous:download:status` (hash) | Configurable | forge, arena, rider | forge, arena, brain |
+| 4 | ML | `ml:model:{type}:champion`, `ml:model:{type}:meta`, `ml:model:updated` (pub/sub), `ml:challenger:{type}:shadow_log` (list), `ml:challenger:{type}:start_date`, `ml:drift_reference:{symbol}` (30-day TTL) | None (overwrite), 30 days (drift ref) | guru | brain (ModelServer) |
 | 5 | OMS | `oms:book:{symbol}`, `oms:heartbeat` (3s write, 8s TTL), `engine:heartbeat`, `engine:positions:snapshot` (v2 with entries), `auth:refresh:revoked:{jti}`, `ws:session:{id}`, `ws:user_sessions:{user}`, `positions:{user_id}`, `position_details:{user_id}:{symbol}`, `open_orders:{user_id}` | Various (8s heartbeat, 30s snapshot, 3600s sessions) | forge, brain, scribe | forge, brain, visor |
 
 **Access Pattern**: All services use `RedisManager` from `chetak-infra-common` for multi-DB lazy connections. Never use raw `aioredis.from_url()`.
@@ -191,6 +191,7 @@ Order channels (`orders:*`) and `killswitch:state` operate on **Redis DB 5** (OM
 | ohlcv_1m | 1 day | After 7 days (segmentby=symbol) | None (permanent) | 1-minute candles |
 | ohlcv_5m | 1 day | After 7 days (segmentby=symbol) | None (permanent) | 5-minute candles (re-aggregated from 1m) |
 | ohlcv_15m | 1 day | After 7 days (segmentby=symbol) | None (permanent) | 15-minute candles (re-aggregated from 1m) |
+| ohlcv_30m | 7 days | After 7 days (segmentby=symbol) | None (permanent) | 30-minute candles (re-aggregated from 1m) |
 | ohlcv_1h | 1 day | After 7 days (segmentby=symbol) | None (permanent) | 1-hour candles (re-aggregated from 1m) |
 | ohlcv_daily | 1 month | After 30 days (segmentby=symbol) | None (permanent) | Daily candles (aggregated at 15:35 IST) |
 | data_quality | Standard | N/A | None | Data pipeline quality metrics |
@@ -200,6 +201,7 @@ Order channels (`orders:*`) and `killswitch:state` operate on **Redis DB 5** (OM
 | Table | Chunk Interval | Retention | Purpose |
 |-------|---------------|-----------|---------|
 | feature_vectors | 7 days | 180 days | ML training features |
+| download_log | Standard | None | Data download audit trail (source, dates, candle counts, validation errors) |
 
 ### Schema: `analytics` (Hypertables)
 

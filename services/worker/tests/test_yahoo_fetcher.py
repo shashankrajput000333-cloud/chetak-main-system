@@ -216,3 +216,60 @@ class TestFetchDailyOHLCV:
         candles = result["NSE:RELIANCE"]
         assert candles[0]["volume"] == 0
         assert candles[1]["volume"] == 1000000
+
+
+class TestOHLCVValidation:
+    @patch("src.data.yahoo_fetcher.time.sleep")
+    @patch("yfinance.download")
+    def test_high_less_than_low_skipped(self, mock_download, mock_sleep):
+        """Candles where High < Low are skipped."""
+        import pandas as pd
+        from src.data.yahoo_fetcher import fetch_daily_ohlcv
+
+        dates = pd.date_range("2025-01-01", periods=2, freq="B", tz=IST)
+        data = {
+            "Open": [100.0, 101.0],
+            "High": [95.0, 106.0],   # First row: High < Low (invalid)
+            "Low": [98.0, 99.0],
+            "Close": [103.0, 104.0],
+            "Volume": [1000000, 1000000],
+        }
+        mock_download.return_value = pd.DataFrame(data, index=dates)
+
+        result = fetch_daily_ohlcv(
+            symbols=["NSE:RELIANCE"],
+            start_date=date(2025, 1, 1),
+            end_date=date(2025, 1, 10),
+        )
+
+        # Only the valid candle should remain
+        candles = result.get("NSE:RELIANCE", [])
+        assert len(candles) == 1
+        assert candles[0]["high"] == 106.0
+
+    @patch("src.data.yahoo_fetcher.time.sleep")
+    @patch("yfinance.download")
+    def test_high_less_than_max_oc_skipped(self, mock_download, mock_sleep):
+        """Candles where High < max(Open, Close) are skipped."""
+        import pandas as pd
+        from src.data.yahoo_fetcher import fetch_daily_ohlcv
+
+        dates = pd.date_range("2025-01-01", periods=2, freq="B", tz=IST)
+        data = {
+            "Open": [100.0, 101.0],
+            "High": [99.0, 106.0],   # First row: High < Open (invalid)
+            "Low": [95.0, 99.0],
+            "Close": [98.0, 104.0],
+            "Volume": [1000000, 1000000],
+        }
+        mock_download.return_value = pd.DataFrame(data, index=dates)
+
+        result = fetch_daily_ohlcv(
+            symbols=["NSE:RELIANCE"],
+            start_date=date(2025, 1, 1),
+            end_date=date(2025, 1, 10),
+        )
+
+        candles = result.get("NSE:RELIANCE", [])
+        assert len(candles) == 1
+        assert candles[0]["high"] == 106.0

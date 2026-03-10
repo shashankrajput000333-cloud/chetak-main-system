@@ -1,9 +1,16 @@
-"""Tests for AnomalyDetector -- per-symbol Mahalanobis outlier detection."""
+"""Tests for AnomalyDetector -- per-symbol self-tuning outlier detection."""
 from __future__ import annotations
 
 import numpy as np
 
-from src.risk.anomaly_detector import AnomalyDetector, _auto_threshold
+from src.risk.anomaly_detector import (
+    _ADAPT_INTERVAL,
+    _INITIAL_MULTIPLIER,
+    _MULT_MAX,
+    _MULT_MIN,
+    AnomalyDetector,
+    _auto_threshold,
+)
 
 
 class TestAnomalyDetectorInit:
@@ -204,3 +211,202 @@ class TestBackwardCompatSymbolDefault:
             d.check(np.random.randn(5))
         assert "" in d._symbols
         assert d.tracked_symbols == 1
+
+
+# ── Adaptive Threshold Tests ──────────────────────────────────────────
+
+
+class TestAdaptiveThresholdInit:
+    def test_initial_multiplier_is_lenient(self):
+        """New symbols start with 1.5× base threshold."""
+        d = AnomalyDetector(min_samples=10, window_size=50)
+        d.check(np.zeros(8), symbol="X")
+        state = d._symbols["X"]
+        assert state.threshold_multiplier == _INITIAL_MULTIPLIER
+
+    def test_effective_threshold_includes_multiplier(self):
+        """effective_threshold = base × multiplier."""
+        d = AnomalyDetector(threshold_sigma=5.0, min_samples=10, window_size=50)
+        d.check(np.zeros(8), symbol="X")
+        eff = d.effective_threshold("X")
+        assert eff == 5.0 * _INITIAL_MULTIPLIER
+
+    def test_effective_threshold_none_before_first_check(self):
+        d = AnomalyDetector()
+        assert d.effective_threshold("X") is None
+
+    def test_effective_threshold_default_for_unknown_symbol(self):
+        """Unknown symbol returns base × initial_multiplier."""
+        d = AnomalyDetector(threshold_sigma=5.0)
+        d.check(np.zeros(8), symbol="KNOWN")
+        eff = d.effective_threshold("UNKNOWN")
+        assert eff == 5.0 * _INITIAL_MULTIPLIER
+
+
+class TestAdaptiveThresholdWidens:
+    def test_high_fpr_widens_multiplier(self):
+        """If too many ticks are flagged, the threshold widens (multiplier ↑)."""
+        rng = np.random.default_rng(42)
+        # Use a very tight threshold so normal data triggers high FPR
+        d = AnomalyDetector(
+            threshold_sigma=0.5,  # Deliberately too tight
+            min_samples=50,
+            window_size=200,
+            target_fpr=0.01,
+        )
+
+        # Feed warmup data
+        for _ in range(50):
+            d.check(rng.standard_normal(4), symbol="SYM")
+
+        initial_mult = d._symbols["SYM"].threshold_multiplier
+
+        # Feed enough post-warmup data to trigger adaptation
+        # With threshold 0.5 × 1.5 = 0.75, most normal data exceeds this
+        for _ in range(_ADAPT_INTERVAL):
+            d.check(rng.standard_normal(4), symbol="SYM")
+
+        # Multiplier should have increased (threshold widened)
+        assert d._symbols["SYM"].threshold_multiplier > initial_mult
+
+    def test_multiplier_capped_at_max(self):
+        """Multiplier cannot exceed _MULT_MAX even with persistent high FPR."""
+        rng = np.random.default_rng(42)
+        d = AnomalyDetector(
+            threshold_sigma=0.1,  # Absurdly tight → almost everything flagged
+            min_samples=20,
+            window_size=100,
+            target_fpr=0.01,
+        )
+
+        # Run enough cycles to hit the cap
+        for _ in range(20 + _ADAPT_INTERVAL * 20):
+            d.check(rng.standard_normal(4), symbol="SYM")
+
+        assert d._symbols["SYM"].threshold_multiplier <= _MULT_MAX
+
+
+class TestAdaptiveThresholdTightens:
+    def test_low_fpr_tightens_multiplier(self):
+        """If almost nothing is flagged, the threshold tightens (multiplier ↓)."""
+        rng = np.random.default_rng(42)
+        # High threshold + lenient initial multiplier → very few flags
+        d = AnomalyDetector(
+            threshold_sigma=10.0,  # Very permissive
+            min_samples=50,
+            window_size=500,
+            target_fpr=0.01,
+        )
+
+        # Warmup
+        for _ in range(50):
+            d.check(rng.standard_normal(4), symbol="SYM")
+
+        initial_mult = d._symbols["SYM"].threshold_multiplier
+
+        # Feed clean data → FPR ≈ 0 → tightens
+        for _ in range(_ADAPT_INTERVAL):
+            d.check(rng.standard_normal(4), symbol="SYM")
+
+        assert d._symbols["SYM"].threshold_multiplier < initial_mult
+
+    def test_multiplier_floored_at_min(self):
+        """Multiplier cannot go below _MULT_MIN even with persistent low FPR."""
+        rng = np.random.default_rng(42)
+        d = AnomalyDetector(
+            threshold_sigma=100.0,  # Nothing will be flagged
+            min_samples=20,
+            window_size=100,
+            target_fpr=0.01,
+        )
+
+        for _ in range(20 + _ADAPT_INTERVAL * 50):
+            d.check(rng.standard_normal(4), symbol="SYM")
+
+        assert d._symbols["SYM"].threshold_multiplier >= _MULT_MIN
+
+
+class TestAdaptivePerSymbolIndependence:
+    def test_symbols_adapt_independently(self):
+        """Each symbol tracks its own adaptation state independently.
+
+        Mahalanobis distance is scale-invariant (different std doesn't change
+        FPR), so we verify independence by running A through a full adaptation
+        cycle while B has not yet accumulated enough post-warmup observations.
+        """
+        rng = np.random.default_rng(42)
+        d = AnomalyDetector(
+            threshold_sigma=5.0,
+            min_samples=50,
+            window_size=500,
+            target_fpr=0.01,
+        )
+
+        # Feed A through warmup + one full adaptation cycle
+        for _ in range(50 + _ADAPT_INTERVAL):
+            d.check(rng.standard_normal(4), symbol="A")
+
+        # Feed B only through warmup + 1 post-warmup obs (no adaptation yet)
+        for _ in range(51):
+            d.check(rng.standard_normal(4), symbol="B")
+
+        state_a = d._symbols["A"]
+        state_b = d._symbols["B"]
+
+        # A adapted: threshold 5.0×1.5=7.5 for 4D→FPR≈0→tightened from 1.5
+        assert state_a.threshold_multiplier != _INITIAL_MULTIPLIER
+        # B has not adapted yet — still at initial multiplier
+        assert state_b.threshold_multiplier == _INITIAL_MULTIPLIER
+
+
+class TestAdaptiveThresholdReset:
+    def test_reset_clears_adaptation_state(self):
+        """Reset restores multiplier to initial value."""
+        rng = np.random.default_rng(42)
+        d = AnomalyDetector(
+            threshold_sigma=0.5,
+            min_samples=20,
+            window_size=100,
+        )
+
+        # Drive adaptation
+        for _ in range(20 + _ADAPT_INTERVAL):
+            d.check(rng.standard_normal(4), symbol="SYM")
+
+        d.reset()
+        assert d.tracked_symbols == 0
+        # New symbol after reset gets fresh initial multiplier
+        d.check(np.zeros(4), symbol="SYM")
+        assert d._symbols["SYM"].threshold_multiplier == _INITIAL_MULTIPLIER
+
+
+class TestSymbolFPR:
+    def test_fpr_returns_none_for_unknown_symbol(self):
+        d = AnomalyDetector()
+        assert d.symbol_fpr("UNKNOWN") is None
+
+    def test_fpr_returns_none_before_post_warmup(self):
+        d = AnomalyDetector(min_samples=100)
+        for _ in range(50):
+            d.check(np.zeros(4), symbol="SYM")
+        assert d.symbol_fpr("SYM") is None
+
+    def test_fpr_tracks_anomaly_rate(self):
+        """FPR reflects actual anomaly rate in the current window."""
+        rng = np.random.default_rng(42)
+        d = AnomalyDetector(
+            threshold_sigma=0.5,  # Tight → high FPR
+            min_samples=50,
+            window_size=200,
+        )
+
+        for _ in range(50):
+            d.check(rng.standard_normal(4), symbol="SYM")
+
+        # Feed some post-warmup data
+        for _ in range(10):
+            d.check(rng.standard_normal(4), symbol="SYM")
+
+        fpr = d.symbol_fpr("SYM")
+        assert fpr is not None
+        assert 0.0 <= fpr <= 1.0

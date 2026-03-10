@@ -69,13 +69,13 @@ Dockerfile.deps-base
 
 ## TimescaleDB (init.sql)
 
-### Schema Layout (4 schemas, 37 tables)
+### Schema Layout (4 schemas, 39 tables)
 
 | Schema | Tables | Purpose |
 |--------|--------|---------|
 | `public` | users, strategies, strategy_sessions, orders, fills, fills_outbox, positions, corporate_actions, broker_credentials, risk_policies, strategy_versions, trade_journal, instruments, fundamental_data, audit_log, algo_registry, trade_log, margin_snapshot, backtest_results, walk_forward_results, paper_trading_sessions, monte_carlo_results, risk_snapshots, performance_reports, options_chain_cache, order_state_log, historical_pnl | Core trading |
-| `market_data` | historical_ticks, ohlcv_1m, ohlcv_5m, ohlcv_15m, ohlcv_1h, ohlcv_daily, data_quality | TimescaleDB hypertables |
-| `ml_features` | feature_vectors | ML pipeline |
+| `market_data` | historical_ticks, ohlcv_1m, ohlcv_5m, ohlcv_15m, ohlcv_30m, ohlcv_1h, ohlcv_daily, data_quality | TimescaleDB hypertables |
+| `ml_features` | feature_vectors, download_log | ML pipeline + data audit |
 | `analytics` | strategy_performance, parity_fills | Performance tracking + parity analysis |
 
 ### Data Type Conventions

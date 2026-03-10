@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from datetime import date as _date_type
 
 from ..celery_app import app
 from ..config import WorkerConfig
@@ -161,6 +162,56 @@ async def _async_aggregate_ohlcv(symbol: str | None, timeframe: str) -> dict:
     CANDLES_UPSERTED.labels(timeframe=timeframe).inc(candles_created)
 
     return {"status": "completed", "timeframe": timeframe, "candles_created": candles_created}
+
+
+async def _derive_higher_tf_bulk(
+    symbol: str,
+    start_date: _date_type,
+    end_date: _date_type,
+) -> dict[str, int]:
+    """Re-aggregate 5m/15m/1h from 1m for a historical date range. Idempotent.
+
+    Called after bulk intraday download to fill higher-TF tables.
+    """
+    config = _get_config()
+    pool = await get_shared_pool(config)
+    counts: dict[str, int] = {}
+
+    for tf in ("5m", "15m", "1h"):
+        table = _TABLE_MAP[tf]
+        interval = _INTERVAL_MAP[tf]
+        try:
+            async with pool.acquire() as conn:
+                result = await conn.execute(
+                    f"""
+                    INSERT INTO market_data.{table} (ts, symbol, o, h, l, c, v)
+                    SELECT time_bucket(INTERVAL '{interval}', ts) AS bucket_ts,
+                           symbol,
+                           FIRST(o, ts) AS o, MAX(h) AS h, MIN(l) AS l,
+                           LAST(c, ts) AS c, SUM(v)::bigint AS v
+                    FROM market_data.ohlcv_1m
+                    WHERE symbol = $1 AND ts >= $2::date AND ts < $3::date
+                    GROUP BY bucket_ts, symbol
+                    ON CONFLICT (ts, symbol) DO UPDATE SET
+                        o = EXCLUDED.o,
+                        h = GREATEST(market_data.{table}.h, EXCLUDED.h),
+                        l = LEAST(market_data.{table}.l, EXCLUDED.l),
+                        c = EXCLUDED.c, v = EXCLUDED.v
+                    """,
+                    symbol, start_date, end_date,
+                )
+                # Parse count from result string
+                n = 0
+                if result and "INSERT" in result:
+                    parts = result.split()
+                    if len(parts) >= 3 and parts[2].isdigit():
+                        n = int(parts[2])
+                counts[tf] = n
+        except Exception:
+            logger.exception("Bulk TF derivation error (%s -> %s)", tf, symbol)
+            counts[tf] = 0
+
+    return counts
 
 
 async def _async_cleanup_old_data(days: int) -> dict:

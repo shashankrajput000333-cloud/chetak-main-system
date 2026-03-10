@@ -570,6 +570,104 @@ class ModelServer:
 
         return False
 
+    async def record_shadow_prediction(
+        self,
+        model_type: str,
+        prediction: float,
+        symbol: str = "",
+    ) -> None:
+        """Record challenger prediction for shadow scoring.
+
+        Stores prediction in Redis DB 4 list for later evaluation
+        when actual outcome is known.
+        """
+        if self._redis is None or model_type not in self._challengers:
+            return
+        import json as _json
+        from datetime import UTC, datetime
+
+        entry = _json.dumps({
+            "ts": datetime.now(UTC).isoformat(),
+            "symbol": symbol,
+            "prediction": prediction,
+        })
+        try:
+            await self._redis.rpush(f"ml:challenger:{model_type}:shadow_log", entry)
+            # Set start date if not already set
+            exists = await self._redis.exists(f"ml:challenger:{model_type}:start_date")
+            if not exists:
+                await self._redis.set(
+                    f"ml:challenger:{model_type}:start_date",
+                    datetime.now(UTC).date().isoformat(),
+                )
+        except Exception:
+            logger.debug("Failed to record shadow prediction for %s", model_type)
+
+    async def evaluate_challenger_promotion(self, model_type: str) -> dict:
+        """Check if challenger has enough shadow data and outperforms champion.
+
+        Promotion criteria:
+        1. Minimum 20 trading days of shadow predictions
+        2. Challenger accuracy >= champion accuracy (from AccuracyTracker)
+        3. Challenger has >= 100 total predictions (statistical significance)
+
+        Returns dict with promotion decision and metrics.
+        """
+        if self._redis is None:
+            return {"promote": False, "reason": "no_redis", "days": 0}
+
+        try:
+            start_raw = await self._redis.get(f"ml:challenger:{model_type}:start_date")
+        except Exception:
+            return {"promote": False, "reason": "redis_error", "days": 0}
+
+        if not start_raw:
+            return {"promote": False, "reason": "no_challenger", "days": 0}
+
+        from datetime import date
+
+        start_str = start_raw.decode() if isinstance(start_raw, bytes) else start_raw
+        start_date = date.fromisoformat(start_str)
+        days_elapsed = (date.today() - start_date).days
+
+        if days_elapsed < 20:
+            return {
+                "promote": False,
+                "reason": f"only_{days_elapsed}_days",
+                "days": days_elapsed,
+            }
+
+        # Use AccuracyTracker for scoring (already recording outcomes)
+        challenger_total = self._accuracy.challenger_predictions.get(model_type, 0)
+        if challenger_total < 100:
+            return {
+                "promote": False,
+                "reason": f"only_{challenger_total}_predictions",
+                "days": days_elapsed,
+            }
+
+        challenger_acc = self._accuracy.challenger_accuracy.get(model_type, 0.0)
+        champion_acc = self._accuracy.champion_accuracy.get(model_type, 0.0)
+
+        if champion_acc > 0 and challenger_acc >= champion_acc:
+            return {
+                "promote": True,
+                "reason": "challenger_outperforms",
+                "champion_accuracy": champion_acc,
+                "challenger_accuracy": challenger_acc,
+                "days": days_elapsed,
+                "predictions": challenger_total,
+            }
+
+        return {
+            "promote": False,
+            "reason": "insufficient_improvement",
+            "champion_accuracy": champion_acc,
+            "challenger_accuracy": challenger_acc,
+            "days": days_elapsed,
+            "predictions": challenger_total,
+        }
+
     def get_model_status(self) -> dict:
         """Return status of all champion and challenger models."""
         status: dict[str, dict] = {}

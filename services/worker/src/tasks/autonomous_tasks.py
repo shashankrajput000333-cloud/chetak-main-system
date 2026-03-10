@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -52,13 +53,75 @@ def _get_redis_client(db: int = 3):
     return redis.from_url(config.redis_url, db=db, decode_responses=True)
 
 
+class _DownloadCircuitBreaker:
+    """3-state circuit breaker: closed -> open -> half-open.
+
+    Opens after ``failure_threshold`` consecutive batch failures.
+    After ``cooldown_sec`` in open state, allows one test batch (half-open).
+    """
+
+    __slots__ = ("failure_threshold", "cooldown_sec", "_consecutive_failures", "_state", "_opened_at")
+
+    def __init__(self, failure_threshold: int = 3, cooldown_sec: float = 60.0) -> None:
+        self.failure_threshold = failure_threshold
+        self.cooldown_sec = cooldown_sec
+        self._consecutive_failures = 0
+        self._state = "closed"
+        self._opened_at: float = 0.0
+
+    def allow_request(self) -> bool:
+        if self._state == "closed":
+            return True
+        if self._state == "open":
+            if time.monotonic() - self._opened_at >= self.cooldown_sec:
+                self._state = "half_open"
+                return True
+            return False
+        return False  # half_open: already allowed one test
+
+    def record_success(self) -> None:
+        self._consecutive_failures = 0
+        self._state = "closed"
+
+    def record_failure(self) -> None:
+        self._consecutive_failures += 1
+        if self._consecutive_failures >= self.failure_threshold:
+            self._state = "open"
+            self._opened_at = time.monotonic()
+            log.warning(
+                "Download circuit breaker OPEN after %d consecutive failures, cooldown=%ds",
+                self._consecutive_failures, self.cooldown_sec,
+            )
+
+
+_yahoo_breaker = _DownloadCircuitBreaker(failure_threshold=3, cooldown_sec=60.0)
+
+
+async def _get_latest_dates(pool, symbols: list[str]) -> dict[str, date]:
+    """Query DB for the most recent daily candle date per symbol."""
+    async with pool.acquire() as conn:
+        rows = await conn.fetch(
+            """SELECT symbol, MAX(ts)::date AS latest
+               FROM market_data.ohlcv_daily
+               WHERE symbol = ANY($1::text[])
+               GROUP BY symbol""",
+            symbols,
+        )
+    return {r["symbol"]: r["latest"] for r in rows}
+
+
 async def _async_bulk_download(
     symbols: list[str],
     start_date: date,
     end_date: date,
-    batch_size: int = 10,
+    batch_size: int = 5,
 ) -> dict:
-    """Fetch from Yahoo Finance and store all candles in ohlcv_daily."""
+    """Fetch from Yahoo Finance and store all candles in ohlcv_daily.
+
+    Gap-aware: queries DB for latest date per symbol, skips up-to-date symbols.
+    Circuit breaker: pauses after 3 consecutive batch failures (60s cooldown).
+    Audit logging: writes to ml_features.download_log per symbol.
+    """
     from ..config import WorkerConfig
     from ..data.yahoo_fetcher import fetch_daily_ohlcv
     from ..db import get_shared_pool
@@ -73,6 +136,7 @@ async def _async_bulk_download(
     total = len(symbols)
     completed = 0
     failed = 0
+    skipped = 0
     total_candles = 0
     started_at = datetime.now(IST).isoformat()
 
@@ -80,32 +144,101 @@ async def _async_bulk_download(
         "total": str(total),
         "completed": "0",
         "failed": "0",
+        "skipped": "0",
         "current_symbol": "",
         "started_at": started_at,
         "status": "running",
+        "circuit_breaker": "closed",
     })
 
+    # Gap-aware: query DB for latest date per symbol
+    latest_dates = await _get_latest_dates(pool, symbols)
+
+    # Determine which symbols actually need downloading
+    symbols_to_fetch: list[str] = []
+    effective_start: dict[str, date] = {}
+    for sym in symbols:
+        latest = latest_dates.get(sym)
+        if latest and latest >= end_date:
+            skipped += 1
+            completed += 1
+            continue
+        start = (latest + timedelta(days=1)) if latest else start_date
+        effective_start[sym] = start
+        symbols_to_fetch.append(sym)
+
+    if not symbols_to_fetch:
+        redis_client.hset(status_key, mapping={
+            "status": "completed",
+            "completed": str(completed),
+            "skipped": str(skipped),
+            "total_candles": "0",
+            "finished_at": datetime.now(IST).isoformat(),
+        })
+        try:
+            redis_client.close()
+        except Exception:
+            pass
+        return {
+            "status": "completed", "total_symbols": total,
+            "completed": completed, "skipped": skipped, "failed": 0,
+            "total_candles": 0, "start_date": start_date.isoformat(),
+            "end_date": end_date.isoformat(),
+        }
+
+    log.info(
+        "Gap-aware download: %d symbols need data (of %d total, %d skipped up-to-date)",
+        len(symbols_to_fetch), total, skipped,
+    )
+
     # Process in batches via yahoo_fetcher
-    for batch_idx in range(0, total, batch_size):
-        batch = symbols[batch_idx:batch_idx + batch_size]
+    for batch_idx in range(0, len(symbols_to_fetch), batch_size):
+        batch = symbols_to_fetch[batch_idx:batch_idx + batch_size]
         current_label = f"{batch[0]}..{batch[-1]}" if len(batch) > 1 else batch[0]
 
         redis_client.hset(status_key, "current_symbol", current_label)
 
+        # Circuit breaker check
+        if not _yahoo_breaker.allow_request():
+            log.warning("Circuit breaker OPEN — skipping batch %d, will retry after cooldown", batch_idx)
+            redis_client.hset(status_key, "circuit_breaker", "open")
+            failed += len(batch)
+            continue
+
+        # Use earliest effective_start as batch start (Yahoo batches all symbols)
+        batch_start = min(effective_start[s] for s in batch)
+
         try:
-            # fetch_daily_ohlcv is synchronous (yfinance is sync internally)
             candle_map = fetch_daily_ohlcv(
                 symbols=batch,
-                start_date=start_date,
+                start_date=batch_start,
                 end_date=end_date,
                 batch_size=batch_size,
             )
+            _yahoo_breaker.record_success()
+            redis_client.hset(status_key, "circuit_breaker", "closed")
 
             for sym, candles in candle_map.items():
                 try:
                     stored = await _store_daily_candles(pool, sym, candles)
                     total_candles += stored
                     completed += 1
+                    # Audit log
+                    try:
+                        async with pool.acquire() as conn:
+                            await conn.execute(
+                                """INSERT INTO ml_features.download_log
+                                   (symbol, source, interval, start_date, end_date,
+                                    candles_inserted, status, completed_at)
+                                   VALUES ($1, 'yahoo', '1d', $2, $3, $4, 'completed', NOW())
+                                   ON CONFLICT (symbol, interval, start_date, end_date) DO UPDATE SET
+                                       candles_inserted = EXCLUDED.candles_inserted,
+                                       status = EXCLUDED.status,
+                                       completed_at = EXCLUDED.completed_at""",
+                                sym, effective_start.get(sym, batch_start), end_date, stored,
+                            )
+                    except Exception:
+                        log.debug("Failed to write download_log for %s", sym)
                 except Exception:
                     log.exception("Failed to store candles for %s", sym)
                     failed += 1
@@ -114,15 +247,17 @@ async def _async_bulk_download(
             fetched_syms = set(candle_map.keys())
             for sym in batch:
                 if sym not in fetched_syms:
-                    completed += 1  # no data available, not an error
+                    completed += 1
 
         except Exception:
             log.exception("Batch fetch failed for batch starting at %d", batch_idx)
+            _yahoo_breaker.record_failure()
             failed += len(batch)
 
         redis_client.hset(status_key, mapping={
             "completed": str(completed),
             "failed": str(failed),
+            "skipped": str(skipped),
         })
 
     redis_client.hset(status_key, mapping={
@@ -130,6 +265,7 @@ async def _async_bulk_download(
         "current_symbol": "",
         "completed": str(completed),
         "failed": str(failed),
+        "skipped": str(skipped),
         "finished_at": datetime.now(IST).isoformat(),
         "total_candles": str(total_candles),
     })
@@ -143,6 +279,7 @@ async def _async_bulk_download(
         "status": "completed",
         "total_symbols": total,
         "completed": completed,
+        "skipped": skipped,
         "failed": failed,
         "total_candles": total_candles,
         "start_date": start_date.isoformat(),
@@ -213,7 +350,7 @@ def bulk_historical_download(
 
     try:
         result = asyncio.run(
-            _async_bulk_download(symbols, start_date, end_date, batch_size=10)
+            _async_bulk_download(symbols, start_date, end_date, batch_size=5)
         )
     except Exception as exc:
         log.exception("bulk_historical_download failed")
@@ -422,6 +559,67 @@ async def _async_daily_learning() -> dict:
             log.info("Model degradation detected — queued train_models_batch")
         except Exception:
             log.exception("Failed to queue retrain after degradation")
+
+    # Check for challenger model promotion (20-day shadow protocol)
+    try:
+        import redis.asyncio as aioredis
+
+        from ..config import WorkerConfig
+
+        _config = WorkerConfig()
+        redis4 = aioredis.from_url(_config.redis_url, db=4, decode_responses=True)
+        try:
+            # Scan for active challengers
+            async for key in redis4.scan_iter(match="ml:challenger:*:start_date"):
+                key_str = key if isinstance(key, str) else key.decode()
+                model_type = key_str.split(":")[2]
+                start_str = await redis4.get(key_str)
+                if not start_str:
+                    continue
+
+                start_date = date.fromisoformat(start_str)
+                days_elapsed = (today - start_date).days
+                if days_elapsed < 20:
+                    log.info(
+                        "Challenger %s: %d/20 days elapsed, not ready",
+                        model_type, days_elapsed,
+                    )
+                    continue
+
+                # Check prediction count from AccuracyTracker Redis keys
+                acc_raw = await redis4.hgetall(f"ml:accuracy:{model_type}")
+                ch_preds = int(acc_raw.get("challenger_predictions", 0))
+                ch_acc = float(acc_raw.get("challenger_accuracy", 0.0))
+                champ_acc = float(acc_raw.get("champion_accuracy", 0.0))
+
+                if ch_preds >= 100 and ch_acc >= champ_acc:
+                    # Promote: swap champion and challenger keys
+                    challenger_data = await redis4.get(f"ml:model:{model_type}:challenger")
+                    if challenger_data:
+                        await redis4.set(
+                            f"ml:model:{model_type}:champion",
+                            challenger_data, ex=7 * 86400,
+                        )
+                        await redis4.delete(f"ml:model:{model_type}:challenger")
+                        await redis4.delete(f"ml:challenger:{model_type}:start_date")
+                        await redis4.delete(f"ml:challenger:{model_type}:shadow_log")
+                        await redis4.publish(
+                            "ml:model:updated", f"{model_type}:promoted",
+                        )
+                        log.info(
+                            "PROMOTED challenger %s to champion (acc=%.1f%% vs %.1f%%, %d days, %d preds)",
+                            model_type, ch_acc * 100, champ_acc * 100,
+                            days_elapsed, ch_preds,
+                        )
+                else:
+                    log.info(
+                        "Challenger %s not ready: %d preds, acc=%.1f%% vs champion %.1f%%",
+                        model_type, ch_preds, ch_acc * 100, champ_acc * 100,
+                    )
+        finally:
+            await redis4.aclose()
+    except Exception:
+        log.debug("Challenger promotion check skipped", exc_info=True)
 
     return {
         "status": "completed",

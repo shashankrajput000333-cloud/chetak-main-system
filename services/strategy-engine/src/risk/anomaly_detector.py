@@ -1,4 +1,4 @@
-"""AnomalyDetector -- per-symbol multivariate outlier detection.
+"""AnomalyDetector -- per-symbol self-tuning multivariate outlier detection.
 
 Uses Mahalanobis distance to detect outlier feature vectors that may
 indicate data glitches, model extrapolation, or flash-crash conditions.
@@ -15,6 +15,10 @@ Design:
     feature scales make a single global covariance meaningless)
   * Auto-calibrated threshold from chi-squared p99 quantile when no
     explicit threshold is provided (adapts to feature dimensionality)
+  * **Self-tuning threshold** via FPR feedback loop -- each symbol
+    tracks its actual false positive rate and adapts a per-symbol
+    multiplier to converge on the target FPR (default 1%).  Starts
+    lenient (1.5x) and tightens as the covariance estimate stabilises.
   * Proportional regularization (5% of avg variance) instead of fixed
     1e-6 -- stable across different feature scales
   * Warmup period: no detection until >= min_samples collected per symbol
@@ -49,6 +53,40 @@ _DEFAULT_WINDOW = 1000
 # Confidence penalty for anomalous vectors
 _ANOMALY_PENALTY = 0.5
 
+# ── Adaptive threshold constants ──────────────────────────────────────
+# The detector starts lenient (1.5× base threshold) and self-tunes via
+# a false-positive-rate (FPR) feedback loop.  This handles:
+#   1) Noisy covariance during early post-warmup (few samples)
+#   2) Distribution drift within the trading day
+#   3) Symbols with non-Gaussian feature distributions
+
+# Initial threshold multiplier -- lenient to absorb early noise.
+# The FPR feedback loop tightens this toward 1.0 as data accumulates.
+_INITIAL_MULTIPLIER = 1.5
+
+# How often (in post-warmup observations) to adapt the multiplier.
+# Smaller = faster adaptation, noisier; larger = slower, smoother.
+_ADAPT_INTERVAL = 200
+
+# Target false positive rate (fraction of ticks flagged as anomalous).
+# 1% is standard for p99 chi-squared thresholds.
+_DEFAULT_TARGET_FPR = 0.01
+
+# Adaptation triggers: widen if FPR > 2× target, tighten if < 0.5× target.
+_FPR_HIGH_MULT = 2.0
+_FPR_LOW_MULT = 0.5
+
+# How much to adjust per adaptation step.
+# Asymmetric: widen faster (10%) than tighten (5%) -- safety-first.
+_WIDEN_STEP = 1.1
+_TIGHTEN_STEP = 0.95
+
+# Hard bounds on the multiplier to prevent runaway adaptation.
+# 0.8× = slightly more sensitive than raw chi2 threshold.
+# 2.0× = maximum leniency (only extreme outliers flagged).
+_MULT_MIN = 0.8
+_MULT_MAX = 2.0
+
 # chi2.ppf(0.99, D) -> sqrt() lookup table for D=1..20.
 # Pre-computed to avoid scipy dependency.  Used to auto-calibrate
 # threshold based on feature dimensionality.
@@ -78,12 +116,17 @@ def _auto_threshold(ndim: int) -> float:
 
 @dataclass
 class _SymbolState:
-    """Per-symbol rolling statistics for anomaly detection."""
+    """Per-symbol rolling statistics and adaptive threshold state."""
 
     buffer: list[np.ndarray] = field(default_factory=list)
     mean: np.ndarray | None = None
     inv_cov: np.ndarray | None = None
     obs_count: int = 0
+
+    # Adaptive threshold per symbol -- starts lenient, self-tunes
+    threshold_multiplier: float = _INITIAL_MULTIPLIER
+    window_anomalies: int = 0   # anomaly flags in current adaptation window
+    window_obs: int = 0         # observations in current adaptation window
 
 
 class AnomalyDetector:
@@ -104,11 +147,13 @@ class AnomalyDetector:
         threshold_sigma: float | None = None,
         min_samples: int = _DEFAULT_MIN_SAMPLES,
         window_size: int = _DEFAULT_WINDOW,
+        target_fpr: float = _DEFAULT_TARGET_FPR,
     ) -> None:
         self._explicit_threshold = threshold_sigma
         self._threshold: float | None = threshold_sigma
         self._min_samples = min_samples
         self._window_size = window_size
+        self._target_fpr = target_fpr
 
         self._symbols: dict[str, _SymbolState] = {}
         self._anomaly_count: int = 0
@@ -121,7 +166,8 @@ class AnomalyDetector:
         Args:
             features: 1-D float array of feature values.
             symbol: Trading symbol (e.g. ``"NSE:RELIANCE"``).  Each
-                symbol maintains its own distribution statistics.
+                symbol maintains its own distribution statistics and
+                adaptive threshold multiplier.
 
         Returns:
             Penalty multiplier: 1.0 (normal) or 0.5 (anomalous).
@@ -162,17 +208,32 @@ class AnomalyDetector:
         if state.inv_cov is None:
             return 1.0
 
+        # Effective threshold = base × per-symbol adaptive multiplier
+        effective_threshold = self._threshold * state.threshold_multiplier
+
         # Mahalanobis distance
         distance = self._mahalanobis(features, state)
+        is_anomalous = distance > effective_threshold
 
-        if distance > self._threshold:
+        # Track FPR for adaptive feedback
+        state.window_obs += 1
+        if is_anomalous:
+            state.window_anomalies += 1
+
+        # Adapt threshold multiplier periodically
+        if state.window_obs >= _ADAPT_INTERVAL:
+            self._adapt_threshold(state, symbol)
+
+        if is_anomalous:
             self._anomaly_count += 1
             ANOMALIES_DETECTED.inc()
             logger.warning(
-                "Anomalous feature vector [%s]: Mahalanobis=%.2f > %.1f (count=%d)",
+                "Anomalous feature vector [%s]: Mahalanobis=%.2f > %.1f "
+                "(mult=%.2f, count=%d)",
                 symbol,
                 distance,
-                self._threshold,
+                effective_threshold,
+                state.threshold_multiplier,
                 self._anomaly_count,
             )
             return _ANOMALY_PENALTY
@@ -200,7 +261,73 @@ class AnomalyDetector:
         """Number of symbols currently tracked."""
         return len(self._symbols)
 
+    def effective_threshold(self, symbol: str = "") -> float | None:
+        """Return effective threshold for a symbol (base × multiplier).
+
+        Returns None if base threshold is not yet computed.
+        """
+        if self._threshold is None:
+            return None
+        state = self._symbols.get(symbol)
+        mult = state.threshold_multiplier if state else _INITIAL_MULTIPLIER
+        return self._threshold * mult
+
+    def symbol_fpr(self, symbol: str) -> float | None:
+        """Return the current-window FPR for a symbol (for monitoring).
+
+        Returns None if the symbol has no post-warmup observations.
+        """
+        state = self._symbols.get(symbol)
+        if state is None or state.window_obs == 0:
+            return None
+        return state.window_anomalies / state.window_obs
+
     # ── Internal ──────────────────────────────────────────────────────
+
+    def _adapt_threshold(self, state: _SymbolState, symbol: str) -> None:
+        """Adapt per-symbol threshold multiplier based on FPR feedback.
+
+        Called every ``_ADAPT_INTERVAL`` post-warmup observations.
+        Compares actual FPR in the current window to the target and
+        adjusts the multiplier:
+          - FPR too high → widen threshold (fewer flags)
+          - FPR too low  → tighten threshold (more sensitive)
+
+        The asymmetric step sizes (10% widen vs 5% tighten) ensure
+        safety-first: false negatives (missed anomalies) are less
+        dangerous than false positives (signal rejection cascades).
+        """
+        fpr = state.window_anomalies / state.window_obs
+        old_mult = state.threshold_multiplier
+
+        fpr_high = self._target_fpr * _FPR_HIGH_MULT
+        fpr_low = self._target_fpr * _FPR_LOW_MULT
+
+        if fpr > fpr_high:
+            # Too many flags → widen threshold
+            state.threshold_multiplier = min(
+                _MULT_MAX, state.threshold_multiplier * _WIDEN_STEP,
+            )
+        elif fpr < fpr_low:
+            # Too few flags → tighten threshold
+            state.threshold_multiplier = max(
+                _MULT_MIN, state.threshold_multiplier * _TIGHTEN_STEP,
+            )
+
+        if state.threshold_multiplier != old_mult:
+            logger.info(
+                "Adaptive threshold [%s]: FPR=%.3f, multiplier %.2f→%.2f "
+                "(effective=%.2f)",
+                symbol,
+                fpr,
+                old_mult,
+                state.threshold_multiplier,
+                self._threshold * state.threshold_multiplier,
+            )
+
+        # Reset window counters for next adaptation cycle
+        state.window_anomalies = 0
+        state.window_obs = 0
 
     def _update_stats(self, state: _SymbolState) -> None:
         """Recompute mean and inverse covariance from buffer."""

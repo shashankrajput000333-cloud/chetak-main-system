@@ -396,6 +396,76 @@ async def models_list(request: Request) -> dict:
     return {"models": models}
 
 
+@router.get("/data-status")
+async def data_status(request: Request) -> dict:
+    """Data pipeline health: completeness, latest dates, download progress."""
+    # Download progress from Redis DB 3
+    download_progress: dict = {}
+    redis3 = await _get_redis(request, 3)
+    if redis3 is not None:
+        try:
+            dl_data = await redis3.hgetall("autonomous:download:status")
+            if dl_data:
+                download_progress = {
+                    "status": dl_data.get("status", "idle"),
+                    "total": int(dl_data.get("total", 0)),
+                    "completed": int(dl_data.get("completed", 0)),
+                    "failed": int(dl_data.get("failed", 0)),
+                    "skipped": int(dl_data.get("skipped", 0)),
+                    "current_symbol": dl_data.get("current_symbol", ""),
+                    "circuit_breaker": dl_data.get("circuit_breaker", "closed"),
+                    "started_at": dl_data.get("started_at"),
+                    "finished_at": dl_data.get("finished_at"),
+                    "total_candles": int(dl_data.get("total_candles", 0)),
+                }
+        except Exception:
+            logger.warning("Failed to read download status from Redis", exc_info=True)
+
+    # DB completeness from pool
+    daily_stats: dict = {}
+    intraday_stats: dict = {}
+    pool = _get_pool(request)
+    if pool is not None:
+        try:
+            daily = await pool.fetchrow(
+                "SELECT COUNT(DISTINCT symbol) AS n, "
+                "MAX(ts)::date AS latest, MIN(ts)::date AS oldest, "
+                "COUNT(*) AS total "
+                "FROM market_data.ohlcv_daily"
+            )
+            if daily:
+                daily_stats = {
+                    "symbols": daily["n"] or 0,
+                    "latest": daily["latest"].isoformat() if daily["latest"] else None,
+                    "oldest": daily["oldest"].isoformat() if daily["oldest"] else None,
+                    "total_candles": daily["total"] or 0,
+                }
+        except Exception:
+            logger.warning("Failed to query daily stats", exc_info=True)
+
+        try:
+            intra = await pool.fetchrow(
+                "SELECT COUNT(DISTINCT symbol) AS n, "
+                "MAX(ts)::date AS latest, COUNT(*) AS total "
+                "FROM market_data.ohlcv_1m "
+                "WHERE ts > NOW() - INTERVAL '7 days'"
+            )
+            if intra:
+                intraday_stats = {
+                    "symbols": intra["n"] or 0,
+                    "latest": intra["latest"].isoformat() if intra["latest"] else None,
+                    "total_candles_7d": intra["total"] or 0,
+                }
+        except Exception:
+            logger.warning("Failed to query intraday stats", exc_info=True)
+
+    return {
+        "download_progress": download_progress,
+        "daily": daily_stats,
+        "intraday": intraday_stats,
+    }
+
+
 @router.post("/real-money/toggle")
 async def real_money_toggle(body: RealMoneyToggleRequest, request: Request) -> dict:
     """Toggle real money mode on/off."""

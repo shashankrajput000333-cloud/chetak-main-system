@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### End-to-End ML Pipeline Wiring + Market Data Management (2026-03-10)
+
+5-phase hardening of the ML pipeline and market data infrastructure. 21 new tests (worker 216->237, forge 443->446, brain 504 stable).
+
+#### Added
+- **exchange_calendars integration** (rider): `nse_holidays.py` replaced hardcoded `NSE_HOLIDAYS_2026` with `exchange_calendars` XNSE calendar (lazy-loaded singleton, graceful fallback if library missing). Eliminates risk of AI-generated lunar holiday date errors
+- **Yahoo fetcher OHLCV validation** (rider): `yahoo_fetcher.py` now validates H>=L, H>=max(O,C) on every candle, retries with jitter, batch size reduced 10->5, overnight gap warning logging
+- **Gap-aware historical download** (rider): `autonomous_tasks.py` queries DB for latest dates per symbol, skips up-to-date symbols. `_DownloadCircuitBreaker` (3-state, 3 failure threshold, 60s cooldown) prevents cascade failures. Audit logging to `download_log` table
+- **Data health check** (rider): NEW `data/health_check.py` — `DataHealthReport` + `run_health_check()` startup diagnostic, wired via `worker_ready` signal in `celery_app.py`
+- **Bulk higher-timeframe derivation** (rider): `_derive_higher_tf_bulk()` in `data_tasks.py` for batch 5m/15m/1h derivation from 1m candles
+- **ohlcv_30m hypertable** (vault): `init.sql` adds `ohlcv_30m` table with CHECK constraints on all 6 OHLCV tables (H>=L, H>=max(O,C), V>=0)
+- **GET /data-status endpoint** (forge): `autonomous.py` exposes data pipeline health for monitoring
+- **Shadow prediction recording** (brain): `model_server.py` `record_shadow_prediction()` + `evaluate_challenger_promotion()` with 20-day/100-prediction criteria for champion/challenger auto-promotion
+- **Drift reference seeding** (rider): `training_pipeline.py` saves feature means/stds to Redis after training for DriftMonitor baseline
+- **Challenger promotion in daily learning** (rider): `autonomous_tasks.py` daily_learning task now checks challenger promotion eligibility
+
+#### Changed
+- **historical_data.py**: `_detect_gaps()` uses `is_trading_day()` from nse_holidays; `_store_candles`/`_store_daily_candles` validate OHLCV before insert
+- **worker requirements.txt**: Added `exchange_calendars>=4.5,<5`
+- **init.sql download_log columns**: Extended for audit logging from gap-aware downloads
+
 ### Hawkeye Monitor Bot (2026-03-09)
 
 Real-time trading decision monitor and dashboard service (`chetak-monitor`). Observes all system events and reports via CLI stdout + Telegram.

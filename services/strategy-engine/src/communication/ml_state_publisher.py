@@ -15,9 +15,8 @@ import time
 from typing import TYPE_CHECKING
 
 import orjson
-from redis.asyncio import Redis
-
 from chetak_infra_common import RedisManager
+from redis.asyncio import Redis
 
 if TYPE_CHECKING:
     from ..ml.drift_monitor import DriftMonitor
@@ -107,13 +106,26 @@ class MlStatePublisher:
                     "predictions": info.get("challenger_predictions", 0),
                 }
 
+        # Per-symbol adaptive multipliers for monitoring
+        symbol_stats = {}
+        for sym in list(ad._symbols):
+            st = ad._symbols[sym]
+            symbol_stats[sym] = {
+                "multiplier": round(st.threshold_multiplier, 3),
+                "effective_threshold": round(
+                    ad._threshold * st.threshold_multiplier, 2,
+                ) if ad._threshold else None,
+                "obs": st.obs_count,
+            }
+
         payload = orjson.dumps({
             "anomaly_detector": {
                 "active": ad.is_warmed_up,
                 "warmup_current": ad.total_observations,
                 "warmup_required": ad._min_samples,
-                "threshold": ad._threshold,
+                "base_threshold": ad._threshold,
                 "tracked_symbols": ad.tracked_symbols,
+                "symbol_stats": symbol_stats,
             },
             "drift_monitor": {
                 "active": dm.is_active,
