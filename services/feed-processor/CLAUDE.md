@@ -6,7 +6,7 @@
 
 ```bash
 python -m src.main                  # Start feed processor
-pytest tests/ -v                    # 147 tests expected
+pytest tests/ -v                    # 168 tests expected
 ruff check src/ tests/
 ```
 
@@ -193,6 +193,7 @@ Live broker quote polling for position symbols, with correction tick injection.
 - **Fyers field names in normalize()**: Fyers sends `bid_price`/`ask_price` (NOT `bid`/`ask`), `vol_traded_today` (NOT `volume`), `exch_feed_time` (epoch seconds). Index ticks (`type="if"`) have fewer fields (no volume, no bid/ask).
 - **Fyers timestamp normalization**: Timestamps are normalized to epoch milliseconds (Fyers sends epoch seconds).
 - **Fyers reconnect limit**: SDK silently gives up after 50 reconnect attempts. Our `base.py` reconnect loop must also handle this -- check `_state` after SDK reconnect timeout.
+- **Tick staleness watchdog** (`base.py`): Background async task checks `_last_tick_mono` every 15s during market hours (09:15–15:30 IST). If 60s elapse without ticks while state=CONNECTED and symbols subscribed, calls `_force_reconnect()` which runs `disconnect()` → `_teardown_sdk()` → `connect()` → re-subscribe. Fyers adapter overrides `_teardown_sdk()` to null out the SDK singleton (`self._ws = None`). Started by `_on_connect()`. Metric: `feed_broker_staleness_reconnects_total`.
 - **Fyers no sequence numbers**: `SymbolUpdate` has no sequence field. Adapter sets `sequence=0`. Cannot detect dropped ticks from Fyers feed.
 - **Fyers REST API triple-bug** (fixed 2026-03-09): (1) FyersModel token double-prefix — SDK does `f"{client_id}:{token}"` internally, so pass raw token without `CLIENT_ID:` prefix. WebSocket still gets full `CLIENT_ID:ACCESS_TOKEN`. (2) REST API needs suffixed symbols (`-EQ`/`-INDEX`) — use `_to_fyers_symbol()`. (3) `date_format=1` means YYYY-MM-DD strings (not epoch), `cont_flag` must be `int` not `str`, daily resolution is `"1D"` not `"D"`. All three must be correct or API returns "Invalid input".
 - **Fyers `_to_fyers_symbol` + `_normalize_fyers_symbol` roundtrip**: `_to_fyers_symbol("NSE:RELIANCE")` → `"NSE:RELIANCE-EQ"`, `_normalize_fyers_symbol("NSE:RELIANCE-EQ")` → `"NSE:RELIANCE"`. `_INDEX_SYMBOLS` frozenset covers NIFTY50, NIFTYBANK, FINNIFTY, etc.

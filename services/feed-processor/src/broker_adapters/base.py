@@ -21,11 +21,13 @@ import asyncio
 import logging
 import time
 from abc import ABC, abstractmethod
+from datetime import datetime, timedelta, timezone
 
 from ..metrics import (
     BROKER_CONNECTED,
     BROKER_ERRORS,
     BROKER_RECONNECTS,
+    BROKER_STALENESS_RECONNECTS,
     TICKS_DROPPED,
     TICKS_RECEIVED,
 )
@@ -51,6 +53,12 @@ class BrokerAdapterBase(ABC):
     RECONNECT_MAX_DELAY: float = 60.0     # seconds
     RECONNECT_MAX_ATTEMPTS: int = 20
 
+    # Tick staleness watchdog parameters
+    STALENESS_CHECK_INTERVAL: float = 15.0    # seconds between checks
+    STALENESS_THRESHOLD: float = 60.0         # seconds without ticks → force reconnect
+
+    _IST = timezone(timedelta(hours=5, minutes=30))
+
     def __init__(self, loop: asyncio.AbstractEventLoop) -> None:
         self._loop = loop
         self._tick_queue: asyncio.Queue[NormalizedTick] | None = None
@@ -59,11 +67,13 @@ class BrokerAdapterBase(ABC):
         self._ticks_received: int = 0
         self._errors: int = 0
         self._last_tick_at: int = 0
+        self._last_tick_mono: float = 0.0     # monotonic clock for staleness
         self._credentials: dict | None = None
         self._reconnect_attempts: int = 0
         self._auto_reconnect: bool = True
         self._credential_refresher: callable | None = None
         self._redis = None  # Optional Redis client for order update forwarding
+        self._watchdog_task: asyncio.Task | None = None
 
     # ── Lifecycle ──────────────────────────────────────────────────────
 
@@ -144,6 +154,7 @@ class BrokerAdapterBase(ABC):
             self._loop.call_soon_threadsafe(self._tick_queue.put_nowait, tick)
             self._ticks_received += 1
             self._last_tick_at = int(time.time() * 1_000)
+            self._last_tick_mono = time.monotonic()
             TICKS_RECEIVED.labels(broker=self.broker_name).inc()
         except asyncio.QueueFull:
             TICKS_DROPPED.labels(
@@ -158,7 +169,9 @@ class BrokerAdapterBase(ABC):
     def _on_connect(self, *args, **kwargs) -> None:  # noqa: ARG002
         logger.info("[%s] WebSocket connected", self.broker_name)
         self._state = ConnectionState.CONNECTED
+        self._last_tick_mono = time.monotonic()  # Reset so watchdog doesn't fire immediately
         BROKER_CONNECTED.labels(broker=self.broker_name).set(1)
+        self._start_watchdog()
 
     def _on_close(self, *args, **kwargs) -> None:  # noqa: ARG002
         logger.warning("[%s] WebSocket closed", self.broker_name)
@@ -271,6 +284,120 @@ class BrokerAdapterBase(ABC):
         reconnections after token expiry get a fresh access token.
         """
         self._credential_refresher = refresher
+
+    # ── Tick staleness watchdog ──────────────────────────────────────
+
+    def _start_watchdog(self) -> None:
+        """Start the staleness watchdog if not already running."""
+        if self._watchdog_task is not None and not self._watchdog_task.done():
+            return
+        try:
+            self._watchdog_task = asyncio.run_coroutine_threadsafe(
+                self._tick_staleness_watchdog(), self._loop,
+            ).result(timeout=1)  # Unwrap concurrent.future → asyncio.Task
+        except Exception:
+            # Fallback: schedule directly (may already be on the event loop)
+            try:
+                self._loop.call_soon_threadsafe(
+                    lambda: setattr(
+                        self, "_watchdog_task",
+                        asyncio.ensure_future(self._tick_staleness_watchdog()),
+                    ),
+                )
+            except RuntimeError:
+                pass
+
+    async def _tick_staleness_watchdog(self) -> None:
+        """Periodic check: if connected + market open + no ticks → force reconnect.
+
+        Catches the case where the broker SDK silently stops delivering ticks
+        (e.g. Fyers SDK exhausts its 50 internal reconnect attempts).
+        """
+        while True:
+            await asyncio.sleep(self.STALENESS_CHECK_INTERVAL)
+            try:
+                if self._state != ConnectionState.CONNECTED:
+                    continue
+                if not self._subscribed_symbols:
+                    continue
+                if not self._in_market_hours():
+                    continue
+
+                elapsed = time.monotonic() - self._last_tick_mono
+                if elapsed >= self.STALENESS_THRESHOLD:
+                    logger.error(
+                        "[%s] TICK STALENESS: %.0fs without ticks while CONNECTED "
+                        "during market hours — forcing reconnect",
+                        self.broker_name, elapsed,
+                    )
+                    BROKER_STALENESS_RECONNECTS.labels(broker=self.broker_name).inc()
+                    await self._force_reconnect()
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.exception("[%s] Staleness watchdog error", self.broker_name)
+
+    async def _force_reconnect(self) -> None:
+        """Teardown SDK state and perform a full reconnect cycle.
+
+        Unlike ``_do_reconnect()`` which only calls ``disconnect()``, this
+        also calls ``_teardown_sdk()`` to destroy stale SDK singletons.
+        """
+        if self._credentials is None:
+            return
+        try:
+            self._state = ConnectionState.RECONNECTING
+            BROKER_RECONNECTS.labels(broker=self.broker_name).inc()
+
+            await self._loop.run_in_executor(None, self.disconnect)
+            await self._loop.run_in_executor(None, self._teardown_sdk)
+
+            # Refresh credentials if possible
+            if self._credential_refresher is not None:
+                try:
+                    fresh_creds = await self._loop.run_in_executor(
+                        None, self._credential_refresher,
+                    )
+                    self._credentials = fresh_creds
+                    logger.info("[%s] Credentials refreshed for staleness reconnect", self.broker_name)
+                except Exception:
+                    logger.exception("[%s] Credential refresh failed — using cached", self.broker_name)
+
+            await self._loop.run_in_executor(None, self.connect, self._credentials)
+
+            # Re-subscribe
+            if self._subscribed_symbols:
+                symbols = list(self._subscribed_symbols)
+                await self._loop.run_in_executor(None, self.subscribe, symbols)
+                logger.info(
+                    "[%s] Re-subscribed to %d symbols after staleness reconnect",
+                    self.broker_name, len(symbols),
+                )
+
+            self._reconnect_attempts = 0
+            logger.info("[%s] Staleness reconnect successful", self.broker_name)
+        except Exception:
+            logger.exception("[%s] Staleness reconnect failed", self.broker_name)
+            self._schedule_reconnect()
+
+    def _teardown_sdk(self) -> None:
+        """Destroy SDK-specific state (singletons, threads, etc.).
+
+        Override in subclasses that need deeper cleanup than ``disconnect()``.
+        Default: no-op.
+        """
+
+    @classmethod
+    def _in_market_hours(cls) -> bool:
+        """Check if current IST time is within NSE market hours (09:15–15:30)."""
+        now_ist = datetime.now(cls._IST)
+        if now_ist.weekday() >= 5:  # Saturday / Sunday
+            return False
+        t = now_ist.time()
+        # Use time objects for comparison (09:15:00 to 15:30:00)
+        from datetime import time as dt_time
+
+        return dt_time(9, 15) <= t <= dt_time(15, 30)
 
     # ── Health ─────────────────────────────────────────────────────────
 

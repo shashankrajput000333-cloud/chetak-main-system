@@ -187,6 +187,12 @@ BROKER_ERRORS = Counter(
     ["broker", "error_type"],
 )
 
+BROKER_STALENESS_RECONNECTS = Counter(
+    "feed_broker_staleness_reconnects_total",
+    "Forced reconnections triggered by tick staleness watchdog",
+    ["broker"],
+)
+
 # ── Graceful shutdown ──────────────────────────────────────────────────────
 
 SHUTDOWN_DATA_LOSS = Counter(

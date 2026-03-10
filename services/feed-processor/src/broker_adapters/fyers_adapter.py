@@ -200,6 +200,31 @@ class FyersAdapter(BrokerAdapterBase):
         self._state = ConnectionState.DISCONNECTED
         BROKER_CONNECTED.labels(broker=self.broker_name).set(0)
 
+    def _teardown_sdk(self) -> None:
+        """Destroy Fyers SDK singleton state.
+
+        ``FyersDataSocket`` is a singleton — the constructor returns the SAME
+        object if one already exists.  After ``close_connection()``, the stale
+        singleton reference must be cleared so the next ``connect()`` creates
+        a fresh instance.
+        """
+        if self._ws is not None:
+            try:
+                self._ws.close_connection()
+            except Exception:
+                pass
+            self._ws = None
+        if self._order_ws is not None:
+            try:
+                self._order_ws.close_connection()
+            except Exception:
+                pass
+            self._order_ws = None
+        self._ws_thread = None
+        self._order_ws_thread = None
+        self._fyers_model = None
+        logger.info("[fyers] SDK teardown complete (singleton cleared)")
+
     def unsubscribe(self, symbols: list[str]) -> None:
         if self._ws is None:
             return
