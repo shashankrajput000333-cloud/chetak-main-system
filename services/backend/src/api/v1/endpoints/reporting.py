@@ -102,15 +102,35 @@ async def get_pnl(
     __: None = Depends(report_limiter),
     trade_repo: TradeLogRepository = Depends(get_trade_log_repo),
 ):
-    """Get P&L statement (realized + unrealized)."""
-    # PnLStatementGenerator builds via add_buy/add_sell; with no trades
-    # loaded yet, it returns an empty statement.
+    """Get P&L statement (realized + unrealized) from trade_log."""
+    trades = await trade_repo.list_trades(limit=10_000)
     generator = PnLStatementGenerator()
+    for t in trades:
+        side = (t.side or "").upper()
+        ts = str(t.timestamp or t.created_at or "")
+        charges = t.total_charges or 0.0
+        if side == "BUY":
+            generator.add_buy(
+                t.symbol, ts, t.fill_price, t.quantity,
+                charges=charges, strategy_id=t.strategy_id,
+            )
+        elif side == "SELL":
+            generator.add_sell(
+                t.symbol, ts, t.fill_price, t.quantity,
+                charges=charges, strategy_id=t.strategy_id,
+            )
     statement = generator.generate()
+    entries = [
+        PnLEntry(
+            symbol=sym, realized_pnl=pnl,
+        )
+        for sym, pnl in statement.by_symbol.items()
+    ]
     return PnLResponse(
         total_realized=statement.total_realized_pnl,
         total_unrealized=statement.total_unrealized_pnl,
         total_charges=statement.total_charges,
+        entries=entries,
     )
 
 
@@ -119,23 +139,78 @@ async def get_tax_summary(
     financial_year: str = "",
     _: dict = Depends(require_roles("admin")),
     __: None = Depends(report_limiter),
+    trade_repo: TradeLogRepository = Depends(get_trade_log_repo),
 ):
-    """Get tax computation summary (STCG/LTCG/speculative)."""
+    """Get tax computation summary (STCG/LTCG/speculative) from trade_log."""
     helper = TaxComputationHelper(financial_year=financial_year)
+
+    # Load completed trades and feed into tax computation
+    trades = await trade_repo.list_trades(limit=10_000)
+    # Group buys and sells by order_id to build matched trade pairs
+    buys: dict[str, list] = {}
+    sells: dict[str, list] = {}
+    for t in trades:
+        side = (t.side or "").upper()
+        if side == "BUY":
+            buys.setdefault(t.symbol, []).append(t)
+        elif side == "SELL":
+            sells.setdefault(t.symbol, []).append(t)
+
+    # FIFO match per symbol and feed into tax helper
+    for sym, sell_list in sells.items():
+        buy_list = buys.get(sym, [])
+        buy_idx = 0
+        for s in sell_list:
+            remaining = s.quantity
+            while remaining > 0 and buy_idx < len(buy_list):
+                b = buy_list[buy_idx]
+                match_qty = min(remaining, b.quantity)
+                buy_ts = str(b.timestamp or b.created_at or "")
+                sell_ts = str(s.timestamp or s.created_at or "")
+                buy_value = b.fill_price * match_qty
+                sell_value = s.fill_price * match_qty
+                charges = (b.total_charges or 0.0) + (s.total_charges or 0.0)
+                try:
+                    from datetime import datetime as _dt
+                    bd = _dt.fromisoformat(buy_ts[:10])
+                    sd = _dt.fromisoformat(sell_ts[:10])
+                    holding = (sd - bd).days
+                except Exception:
+                    holding = 0
+                helper.add_equity_trade(
+                    symbol=sym, buy_date=buy_ts, sell_date=sell_ts,
+                    buy_value=buy_value, sell_value=sell_value,
+                    charges=charges, holding_days=holding,
+                    is_intraday=(holding == 0),
+                )
+                remaining -= match_qty
+                b.quantity -= match_qty
+                if b.quantity <= 0:
+                    buy_idx += 1
+
     summary = helper.compute()
     categories = [
         TaxCategory(
-            category=cat.category, gross_pnl=cat.gross_pnl,
-            net_pnl=cat.net_pnl, tax_amount=cat.tax_amount,
-            tax_rate_pct=cat.tax_rate_pct,
-        )
-        for cat in getattr(summary, "categories", [])
+            category="STCG", gross_pnl=summary.stcg_total_profit,
+            net_pnl=summary.stcg_net, tax_amount=summary.stcg_tax,
+            tax_rate_pct=TaxComputationHelper.STCG_RATE * 100,
+        ),
+        TaxCategory(
+            category="LTCG", gross_pnl=summary.ltcg_total_profit,
+            net_pnl=summary.ltcg_net, tax_amount=summary.ltcg_tax,
+            tax_rate_pct=TaxComputationHelper.LTCG_RATE * 100,
+        ),
+        TaxCategory(
+            category="Speculative (Intraday)", gross_pnl=summary.spec_profit,
+            net_pnl=summary.spec_net, tax_amount=0.0,
+            tax_rate_pct=0.0,
+        ),
     ]
     return TaxSummaryResponse(
         financial_year=financial_year,
-        categories=categories,
-        total_tax=getattr(summary, "total_tax", 0.0),
-        total_net_pnl=getattr(summary, "total_net_pnl", 0.0),
+        categories=[c for c in categories if c.gross_pnl != 0 or c.net_pnl != 0],
+        total_tax=summary.total_estimated_tax,
+        total_net_pnl=summary.stcg_net + summary.ltcg_net + summary.spec_net,
     )
 
 

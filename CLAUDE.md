@@ -206,6 +206,11 @@ bash scripts/archive-deprecation.sh --verify       # Check only, don't modify
 - **Grafana alerting provisioning**: Env vars (`$VAR`) in `provisioning/alerting/` YAML files are expanded by `os.ExpandEnv` BEFORE YAML parsing. Numeric env var values (e.g., chat ID `0`) lose their quotes and become YAML integers → Grafana rejects with "cannot unmarshal number". Use non-numeric defaults: `${VAR:-not-configured}`. Rule group intervals must be multiples of 10s (Grafana scheduler tick).
 - **Visor image staleness**: `chetak/visor:dev` is a snapshot — does NOT auto-update when frontend code changes. After modifying `services/frontend/`, rebuild: `docker compose -f infrastructure/docker/docker-compose.yml build visor && docker compose -f infrastructure/docker/docker-compose.yml up -d visor`.
 
+### API Endpoints
+- **Dormant endpoints (no data source)**: `GET /reports/margin` reads `margin_snapshot` table (no writer exists — always empty). `GET /market-data/fundamentals/{symbol}` reads `fundamental_data` table (ingestion script exists at `scripts/ingest_fundamentals.py` but is never scheduled — always 404). See `docs/API_CONTRACT.md` for `[DORMANT]` tags.
+- **Unmounted endpoint modules**: `algo_management.py` and `queries.py` have route decorators but are NOT imported in `router.py` — dead code, unreachable.
+- **Endpoint code ≠ endpoint wired**: Always verify BOTH that (1) the endpoint code reads from a data source AND (2) something actively writes to that data source. An endpoint that queries an empty table is functionally dead. See `docs/API_CONTRACT.md` reliability tags.
+
 ### Code & Types
 - **Python 3.12 UnionType**: `get_type_hints()` with `X | None` returns `types.UnionType`, not `typing.Union`. Handle both in type-checking tests.
 - **Decimal/float boundary at runtime**: `Position.avg_entry_price` and `OrderFill.fill_price` are `Decimal`. Tick prices and config percentages are `float`. Python raises `TypeError` for `Decimal * float`. At computation boundaries (paper fills, exit checks, trailing stops), convert with `float(decimal_val)` or `Decimal(str(float_val))`. Unit tests don't catch this because they mock the tick→position pipeline.

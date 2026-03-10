@@ -3,7 +3,7 @@
 > **Audience**: Frontend developers, integration agents, API consumers.
 > **Base URL**: `http://localhost:8000/api/v1`
 > **WebSocket**: `ws://localhost:8000/ws`
-> **Generated from**: Source code audit of `services/backend/src/api/v1/endpoints/` (24 modules, ~120 endpoints)
+> **Verified against**: `services/backend/src/api/v1/endpoints/` (24 mounted modules, 119 endpoints)
 
 ---
 
@@ -82,7 +82,7 @@ Each endpoint is marked with a reliability tag:
 | `[LIVE]` | Real data from DB/Redis/OMS. Production-ready. |
 | `[PROXY]` | Forwards to arena/worker service. Requires that service to be running. |
 | `[MATH]` | Pure computation (no DB persistence). Always available. |
-| `[STUB]` | Returns placeholder/hardcoded data. Not yet implemented. |
+| `[DORMANT]` | Code is wired but data source is never populated. Returns empty/404. |
 
 ---
 
@@ -122,8 +122,24 @@ Each endpoint is marked with a reliability tag:
 |-------|-------|
 | Auth | Bearer JWT |
 | Body | None |
-| Response | `{ "message": "Logged out" }` |
+| Response | 204 No Content |
 | Side effects | Clears `access_token` and `refresh_token` cookies |
+
+### `GET /auth/me` `[LIVE]`
+
+| Field | Value |
+|-------|-------|
+| Auth | Bearer JWT |
+| Response | `{ "username": string, "role": string }` |
+
+### `POST /auth/pin-verify` `[LIVE]`
+
+| Field | Value |
+|-------|-------|
+| Auth | Bearer JWT |
+| Body | `{ "pin": string }` (4-digit) |
+| Response | `{ "ok": bool }` |
+| Notes | Verifies trading PIN. Used as middleware for trade-sensitive endpoints. |
 
 ### `GET /auth/csrf` `[LIVE]`
 
@@ -132,22 +148,6 @@ Each endpoint is marked with a reliability tag:
 | Auth | Bearer JWT |
 | Response | `{ "csrf_token": string }` |
 | Notes | Token must be sent as `X-CSRF-Token` header on all mutation requests |
-
-### `GET /auth/me` `[LIVE]`
-
-| Field | Value |
-|-------|-------|
-| Auth | Bearer JWT |
-| Response | `{ "username": string, "role": string, "is_admin": bool }` |
-
-### `POST /auth/set-pin` `[LIVE]`
-
-| Field | Value |
-|-------|-------|
-| Auth | Bearer JWT (admin, trader) |
-| Body | `{ "pin": string }` (4-digit) |
-| Response | `{ "message": "Trading PIN set" }` |
-| Notes | PIN required for trading operations via `X-Trading-PIN` header |
 
 ---
 
@@ -211,7 +211,7 @@ Each endpoint is marked with a reliability tag:
 |-------|-------|
 | Auth | Bearer JWT (admin) |
 | Body | `{ "name": string, "type": string, "symbols": string[], "parameters": object, "risk_budget"?: float, "max_position_size"?: int }` |
-| Response | `StrategyResponse` |
+| Response | `StrategyResponse` (201) |
 | Side effects | Publishes `config:strategy_updated` to Redis |
 
 ### `GET /strategies/{strategy_id}` `[LIVE]`
@@ -228,14 +228,21 @@ Each endpoint is marked with a reliability tag:
 | Auth | Bearer JWT (admin) |
 | Body | Partial `{ "parameters"?: object, "symbols"?: string[], "enabled"?: bool, "risk_budget"?: float, "max_position_size"?: int }` |
 | Response | `StrategyResponse` |
-| Side effects | Publishes `config:strategy_updated` to Redis for live hot-reload |
+| Side effects | Creates version snapshot; publishes `config:strategy_updated` to Redis for live hot-reload |
+
+### `GET /strategies/{strategy_id}/versions` `[LIVE]`
+
+| Field | Value |
+|-------|-------|
+| Auth | Bearer JWT |
+| Response | `StrategyVersionResponse[]` — parameter version history with timestamps |
 
 ### `DELETE /strategies/{strategy_id}` `[LIVE]`
 
 | Field | Value |
 |-------|-------|
 | Auth | Bearer JWT (admin) |
-| Response | `{ "message": "Strategy deleted" }` |
+| Response | 204 No Content |
 
 ### `POST /strategies/{strategy_id}/enable` `[LIVE]`
 
@@ -260,18 +267,11 @@ Each endpoint is marked with a reliability tag:
 | Response | `{ "strategy_id": string, "total_trades": int, "winning_trades": int, "losing_trades": int, "win_rate": float, "total_pnl": float, "avg_pnl": float, "max_drawdown": float }` |
 | Source | `analytics.trade_journal` table |
 
-### `GET /strategies/types` `[LIVE]`
-
-| Field | Value |
-|-------|-------|
-| Auth | Bearer JWT |
-| Response | `string[]` -- list of registered strategy type names |
-
 ---
 
 ## 5. Trading
 
-**Prefix**: `/trading` | **Rate limit**: 20 req/min (orders), 30 req/min (queries)
+**Prefix**: `/trading` | **Rate limit**: 30 req/min (orders), 30 req/min (queries)
 
 ### `POST /trading/orders` `[LIVE]`
 
@@ -386,21 +386,39 @@ Request body:
 | Response | `{ "order_id": string, "status": string, "message": string }` |
 | Notes | Aggregates open fills for symbol, submits counter market order |
 
-### `GET /trading/fills` `[LIVE]`
+### `GET /trading/live-pnl` `[LIVE]`
 
 | Field | Value |
 |-------|-------|
 | Auth | Bearer JWT |
-| Query | `?order_id=uuid&symbol=NSE:RELIANCE&limit=100` |
-| Response | `FillRecord[]` |
+| Response | `{ "realized_pnl": float, "unrealized_pnl": float, "total_pnl": float, "positions_count": int, "orders_count": int, "fills_count": int }` |
+| Source | Aggregated from OMS gateway in-memory state |
 
-### `GET /trading/pnl` `[LIVE]`
+### `POST /trading/reconcile` `[LIVE]`
+
+| Field | Value |
+|-------|-------|
+| Auth | Bearer JWT (admin) |
+| Response | `{ "status": string, "mismatches": int, "corrections": int, "details": object }` |
+| Notes | Triggers OMS ↔ broker reconciliation across all connected brokers |
+
+### `POST /trading/webhooks/{broker}/orders` `[LIVE]`
+
+| Field | Value |
+|-------|-------|
+| Auth | None (broker webhook — validates internally) |
+| Body | Broker-specific order update payload |
+| Response | `{ "status": "accepted" }` (202 Accepted) |
+| Side effects | Publishes to `orders:updates` Redis channel (same as WebSocket Tier 1) |
+| Notes | Tier 2 webhook: receives broker order/fill push updates via HTTP |
+
+### `GET /trading/orders/{order_id}/latency` `[LIVE]`
 
 | Field | Value |
 |-------|-------|
 | Auth | Bearer JWT |
-| Query | `?strategy_id=uuid&date=2026-03-06` |
-| Response | `{ "daily_pnl": float, "total_pnl": float, "trades": int, "win_rate": float }` |
+| Response | `{ "order_id": string, "oms_received_ms": int, "broker_ack_ms": int, "fill_received_ms": int, "total_latency_ms": int }` |
+| Notes | Latency breakdown waterfall for a specific order |
 
 ---
 
@@ -415,48 +433,81 @@ Request body:
 | Auth | Bearer JWT |
 | Response | `{ "phase": string, "engine_state": string, "oms_status": string, "uptime_seconds": float, "subscriptions": [], "conflicts": [], "total_strategies": int }` |
 
-### `POST /orchestrator/phase/{phase}` `[LIVE]`
+### `POST /orchestrator/deploy` `[LIVE]`
 
 | Field | Value |
 |-------|-------|
-| Auth | Bearer JWT (admin) + `X-Trading-PIN` |
-| Path | phase: `pre_market`, `market_open`, `market_close`, `eod`, `post_market`, `overnight` |
-| Response | `{ "phase": string, "message": string }` |
-| Side effects | Triggers lifecycle phase transition in strategy engine |
+| Auth | Bearer JWT (admin, trader) + `X-Trading-PIN` |
+| Body | `{ "strategy_id": string }` |
+| Response | `{ "status": string, "strategy_id": string, "message": string }` |
+| Side effects | Deploys strategy via StrategyManager, logs to audit trail, broadcasts to `strategy_status` |
 
-### `POST /orchestrator/start` `[LIVE]`
-
-| Field | Value |
-|-------|-------|
-| Auth | Bearer JWT (admin) + `X-Trading-PIN` |
-| Response | `{ "status": "started", "message": string }` |
-
-### `POST /orchestrator/stop` `[LIVE]`
+### `POST /orchestrator/undeploy` `[LIVE]`
 
 | Field | Value |
 |-------|-------|
-| Auth | Bearer JWT (admin) + `X-Trading-PIN` |
-| Response | `{ "status": "stopped", "message": string }` |
+| Auth | Bearer JWT (admin, trader) + `X-Trading-PIN` |
+| Body | `{ "strategy_id": string }` |
+| Response | `{ "status": string, "strategy_id": string }` |
 
-### `GET /orchestrator/health` `[LIVE]`
+### `POST /orchestrator/pause` `[LIVE]`
 
 | Field | Value |
 |-------|-------|
-| Auth | None (public) |
-| Response | `{ "status": "healthy"|"degraded"|"unhealthy", "checks": object }` |
+| Auth | Bearer JWT (admin, trader) + `X-Trading-PIN` |
+| Body | `{ "strategy_id": string }` |
+| Response | `{ "status": string, "strategy_id": string }` |
+
+### `POST /orchestrator/resume` `[LIVE]`
+
+| Field | Value |
+|-------|-------|
+| Auth | Bearer JWT (admin, trader) + `X-Trading-PIN` |
+| Body | `{ "strategy_id": string }` |
+| Response | `{ "status": string, "strategy_id": string }` |
 
 ---
 
 ## 7. Risk Management
 
-**Prefix**: `/risk` | **Rate limit**: 30 req/min
+**Prefix**: `/risk` | **Rate limit**: 20 req/min
+
+### `GET /risk/var` `[LIVE]`
+
+| Field | Value |
+|-------|-------|
+| Auth | Bearer JWT (admin, trader) |
+| Query | `?lookback_days=252` |
+| Response | `{ "var_95": float, "var_99": float, "cvar_95": float, "cvar_99": float, "portfolio_value": float, "method": "historical" }` |
+
+### `POST /risk/stress-test` `[LIVE]`
+
+| Field | Value |
+|-------|-------|
+| Auth | Bearer JWT (admin, trader) |
+| Body | `{ "scenarios"?: [{ "name": string, "description"?: string, "shocks"?: object }] }` |
+| Response | `{ "results": [{ "scenario_name": string, "impact": float, "impact_pct": float, "stressed_value": float }], "portfolio_value": float }` |
+
+### `GET /risk/concentration` `[LIVE]`
+
+| Field | Value |
+|-------|-------|
+| Auth | Bearer JWT (admin, trader) |
+| Response | `{ "hhi": float, "is_concentrated": bool, "entries": [{ "symbol": string, "sector": string, "weight_pct": float, "value": float }] }` |
+
+### `GET /risk/correlations` `[LIVE]`
+
+| Field | Value |
+|-------|-------|
+| Auth | Bearer JWT (admin, trader) |
+| Response | `{ "pairs": [{ "symbol_a": string, "symbol_b": string, "correlation": float }], "high_correlation_count": int }` |
 
 ### `GET /risk/kill-switch/status` `[LIVE]`
 
 | Field | Value |
 |-------|-------|
-| Auth | Bearer JWT |
-| Response | `{ "active": bool, "source": string, "triggered_at": string|null, "reason": string }` |
+| Auth | Bearer JWT (admin, trader) |
+| Response | `{ "is_active": bool, "state": string, "triggered_by": string, "triggered_at_ms": int, "reason": string, "history": KillSwitchEvent[] }` |
 
 > **Note (B3)**: Kill switch state is in-memory + Redis pub/sub. On OMS restart, state resets to inactive.
 
@@ -466,52 +517,24 @@ Request body:
 |-------|-------|
 | Auth | Bearer JWT (admin) + `X-Trading-PIN` |
 | Body | `{ "reason": string }` |
-| Response | `{ "active": true, "message": string }` |
+| Response | `KillSwitchStatusResponse` |
 | Side effects | Blocks all new orders, cancels open orders, publishes `killswitch:state` to Redis |
 
-### `POST /risk/kill-switch/reset` `[LIVE]`
+### `POST /risk/kill-switch/deactivate` `[LIVE]`
 
 | Field | Value |
 |-------|-------|
 | Auth | Bearer JWT (admin) + `X-Trading-PIN` |
-| Response | `{ "active": false, "message": string }` |
-| Side effects | Publishes `killswitch:state` reset to Redis |
-
-### `GET /risk/metrics` `[LIVE]`
-
-| Field | Value |
-|-------|-------|
-| Auth | Bearer JWT |
-| Response | `{ "daily_loss": float, "daily_loss_limit": float, "otr": float, "otr_limit": 50, "total_orders_today": int, "rejected_orders_today": int, "margin_used": float, "margin_available": float }` |
-
-### `GET /risk/limits` `[LIVE]`
-
-| Field | Value |
-|-------|-------|
-| Auth | Bearer JWT |
-| Response | `{ "max_order_value": float, "max_daily_orders": int, "max_position_size": int, "daily_loss_limit": float, "otr_limit": float }` |
-
-### `PATCH /risk/limits` `[LIVE]`
-
-| Field | Value |
-|-------|-------|
-| Auth | Bearer JWT (admin) |
-| Body | Partial limits object |
-| Response | Updated limits object |
-
-### `GET /risk/exposure` `[LIVE]`
-
-| Field | Value |
-|-------|-------|
-| Auth | Bearer JWT |
-| Response | `{ "total_exposure": float, "by_symbol": object, "by_strategy": object }` |
+| Response | `KillSwitchStatusResponse` |
+| Side effects | Resumes normal trading, publishes `killswitch:state` to Redis |
 
 ### `POST /risk/strategies/{strategy_id}/halt` `[LIVE]`
 
 | Field | Value |
 |-------|-------|
 | Auth | Bearer JWT (admin) + `X-Trading-PIN` |
-| Response | `{ "strategy_id": string, "halted": true }` |
+| Body | `{ "reason"?: string }` (default: `"operator"`) |
+| Response | `{ "status": "halt_requested", "strategy_id": string }` |
 | Side effects | Publishes to `killswitch:strategy` Redis channel |
 
 ### `POST /risk/strategies/{strategy_id}/resume` `[LIVE]`
@@ -519,7 +542,7 @@ Request body:
 | Field | Value |
 |-------|-------|
 | Auth | Bearer JWT (admin) + `X-Trading-PIN` |
-| Response | `{ "strategy_id": string, "halted": false }` |
+| Response | `{ "status": "resume_requested", "strategy_id": string }` |
 
 ---
 
@@ -532,7 +555,7 @@ Request body:
 | Field | Value |
 |-------|-------|
 | Auth | Bearer JWT |
-| Response | `BrokerInfo[]` |
+| Response | `BrokerStatusResponse[]` |
 
 ```json
 {
@@ -549,49 +572,52 @@ Request body:
 
 > **Note**: `connected` = has valid token in store AND `BrokerSelector.is_available`. A broker without a token shows `connected: false` even if metrics look healthy.
 
-### `GET /brokers/{name}` `[LIVE]`
+### `GET /brokers/{broker_name}` `[LIVE]`
 
 | Field | Value |
 |-------|-------|
 | Auth | Bearer JWT |
-| Response | `BrokerInfo` (detailed, with extended metrics) |
+| Response | `BrokerDetailResponse` (detailed scoring: latency, fill_rate, slippage, error, cost, margin, is_available) |
 
-### `PUT /brokers/{name}/credentials` `[LIVE]`
+### `GET /brokers/{broker_name}/auth-url` `[LIVE]`
+
+| Field | Value |
+|-------|-------|
+| Auth | Bearer JWT |
+| Response | `{ "auth_url": string, "broker": string }` |
+| Notes | Returns broker-specific OAuth authorization URL. Rate limit: 10 req/60s. |
+
+### `POST /brokers/{broker_name}/exchange-token` `[LIVE]`
+
+| Field | Value |
+|-------|-------|
+| Auth | Bearer JWT |
+| Body | `{ "auth_code": string, "redirect_uri"?: string }` |
+| Response | `{ "broker": string, "status": string, "message": string }` |
+| Notes | Exchanges OAuth authorization code for access token. Rate limit: 10 req/60s. |
+
+### `GET /brokers/{broker_name}/token-status` `[LIVE]`
+
+| Field | Value |
+|-------|-------|
+| Auth | Bearer JWT |
+| Response | `{ "broker": string, "has_token": bool, "obtained_at_ms": int, "expires_at_ms": int, "is_valid": bool }` |
+
+### `PUT /brokers/{broker_name}/credentials` `[LIVE]`
 
 | Field | Value |
 |-------|-------|
 | Auth | Bearer JWT (admin) |
-| Body | `{ "api_key": string, "api_secret": string, "totp_secret"?: string }` |
-| Response | `{ "message": "Credentials stored" }` |
-| Notes | Runtime storage only (lost on restart). Future: persist to vault. |
+| Body | `{ "api_key": string, "api_secret": string, "totp_secret"?: string, "app_id"?: string, "user_id"?: string, "password"?: string }` |
+| Response | `{ "broker": string, "status": string, "message": string }` |
+| Notes | Runtime storage only (lost on restart). Use env vars for persistence. |
 
-### `POST /brokers/{name}/test` `[LIVE]`
+### `POST /brokers/{broker_name}/test` `[LIVE]`
 
 | Field | Value |
 |-------|-------|
 | Auth | Bearer JWT (admin) |
-| Response | `{ "name": string, "connected": bool, "message": string, "latency_ms"?: float }` |
-
-### `GET /brokers/{name}/funds` `[LIVE]`
-
-| Field | Value |
-|-------|-------|
-| Auth | Bearer JWT |
-| Response | `{ "available_cash": float, "used_margin": float, "total_balance": float, "broker_data": object }` |
-
-### `GET /brokers/{name}/holdings` `[LIVE]`
-
-| Field | Value |
-|-------|-------|
-| Auth | Bearer JWT |
-| Response | `HoldingItem[]` (CNC delivery holdings from broker) |
-
-### `GET /brokers/{name}/order-book` `[LIVE]`
-
-| Field | Value |
-|-------|-------|
-| Auth | Bearer JWT |
-| Response | `BrokerOrder[]` (all orders for current trading day from broker) |
+| Response | `{ "broker": string, "connected": bool, "message": string, "latency_ms"?: float }` |
 
 ---
 
@@ -604,7 +630,7 @@ Request body:
 | Field | Value |
 |-------|-------|
 | Auth | Bearer JWT |
-| Response | `StrategyLeaderboardEntry[]` |
+| Response | `LeaderboardEntry[]` |
 
 ```json
 {
@@ -633,7 +659,7 @@ Request body:
 | Field | Value |
 |-------|-------|
 | Auth | Bearer JWT |
-| Response | `MLModelComparison[]` |
+| Response | `MlModelEntry[]` |
 | Source | Redis DB 4 `ml:model:*:meta` |
 
 ### `GET /intelligence/autopilot-log` `[LIVE]`
@@ -642,7 +668,7 @@ Request body:
 |-------|-------|
 | Auth | Bearer JWT |
 | Query | `?limit=50` |
-| Response | `AutopilotLogEntry[]` |
+| Response | `AutoPilotLogEntry[]` |
 | Source | Redis DB 3 `autopilot:log:*` |
 
 ### `POST /intelligence/override` `[LIVE]`
@@ -662,35 +688,41 @@ Request body:
 | Response | `{ "auto_allocate": bool, "rebalance_frequency": string, "risk_target": float }` |
 | Source | Redis DB 3 `autopilot:config` |
 
+### `PUT /intelligence/config` `[LIVE]`
+
+| Field | Value |
+|-------|-------|
+| Auth | Bearer JWT (admin) |
+| Body | `AutoPilotConfig` object |
+| Response | `AutoPilotConfig` (updated) |
+
 ---
 
 ## 10. Analytics
 
 **Prefix**: `/analytics`
 
-### `GET /analytics/performance` `[LIVE]`
+### `GET /analytics/attribution` `[LIVE]`
 
 | Field | Value |
 |-------|-------|
 | Auth | Bearer JWT |
-| Query | `?strategy_id=uuid&period=7d|30d|90d|1y` |
-| Response | `{ "sharpe_ratio": float, "sortino_ratio": float, "max_drawdown": float, "win_rate": float, "profit_factor": float, "total_trades": int, "equity_curve": float[] }` |
+| Response | `{ "by_strategy": object, "by_symbol": object, "period": string }` |
+| Source | `analytics.trade_journal` table |
 
-### `GET /analytics/drawdown` `[LIVE]`
-
-| Field | Value |
-|-------|-------|
-| Auth | Bearer JWT |
-| Query | `?strategy_id=uuid` |
-| Response | `{ "current_drawdown": float, "max_drawdown": float, "drawdown_duration_days": int, "recovery_factor": float }` |
-
-### `GET /analytics/correlation` `[LIVE]`
+### `GET /analytics/monthly` `[LIVE]`
 
 | Field | Value |
 |-------|-------|
 | Auth | Bearer JWT |
-| Response | `{ "matrix": object, "high_correlation_pairs": string[][] }` |
-| Notes | Strategy-to-strategy return correlation matrix |
+| Response | `{ "best_month": object, "worst_month": object, "entries": MonthlyEntry[] }` |
+
+### `GET /analytics/by-strategy` `[LIVE]`
+
+| Field | Value |
+|-------|-------|
+| Auth | Bearer JWT |
+| Response | `ByStrategyEntry[]` (per-strategy Sharpe, max_drawdown_pct, PnL) |
 
 ---
 
@@ -698,36 +730,37 @@ Request body:
 
 **Prefix**: `/reports`
 
-### `GET /reports/daily` `[LIVE]`
+### `GET /reports/trades/export` `[LIVE]`
 
 | Field | Value |
 |-------|-------|
 | Auth | Bearer JWT |
-| Query | `?date=2026-03-06` |
-| Response | `DailyReport` (PnL, trades, positions, risk metrics for the day) |
+| Response | CSV `StreamingResponse` (symbol, side, qty, price, charges) |
+| Content-Type | `text/csv` |
 
-### `GET /reports/monthly` `[LIVE]`
-
-| Field | Value |
-|-------|-------|
-| Auth | Bearer JWT |
-| Query | `?year=2026&month=3` |
-| Response | `MonthlyReport` |
-
-### `GET /reports/strategy/{strategy_id}` `[LIVE]`
+### `GET /reports/pnl` `[LIVE]`
 
 | Field | Value |
 |-------|-------|
 | Auth | Bearer JWT |
-| Response | `StrategyReport` (detailed per-strategy performance report) |
+| Response | `{ "by_symbol": object, "realized": float, "unrealized": float }` |
 
-### `GET /reports/tax` `[LIVE]`
+### `GET /reports/tax-summary` `[LIVE]`
 
 | Field | Value |
 |-------|-------|
 | Auth | Bearer JWT |
 | Query | `?financial_year=2025-26` |
-| Response | `TaxReport` (STCG/LTCG, turnover, audit applicability for Indian tax) |
+| Response | `{ "financial_year": string, "total_tax": float, "categories": [{ "type": string, "turnover": float, "tax_amount": float }] }` |
+| Notes | STCG/LTCG breakdown for Indian tax compliance |
+
+### `GET /reports/margin` `[DORMANT]`
+
+| Field | Value |
+|-------|-------|
+| Auth | Bearer JWT |
+| Response | `{ "peak_utilization_pct": float, "avg_utilization_pct": float, "snapshots": MarginSnapshotEntry[], "breach_count": int }` |
+| Notes | **DORMANT**: `margin_snapshot` table exists but nothing writes to it. Always returns empty. Needs a periodic margin snapshot writer (e.g., Celery task calling broker `get_funds()` and inserting). |
 
 ---
 
@@ -735,22 +768,13 @@ Request body:
 
 **Prefix**: `/market-data`
 
-### `GET /market-data/quote/{symbol}` `[LIVE]`
+### `GET /market-data/candles` `[LIVE]`
 
 | Field | Value |
 |-------|-------|
 | Auth | Bearer JWT |
-| Path | symbol: URL-encoded, e.g., `NSE%3ARELIANCE` |
-| Response | `{ "symbol": string, "ltp": float, "open": float, "high": float, "low": float, "close": float, "volume": int, "timestamp": string }` |
-
-### `GET /market-data/ohlcv/{symbol}` `[LIVE]`
-
-| Field | Value |
-|-------|-------|
-| Auth | Bearer JWT |
-| Path | symbol: URL-encoded |
-| Query | `?timeframe=1m|5m|15m|1h|daily&from=2026-03-01&to=2026-03-06&limit=500` |
-| Response | `OHLCVBar[]` |
+| Query | `?symbol=NSE:RELIANCE&start=2026-03-01&end=2026-03-06&timeframe=1m|5m|15m|1h|1d` |
+| Response | `{ "symbol": string, "timeframe": string, "candles": OHLCVBar[] }` |
 
 ```json
 {
@@ -760,28 +784,37 @@ Request body:
 }
 ```
 
-### `GET /market-data/ticks/{symbol}` `[LIVE]`
+### `POST /market-data/download` `[LIVE]`
+
+| Field | Value |
+|-------|-------|
+| Auth | Bearer JWT (admin) |
+| Body | `{ "symbol": string, "start_date": string, "end_date": string, "timeframe"?: string }` |
+| Response | `{ "task_id": string, "status": "queued" }` |
+| Notes | Enqueues Celery task for broker historical data download. Rate limit: 5 req/60s. |
+
+### `GET /market-data/gaps` `[LIVE]`
 
 | Field | Value |
 |-------|-------|
 | Auth | Bearer JWT |
-| Query | `?limit=100` |
-| Response | `TickData[]` (raw ticks from `historical_ticks` table) |
-
-### `GET /market-data/instruments` `[LIVE]`
-
-| Field | Value |
-|-------|-------|
-| Auth | Bearer JWT |
-| Query | `?exchange=NSE&segment=equity` |
-| Response | `Instrument[]` |
+| Query | `?symbol=NSE:RELIANCE` |
+| Response | `{ "symbol": string, "gaps": [{ "start": string, "end": string, "missing_candles": int }] }` |
 
 ### `GET /market-data/status` `[LIVE]`
 
 | Field | Value |
 |-------|-------|
 | Auth | Bearer JWT |
-| Response | `{ "market_open": bool, "session": string, "next_open": string, "feed_connected": bool, "symbols_subscribed": int }` |
+| Response | `{ "ohlcv_1m": { "latest": string, "count": int }, "ticks": { "latest": string, "count": int } }` |
+
+### `GET /market-data/fundamentals/{symbol}` `[DORMANT]`
+
+| Field | Value |
+|-------|-------|
+| Auth | Bearer JWT |
+| Response | `{ "symbol": string, "pe_ratio": float, "pb_ratio": float, "market_cap": float, "sector": string, "earnings_date": string, "dividend_yield": float, "high_52w": float, "low_52w": float }` |
+| Notes | **DORMANT**: `fundamental_data` table exists but `scripts/ingest_fundamentals.py` is never scheduled. Always returns 404. Needs ingestion wiring (e.g., Celery task or bootstrap script). |
 
 ---
 
@@ -789,39 +822,28 @@ Request body:
 
 **Prefix**: `/ml`
 
-### `GET /ml/models` `[LIVE]`
+### `GET /ml/status` `[LIVE]`
 
 | Field | Value |
 |-------|-------|
 | Auth | Bearer JWT |
-| Response | `MLModelInfo[]` |
+| Response | `{ "anomaly_detector": object, "drift_monitor": object, "model_server": object, "adaptive_sizer": object }` |
+| Source | Redis DB 2 `ml:pipeline:status` |
 
-```json
-{
-  "model_id": "xgboost_v3",
-  "model_type": "xgboost",
-  "accuracy": 0.62,
-  "sharpe": 1.2,
-  "last_trained": "2026-03-05T18:00:00Z",
-  "features_used": 42,
-  "status": "champion"
-}
-```
-
-### `GET /ml/drift` `[LIVE]`
+### `GET /ml/drift/{strategy_id}` `[LIVE]`
 
 | Field | Value |
 |-------|-------|
 | Auth | Bearer JWT |
-| Response | `{ "psi_score": float, "drift_detected": bool, "features_drifted": string[], "last_checked": string }` |
+| Response | `{ "strategy_id": string, "psi_scores": object, "severity": string, "overall_penalty": float, "last_checked": string }` |
+| Source | Redis DB 2 `ml:drift:{strategy_id}` |
 
-### `GET /ml/predictions` `[LIVE]`
+### `GET /ml/inference/{strategy_id}` `[LIVE]`
 
 | Field | Value |
 |-------|-------|
 | Auth | Bearer JWT |
-| Query | `?symbol=NSE:RELIANCE&limit=50` |
-| Response | `Prediction[]` |
+| Response | `{ "strategy_id": string, "records": [{ "timestamp": string, "model_score": float, "anomaly_penalty": float, "drift_penalty": float, "final_confidence": float }] }` |
 
 ---
 
@@ -837,21 +859,8 @@ Request body:
 |-------|-------|
 | Auth | Bearer JWT (admin, trader) |
 | Body | `{ "strategy_type": string, "symbols": string[], "start_date": string, "end_date": string, "parameters"?: object, "initial_capital"?: float }` |
-| Response | `{ "task_id": string, "status": "queued" }` |
-
-### `GET /backtest/status/{task_id}` `[PROXY]`
-
-| Field | Value |
-|-------|-------|
-| Auth | Bearer JWT |
-| Response | `{ "task_id": string, "status": "queued"|"running"|"completed"|"failed", "progress": float, "result"?: BacktestResult }` |
-
-### `GET /backtest/results/{task_id}` `[PROXY]`
-
-| Field | Value |
-|-------|-------|
-| Auth | Bearer JWT |
-| Response | `BacktestResult` |
+| Response | `BacktestResponse` |
+| Notes | Timeout: 120s. Rate limit: 5 req/60s. |
 
 ```json
 {
@@ -868,29 +877,28 @@ Request body:
 }
 ```
 
+### `GET /backtest/results/{backtest_id}` `[PROXY]`
+
+| Field | Value |
+|-------|-------|
+| Auth | Bearer JWT |
+| Response | `BacktestResponse` |
+
 ### `GET /backtest/list` `[PROXY]`
 
 | Field | Value |
 |-------|-------|
 | Auth | Bearer JWT |
-| Query | `?limit=20&offset=0` |
-| Response | `BacktestSummary[]` |
+| Response | `BacktestListItem[]` |
 
-### `POST /backtest/optimize` `[PROXY]`
-
-| Field | Value |
-|-------|-------|
-| Auth | Bearer JWT (admin) |
-| Body | `{ "strategy_type": string, "symbols": string[], "start_date": string, "end_date": string, "param_grid": object }` |
-| Response | `{ "task_id": string, "status": "queued" }` |
-
-### `POST /backtest/compare` `[PROXY]`
+### `POST /backtest/run-vectorized` `[PROXY]`
 
 | Field | Value |
 |-------|-------|
-| Auth | Bearer JWT |
-| Body | `{ "task_ids": string[] }` |
-| Response | `ComparisonResult` (side-by-side metrics for multiple backtests) |
+| Auth | Bearer JWT (admin, trader) |
+| Body | Same as `/run` |
+| Response | `BacktestResponse` |
+| Notes | Vectorized backtest engine (faster, less granularity) |
 
 ### `POST /backtest/portfolio` `[PROXY]`
 
@@ -898,7 +906,7 @@ Request body:
 |-------|-------|
 | Auth | Bearer JWT (admin, trader) |
 | Body | `{ "strategies": [{ "type": string, "symbols": string[], "weight": float }], "start_date": string, "end_date": string }` |
-| Response | `{ "task_id": string }` |
+| Response | Proxied result |
 
 ### `POST /backtest/stress` `[PROXY]`
 
@@ -906,7 +914,7 @@ Request body:
 |-------|-------|
 | Auth | Bearer JWT (admin, trader) |
 | Body | `{ "strategy_type": string, "symbols": string[], "scenarios": string[] }` |
-| Response | `{ "task_id": string }` |
+| Response | Proxied result |
 
 ### `POST /backtest/ml` `[PROXY]`
 
@@ -914,7 +922,23 @@ Request body:
 |-------|-------|
 | Auth | Bearer JWT (admin, trader) |
 | Body | `{ "model_type": string, "symbols": string[], "start_date": string, "end_date": string }` |
-| Response | `{ "task_id": string }` |
+| Response | Proxied result |
+
+### `POST /backtest/parity/compute` `[PROXY]`
+
+| Field | Value |
+|-------|-------|
+| Auth | Bearer JWT (admin, trader) |
+| Body | Parity configuration |
+| Response | Proxied result |
+| Notes | Computes risk-parity allocation weights |
+
+### `GET /backtest/parity/{strategy_id}` `[PROXY]`
+
+| Field | Value |
+|-------|-------|
+| Auth | Bearer JWT |
+| Response | Parity results for strategy |
 
 ---
 
@@ -928,21 +952,22 @@ Request body:
 |-------|-------|
 | Auth | Bearer JWT (admin) |
 | Body | `{ "strategy_type": string, "symbols": string[], "in_sample_days": int, "out_sample_days": int, "windows": int, "parameters"?: object }` |
-| Response | `{ "task_id": string, "status": "queued" }` |
+| Response | `WalkForwardResponse` |
+| Notes | Enqueues Celery task `worker.run_walk_forward`. Rate limit: 3 req/60s. |
 
-### `GET /walk-forward/status/{task_id}` `[PROXY]`
-
-| Field | Value |
-|-------|-------|
-| Auth | Bearer JWT |
-| Response | `{ "task_id": string, "status": string, "progress": float, "result"?: WalkForwardResult }` |
-
-### `GET /walk-forward/results/{task_id}` `[PROXY]`
+### `GET /walk-forward/{result_uid}` `[PROXY]`
 
 | Field | Value |
 |-------|-------|
 | Auth | Bearer JWT |
-| Response | `WalkForwardResult` (per-window metrics, overall efficiency ratio) |
+| Response | `WalkForwardResponse` (per-window metrics, overall efficiency ratio) |
+
+### `GET /walk-forward` `[PROXY]`
+
+| Field | Value |
+|-------|-------|
+| Auth | Bearer JWT |
+| Response | `WalkForwardListItem[]` (list of past walk-forward runs) |
 
 ---
 
@@ -950,20 +975,21 @@ Request body:
 
 **Prefix**: `/monte-carlo` | **Tag**: `[PROXY]`
 
-### `POST /monte-carlo/simulate` `[PROXY]`
+### `POST /monte-carlo/run` `[PROXY]`
 
 | Field | Value |
 |-------|-------|
 | Auth | Bearer JWT (admin, trader) |
-| Body | `{ "returns": float[], "num_simulations": int, "num_days": int, "initial_capital"?: float, "confidence_levels"?: float[] }` |
-| Response | `{ "task_id": string }` or inline `MonteCarloResult` |
+| Body | `{ "trade_pnls": float[], "num_simulations": int, "initial_capital": float, "ruin_threshold"?: float, "num_trades_forward"?: int }` |
+| Response | `MonteCarloResponse` |
+| Notes | Rate limit: 5 req/60s. |
 
 ```json
 {
+  "probability_of_ruin": 0.05,
   "percentiles": { "5": -12000, "25": -3000, "50": 5000, "75": 15000, "95": 32000 },
-  "probability_of_loss": 0.35,
-  "expected_return": 8500,
-  "max_drawdown_95": -18000
+  "fan_chart": [[...]],
+  "expected_return": 8500
 }
 ```
 
@@ -980,20 +1006,28 @@ Request body:
 | Auth | Bearer JWT (admin, trader) |
 | Body | `{ "strategy_type": string, "symbols": string[], "initial_capital"?: float, "parameters"?: object }` |
 | Response | `{ "session_id": string, "status": "running" }` |
+| Notes | Rate limit: 5 req/60s. |
 
-### `GET /paper-trading/status/{session_id}` `[PROXY]`
+### `GET /paper-trading/{session_id}/status` `[PROXY]`
 
 | Field | Value |
 |-------|-------|
 | Auth | Bearer JWT |
-| Response | `{ "session_id": string, "status": string, "pnl": float, "trades": int, "positions": object[] }` |
+| Response | `{ "session_id": string, "status": string, "equity": float, "pnl": float, "trades": int, "drawdown": float }` |
 
-### `POST /paper-trading/stop/{session_id}` `[PROXY]`
+### `GET /paper-trading/{session_id}/portfolio` `[PROXY]`
+
+| Field | Value |
+|-------|-------|
+| Auth | Bearer JWT |
+| Response | `{ "positions": [{ "symbol": string, "side": string, "qty": int, "avg_price": float, "unrealized_pnl": float, "realized_pnl": float }] }` |
+
+### `POST /paper-trading/{session_id}/stop` `[PROXY]`
 
 | Field | Value |
 |-------|-------|
 | Auth | Bearer JWT (admin, trader) |
-| Response | `{ "session_id": string, "status": "stopped", "final_pnl": float }` |
+| Response | `{ "session_id": string, "status": "stopped", "final_metrics": object }` |
 
 ### `GET /paper-trading/sessions` `[PROXY]`
 
@@ -1002,20 +1036,13 @@ Request body:
 | Auth | Bearer JWT |
 | Response | `PaperSession[]` |
 
-### `GET /paper-trading/results/{session_id}` `[PROXY]`
-
-| Field | Value |
-|-------|-------|
-| Auth | Bearer JWT |
-| Response | `PaperTradingResult` (full session metrics, trades, equity curve) |
-
 ---
 
 ## 18. Advanced Orders
 
 **Prefix**: `/advanced-orders` | **Rate limit**: 20 req/60s
 
-> **Data Integrity (B2)**: These endpoints now inject the real `OrderRouter` from the OMS gateway when available. If the OMS gateway is not initialized (e.g., during startup), they fall back to a stub that returns simulated order IDs.
+> **Data Integrity (B2)**: These endpoints inject the real `OrderRouter` from the OMS gateway when available. If the OMS gateway is not initialized (e.g., during startup), they fall back to a stub that returns simulated order IDs.
 
 ### `POST /advanced-orders/bracket` `[LIVE]`
 
@@ -1078,7 +1105,7 @@ Request body:
 
 | Field | Value |
 |-------|-------|
-| Auth | Bearer JWT (admin, trader, viewer) |
+| Auth | Bearer JWT |
 | Response | `AdvancedOrderResponse` |
 
 ---
@@ -1103,6 +1130,14 @@ Request body:
 | Body | `{ "legs": [{ "strike": float, "option_type": "CE"|"PE", "side": "buy"|"sell", "qty": int, "premium": float }], "spot_range": [float, float] }` |
 | Response | `{ "payoff_curve": [{ "spot": float, "pnl": float }], "max_profit": float, "max_loss": float, "breakevens": float[] }` |
 
+### `POST /options/strategy-builder` `[MATH]`
+
+| Field | Value |
+|-------|-------|
+| Auth | Bearer JWT |
+| Body | Strategy construction parameters |
+| Response | `{ "name": string, "legs": object[], "net_premium": float }` |
+
 ### `POST /options/iv-surface` `[MATH]`
 
 | Field | Value |
@@ -1111,28 +1146,19 @@ Request body:
 | Body | `{ "symbol": string, "spot": float, "chain": [{ "strike": float, "expiry_days": float, "market_price": float, "option_type": "CE"|"PE" }] }` |
 | Response | `{ "surface": [{ "strike": float, "expiry_days": float, "iv": float }], "atm_iv": float, "skew": float }` |
 
-### `GET /options/chain/{symbol}` `[LIVE]`
-
-| Field | Value |
-|-------|-------|
-| Auth | Bearer JWT |
-| Query | `?expiry=2026-03-27` |
-| Response | `OptionChainEntry[]` |
-| Notes | Fetches from broker. Only Fyers and Upstox support this (Zerodha/Shoonya return empty). |
-
 ---
 
 ## 20. Scanner
 
 **Prefix**: `/scanner` | **Tag**: `[PROXY]`
 
-### `POST /scanner/scan` `[PROXY]`
+### `POST /scanner/run` `[PROXY]`
 
 | Field | Value |
 |-------|-------|
 | Auth | Bearer JWT |
 | Body | `{ "criteria": object, "universe"?: string[], "limit"?: int }` |
-| Response | `ScanResult[]` |
+| Response | `ScanResponse` |
 | Notes | Forwards to arena service. Criteria is strategy-specific filter object. |
 
 ---
@@ -1147,7 +1173,7 @@ Request body:
 |-------|-------|
 | Auth | Bearer JWT |
 | Query | `?q=RELIANCE&exchange=NSE&segment=equity&limit=20` |
-| Response | `Instrument[]` |
+| Response | `InstrumentSearchResult[]` |
 
 ```json
 {
@@ -1166,7 +1192,7 @@ Request body:
 | q | string | required | ILIKE search on symbol and name columns |
 | exchange | string | optional | Filter by exchange (NSE, BSE) |
 | segment | string | optional | Filter by segment (equity, fno) |
-| limit | int | 20 | Max results |
+| limit | int | 20 | Max 50 |
 
 ---
 
@@ -1174,62 +1200,57 @@ Request body:
 
 **Prefix**: `/journal`
 
-### `GET /journal/entries` `[LIVE]`
+### `GET /journal` `[LIVE]`
 
 | Field | Value |
 |-------|-------|
 | Auth | Bearer JWT |
-| Query | `?strategy_id=uuid&from=2026-03-01&to=2026-03-06&limit=100&offset=0` |
-| Response | `JournalEntry[]` |
+| Query | `?strategy_id=uuid&order_id=uuid&tag=momentum&limit=100` |
+| Response | `JournalEntryResponse[]` |
 
 ```json
 {
   "id": "uuid",
-  "strategy_id": "uuid",
-  "symbol": "NSE:RELIANCE",
-  "side": "buy",
-  "entry_price": 2450.50,
-  "exit_price": 2465.00,
-  "quantity": 5,
-  "pnl": 72.50,
-  "fees": 12.30,
-  "entry_time": "2026-03-06T10:30:00Z",
-  "exit_time": "2026-03-06T14:15:00Z",
+  "title": "Breakout trade on RELIANCE",
+  "body": "Entered on momentum signal...",
   "tags": ["momentum", "breakout"],
-  "notes": ""
+  "sentiment": "bullish",
+  "strategy_id": "uuid",
+  "order_id": "uuid",
+  "created_at": "2026-03-06T10:30:00Z",
+  "updated_at": "2026-03-06T14:15:00Z"
 }
 ```
 
-### `GET /journal/entries/{entry_id}` `[LIVE]`
+### `POST /journal` `[LIVE]`
 
 | Field | Value |
 |-------|-------|
 | Auth | Bearer JWT |
-| Response | `JournalEntry` (detailed) |
+| Body | `{ "title": string, "body"?: string, "tags"?: string[], "sentiment"?: "bullish"|"bearish"|"neutral", "strategy_id"?: string, "order_id"?: string }` |
+| Response | `JournalEntryResponse` (201) |
 
-### `PATCH /journal/entries/{entry_id}` `[LIVE]`
-
-| Field | Value |
-|-------|-------|
-| Auth | Bearer JWT (admin, trader) |
-| Body | `{ "tags"?: string[], "notes"?: string }` |
-| Response | `JournalEntry` |
-| Notes | Only tags and notes are editable. Trade data is immutable. |
-
-### `GET /journal/summary` `[LIVE]`
+### `GET /journal/{entry_id}` `[LIVE]`
 
 | Field | Value |
 |-------|-------|
 | Auth | Bearer JWT |
-| Query | `?period=7d|30d|90d` |
-| Response | `{ "total_trades": int, "winning": int, "losing": int, "win_rate": float, "total_pnl": float, "avg_pnl": float, "best_trade": float, "worst_trade": float, "avg_holding_time_min": float }` |
+| Response | `JournalEntryResponse` |
 
-### `GET /journal/tags` `[LIVE]`
+### `PATCH /journal/{entry_id}` `[LIVE]`
 
 | Field | Value |
 |-------|-------|
 | Auth | Bearer JWT |
-| Response | `string[]` (all unique tags across journal entries) |
+| Body | Partial `{ "title"?: string, "body"?: string, "tags"?: string[], "sentiment"?: string }` |
+| Response | `JournalEntryResponse` |
+
+### `DELETE /journal/{entry_id}` `[LIVE]`
+
+| Field | Value |
+|-------|-------|
+| Auth | Bearer JWT |
+| Response | 204 No Content |
 
 ---
 
@@ -1242,8 +1263,8 @@ Request body:
 | Field | Value |
 |-------|-------|
 | Auth | Bearer JWT (admin) |
-| Query | `?action=order_placed|kill_switch_activated|strategy_updated&from=2026-03-01&to=2026-03-06&limit=100&offset=0` |
-| Response | `AuditEntry[]` |
+| Query | `?action=order_placed&username=admin&resource_type=order&search=RELIANCE&page=1&page_size=100` |
+| Response | `{ "entries": AuditEntry[], "total": int, "page": int, "page_size": int }` |
 
 ```json
 {
@@ -1257,12 +1278,23 @@ Request body:
 }
 ```
 
-### `GET /audit-log/actions` `[LIVE]`
+| Query Param | Type | Default | Notes |
+|-------------|------|---------|-------|
+| action | string | optional | Filter by action type |
+| username | string | optional | Filter by username |
+| resource_type | string | optional | Filter by resource type |
+| search | string | optional | Free-text search |
+| page | int | 1 | Pagination page |
+| page_size | int | 100 | Max 200 |
+
+### `POST /audit-log/compliance-report` `[LIVE]`
 
 | Field | Value |
 |-------|-------|
 | Auth | Bearer JWT (admin) |
-| Response | `string[]` (all unique action types) |
+| Body | Report parameters |
+| Response | `ComplianceReportResponse` |
+| Notes | Generates SEBI compliance report from audit trail |
 
 ---
 
@@ -1275,89 +1307,93 @@ Request body:
 | Field | Value |
 |-------|-------|
 | Auth | Bearer JWT |
-| Body | `{ "message": string, "session_id"?: string }` |
-| Response | SSE stream (Server-Sent Events) |
-| Content-Type | `text/event-stream` |
+| Body | `{ "message": string, "conversation_id"?: string }` |
+| Response | `ChatResponse` |
+| Notes | Processes user message, detects intent, executes tools (T1-T3 tiers) |
 
-SSE event format:
-```
-data: {"type": "token", "content": "The strategy..."}
-data: {"type": "token", "content": " performed well"}
-data: {"type": "done", "session_id": "uuid"}
-```
-
-### `GET /chat/sessions` `[LIVE]`
+### `GET /chat/history/{conversation_id}` `[LIVE]`
 
 | Field | Value |
 |-------|-------|
 | Auth | Bearer JWT |
-| Response | `ChatSession[]` |
+| Response | `ChatMessage[]` (conversation history) |
+| Notes | In-memory per process — lost on restart |
 
-### `GET /chat/sessions/{session_id}` `[LIVE]`
-
-| Field | Value |
-|-------|-------|
-| Auth | Bearer JWT |
-| Response | `{ "session_id": string, "messages": ChatMessage[], "created_at": string }` |
-
-### `DELETE /chat/sessions/{session_id}` `[LIVE]`
+### `POST /chat/confirm/{conversation_id}` `[LIVE]`
 
 | Field | Value |
 |-------|-------|
 | Auth | Bearer JWT |
-| Response | `{ "message": "Session deleted" }` |
+| Body | `{ "tool_id": string, "pin"?: string }` |
+| Response | `{ "status": string }` |
+| Notes | Confirms pending T1-T3 tool action with optional PIN |
+
+### `POST /chat/reject/{conversation_id}` `[LIVE]`
+
+| Field | Value |
+|-------|-------|
+| Auth | Bearer JWT |
+| Body | `{ "tool_id": string }` |
+| Response | `{ "status": string }` |
 
 ---
 
 ## 25. Autonomous Pipeline
 
-**Prefix**: `/autonomous` | **Tag**: `[STUB]`
+**Prefix**: `/autonomous` | **Tag**: `[LIVE]`
 
-> **All 6 endpoints return hardcoded placeholder data.** The autonomous pipeline backend logic exists (Celery tasks, ML models) but these API endpoints are not yet wired to it. They serve as a contract for future frontend integration.
+> These endpoints read from Redis and the ML pipeline. Data is populated by Celery beat tasks (daily_learning, walk_forward_validator, training_pipeline).
 
-### `GET /autonomous/status` `[STUB]`
-
-| Field | Value |
-|-------|-------|
-| Auth | Bearer JWT |
-| Response | `{ "status": "idle", "last_run": null, "next_run": null, "pipeline_version": "0.1.0" }` |
-
-### `GET /autonomous/config` `[STUB]`
+### `GET /autonomous/training-status` `[LIVE]`
 
 | Field | Value |
 |-------|-------|
 | Auth | Bearer JWT |
-| Response | `{ "enabled": false, "risk_checks_enabled": true, "max_daily_trades": 50, "confidence_threshold": 0.6 }` |
+| Response | `{ "downloads": { "status": string, "last_run": string, "symbols_count": int }, "training": { "status": string, "last_run": string, "models_trained": int }, "walk_forward": { "status": string, "last_run": string, "folds_complete": int } }` |
 
-### `PATCH /autonomous/config` `[STUB]`
+### `GET /autonomous/battle-plan` `[LIVE]`
+
+| Field | Value |
+|-------|-------|
+| Auth | Bearer JWT |
+| Response | Current allocation, regime state, and rebalance schedule |
+
+### `GET /autonomous/report-card` `[LIVE]`
+
+| Field | Value |
+|-------|-------|
+| Auth | Bearer JWT |
+| Response | Model accuracy, Sharpe ratios, PnL attribution per strategy |
+
+### `GET /autonomous/learning-log` `[LIVE]`
+
+| Field | Value |
+|-------|-------|
+| Auth | Bearer JWT |
+| Response | Recent training decisions, drift warnings, model promotions |
+
+### `GET /autonomous/models` `[LIVE]`
+
+| Field | Value |
+|-------|-------|
+| Auth | Bearer JWT |
+| Response | List of trained ML models with metadata |
+
+### `GET /autonomous/data-status` `[LIVE]`
+
+| Field | Value |
+|-------|-------|
+| Auth | Bearer JWT |
+| Response | OHLCV data coverage, gap detection, pipeline health per symbol |
+
+### `POST /autonomous/real-money/toggle` `[LIVE]`
 
 | Field | Value |
 |-------|-------|
 | Auth | Bearer JWT (admin) |
-| Body | Partial config object |
-| Response | Updated config object (hardcoded) |
-
-### `GET /autonomous/decisions` `[STUB]`
-
-| Field | Value |
-|-------|-------|
-| Auth | Bearer JWT |
-| Response | `Decision[]` (empty array) |
-
-### `GET /autonomous/decisions/{decision_id}` `[STUB]`
-
-| Field | Value |
-|-------|-------|
-| Auth | Bearer JWT |
-| Response | `Decision` (404 -- no decisions exist) |
-
-### `POST /autonomous/override` `[STUB]`
-
-| Field | Value |
-|-------|-------|
-| Auth | Bearer JWT (admin) |
-| Body | `{ "decision_id": string, "action": "approve"|"reject" }` |
-| Response | `{ "message": "Override applied" }` (hardcoded) |
+| Body | `{ "enabled": bool }` |
+| Response | `{ "status": string, "enabled": bool }` |
+| Notes | Enables/disables real money mode (default: disabled). 6 sequential safety checks run before activation. |
 
 ---
 
@@ -1369,7 +1405,7 @@ data: {"type": "done", "session_id": "uuid"}
 
 | Field | Value |
 |-------|-------|
-| Auth | Bearer JWT (admin) |
+| Auth | Bearer JWT (admin, trader) |
 | Response | Same as `GET /risk/kill-switch/status` |
 | Notes | Convenience alias for the risk kill-switch endpoint |
 
@@ -1637,11 +1673,12 @@ Use these field names when multiple aliases exist:
 |-----------|--------|-----------|
 | Tick prices | WebSocket `symbol` channel | Real-time (~50ms latency) |
 | Positions | REST `GET /trading/positions` | On-demand (reflects latest fills) |
-| PnL | REST `GET /trading/pnl` | On-demand |
+| Live PnL | REST `GET /trading/live-pnl` | On-demand (from OMS gateway) |
 | Strategy metrics | REST `GET /strategies/{id}/metrics` | On-demand (from trade journal) |
 | Kill switch | WebSocket `kill_switch` channel | Real-time |
 | Order status | WebSocket `orders` channel | Real-time |
 | Fills | WebSocket `positions` channel | Real-time |
+| ML status | REST `GET /ml/status` | Cached in Redis (refreshed per tick cycle) |
 
 ### Known Limitations
 
@@ -1650,6 +1687,15 @@ Use these field names when multiple aliases exist:
 3. **B3**: Kill switch state is ephemeral -- resets on OMS restart. Frontend should poll `GET /risk/kill-switch/status` on reconnect.
 4. **B4**: Strategy responses include redundant `id`/`strategy_id` and `params`/`parameters` pairs. Use canonical names.
 
+### Unmounted Endpoint Modules
+
+The following endpoint files exist but are NOT registered in `router.py` and are therefore unreachable:
+
+| File | Routes | Status |
+|------|--------|--------|
+| `algo_management.py` | POST/PUT/GET for algo registry | Dead code — not mounted |
+| `queries.py` | GET positions, open orders, daily PnL | Dead code — not mounted |
+
 ---
 
-*Generated from source code audit. Last updated: 2026-03-09.*
+*Verified against source code. Last updated: 2026-03-10.*
