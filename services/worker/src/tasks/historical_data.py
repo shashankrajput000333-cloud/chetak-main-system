@@ -26,7 +26,12 @@ logger = logging.getLogger(__name__)
 
 IST = timezone(timedelta(hours=5, minutes=30))
 
-MIN_BACKFILL_DATE = _date_type(2024, 1, 1)
+MIN_BACKFILL_DATES: dict[str, _date_type] = {
+    "fyers": _date_type(2024, 1, 1),
+    "zerodha": _date_type(2024, 1, 1),
+    "yahoo": _date_type(2016, 1, 1),
+}
+MIN_BACKFILL_DATE = MIN_BACKFILL_DATES["fyers"]  # backward compat
 
 
 def _get_config() -> WorkerConfig:
@@ -181,6 +186,51 @@ async def _store_candles(pool: asyncpg.Pool, symbol: str, candles: list[dict]) -
                     o = EXCLUDED.o,
                     h = GREATEST(market_data.ohlcv_1m.h, EXCLUDED.h),
                     l = LEAST(market_data.ohlcv_1m.l, EXCLUDED.l),
+                    c = EXCLUDED.c,
+                    v = EXCLUDED.v
+                """,
+                values,
+            )
+            inserted += len(batch)
+    return inserted
+
+
+async def _store_daily_candles(pool: asyncpg.Pool, symbol: str, candles: list[dict]) -> int:
+    """Upsert candles into market_data.ohlcv_daily hypertable.
+
+    DB schema: ohlcv_daily(ts, symbol, o, h, l, c, v)
+    Unique index: ON (ts, symbol)
+
+    Uses full overwrite on conflict (not GREATEST/LEAST) because Yahoo
+    Finance data is pre-adjusted (auto_adjust=True).
+    """
+    if not candles:
+        return 0
+    symbol = _normalize_symbol(symbol)
+    async with pool.acquire() as conn:
+        inserted = 0
+        for batch_start in range(0, len(candles), 500):
+            batch = candles[batch_start:batch_start + 500]
+            values = [
+                (
+                    c["ts"] if isinstance(c["ts"], datetime) else datetime.fromtimestamp(c["ts"], tz=IST),
+                    symbol,
+                    c["open"],
+                    c["high"],
+                    c["low"],
+                    c["close"],
+                    c["volume"],
+                )
+                for c in batch
+            ]
+            await conn.executemany(
+                """
+                INSERT INTO market_data.ohlcv_daily (ts, symbol, o, h, l, c, v)
+                VALUES ($1, $2, $3, $4, $5, $6, $7)
+                ON CONFLICT (ts, symbol) DO UPDATE SET
+                    o = EXCLUDED.o,
+                    h = EXCLUDED.h,
+                    l = EXCLUDED.l,
                     c = EXCLUDED.c,
                     v = EXCLUDED.v
                 """,

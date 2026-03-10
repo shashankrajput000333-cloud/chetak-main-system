@@ -1,9 +1,18 @@
-"""Autonomous pipeline dashboard API — training status, battle plan, report card, learning log."""
+"""Autonomous pipeline dashboard API — training status, battle plan, report card, learning log.
+
+Reads real data from Redis (DB 2/3/4) and TimescaleDB (ml_features schema).
+Worker Celery tasks populate these keys; endpoints degrade gracefully to empty defaults.
+"""
 from __future__ import annotations
 
-from fastapi import APIRouter
+import json
+import logging
+from datetime import UTC, datetime
+
+from fastapi import APIRouter, Request
 from pydantic import BaseModel
 
+logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
@@ -14,46 +23,151 @@ class RealMoneyToggleRequest(BaseModel):
     enabled: bool = False
 
 
+# ── Helpers ─────────────────────────────────────────────────────────
+
+
+async def _get_redis(request: Request, db: int):
+    """Get Redis connection for specified DB via app-level RedisManager."""
+    manager = getattr(request.app.state, "redis_manager", None)
+    if manager is None:
+        return None
+    try:
+        return await manager.get(db)
+    except Exception:
+        logger.warning("Redis DB %d unavailable", db, exc_info=True)
+        return None
+
+
+def _get_pool(request: Request):
+    """Resolve the asyncpg pool via the application-level Database singleton."""
+    from .... import main as main_module
+
+    db_inst = getattr(main_module, "db", None)
+    if db_inst is None:
+        return None
+    pool = getattr(db_inst, "_pool", None)
+    return pool
+
+
 # ── Endpoints ───────────────────────────────────────────────────────
 
 
 @router.get("/training-status")
-async def training_status() -> dict:
+async def training_status(request: Request) -> dict:
     """Current status of the autonomous training pipeline stages."""
+    redis3 = await _get_redis(request, 3)
+
+    # -- Downloads section (Redis DB 3 hash) --
+    downloads = {"status": "idle", "last_run": None, "symbols_count": 0}
+    if redis3 is not None:
+        try:
+            dl_data = await redis3.hgetall("autonomous:download:status")
+            if dl_data:
+                downloads = {
+                    "status": dl_data.get("status", "idle"),
+                    "last_run": dl_data.get("last_run"),
+                    "symbols_count": int(dl_data.get("completed", 0)),
+                }
+        except Exception:
+            logger.warning("Failed to read download status from Redis", exc_info=True)
+
+    # -- Training section (Redis DB 3 hash) --
+    training = {"status": "idle", "last_run": None, "models_trained": 0}
+    if redis3 is not None:
+        try:
+            tr_data = await redis3.hgetall("autonomous:training:status")
+            if tr_data:
+                training = {
+                    "status": tr_data.get("status", "idle"),
+                    "last_run": tr_data.get("last_run"),
+                    "models_trained": int(tr_data.get("trained", 0)),
+                }
+        except Exception:
+            logger.warning("Failed to read training status from Redis", exc_info=True)
+
+    # -- Walk-forward section (Redis DB 3 hash) --
+    walk_forward = {"status": "idle", "last_run": None, "folds_complete": 0}
+    if redis3 is not None:
+        try:
+            wf_data = await redis3.hgetall("autonomous:walkforward:results")
+            if wf_data:
+                walk_forward = {
+                    "status": "complete" if wf_data else "idle",
+                    "last_run": wf_data.get("last_run"),
+                    "folds_complete": len(
+                        [k for k in wf_data if k not in ("last_run", "status")]
+                    ),
+                }
+        except Exception:
+            logger.warning("Failed to read walk-forward results from Redis", exc_info=True)
+
+    # -- Features section (DB model count) --
+    features = {"status": "idle", "last_run": None, "feature_count": 42}
+    pool = _get_pool(request)
+    if pool is not None:
+        try:
+            row = await pool.fetchrow(
+                "SELECT COUNT(*) AS cnt, MAX(created_at) AS last_run "
+                "FROM ml_features.models"
+            )
+            if row and row["cnt"] > 0:
+                features = {
+                    "status": "complete",
+                    "last_run": row["last_run"].isoformat() if row["last_run"] else None,
+                    "feature_count": 42,  # fixed: EnhancedFeatureEngineer produces 42 features
+                }
+        except Exception:
+            logger.warning("Failed to read model count from DB", exc_info=True)
+
     return {
-        "downloads": {
-            "status": "idle",
-            "last_run": None,
-            "symbols_count": 0,
-        },
-        "features": {
-            "status": "idle",
-            "last_run": None,
-            "feature_count": 0,
-        },
-        "training": {
-            "status": "idle",
-            "last_run": None,
-            "models_trained": 0,
-        },
-        "walk_forward": {
-            "status": "idle",
-            "last_run": None,
-            "folds_complete": 0,
-        },
+        "downloads": downloads,
+        "features": features,
+        "training": training,
+        "walk_forward": walk_forward,
     }
 
 
 @router.get("/battle-plan")
-async def battle_plan() -> dict:
+async def battle_plan(request: Request) -> dict:
     """Today's battle plan — regime, allocations, meta-labeler, sizing."""
+    # -- Regime from Redis DB 4 --
+    regime = {"current": "unknown", "confidence": 0.0, "updated_at": None}
+    redis4 = await _get_redis(request, 4)
+    if redis4 is not None:
+        try:
+            raw = await redis4.get("ml:hmm:regime:state")
+            if raw:
+                state = json.loads(raw)
+                regime = {
+                    "current": state.get("label", "unknown"),
+                    "confidence": float(state.get("probability", 0.0)),
+                    "updated_at": state.get("updated_at"),
+                }
+        except Exception:
+            logger.warning("Failed to read regime state from Redis", exc_info=True)
+
+    # -- Allocations from Redis DB 3 (autopilot snapshot) --
+    allocations: list[dict] = []
+    redis3 = await _get_redis(request, 3)
+    if redis3 is not None:
+        try:
+            date_str = datetime.now(UTC).strftime("%Y-%m-%d")
+            raw = await redis3.get(f"autopilot:snapshot:{date_str}")
+            if raw:
+                entries = json.loads(raw)
+                for e in entries:
+                    allocations.append({
+                        "strategy_type": e.get("strategy_type", ""),
+                        "symbol": e.get("symbol", ""),
+                        "allocation": e.get("allocation", 0.0),
+                        "active": e.get("active", False),
+                    })
+        except Exception:
+            logger.warning("Failed to read autopilot snapshot from Redis", exc_info=True)
+
     return {
-        "regime": {
-            "current": "unknown",
-            "confidence": 0.0,
-            "updated_at": None,
-        },
-        "allocations": [],
+        "regime": regime,
+        "allocations": allocations,
         "meta_labeler": {
             "accuracy": 0.0,
             "total_predictions": 0,
@@ -68,34 +182,249 @@ async def battle_plan() -> dict:
 
 
 @router.get("/report-card")
-async def report_card() -> dict:
+async def report_card(request: Request) -> dict:
     """Performance report card — PnL, accuracy, strategy performance, regime heatmap."""
+    accuracy_timeline: list[dict] = []
+    strategy_performance: list[dict] = []
+
+    # -- Accuracy timeline from DB (last 30 days) --
+    pool = _get_pool(request)
+    if pool is not None:
+        try:
+            rows = await pool.fetch(
+                "SELECT date, accuracy, total_trades, winning_trades, "
+                "       model_degraded, sharpe_estimate "
+                "FROM ml_features.learning_log "
+                "ORDER BY date DESC LIMIT 30"
+            )
+            for row in rows:
+                accuracy_timeline.append({
+                    "date": row["date"].isoformat() if row["date"] else None,
+                    "accuracy": float(row["accuracy"]) if row["accuracy"] is not None else 0.0,
+                    "total_trades": row["total_trades"] or 0,
+                    "winning_trades": row["winning_trades"] or 0,
+                    "model_degraded": row["model_degraded"] or False,
+                    "sharpe_estimate": float(row["sharpe_estimate"]) if row["sharpe_estimate"] is not None else 0.0,
+                })
+        except Exception:
+            logger.warning("Failed to read learning_log from DB", exc_info=True)
+
+    # -- Strategy performance from Redis DB 2 (perf:* keys) --
+    redis2 = await _get_redis(request, 2)
+    if redis2 is not None:
+        try:
+            cursor = b"0"
+            while True:
+                cursor, keys = await redis2.scan(cursor, match="perf:*:daily_returns", count=100)
+                for key in keys:
+                    # key format: perf:<strategy_id>:daily_returns
+                    parts = key.split(":")
+                    if len(parts) >= 3:
+                        strategy_id = parts[1]
+                        raw = await redis2.get(key)
+                        if raw:
+                            try:
+                                returns = json.loads(raw)
+                                total_pnl = sum(returns) if isinstance(returns, list) else 0.0
+                                strategy_performance.append({
+                                    "strategy_id": strategy_id,
+                                    "total_pnl": round(total_pnl, 2),
+                                    "days_traded": len(returns) if isinstance(returns, list) else 0,
+                                })
+                            except (json.JSONDecodeError, TypeError):
+                                pass
+                if cursor == b"0" or cursor == 0:
+                    break
+        except Exception:
+            logger.warning("Failed to read perf keys from Redis", exc_info=True)
+
     return {
         "daily_pnl": [],
-        "accuracy_timeline": [],
-        "strategy_performance": [],
+        "accuracy_timeline": accuracy_timeline,
+        "strategy_performance": strategy_performance,
         "regime_heatmap": [],
     }
 
 
 @router.get("/learning-log")
-async def learning_log() -> dict:
+async def learning_log(request: Request) -> dict:
     """Learning log — entries, insights, model history, corrections."""
+    entries: list[dict] = []
+    insights: list[dict] = []
+    model_history: list[dict] = []
+
+    pool = _get_pool(request)
+    if pool is not None:
+        # -- Learning log entries (last 30) --
+        try:
+            rows = await pool.fetch(
+                "SELECT date, accuracy, profit_factor, sharpe_estimate, "
+                "       total_trades, winning_trades, model_degraded, "
+                "       retrain_triggered, insights, adjustments, created_at "
+                "FROM ml_features.learning_log "
+                "ORDER BY date DESC LIMIT 30"
+            )
+            for row in rows:
+                entry = {
+                    "date": row["date"].isoformat() if row["date"] else None,
+                    "accuracy": float(row["accuracy"]) if row["accuracy"] is not None else 0.0,
+                    "profit_factor": float(row["profit_factor"]) if row["profit_factor"] is not None else 0.0,
+                    "sharpe_estimate": float(row["sharpe_estimate"]) if row["sharpe_estimate"] is not None else 0.0,
+                    "total_trades": row["total_trades"] or 0,
+                    "winning_trades": row["winning_trades"] or 0,
+                    "model_degraded": row["model_degraded"] or False,
+                    "retrain_triggered": row["retrain_triggered"] or False,
+                }
+                entries.append(entry)
+
+                # Extract insights from JSONB
+                row_insights = row["insights"]
+                if row_insights:
+                    if isinstance(row_insights, str):
+                        row_insights = json.loads(row_insights)
+                    if isinstance(row_insights, list):
+                        for ins in row_insights:
+                            insights.append({
+                                "date": entry["date"],
+                                "insight": ins if isinstance(ins, str) else json.dumps(ins),
+                            })
+                    elif isinstance(row_insights, dict):
+                        insights.append({
+                            "date": entry["date"],
+                            "insight": json.dumps(row_insights),
+                        })
+        except Exception:
+            logger.warning("Failed to read learning_log from DB", exc_info=True)
+
+        # -- Model history (last 10 models) --
+        try:
+            rows = await pool.fetch(
+                "SELECT symbol, model_type, model_version, cv_accuracy, "
+                "       cv_log_loss, cv_brier_score, train_samples, "
+                "       training_time_sec, status, created_at "
+                "FROM ml_features.models "
+                "ORDER BY created_at DESC LIMIT 10"
+            )
+            for row in rows:
+                model_history.append({
+                    "symbol": row["symbol"],
+                    "model_type": row["model_type"],
+                    "model_version": row["model_version"],
+                    "cv_accuracy": float(row["cv_accuracy"]) if row["cv_accuracy"] is not None else None,
+                    "cv_log_loss": float(row["cv_log_loss"]) if row["cv_log_loss"] is not None else None,
+                    "cv_brier_score": float(row["cv_brier_score"]) if row["cv_brier_score"] is not None else None,
+                    "train_samples": row["train_samples"],
+                    "training_time_sec": float(row["training_time_sec"]) if row["training_time_sec"] is not None else None,
+                    "status": row["status"],
+                    "created_at": row["created_at"].isoformat() if row["created_at"] else None,
+                })
+        except Exception:
+            logger.warning("Failed to read models from DB", exc_info=True)
+
     return {
-        "entries": [],
-        "insights": [],
-        "model_history": [],
+        "entries": entries,
+        "insights": insights,
+        "model_history": model_history,
         "corrections": [],
     }
 
 
 @router.get("/models")
-async def models_list() -> dict:
+async def models_list(request: Request) -> dict:
     """List all trained models."""
-    return {"models": []}
+    models: list[dict] = []
+
+    # -- DB models (authoritative) --
+    pool = _get_pool(request)
+    if pool is not None:
+        try:
+            rows = await pool.fetch(
+                "SELECT symbol, model_type, model_version, cv_accuracy, "
+                "       cv_log_loss, cv_brier_score, feature_importance, "
+                "       hyperparams, train_samples, training_time_sec, "
+                "       status, created_at "
+                "FROM ml_features.models "
+                "ORDER BY created_at DESC LIMIT 50"
+            )
+            for row in rows:
+                fi = row["feature_importance"]
+                if isinstance(fi, str):
+                    fi = json.loads(fi)
+                hp = row["hyperparams"]
+                if isinstance(hp, str):
+                    hp = json.loads(hp)
+
+                models.append({
+                    "symbol": row["symbol"],
+                    "model_type": row["model_type"],
+                    "model_version": row["model_version"],
+                    "cv_accuracy": float(row["cv_accuracy"]) if row["cv_accuracy"] is not None else None,
+                    "cv_log_loss": float(row["cv_log_loss"]) if row["cv_log_loss"] is not None else None,
+                    "cv_brier_score": float(row["cv_brier_score"]) if row["cv_brier_score"] is not None else None,
+                    "feature_importance": fi,
+                    "hyperparams": hp,
+                    "train_samples": row["train_samples"],
+                    "training_time_sec": float(row["training_time_sec"]) if row["training_time_sec"] is not None else None,
+                    "status": row["status"],
+                    "created_at": row["created_at"].isoformat() if row["created_at"] else None,
+                })
+        except Exception:
+            logger.warning("Failed to read models from DB", exc_info=True)
+
+    # -- Enrich with live status from Redis DB 4 --
+    redis4 = await _get_redis(request, 4)
+    if redis4 is not None:
+        try:
+            live_meta: dict[str, dict] = {}
+            keys = await redis4.keys("ml:model:*:meta")
+            for key in keys:
+                raw = await redis4.get(key)
+                if raw:
+                    data = json.loads(raw)
+                    symbol = data.get("symbol", "")
+                    live_meta[symbol] = data
+
+            for model in models:
+                meta = live_meta.get(model["symbol"])
+                if meta:
+                    model["live_accuracy"] = meta.get("accuracy_pct")
+                    model["prediction_count"] = meta.get("prediction_count", 0)
+                    model["champion_model"] = meta.get("champion_model")
+        except Exception:
+            logger.warning("Failed to enrich models from Redis", exc_info=True)
+
+    return {"models": models}
 
 
 @router.post("/real-money/toggle")
-async def real_money_toggle(body: RealMoneyToggleRequest) -> dict:
+async def real_money_toggle(body: RealMoneyToggleRequest, request: Request) -> dict:
     """Toggle real money mode on/off."""
-    return {"enabled": body.enabled, "status": "updated"}
+    redis3 = await _get_redis(request, 3)
+    if redis3 is not None:
+        try:
+            await redis3.hset(
+                "autopilot:config",
+                "real_money_enabled",
+                str(body.enabled),
+            )
+            await redis3.hset(
+                "autopilot:config",
+                "real_money_toggled_at",
+                datetime.now(UTC).isoformat(),
+            )
+        except Exception:
+            logger.warning("Failed to write autopilot config to Redis", exc_info=True)
+
+    # Read back current config
+    config: dict = {}
+    if redis3 is not None:
+        try:
+            config = await redis3.hgetall("autopilot:config")
+        except Exception:
+            pass
+
+    return {
+        "enabled": body.enabled,
+        "status": "updated",
+        "config": config,
+    }

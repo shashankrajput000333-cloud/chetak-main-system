@@ -220,7 +220,7 @@ app.conf.update(
             "task": "worker.train_models_batch",
             "schedule": crontab(hour=16, minute=0),
             "kwargs": {"lookback_days": 90},
-            "options": {"queue": "ml"},
+            "options": {"queue": "ml_training"},
         },
 
         # ── Daily Narrative Report ─────────────────────────────────────────
@@ -252,7 +252,7 @@ app.conf.update(
         "bulk-historical-download": {
             "task": "worker.bulk_historical_download",
             "schedule": crontab(hour=22, minute=0),
-            "kwargs": {"days": 180, "broker": "fyers"},
+            "kwargs": {"years": 1, "source": "yahoo"},
             "options": {"queue": "data"},
         },
         "train-autonomous-pipeline": {
@@ -297,8 +297,8 @@ app.conf.update(
         "worker.apply_corporate_actions": {"queue": "data"},
         "worker.reconcile_candles": {"queue": "data"},
         "worker.reconcile_intraday": {"queue": "data"},
-        "worker.train_model": {"queue": "ml"},
-        "worker.train_models_batch": {"queue": "ml"},
+        "worker.train_model": {"queue": "ml_training"},
+        "worker.train_models_batch": {"queue": "ml_training"},
         "worker.run_walk_forward": {"queue": "data"},
         "worker.send_telegram": {"queue": "notifications"},
         "worker.send_email": {"queue": "notifications"},

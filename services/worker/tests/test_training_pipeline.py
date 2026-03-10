@@ -222,11 +222,14 @@ def test_scoring_integration() -> None:
 
 
 @pytest.mark.asyncio()
-async def test_model_saved_to_redis(mock_asyncpg: tuple) -> None:
-    """When model trained, Redis.set() is called for model persistence."""
+async def test_model_published_via_publisher(mock_asyncpg: tuple) -> None:
+    """When model trained, ModelPublisher.publish_model() is called."""
     from src.ml.training_pipeline import TrainingConfig, TrainingPipeline
 
-    mock_redis = AsyncMock()
+    mock_publisher = MagicMock()
+    mock_publisher.connect = AsyncMock()
+    mock_publisher.close = AsyncMock()
+    mock_publisher.publish_model = AsyncMock(return_value="ml:model:test:champion")
 
     config = TrainingConfig(
         symbol="NSE:TCS",
@@ -239,16 +242,14 @@ async def test_model_saved_to_redis(mock_asyncpg: tuple) -> None:
 
     fake_trainer = _make_fake_trainer("fake_model")
 
-    # Stub joblib to avoid serialization issues
-    fake_joblib = MagicMock()
-    fake_joblib.dump = MagicMock()
-
     with (
         patch("src.ml.model_registry.get_trainer", return_value=fake_trainer),
-        patch.dict(sys.modules, {"joblib": fake_joblib}),
+        patch("src.ml.model_publisher.ModelPublisher", return_value=mock_publisher),
     ):
         pipeline = TrainingPipeline()
-        result = await pipeline.run(config, db_url="postgresql://fake/db", redis=mock_redis)
+        result = await pipeline.run(config, db_url="postgresql://fake/db")
 
     assert result.best_model_type == "fake_model"
-    assert mock_redis.set.await_count >= 2  # model bytes + latest version key
+    mock_publisher.publish_model.assert_awaited_once()
+    call_kwargs = mock_publisher.publish_model.call_args
+    assert call_kwargs.kwargs["model_type"] == "fake_model_signal_nse:tcs"

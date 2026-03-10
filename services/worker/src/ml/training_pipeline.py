@@ -1,10 +1,13 @@
 """TrainingPipeline — orchestrates end-to-end ML model training.
 
 Load candles from DB → compute 42 features → triple barrier labels →
-train models via cross-validation → score → select best → store to Redis.
+train models via cross-validation → score → select best → publish via ModelPublisher.
 
 Wires together dormant components: EnhancedFeatureEngineer, TripleBarrierLabeler,
 BayesianHyperOptimizer, PurgedTimeSeriesCV, compute_all_scores, model_registry.
+
+Model publishing uses ModelPublisher (key pattern ``ml:model:{type}:{role}``)
+for compatibility with ModelServer in Pod 6 (strategy engine).
 
 QCLAW: Q-Worker layer (async DB access, Redis storage).
 """
@@ -260,14 +263,44 @@ class TrainingPipeline:
                             importance[name] = float(imp[idx])
                 best_importance = importance
 
-        # 8. Save model to Redis
-        if redis is not None and best_model is not None:
-            await self._save_model_to_redis(
-                redis, config.symbol, best_model, version,
-            )
-
+        # 8. Publish model via ModelPublisher (compatible with ModelServer)
         elapsed = time.monotonic() - t0
         n_test = len(X) // config.n_folds if config.n_folds > 0 else 0
+
+        result_metadata = {
+            "symbol": config.symbol,
+            "version": version,
+            "best_model_type": best_model_type,
+            "cv_log_loss": best_log_loss if best_log_loss != float("inf") else 0.0,
+            "cv_brier_score": best_brier,
+            "cv_accuracy": best_accuracy,
+            "train_samples": len(X) - n_test,
+            "test_samples": n_test,
+        }
+
+        if best_model is not None:
+            try:
+                await self._publish_model(
+                    best_model, config, result_metadata, redis=redis,
+                )
+            except Exception:
+                logger.exception("Failed to publish model for %s", config.symbol)
+
+        # 9. Persist training artifacts to DB (non-fatal)
+        try:
+            await self._persist_model_record(
+                db_url,
+                config.symbol,
+                best_model_type,
+                version,
+                result_metadata,
+                best_params,
+                best_importance,
+                len(X) - n_test,
+                elapsed,
+            )
+        except Exception:
+            logger.warning("Failed to persist model record for %s", config.symbol)
 
         return TrainingResult(
             symbol=config.symbol,
@@ -284,21 +317,40 @@ class TrainingPipeline:
         )
 
     async def _load_candles(
-        self, db_url: str, symbol: str, lookback_days: int,
+        self,
+        db_url: str,
+        symbol: str,
+        lookback_days: int,
+        use_daily: bool = False,
     ) -> list[dict[str, Any]]:
-        """Load OHLCV candles from TimescaleDB via asyncpg."""
+        """Load OHLCV candles from TimescaleDB via asyncpg.
+
+        Parameters
+        ----------
+        db_url:
+            asyncpg connection string.
+        symbol:
+            Trading symbol (e.g. ``NSE:RELIANCE``).
+        lookback_days:
+            Number of days to look back.
+        use_daily:
+            If True, load from ``ohlcv_daily`` table (for long-horizon data
+            such as Yahoo-sourced 10-year data). Otherwise uses ``ohlcv_1m``.
+        """
         import asyncpg
 
         since = datetime.now(tz=UTC) - timedelta(days=lookback_days)
+        table = "market_data.ohlcv_daily" if use_daily else "market_data.ohlcv_1m"
 
         conn = await asyncpg.connect(db_url)
         try:
             rows = await conn.fetch(
-                """
-                SELECT timestamp, open, high, low, close, volume
-                FROM market_data.ohlcv_1m
-                WHERE symbol = $1 AND timestamp >= $2
-                ORDER BY timestamp ASC
+                f"""
+                SELECT ts AS timestamp,
+                       o AS open, h AS high, l AS low, c AS close, v AS volume
+                FROM {table}
+                WHERE symbol = $1 AND ts >= $2
+                ORDER BY ts ASC
                 """,
                 symbol,
                 since,
@@ -335,21 +387,94 @@ class TrainingPipeline:
             out[i] = atr_val
         return out
 
-    @staticmethod
-    async def _save_model_to_redis(
-        redis: Any,
-        symbol: str,
+    async def _publish_model(
+        self,
         model: Any,
+        config: TrainingConfig,
+        result_metadata: dict[str, Any],
+        redis: Any | None = None,
+    ) -> str:
+        """Publish model via ModelPublisher (compatible key format for ModelServer).
+
+        Key pattern: ``ml:model:{model_type}:{role}`` where role is
+        ``champion`` (no existing model) or ``challenger`` (champion exists).
+        """
+        from .model_publisher import ModelPublisher
+
+        publisher = ModelPublisher()
+        await publisher.connect()
+        try:
+            # Derive model_type from the best model type + symbol
+            best_type = result_metadata.get("best_model_type", config.model_types[0])
+            model_type = f"{best_type}_signal_{config.symbol.lower()}"
+
+            # Check if champion already exists — if yes, publish as challenger
+            role = "champion"
+            if redis is not None:
+                try:
+                    existing = await redis.get(f"ml:model:{model_type}:champion")
+                    if existing is not None:
+                        role = "challenger"
+                except Exception:
+                    logger.debug("Could not check existing champion, defaulting to champion role")
+
+            key = await publisher.publish_model(
+                model_type=model_type,
+                model=model,
+                metadata=result_metadata,
+                role=role,
+            )
+            logger.info(
+                "Published model %s as %s (key=%s)", model_type, role, key,
+            )
+            return key
+        finally:
+            await publisher.close()
+
+    async def _persist_model_record(
+        self,
+        db_url: str,
+        symbol: str,
+        model_type: str,
         version: str,
+        metrics: dict[str, Any],
+        hyperparams: dict[str, Any],
+        feature_importance: dict[str, float],
+        train_samples: int,
+        training_time_sec: float,
     ) -> None:
-        """Serialize model with joblib and store in Redis."""
-        import io
+        """Write model metadata to ml_features.models table (non-fatal).
 
-        import joblib
+        Inserts a summary record with CV metrics, hyperparameters, and
+        feature importance. Uses ``ON CONFLICT DO NOTHING`` for idempotency.
+        """
+        import asyncpg
+        import orjson
 
-        buf = io.BytesIO()
-        joblib.dump(model, buf)
-        key = f"ml:model:{symbol}:{version}"
-        await redis.set(key, buf.getvalue())
-        await redis.set(f"ml:model:{symbol}:latest", version)
-        logger.info("Saved model %s to Redis key %s", version, key)
+        conn = await asyncpg.connect(db_url)
+        try:
+            await conn.execute(
+                """
+                INSERT INTO ml_features.models (
+                    symbol, model_type, model_version,
+                    cv_log_loss, cv_brier_score, cv_accuracy,
+                    feature_importance, hyperparams,
+                    train_samples, training_time_sec, status
+                ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+                ON CONFLICT (model_version) DO NOTHING
+                """,
+                symbol,
+                model_type,
+                version,
+                metrics.get("cv_log_loss", 0.0),
+                metrics.get("cv_brier_score", 0.0),
+                metrics.get("cv_accuracy", 0.0),
+                orjson.dumps(feature_importance).decode(),
+                orjson.dumps(hyperparams).decode(),
+                train_samples,
+                training_time_sec,
+                "active",
+            )
+            logger.info("Persisted model record: %s version=%s", symbol, version)
+        finally:
+            await conn.close()

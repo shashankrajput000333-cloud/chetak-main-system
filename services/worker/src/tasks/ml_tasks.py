@@ -138,11 +138,35 @@ def _select_best_model(
 
 
 async def _async_train_model(symbol: str, lookback_days: int) -> dict:
-    """Async wrapper for ModelTrainer.train()."""
-    from ..ml.model_trainer import ModelTrainer
+    """Train model using the advanced TrainingPipeline.
 
-    trainer = ModelTrainer()
-    return await trainer.train(symbol=symbol, lookback_days=lookback_days)
+    Uses EnhancedFeatureEngineer (42 features), TripleBarrierLabeler,
+    PurgedTimeSeriesCV, multi-model registry, and publishes via
+    ModelPublisher (compatible with ModelServer champion/challenger).
+    """
+    from ..config import WorkerConfig
+    from ..ml.training_pipeline import TrainingConfig, TrainingPipeline
+
+    config = WorkerConfig()
+    # asyncpg requires postgresql:// scheme, not postgresql+asyncpg://
+    db_url = config.database_url.replace("postgresql+asyncpg://", "postgresql://")
+
+    pipeline = TrainingPipeline()
+    training_config = TrainingConfig(
+        symbol=symbol,
+        lookback_days=lookback_days,
+    )
+    result = await pipeline.run(training_config, db_url=db_url)
+
+    return {
+        "symbol": result.symbol,
+        "status": "published" if result.best_model_type != "none" else "skipped",
+        "model_type": result.best_model_type,
+        "cv_log_loss": result.cv_log_loss,
+        "cv_accuracy": result.cv_accuracy,
+        "train_samples": result.train_samples,
+        "version": result.model_version,
+    }
 
 
 @app.task(name="worker.train_model", bind=True, max_retries=2, default_retry_delay=300)

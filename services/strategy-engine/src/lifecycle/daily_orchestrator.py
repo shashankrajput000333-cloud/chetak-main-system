@@ -117,6 +117,13 @@ class DailyOrchestrator:
         self._phase = _current_phase()
         logger.info("Daily orchestrator started — current phase: %s", self._phase.value)
 
+        # Run the current phase handler on startup so that mid-phase restarts
+        # still execute setup logic (e.g. pre_market halt clearing).
+        try:
+            await self._on_phase_change(self._phase)
+        except Exception:
+            logger.exception("Error running startup phase handler: %s", self._phase.value)
+
         while not self._cancel_event.is_set():
             new_phase = _current_phase()
 
@@ -431,6 +438,48 @@ class DailyOrchestrator:
             if engine._strategy_states.get(sid) != StrategyState.ACTIVE:
                 engine._strategy_states[sid] = StrategyState.ACTIVE
                 logger.info("Activated strategy: %s", sid)
+
+        # 1b. Clear pre-market health monitor halts (deadlock prevention).
+        #     Health monitor halts strategies when no valid ticks flow during
+        #     pre-market (bid>ask rejection).  Tick evaluation skips halted
+        #     strategies, so heartbeat() never fires and recovery never
+        #     triggers.  We break this deadlock here at market open.
+        try:
+            _SAFE_HALT_REASONS = {"system:shutdown", "eod", "system:post_market", ""}
+
+            def _is_safe_halt(reason: str) -> bool:
+                if reason in _SAFE_HALT_REASONS:
+                    return True
+                if reason.startswith("Health monitor:"):
+                    return True
+                return False
+
+            if engine.kill_switch.is_engine_halted():
+                reason = engine.kill_switch.halt_reason
+                if _is_safe_halt(reason):
+                    engine.kill_switch.resume_engine()
+                    logger.info("MARKET OPEN: Engine kill switch auto-cleared (reason=%s)", reason)
+
+            for sid in list(engine.kill_switch.halted_strategies):
+                strat_reason = engine.kill_switch.strategy_halt_reason(sid)
+                if _is_safe_halt(strat_reason):
+                    engine.kill_switch.resume_strategy(sid)
+                    logger.info("MARKET OPEN: Strategy %s kill switch auto-cleared (reason=%s)", sid, strat_reason)
+        except Exception:
+            logger.exception("MARKET OPEN: Failed to clear kill switch halts")
+
+        # 1c. Reset health monitor levels AND refresh heartbeats so the
+        #     monitor doesn't immediately re-halt strategies.
+        try:
+            if hasattr(engine, '_health_monitor'):
+                engine._health_monitor.reset_daily()
+                # Refresh heartbeats for all strategies so the 30s timeout
+                # doesn't fire before the first tick arrives.
+                for sid in list(engine._strategies):
+                    engine._health_monitor.heartbeat(sid)
+                logger.info("MARKET OPEN: Health monitor reset + heartbeats refreshed")
+        except Exception:
+            logger.exception("MARKET OPEN: Failed to reset health monitor")
 
         # 2. Fresh heartbeat for dead man switch
         engine.kill_switch.heartbeat()

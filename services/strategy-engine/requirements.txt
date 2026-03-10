@@ -24,6 +24,10 @@ numba>=0.60.0,<0.61
 xgboost==2.0.0
 lightgbm==4.0.0
 
+# ── ML feature engineering (training-serving parity with Pod 7) ──
+pandas>=2.2.2,<3
+pandas-ta>=0.3.14b0
+
 # ── Monitoring ───────────────────────────────────────────────────
 prometheus-client==0.21.0
 

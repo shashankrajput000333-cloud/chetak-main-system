@@ -4,6 +4,10 @@ Uses the ModelServer to score each tick and generates signals when the
 ML confidence exceeds the threshold.  No rule-based conditions -- the
 model output is the sole decision driver.
 
+Feature computation uses ``LiveFeatureComputer`` (42 pandas-ta features)
+to match the training pipeline's ``EnhancedFeatureEngineer``.  This
+ensures training-serving parity: same features, same order, same count.
+
 Parameters:
   * ``confidence_threshold``: Minimum ML confidence to act (default 0.6)
   * ``model_name``: Which model to use (default "xgboost_signal")
@@ -11,26 +15,28 @@ Parameters:
 
 from __future__ import annotations
 
-from ..ml.feature_computer import FeatureComputer
+from ..ml.enhanced_feature_computer import LiveFeatureComputer
 from ..ml.model_server import ModelServer
 from ..ml.signal_scorer import SignalScorer
 from ..models import NormalizedTick, Signal, SignalType, StrategyConfig
-from ..signal_pipeline.indicator_engine import IndicatorEngine
 from .base import BaseStrategy
 
 
 class MLSignalStrategy(BaseStrategy):
-    """Pure ML-based strategy using trained models."""
+    """Pure ML-based strategy using trained models.
+
+    Uses ``LiveFeatureComputer`` for 42-feature vectors that match
+    the training pipeline (EnhancedFeatureEngineer).
+    """
 
     name = "ml_signal"
-    version = "1.0.0"
+    version = "2.0.0"
     # Declares dependency keys that engine.deploy_strategy() will inject
     required_deps: tuple[str, ...] = ("model_server",)
 
     def __init__(self, model_server: ModelServer | None = None) -> None:
         super().__init__()
-        self._indicator_engine = IndicatorEngine()
-        self._feature_computer = FeatureComputer()
+        self._feature_computer = LiveFeatureComputer()
         self._model_server = model_server or ModelServer()
         self._signal_scorer = SignalScorer()
         self._confidence_threshold: float = 0.6
@@ -48,13 +54,11 @@ class MLSignalStrategy(BaseStrategy):
         if not self._model_server.has_models:
             return None
 
-        # Use shared indicators from engine, else compute locally
-        indicators = self._indicator_state or self._indicator_engine.on_tick(tick)
-        if not indicators:
-            return None
+        # Feed tick to rolling candle buffer (closes candle on minute boundary)
+        self._feature_computer.update(tick)
 
-        # Compute feature vector
-        features = self._feature_computer.compute(indicators, tick.price)
+        # Get cached 42-feature vector (recomputed only on candle close)
+        features = self._feature_computer.get_features(tick.symbol)
         if features is None:
             return None
 
@@ -90,4 +94,4 @@ class MLSignalStrategy(BaseStrategy):
         )
 
     def on_stop(self) -> None:
-        pass
+        self._feature_computer.reset()

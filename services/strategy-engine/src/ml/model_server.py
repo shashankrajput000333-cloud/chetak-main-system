@@ -91,15 +91,50 @@ class ModelServer:
         if self._redis:
             await self._redis.aclose()
 
+    async def discover_model_types(self) -> list[str]:
+        """SCAN Redis for ``ml:model:*:champion`` keys to discover available models.
+
+        Returns a list of model_type strings extracted from matching keys.
+        Falls back to the statically configured ``_model_types`` if Redis is
+        unavailable or no keys are found.
+        """
+        if self._redis is None:
+            return list(self._model_types)
+
+        discovered: list[str] = []
+        try:
+            async for key in self._redis.scan_iter(match="ml:model:*:champion"):
+                # key = b"ml:model:lightgbm_signal_reliance:champion"
+                key_str = key.decode() if isinstance(key, bytes) else key
+                parts = key_str.split(":")
+                if len(parts) >= 4:
+                    discovered.append(parts[2])  # model_type
+        except Exception:
+            logger.warning("Redis SCAN for model discovery failed, using defaults")
+
+        return discovered or list(self._model_types)
+
     async def load_models(self) -> None:
-        """Load all available models from Redis DB 4."""
+        """Load all available models from Redis DB 4.
+
+        When ``_model_types`` is the default (hardcoded), automatically
+        discovers available model types via Redis SCAN before loading.
+        """
         if self._redis is None:
             await self.connect()
 
         if self._redis is None:
             raise RuntimeError("ModelServer: Redis connection failed")
 
-        for model_type in self._model_types:
+        # Dynamic discovery: if using defaults, scan for actual models
+        model_types = list(self._model_types)
+        if model_types == list(_DEFAULT_MODEL_TYPES):
+            discovered = await self.discover_model_types()
+            if discovered:
+                model_types = discovered
+                logger.info("Discovered %d model types: %s", len(discovered), discovered)
+
+        for model_type in model_types:
             try:
                 key = f"ml:model:{model_type}:champion"
                 data = await self._redis.get(key)
@@ -130,6 +165,58 @@ class ModelServer:
             except Exception:
                 logger.exception("Failed to load model: %s", model_type)
                 ML_MODEL_LOADED.labels(model_name=model_type).set(0)
+
+        # Also load challenger models for shadow evaluation
+        await self.load_challengers()
+
+    async def load_challengers(self) -> None:
+        """Load challenger models from Redis DB 4.
+
+        Scans for ``ml:model:*:challenger`` keys and populates the
+        ``_challengers`` dict for shadow inference via
+        :meth:`predict_with_challenger`.
+        """
+        if self._redis is None:
+            return
+
+        loaded = 0
+        try:
+            async for key in self._redis.scan_iter(match="ml:model:*:challenger"):
+                key_str = key.decode() if isinstance(key, bytes) else key
+                parts = key_str.split(":")
+                if len(parts) < 4:
+                    continue
+                model_type = parts[2]
+                try:
+                    data = await self._redis.get(key)
+                    if data is None:
+                        continue
+                    meta_key = f"ml:model:{model_type}:meta"
+                    meta_raw = await self._redis.get(meta_key)
+                    version_str = "unknown"
+                    fmt = ""
+                    if meta_raw:
+                        import orjson
+
+                        meta = orjson.loads(meta_raw)
+                        version_str = meta.get("version", "unknown")
+                        fmt = meta.get("serialization_format", "")
+
+                    model = self._deserialize(data, fmt)
+                    if model is not None:
+                        self._challengers[model_type] = model
+                        self._challenger_versions[model_type] = version_str
+                        loaded += 1
+                        logger.info(
+                            "Loaded challenger: %s version=%s", model_type, version_str,
+                        )
+                except Exception:
+                    logger.exception("Failed to load challenger: %s", model_type)
+        except Exception:
+            logger.warning("Redis SCAN for challengers failed")
+
+        if loaded:
+            logger.info("Loaded %d challenger model(s)", loaded)
 
     def predict(self, features: np.ndarray) -> dict[str, float]:
         """Run inference on all loaded models.

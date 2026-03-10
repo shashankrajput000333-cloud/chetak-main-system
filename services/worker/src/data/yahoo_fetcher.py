@@ -1,0 +1,227 @@
+"""Yahoo Finance historical data fetcher.
+
+Downloads daily OHLCV candles via ``yfinance`` for Nifty 200 symbols.
+Converts between Chetak canonical format (``NSE:RELIANCE``) and Yahoo
+Finance ticker format (``RELIANCE.NS``).
+
+All I/O runs through ``yf.download()`` which is inherently synchronous;
+callers in async contexts should run via a thread executor.
+"""
+from __future__ import annotations
+
+import logging
+import math
+import time
+from datetime import date, timedelta, timezone
+
+logger = logging.getLogger(__name__)
+
+IST = timezone(timedelta(hours=5, minutes=30))
+
+# ---------------------------------------------------------------------------
+# Symbol overrides for edge cases
+# ---------------------------------------------------------------------------
+
+# Canonical tradingsymbol -> Yahoo ticker (pre-suffix).
+# These tickers differ from the simple "<SYMBOL>.NS" pattern.
+_YAHOO_OVERRIDES: dict[str, str] = {
+    "M&M": "M%26M",
+    "M&MFIN": "M%26MFIN",
+    "NIFTY50": "^NSEI",
+    "NIFTYBANK": "^NSEBANK",
+    "NIFTY": "^NSEI",
+    "BANKNIFTY": "^NSEBANK",
+}
+
+# Reverse mapping: Yahoo ticker (without .NS suffix) -> canonical tradingsymbol.
+# Explicit to avoid ambiguity (both NIFTY50 and NIFTY map to ^NSEI).
+_YAHOO_REVERSE: dict[str, str] = {
+    "^NSEI": "NIFTY50",
+    "^NSEBANK": "NIFTYBANK",
+    "M%26M": "M&M",
+    "M%26MFIN": "M&MFIN",
+}
+
+
+# ---------------------------------------------------------------------------
+# Symbol conversion
+# ---------------------------------------------------------------------------
+
+def canonical_to_yahoo(symbol: str) -> str:
+    """Convert Chetak canonical symbol to Yahoo Finance ticker.
+
+    Examples::
+
+        NSE:RELIANCE   -> RELIANCE.NS
+        NSE:NIFTY50    -> ^NSEI
+        NSE:NIFTYBANK  -> ^NSEBANK
+        NSE:M&M        -> M%26M.NS
+        RELIANCE.NS    -> RELIANCE.NS  (passthrough)
+    """
+    # Already in Yahoo format — passthrough
+    if symbol.endswith(".NS") or symbol.startswith("^"):
+        return symbol
+
+    # Strip exchange prefix
+    parts = symbol.split(":", 1)
+    tradingsymbol = parts[1] if len(parts) == 2 else symbol
+
+    # Check overrides first
+    if tradingsymbol in _YAHOO_OVERRIDES:
+        override = _YAHOO_OVERRIDES[tradingsymbol]
+        # Index tickers (^NSEI, ^NSEBANK) don't get .NS suffix
+        if override.startswith("^"):
+            return override
+        return f"{override}.NS"
+
+    return f"{tradingsymbol}.NS"
+
+
+def yahoo_to_canonical(ticker: str) -> str:
+    """Convert Yahoo Finance ticker back to Chetak canonical format.
+
+    Examples::
+
+        RELIANCE.NS  -> NSE:RELIANCE
+        ^NSEI        -> NSE:NIFTY50
+        ^NSEBANK     -> NSE:NIFTYBANK
+        M%26M.NS     -> NSE:M&M
+    """
+    # Index tickers
+    if ticker.startswith("^"):
+        if ticker in _YAHOO_REVERSE:
+            return f"NSE:{_YAHOO_REVERSE[ticker]}"
+        # Unknown index — strip ^ and wrap
+        return f"NSE:{ticker[1:]}"
+
+    # Strip .NS suffix
+    base = ticker.removesuffix(".NS") if ticker.endswith(".NS") else ticker
+
+    # Check reverse overrides
+    if base in _YAHOO_REVERSE:
+        return f"NSE:{_YAHOO_REVERSE[base]}"
+
+    return f"NSE:{base}"
+
+
+# ---------------------------------------------------------------------------
+# Data fetching
+# ---------------------------------------------------------------------------
+
+def fetch_daily_ohlcv(
+    symbols: list[str],
+    start_date: date,
+    end_date: date,
+    batch_size: int = 10,
+) -> dict[str, list[dict]]:
+    """Download daily OHLCV data from Yahoo Finance.
+
+    Parameters
+    ----------
+    symbols : list[str]
+        Canonical symbols (e.g. ``["NSE:RELIANCE", "NSE:TCS"]``).
+    start_date, end_date : date
+        Date range (inclusive) for download.
+    batch_size : int
+        Number of tickers per ``yf.download()`` call. Rate-limited
+        with 1.5 s sleep between batches.
+
+    Returns
+    -------
+    dict[str, list[dict]]
+        Mapping of canonical symbol to list of candle dicts with keys:
+        ``ts`` (datetime), ``open``, ``high``, ``low``, ``close``, ``volume``.
+    """
+    import yfinance as yf  # lazy import — optional dependency
+
+    result: dict[str, list[dict]] = {}
+
+    # Build canonical -> yahoo mapping
+    ticker_map: dict[str, str] = {}  # yahoo_ticker -> canonical
+    for sym in symbols:
+        yahoo_ticker = canonical_to_yahoo(sym)
+        ticker_map[yahoo_ticker] = sym
+
+    tickers = list(ticker_map.keys())
+    start_str = start_date.isoformat()
+    end_str = end_date.isoformat()
+
+    for batch_idx in range(0, len(tickers), batch_size):
+        batch = tickers[batch_idx:batch_idx + batch_size]
+
+        try:
+            df = yf.download(
+                tickers=batch,
+                start=start_str,
+                end=end_str,
+                group_by="ticker",
+                auto_adjust=True,
+                rounding=True,
+                repair=True,
+                keepna=False,
+                progress=False,
+            )
+
+            if df is None or df.empty:
+                logger.warning("Empty result from yf.download for batch %d", batch_idx)
+                continue
+
+            # Multi-ticker download has MultiIndex columns: (ticker, OHLCV)
+            # Single-ticker download has flat columns: Open, High, Low, Close, Volume
+            is_multi = len(batch) > 1 and isinstance(df.columns, __import__("pandas").MultiIndex)
+
+            for yahoo_ticker in batch:
+                canonical = ticker_map[yahoo_ticker]
+                try:
+                    if is_multi:
+                        ticker_df = df[yahoo_ticker].dropna(how="all")
+                    else:
+                        ticker_df = df.dropna(how="all")
+
+                    if ticker_df.empty:
+                        logger.warning("No data for %s (%s)", canonical, yahoo_ticker)
+                        continue
+
+                    candles: list[dict] = []
+                    for ts, row in ticker_df.iterrows():
+                        ts_dt = ts.to_pydatetime()
+                        if ts_dt.tzinfo is None:
+                            ts_dt = ts_dt.replace(tzinfo=IST)
+
+                        o = round(float(row["Open"]), 2)
+                        h = round(float(row["High"]), 2)
+                        low = round(float(row["Low"]), 2)
+                        c = round(float(row["Close"]), 2)
+                        v = int(row["Volume"]) if not math.isnan(row["Volume"]) else 0
+
+                        # Skip rows with zero/NaN prices
+                        if o <= 0 or h <= 0 or low <= 0 or c <= 0:
+                            continue
+
+                        candles.append({
+                            "ts": ts_dt,
+                            "open": o,
+                            "high": h,
+                            "low": low,
+                            "close": c,
+                            "volume": v,
+                        })
+
+                    if candles:
+                        result[canonical] = candles
+                        logger.info(
+                            "Fetched %d candles for %s (%s)",
+                            len(candles), canonical, yahoo_ticker,
+                        )
+
+                except Exception:
+                    logger.exception("Error processing %s (%s)", canonical, yahoo_ticker)
+
+        except Exception:
+            logger.exception("yf.download failed for batch starting at %d", batch_idx)
+
+        # Rate limit between batches
+        if batch_idx + batch_size < len(tickers):
+            time.sleep(1.5)
+
+    return result
