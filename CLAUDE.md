@@ -224,7 +224,8 @@ bash scripts/archive-deprecation.sh --verify       # Check only, don't modify
 
 ### Database
 - **Instruments table NULL unique constraint**: PostgreSQL treats NULLs as distinct in UNIQUE. Use `WHERE NOT EXISTS` instead of `ON CONFLICT` for equity rows.
-- **init.sql vs Alembic**: Docker uses `infrastructure/timescaledb/init.sql` on first boot. New Alembic migrations MUST also update init.sql. DB has 37 tables across `public`, `market_data`, `ml_features`, `analytics` schemas.
+- **init.sql vs Alembic**: Docker uses `infrastructure/timescaledb/init.sql` on first boot. New Alembic migrations MUST also update init.sql. DB has 39 tables across `public`, `market_data`, `ml_features`, `analytics` schemas.
+- **`exchange_calendars` not installed locally**: Worker `nse_holidays.py` uses lazy `_get_xnse()` singleton with fallback to hardcoded 2026 holidays. Tests work without the library. Only available inside Docker (in `requirements.txt`). Do NOT add to `requirements-dev.txt` — the fallback is intentional for local dev.
 - **Strategies table JSONB mapping**: `strategies` table stores ALL config in `parameters` JSONB column + `is_active` boolean. There are NO separate `symbols`, `params`, `enabled`, `risk_budget`, or `max_position_size` columns. Code extracts via `params.pop("symbols", [])`. See `postgres.py:_to_record()`.
 - **TIMESTAMPTZ columns**: `created_at` and `updated_at` in strategies/orders tables are `TIMESTAMPTZ DEFAULT NOW()`, not epoch integers. Never pass `int` for these — let DB default handle INSERT, use `NOW()` for UPDATE. Read via `_ts_to_epoch_ms()` converter.
 
@@ -437,6 +438,7 @@ All documentation MUST use cavalry codenames (ADR-008). Quick reference:
 | Task | Files to Check |
 |------|---------------|
 | Modify order flow | `order_publisher.py` (brain) → `redis_order_subscriber.py` (forge) → `order_lifecycle.py` → `fill_tracker.py` → back to `order_publisher.py` |
+| Modify fill persistence | `order_publisher.py:_persist_paper_fill` (brain) → Redis Stream `fills:persist` (DB 5) + `fill_processing.py:_persist_trade_log` → `trade_log:persist` (DB 2) → `tasks/fill_persistence.py` (rider) → DB tables |
 | Add API endpoint | `api/v1/endpoints/` + `api/v1/router.py` + `api/deps.py` + `repositories/base.py` + `repositories/postgres.py` |
 | Add strategy | `packages/chetak-strategies/builtin/` + `@register_strategy` + `required_deps` for DI + `regime_affinity` dict + `adjust_for_regime()` |
 | Add broker | `oms/execution/adapters/` + `@register_execution_adapter` + `broker_adapters/` (scout) |

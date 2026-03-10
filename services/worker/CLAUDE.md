@@ -149,6 +149,13 @@ All ML modules are QCLAW Q-Logic (pure Python, no infra imports). ML framework i
 - **`health_check.py`**: `DataHealthReport` dataclass + `run_health_check()` — startup diagnostic checking OHLCV table row counts, gap detection, and staleness. Wired via `worker_ready` Celery signal in `celery_app.py`. Logs warnings for stale data (>2 trading days old) or missing symbols.
 - **`yahoo_fetcher.py`**: OHLCV download with validation (H>=L, H>=max(O,C)), retry with exponential backoff + jitter, batch size 5 symbols per request, overnight gap warning logging.
 
+### Fill Persistence (`tasks/fill_persistence.py`)
+- **Two Celery Beat tasks**: `persist_fills` (every 5s) and `persist_trade_log` (every 5s)
+- **Queue**: `data`
+- **Mechanism**: Drains Redis Streams (`fills:persist` DB 5, `trade_log:persist` DB 2) using consumer groups + XACK for at-least-once delivery
+- **Writes to**: `orders`, `fills`, `trade_log` tables with `fill_source` column (PAPER/LIVE/BACKTEST)
+- **Idempotent**: Uses ON CONFLICT DO NOTHING on fills table
+
 ### Autonomous Tasks (`tasks/autonomous_tasks.py`)
 
 - **Gap-aware download**: `daily_learning` queries DB for latest OHLCV date per symbol, skips symbols already up-to-date. Prevents redundant API calls.
