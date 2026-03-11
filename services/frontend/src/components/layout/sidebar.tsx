@@ -29,6 +29,9 @@ import {
   MessageSquareMore,
   PanelLeftClose,
   PanelLeft,
+  Gauge,
+  Grid3x3,
+  Receipt,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 
@@ -65,6 +68,9 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       { icon: ShieldAlert, label: "Risk", path: "/risk" },
       { icon: BarChart3, label: "Analytics", path: "/analytics" },
+      { icon: Gauge, label: "Execution", path: "/execution" },
+      { icon: Grid3x3, label: "Correlations", path: "/correlations" },
+      { icon: Receipt, label: "Tax", path: "/tax" },
       { icon: BookOpen, label: "Trade Journal", path: "/journal" },
       { icon: Calculator, label: "Options", path: "/options" },
       { icon: BrainCircuit, label: "ML Dashboard", path: "/ml" },

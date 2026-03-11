@@ -44,6 +44,15 @@ const ChatPage = lazy(() => import("@/pages/chat/ChatPage"));
 const IntelligenceCenterPage = lazy(
   () => import("@/pages/intelligence/IntelligenceCenterPage"),
 );
+const ExecutionQualityPage = lazy(
+  () => import("@/pages/execution/ExecutionQualityPage"),
+);
+const CorrelationMatrixPage = lazy(
+  () => import("@/pages/correlations/CorrelationMatrixPage"),
+);
+const TaxDashboardPage = lazy(
+  () => import("@/pages/tax/TaxDashboardPage"),
+);
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -265,6 +274,30 @@ export default function App() {
                   element={
                     <RequireRole roles={["admin", "trader"]}>
                       <IntelligenceCenterPage />
+                    </RequireRole>
+                  }
+                />
+                <Route
+                  path="execution"
+                  element={
+                    <RequireRole roles={["admin", "trader"]}>
+                      <ExecutionQualityPage />
+                    </RequireRole>
+                  }
+                />
+                <Route
+                  path="correlations"
+                  element={
+                    <RequireRole roles={["admin", "trader"]}>
+                      <CorrelationMatrixPage />
+                    </RequireRole>
+                  }
+                />
+                <Route
+                  path="tax"
+                  element={
+                    <RequireRole roles={["admin", "trader"]}>
+                      <TaxDashboardPage />
                     </RequireRole>
                   }
                 />

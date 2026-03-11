@@ -8,6 +8,9 @@ import { riskHandlers } from "./risk";
 import { analyticsHandlers } from "./analytics";
 import { mlHandlers } from "./ml";
 import { chatHandlers } from "./chat";
+import { executionHandlers } from "./execution";
+import { correlationHandlers } from "./correlation";
+import { taxHandlers } from "./tax";
 
 export const handlers = [
   ...authHandlers,
@@ -18,6 +21,9 @@ export const handlers = [
   ...analyticsHandlers,
   ...mlHandlers,
   ...chatHandlers,
+  ...executionHandlers,
+  ...correlationHandlers,
+  ...taxHandlers,
 ];
 
 // Re-export individual handler groups for selective use
@@ -28,6 +34,9 @@ export { riskHandlers } from "./risk";
 export { analyticsHandlers } from "./analytics";
 export { mlHandlers } from "./ml";
 export { chatHandlers } from "./chat";
+export { executionHandlers } from "./execution";
+export { correlationHandlers } from "./correlation";
+export { taxHandlers } from "./tax";
 
 // Re-export test helpers
 export { addMockToken, clearMockTokens } from "./auth";

@@ -5,6 +5,7 @@ import React, { type ReactElement, type ReactNode } from "react";
 import { render, type RenderOptions, type RenderResult } from "@testing-library/react";
 import { BrowserRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { TooltipProvider } from "@/components/ui/tooltip";
 
 // Create a fresh QueryClient for each test
 function createTestQueryClient(): QueryClient {
@@ -46,7 +47,7 @@ function customRender(
   function Wrapper({ children }: WrapperProps): ReactElement {
     return (
       <QueryClientProvider client={queryClient}>
-        <BrowserRouter>{children}</BrowserRouter>
+        <TooltipProvider><BrowserRouter>{children}</BrowserRouter></TooltipProvider>
       </QueryClientProvider>
     );
   }
