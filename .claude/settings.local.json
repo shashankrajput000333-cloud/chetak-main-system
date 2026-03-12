@@ -116,7 +116,8 @@
       "Bash(claude:*)",
       "Bash(which python:*)",
       "Bash(mv:*)",
-      "Bash(cd /c/Users/shash/Documents/Algo/shashank-active-algo-24feb/shashank-algo-3-cursor/chetak-main-system && make ci --dry-run 2>&1)"
+      "Bash(cd /c/Users/shash/Documents/Algo/shashank-active-algo-24feb/shashank-algo-3-cursor/chetak-main-system && make ci --dry-run 2>&1)",
+      "mcp__Mermaid_Chart__validate_and_render_mermaid_diagram"
     ]
   },
   "enableAllProjectMcpServers": true,
