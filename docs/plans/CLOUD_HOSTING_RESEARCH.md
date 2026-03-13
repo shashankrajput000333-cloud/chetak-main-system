@@ -271,17 +271,92 @@ AWS RDS (Mumbai): Managed TimescaleDB (for production reliability)
 
 ---
 
-## 5. Cost Comparison Summary
+## 5. Indian Providers Deep-Dive (INR Billing)
 
-| Setup | Monthly Cost | Annual Cost | Best For |
-|-------|-------------|-------------|----------|
-| Contabo VPS 30 + storage | ~₹1,700 ($20) | ~₹20,000 ($240) | Paper trading, dev |
-| Contabo VPS 50 + storage | ~₹5,000 ($60) | ~₹60,000 ($720) | Live trading (budget) |
-| Contabo Dedicated + storage | ~₹12,000 ($145) | ~₹1,44,000 ($1,740) | Live trading (performance) |
-| Hetzner CCX33 (Singapore) | ~₹7,500 (€75) | ~₹90,000 (€900) | Backtesting, dev |
-| DigitalOcean 16 vCPU | ~₹8,000 ($96) | ~₹96,000 ($1,152) | Balanced (India DC) |
-| AWS Lightsail XXL | ~₹10,000 ($120) | ~₹1,20,000 ($1,440) | Enterprise, HA needed |
-| AWS EC2 m6i.2xlarge | ~₹12,500 ($150+) | ~₹1,50,000+ ($1,800+) | Full AWS ecosystem |
+### 5.1 CloudMinister (India, Fully Managed)
+
+Website: https://cloudminister.com/vps-hosting/
+Datacenters: India (multiple locations)
+Billing: INR, fully managed with 24x7 support, 99.99% uptime SLA
+
+| Plan | vCPU | RAM | Storage | Bandwidth | Price (₹/mo) |
+|------|------|-----|---------|-----------|--------------|
+| Cloud VPS IN 2 | 1 | 2 GB | 40 GB NVMe | 3 TB | ₹1,200 |
+| Cloud VPS IN 4 | 2 | 4 GB | 80 GB NVMe | 3 TB | ₹2,000 |
+| Cloud VPS IN 8 | 4 | 8 GB | 150 GB NVMe | Unlimited | ₹3,500 |
+| Cloud VPS IN 16 | 6 | 16 GB | 200 GB NVMe | Unlimited | ₹4,500 |
+| **Cloud VPS IN 32** | **8** | **32 GB** | **500 GB NVMe** | **Unlimited** | **₹7,000** |
+
+**Assessment for Chetak:**
+- The **Cloud VPS IN 32** (₹7,000/mo) is the only plan with enough RAM (32 GB) for the core stack
+- 8 vCPU is tight but workable for paper trading (stack needs ~14.5 vCPU at full limits)
+- 500 GB NVMe is good — covers DB + Kafka for months without add-ons
+- Fully managed = they handle OS patches, security, backups
+- **Limitation**: 8 vCPU may cause CPU contention under load; no 16 vCPU option listed
+
+### 5.2 EzerHost (India, Budget Leader)
+
+Website: https://www.ezerhost.com/vps-hosting/vps-hosting-india/
+Datacenters: Mumbai, Greater Noida, Pune (Tier 3/4 facilities)
+Billing: INR, 1 Gbps port, no overselling policy
+
+**Self-Managed Plans (Best Value — you manage the OS):**
+
+| Plan | vCPU | RAM | Storage | Bandwidth | Price (₹/mo) |
+|------|------|-----|---------|-----------|--------------|
+| SM 50 | 1 | 4 GB | 50 GB NVMe | 4 TB | ₹299 |
+| SM 100 | 2 | 8 GB | 100 GB NVMe | 8 TB | ₹569 |
+| SM 200 | 4 | 16 GB | 200 GB NVMe | 16 TB | ₹779 |
+| **SM 400** | **8** | **32 GB** | **400 GB NVMe** | **16 TB** | **₹1,679** |
+
+**Managed Plans (EzerHost manages OS/security):**
+
+| Plan | vCPU | RAM | Storage | Bandwidth | Price (₹/mo) |
+|------|------|-----|---------|-----------|--------------|
+| NVME 20 | 1 | 1 GB | 20 GB NVMe | 500 GB | ₹299 |
+| NVME 50 | 2 | 2 GB | 50 GB NVMe | 750 GB | ₹549 |
+| NVME 80 | 2 | 4 GB | 80 GB NVMe | 1 TB | ₹799 |
+| NVME 100 | 4 | 6 GB | 100 GB NVMe | 1 TB | ₹1,149 |
+| NVME 160 | 6 | 8 GB | 160 GB NVMe | 1 TB | ₹1,499 |
+| NVME 200 | 6 | 12 GB | 200 GB NVMe | 1.5 TB | ₹1,999 |
+| NVME 300 | 8 | 16 GB | 300 GB NVMe | 2 TB | ₹2,299 |
+
+**Assessment for Chetak:**
+- The **SM 400** (₹1,679/mo) is extraordinary value — 8 vCPU, 32 GB, 400 GB NVMe for under ₹1,700
+- **Cheapest option by far** that meets minimum Chetak requirements
+- Self-managed = you install Docker, handle updates, security yourself
+- Mumbai datacenter available — low latency to brokers
+- **Limitation**: 8 vCPU (shared), 400 GB storage may need expansion for long-term Kafka/DB
+- **Risk**: Smaller company (since 2019), less proven at scale; managed plans cap at 16 GB RAM
+
+### 5.3 Indian Provider Comparison vs Contabo
+
+| Spec | EzerHost SM 400 | CloudMinister IN 32 | Contabo VPS 50 |
+|------|----------------|--------------------|--------------------|
+| vCPU | 8 (shared) | 8 (shared) | 16 (shared) |
+| RAM | 32 GB | 32 GB | 64 GB |
+| Storage | 400 GB NVMe | 500 GB NVMe | 300 GB NVMe |
+| Bandwidth | 16 TB | Unlimited | Unlimited |
+| Price | **₹1,679/mo** | ₹7,000/mo | ~₹3,100/mo ($37) |
+| Managed | No (self) | Yes (fully) | No (self) |
+| DC Location | Mumbai/Noida/Pune | India | Navi Mumbai |
+| Support | 24/7 | 24/7 managed | Ticket-based |
+
+---
+
+## 6. Cost Comparison Summary
+
+| # | Setup | Monthly Cost | Annual Cost | Best For |
+|---|-------|-------------|-------------|----------|
+| 1 | **EzerHost SM 400 (Mumbai)** | **₹1,679** | **₹20,148** | **Cheapest — paper trading, dev** |
+| 2 | Contabo VPS 30 + storage | ~₹1,700 ($20) | ~₹20,000 ($240) | Budget dev (tight RAM) |
+| 3 | Contabo VPS 50 + storage | ~₹5,000 ($60) | ~₹60,000 ($720) | Live trading (best specs) |
+| 4 | CloudMinister IN 32 | ₹7,000 | ₹84,000 | Fully managed, hands-off |
+| 5 | Hetzner CCX33 (Singapore) | ~₹7,500 (€75) | ~₹90,000 (€900) | Backtesting, dev |
+| 6 | DigitalOcean 16 vCPU | ~₹8,000 ($96) | ~₹96,000 ($1,152) | Balanced (India DC) |
+| 7 | AWS Lightsail XXL | ~₹10,000 ($120) | ~₹1,20,000 ($1,440) | Enterprise, HA needed |
+| 8 | Contabo Dedicated + storage | ~₹12,000 ($145) | ~₹1,44,000 ($1,740) | Live trading (performance) |
+| 9 | AWS EC2 m6i.2xlarge | ~₹12,500 ($150+) | ~₹1,50,000+ ($1,800+) | Full AWS ecosystem |
 
 ---
 
@@ -321,3 +396,7 @@ This gives you 2x the RAM your stack needs (64 GB vs 30 GB requirement), enough 
 - [ServerAvatar — Budget VPS 2026](https://serveravatar.com/budget-friendly-cloud-vps/)
 - [BSO Mumbai Connect (Low-Latency Trading)](https://www.bso.co/all-insights/low-latency-mumbai-india-connectivity)
 - [Contabo VPS Pricing Analysis](https://affinco.com/contabo-pricing/)
+- [CloudMinister VPS Hosting India](https://cloudminister.com/vps-hosting/)
+- [CloudMinister Order Page](https://manage.cloudminister.com/store/cloud-vps-india-new)
+- [EzerHost VPS Hosting India](https://www.ezerhost.com/vps-hosting/vps-hosting-india/)
+- [EzerHost Self-Managed VPS](https://www.ezerhost.com/self-manage-vps-hosting/)
