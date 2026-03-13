@@ -708,6 +708,20 @@ CREATE TABLE IF NOT EXISTS analytics.parity_fills (
 );
 CREATE INDEX IF NOT EXISTS idx_parity_fills_strategy ON analytics.parity_fills(strategy_id, fill_timestamp);
 
+CREATE TABLE IF NOT EXISTS analytics.factor_attribution (
+    trade_date DATE NOT NULL,
+    period_days INTEGER NOT NULL,
+    portfolio_return NUMERIC(10,6),
+    benchmark_return NUMERIC(10,6),
+    active_return NUMERIC(10,6),
+    allocation_effect NUMERIC(10,6),
+    selection_effect NUMERIC(10,6),
+    interaction_effect NUMERIC(10,6),
+    sector_details JSONB,
+    computed_at TIMESTAMPTZ DEFAULT NOW(),
+    PRIMARY KEY (trade_date, period_days)
+);
+
 -- =============================================================================
 -- Default admin user (PIN: set via env var)
 -- =============================================================================

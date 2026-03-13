@@ -287,6 +287,14 @@ app.conf.update(
             "options": {"queue": "data"},
         },
 
+        # ── Factor Attribution ──────────────────────────────────────────────
+        # Daily Brinson-Fachler decomposition: 16:15 IST (after market close)
+        "factor-attribution-daily": {
+            "task": "tasks.attribution_tasks.compute_attribution",
+            "schedule": crontab(hour=16, minute=15),
+            "options": {"queue": "data"},
+        },
+
         # ── VaR Monitor ──────────────────────────────────────────────────────
         # Portfolio VaR: every 5 min (breach alerts to Redis DB 5)
         "var-monitor-5m": {

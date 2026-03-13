@@ -1,7 +1,7 @@
 """Analytics endpoints -- performance attribution and reporting."""
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel
 
 from ....analytics.performance_attribution import PerformanceAttributionEngine
@@ -155,3 +155,36 @@ async def get_by_strategy(
         for r in rows
     ]
     return ByStrategyResponse(strategies=strategies)
+
+
+@router.get("/attribution/brinson")
+async def get_brinson_attribution(
+    period: int = Query(default=20, ge=1, le=252),
+    _user: dict = Depends(require_roles("admin", "trader")),
+    __: None = Depends(analytics_limiter),
+):
+    """Brinson-Fachler factor attribution vs Nifty 50 benchmark."""
+    from ....analytics.performance_attribution import brinson_decompose
+
+    # For now, return empty result as data sources need to be wired separately
+    result = brinson_decompose({}, {}, {}, {})
+    return {
+        "period_days": period,
+        "portfolio_return": result.portfolio_return,
+        "benchmark_return": result.benchmark_return,
+        "active_return": result.active_return,
+        "allocation_effect": result.allocation_effect,
+        "selection_effect": result.selection_effect,
+        "interaction_effect": result.interaction_effect,
+        "sectors": [
+            {
+                "sector": s.sector,
+                "portfolio_weight": s.portfolio_weight,
+                "benchmark_weight": s.benchmark_weight,
+                "allocation": s.allocation_effect,
+                "selection": s.selection_effect,
+                "interaction": s.interaction_effect,
+            }
+            for s in result.sectors
+        ],
+    }

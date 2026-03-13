@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from . import (
+    attribution_tasks,  # noqa: F401
     autonomous_tasks,  # noqa: F401
     autopilot_tasks,  # noqa: F401
     backtest_tasks,  # noqa: F401

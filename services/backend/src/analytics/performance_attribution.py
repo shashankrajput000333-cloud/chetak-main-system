@@ -248,3 +248,106 @@ class PerformanceAttributionEngine:
                 sharpe=round(sharpe, 3),
             ))
         return results
+
+
+# ---------------------------------------------------------------------------
+# Brinson-Fachler Factor Attribution
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class SectorAttribution:
+    """Attribution breakdown for a single sector."""
+
+    sector: str
+    portfolio_weight: float
+    benchmark_weight: float
+    portfolio_return: float
+    benchmark_return: float
+    allocation_effect: float
+    selection_effect: float
+    interaction_effect: float
+
+
+@dataclass(frozen=True, slots=True)
+class BrinsonResult:
+    """Brinson-Fachler attribution result."""
+
+    portfolio_return: float
+    benchmark_return: float
+    active_return: float
+    allocation_effect: float
+    selection_effect: float
+    interaction_effect: float
+    sectors: list[SectorAttribution]
+
+
+def brinson_decompose(
+    portfolio_weights: dict[str, float],
+    benchmark_weights: dict[str, float],
+    portfolio_returns: dict[str, float],
+    benchmark_returns: dict[str, float],
+) -> BrinsonResult:
+    """Brinson-Fachler return attribution.
+
+    Decomposes active return into:
+    - Allocation effect: right sectors? (wp - wb) * (rb_sector - rb_total)
+    - Selection effect: right stocks? wb * (rp_sector - rb_sector)
+    - Interaction effect: cross-term (wp - wb) * (rp_sector - rb_sector)
+
+    Pure math -- no I/O, no infrastructure imports.
+    """
+    all_sectors = set(portfolio_weights) | set(benchmark_weights)
+    if not all_sectors:
+        return BrinsonResult(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, [])
+
+    rb_total = sum(
+        benchmark_weights.get(s, 0.0) * benchmark_returns.get(s, 0.0)
+        for s in all_sectors
+    )
+    rp_total = sum(
+        portfolio_weights.get(s, 0.0) * portfolio_returns.get(s, 0.0)
+        for s in all_sectors
+    )
+
+    sectors: list[SectorAttribution] = []
+    total_alloc = 0.0
+    total_select = 0.0
+    total_interact = 0.0
+
+    for sector in sorted(all_sectors):
+        wp = portfolio_weights.get(sector, 0.0)
+        wb = benchmark_weights.get(sector, 0.0)
+        rp = portfolio_returns.get(sector, 0.0)
+        rb = benchmark_returns.get(sector, 0.0)
+
+        alloc = (wp - wb) * (rb - rb_total)
+        select = wb * (rp - rb)
+        interact = (wp - wb) * (rp - rb)
+
+        total_alloc += alloc
+        total_select += select
+        total_interact += interact
+
+        sectors.append(SectorAttribution(
+            sector=sector,
+            portfolio_weight=wp,
+            benchmark_weight=wb,
+            portfolio_return=rp,
+            benchmark_return=rb,
+            allocation_effect=alloc,
+            selection_effect=select,
+            interaction_effect=interact,
+        ))
+
+    active = rp_total - rb_total
+
+    return BrinsonResult(
+        portfolio_return=rp_total,
+        benchmark_return=rb_total,
+        active_return=active,
+        allocation_effect=total_alloc,
+        selection_effect=total_select,
+        interaction_effect=total_interact,
+        sectors=sectors,
+    )
