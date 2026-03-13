@@ -262,26 +262,26 @@ bash scripts/archive-deprecation.sh --verify       # Check only, don't modify
 
 | Suite | Expected | Command |
 |-------|----------|---------|
-| Backend (forge) | ~460 | `cd services/backend && pytest tests/ -v` |
-| Strategy Engine (brain) | ~525 | `cd services/strategy-engine && pytest tests/ -v` |
-| Feed Processor (scout) | 147 | `cd services/feed-processor && pytest tests/ -v` |
+| Backend (forge) | 458 | `cd services/backend && pytest tests/ -v` |
+| Strategy Engine (brain) | 524 | `cd services/strategy-engine && pytest tests/ -v` |
+| Feed Processor (scout) | 168 | `cd services/feed-processor && pytest tests/ -v` |
 | Simulation (arena) | 106 | `cd services/simulation && pytest tests/ -v` |
-| Strategies | ~325 | `cd packages/chetak-strategies && pytest tests/ -v` |
+| Strategies | 325 | `cd packages/chetak-strategies && pytest tests/ -v` |
 | Events | 7 | `cd packages/chetak-events && pytest tests/ -v` |
 | Projections | 15 | `cd packages/chetak-projections && pytest tests/ -v` |
 | Risk Common | 34 | `cd packages/chetak-risk-common && pytest tests/ -v` |
-| Models | ~12 | `cd packages/chetak-models && pytest tests/ -v` |
+| Models | 8 | `cd packages/chetak-models && pytest tests/ -v` |
 | Config Common | 51 | `cd packages/chetak-config-common && pytest tests/ -v` |
 | Infra Common | 17 | `cd packages/chetak-infra-common && pytest tests/ -v` |
-| Analytics Common | ~82 | `cd packages/chetak-analytics-common && pytest tests/ -v` |
+| Analytics Common | 82 | `cd packages/chetak-analytics-common && pytest tests/ -v` |
 | Features | 12 | `cd packages/chetak-features && pytest tests/ -v` |
 | Broker Common | 7 | `cd packages/chetak-broker-common && pytest tests/ -v` |
-| Worker (rider) | ~280 | `cd services/worker && pytest tests/ -v` |
+| Worker (rider) | 319 | `cd services/worker && pytest tests/ -v` |
 | Frontend (visor) | 496 | `cd services/frontend && npm test` |
 | Monitor (hawkeye) | 46 | `cd services/monitor && pytest tests/ -v` |
-| **Total** | **~2,622** | |
+| **Total** | **2,675** | |
 
-> **Note**: Approximate counts — will be verified in Task 13 (Docker Verify + Integration Test). ~123 new tests added in Gap Features v2.4.
+> **Note**: Worker has 1 pre-existing failure (`test_model_registry.py::TestLinearTrainer` — scikit-learn version compat, `multi_class` param removed). 17 tests skip without ML libs (tsfresh, xgboost, etc.). Analytics-common has 6 skips without pypfopt/QuantLib.
 
 ## Redis Pub/Sub Channels
 
