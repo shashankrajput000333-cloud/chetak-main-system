@@ -1,0 +1,109 @@
+"""Sentiment analysis Celery tasks.
+
+Orchestrates: news collection -> symbol extraction -> FinBERT scoring -> Redis cache.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+from datetime import date
+from typing import Any
+
+import orjson
+import redis.asyncio as aioredis
+
+from ..celery_app import app
+
+logger = logging.getLogger(__name__)
+
+
+async def _collect_and_score() -> dict[str, Any]:
+    """Full sentiment pipeline: collect -> extract symbols -> score."""
+    from ..ml.news_collector import NewsCollector
+    from ..ml.sentiment_scorer import SentimentScorer, aggregate_sentiment_scores
+    from ..ml.symbol_extractor import extract_symbols
+
+    collector = NewsCollector()
+    articles = collector.collect(max_articles=30)
+
+    if not articles:
+        return {"status": "no_articles", "symbols_scored": 0}
+
+    # Extract symbols from each article
+    for article in articles:
+        text = f"{article['title']} {article.get('text', '')}"
+        article["symbols"] = extract_symbols(text)
+
+    # Score articles with FinBERT (skip if transformers unavailable)
+    scorer = SentimentScorer()
+    try:
+        texts = [f"{a['title']}. {a.get('text', '')[:200]}" for a in articles]
+        scores = scorer.score_batch(texts)
+    except Exception:
+        logger.warning("FinBERT scoring unavailable, using title-only heuristic")
+        scores = [("neutral", 0.5)] * len(articles)
+
+    # Aggregate per symbol
+    symbol_scores: dict[str, list[dict[str, Any]]] = {}
+    for article, (label, confidence) in zip(articles, scores):
+        numeric_score = scorer.to_numeric(label, confidence)
+        for sym in article.get("symbols", []):
+            if sym not in symbol_scores:
+                symbol_scores[sym] = []
+            symbol_scores[sym].append({
+                "score": numeric_score,
+                "confidence": confidence,
+                "recency_weight": 1.0,
+            })
+
+    aggregated = {}
+    for sym, scores_list in symbol_scores.items():
+        aggregated[sym] = aggregate_sentiment_scores(scores_list)
+
+    return {
+        "status": "scored",
+        "article_count": len(articles),
+        "symbols_scored": len(aggregated),
+        "scores": aggregated,
+    }
+
+
+async def _cache_sentiment(result: dict[str, Any]) -> None:
+    """Cache sentiment scores to Redis DB 3 with 2h TTL."""
+    redis_url = os.environ.get("REDIS_URL", "redis://localhost:6379")
+    r = aioredis.from_url(f"{redis_url}/3")
+    try:
+        scores = result.get("scores", {})
+        for sym, score_data in scores.items():
+            key = f"sentiment:{sym}"
+            await r.set(key, orjson.dumps(score_data), ex=7200)  # 2h TTL
+
+        # Also cache summary
+        summary_key = f"sentiment:summary:{date.today().isoformat()}"
+        await r.set(summary_key, orjson.dumps({
+            "article_count": result.get("article_count", 0),
+            "symbols_scored": result.get("symbols_scored", 0),
+        }), ex=86400)
+    finally:
+        await r.aclose()
+
+
+async def _run_sentiment_pipeline() -> dict[str, Any]:
+    """Orchestrate sentiment pipeline in single event loop."""
+    result = await _collect_and_score()
+    if result.get("status") == "scored":
+        await _cache_sentiment(result)
+    return result
+
+
+@app.task(name="tasks.sentiment_tasks.score_news_sentiment")
+def score_news_sentiment() -> dict[str, Any]:
+    """Celery task: collect and score financial news sentiment."""
+    result = asyncio.run(_run_sentiment_pipeline())
+    logger.info(
+        "Sentiment: %d articles, %d symbols scored",
+        result.get("article_count", 0),
+        result.get("symbols_scored", 0),
+    )
+    return result

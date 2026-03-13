@@ -175,6 +175,14 @@ class SignalService:
                 _corr_penalty = corr_penalty
                 if corr_penalty < 1.0:
                     combined_penalty *= corr_penalty
+
+                # TODO(sentiment): Read sentiment:{symbol} from Redis DB 3.
+                # If score > 0.3: combined_penalty *= 1.1 (10% boost).
+                # If score < -0.3: combined_penalty *= 0.9 (10% penalty).
+                # Must be injected via Q-Adapter (tick_evaluation.py) to
+                # preserve QCLAW layering — signal_service is Q-Logic.
+                # Data populated by worker sentiment_tasks every 30 min.
+
                 _combined_penalty = combined_penalty
 
                 if combined_penalty < 1.0 and qty > 0:

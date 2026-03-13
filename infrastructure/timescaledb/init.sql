@@ -722,6 +722,17 @@ CREATE TABLE IF NOT EXISTS analytics.factor_attribution (
     PRIMARY KEY (trade_date, period_days)
 );
 
+CREATE TABLE IF NOT EXISTS analytics.sentiment_scores (
+    symbol TEXT NOT NULL,
+    trade_date DATE NOT NULL,
+    score NUMERIC(6,4),
+    confidence NUMERIC(6,4),
+    article_count INTEGER DEFAULT 0,
+    source_breakdown JSONB,
+    computed_at TIMESTAMPTZ DEFAULT NOW(),
+    PRIMARY KEY (symbol, trade_date)
+);
+
 -- =============================================================================
 -- Default admin user (PIN: set via env var)
 -- =============================================================================

@@ -311,6 +311,14 @@ app.conf.update(
             "options": {"queue": "data"},
         },
 
+        # ── News Sentiment Pipeline ──────────────────────────────────────────
+        # Score Indian financial news every 30 min during market hours
+        "score-news-sentiment": {
+            "task": "tasks.sentiment_tasks.score_news_sentiment",
+            "schedule": crontab(minute="*/30", hour="9-16"),
+            "options": {"queue": "data"},
+        },
+
         # ── Fill Persistence Pipeline ──────────────────────────────────────
         # Drain paper fills from Redis Stream to DB (every 5s)
         "persist-fills-5s": {
@@ -365,6 +373,7 @@ app.conf.update(
         "tasks.bhavcopy_tasks.download_bhavcopy": {"queue": "data"},
         "tasks.risk_tasks.*": {"queue": "compliance"},
         "tasks.scanner_tasks.*": {"queue": "data"},
+        "tasks.sentiment_tasks.*": {"queue": "data"},
     },
 )
 

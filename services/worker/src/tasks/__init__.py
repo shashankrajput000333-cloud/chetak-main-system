@@ -21,5 +21,6 @@ from . import (
     reconciliation_tasks,  # noqa: F401
     risk_tasks,  # noqa: F401
     scanner_tasks,  # noqa: F401
+    sentiment_tasks,  # noqa: F401
     simulation_tasks,  # noqa: F401
 )
