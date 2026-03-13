@@ -279,6 +279,14 @@ app.conf.update(
             "options": {"queue": "ml_training"},
         },
 
+        # ── Bhavcopy Download ──────────────────────────────────────────────
+        # NSE bhavcopy (delivery percentage): daily at 19:00 IST (after market close + data finalization)
+        "download-bhavcopy-daily": {
+            "task": "tasks.bhavcopy_tasks.download_bhavcopy",
+            "schedule": crontab(hour=19, minute=0),
+            "options": {"queue": "data"},
+        },
+
         # ── Fill Persistence Pipeline ──────────────────────────────────────
         # Drain paper fills from Redis Stream to DB (every 5s)
         "persist-fills-5s": {
@@ -330,6 +338,7 @@ app.conf.update(
         "worker.train_hmm_regime": {"queue": "ml_training"},
         "worker.persist_fills": {"queue": "data"},
         "worker.persist_trade_log": {"queue": "data"},
+        "tasks.bhavcopy_tasks.download_bhavcopy": {"queue": "data"},
     },
 )
 

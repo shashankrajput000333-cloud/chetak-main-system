@@ -5,6 +5,7 @@ from . import (
     autonomous_tasks,  # noqa: F401
     autopilot_tasks,  # noqa: F401
     backtest_tasks,  # noqa: F401
+    bhavcopy_tasks,  # noqa: F401
     compliance_report,  # noqa: F401
     daily_narrative,  # noqa: F401
     data_tasks,  # noqa: F401

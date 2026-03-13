@@ -586,6 +586,22 @@ CREATE TABLE IF NOT EXISTS market_data.data_quality (
     PRIMARY KEY (ts, symbol)
 );
 
+-- Bhavcopy (NSE end-of-day data with delivery percentage)
+CREATE TABLE IF NOT EXISTS market_data.bhavcopy (
+    symbol TEXT NOT NULL,
+    trade_date DATE NOT NULL,
+    open NUMERIC(15,2),
+    high NUMERIC(15,2),
+    low NUMERIC(15,2),
+    close NUMERIC(15,2),
+    total_traded_qty BIGINT,
+    delivery_qty BIGINT,
+    delivery_pct NUMERIC(5,2) DEFAULT 0.0,
+    PRIMARY KEY (symbol, trade_date)
+);
+SELECT create_hypertable('market_data.bhavcopy', 'trade_date',
+    chunk_time_interval => INTERVAL '1 month', if_not_exists => TRUE);
+
 -- ── OHLCV CHECK Constraints (DB-level validation belt-and-suspenders) ──
 -- Only h >= l enforced at DB level. Stricter rules (h >= max(o,c)) enforced in Python
 -- because Yahoo auto_adjust=True can produce fractional rounding near tick size.
