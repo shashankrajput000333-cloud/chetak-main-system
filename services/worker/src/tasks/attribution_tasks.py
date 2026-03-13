@@ -29,9 +29,9 @@ async def _compute_attribution() -> dict[str, Any]:
     async with pool.acquire() as conn:
         # Get portfolio sector weights from recent trades
         trades = await conn.fetch(
-            """SELECT symbol, side, quantity, fill_price
+            """SELECT symbol, side, quantity, fill_price_paisa
             FROM fills
-            WHERE executed_at >= NOW() - INTERVAL '20 days'"""
+            WHERE timestamp >= NOW() - INTERVAL '20 days'"""
         )
 
         if not trades:
