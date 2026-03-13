@@ -16,6 +16,7 @@ import logging
 from typing import Any
 
 import numpy as np
+import pandas as pd
 
 from chetak_features.compute import FeatureComputer
 from chetak_features.registry import CORE_FEATURES
@@ -236,12 +237,80 @@ class IndicatorComputer:
         return out
 
 
+TSFRESH_FINANCIAL_PARAMS: dict[str, Any] = {
+    "autocorrelation": [{"lag": i} for i in range(1, 11)],
+    "partial_autocorrelation": [{"lag": i} for i in range(1, 6)],
+    "sample_entropy": None,
+    "c3": [{"lag": 1}, {"lag": 2}, {"lag": 3}],
+    "number_peaks": [{"n": 3}, {"n": 5}, {"n": 10}],
+    "skewness": None,
+    "kurtosis": None,
+    "longest_strike_above_mean": None,
+    "longest_strike_below_mean": None,
+    "agg_autocorrelation": [
+        {"f_agg": "mean", "maxlag": 10},
+        {"f_agg": "var", "maxlag": 10},
+    ],
+    "change_quantiles": [
+        {"ql": 0.1, "qh": 0.9, "isabs": True, "f_agg": "mean"},
+    ],
+    "approximate_entropy": [{"m": 2, "r": 0.1}],
+}
+
+
+def compute_tsfresh_features(ohlcv_df: pd.DataFrame) -> pd.DataFrame:
+    """Extract tsfresh features from close+volume series.
+
+    Uses curated financial feature subset (~50 features).
+    Falls back to empty DataFrame if tsfresh unavailable.
+    """
+    try:
+        from tsfresh import extract_features
+    except ImportError:
+        logger.warning("tsfresh not installed, skipping temporal features")
+        return pd.DataFrame()
+
+    # tsfresh expects long-format with id, time, value columns
+    df = ohlcv_df[["symbol", "timestamp", "close", "volume"]].copy()
+    df = df.melt(
+        id_vars=["symbol", "timestamp"],
+        value_vars=["close", "volume"],
+        var_name="kind",
+        value_name="value",
+    )
+
+    try:
+        features = extract_features(
+            df,
+            column_id="symbol",
+            column_sort="timestamp",
+            column_kind="kind",
+            column_value="value",
+            default_fc_parameters=TSFRESH_FINANCIAL_PARAMS,
+            n_jobs=1,
+            disable_progressbar=True,
+        )
+        return features.fillna(0.0)
+    except Exception:
+        logger.exception("tsfresh extraction failed")
+        return pd.DataFrame()
+
+
 class OfflineFeatureEngineer:
     """Compute features from historical candle data for training."""
 
-    def __init__(self) -> None:
+    def __init__(self, use_tsfresh: bool = False) -> None:
         self._computer = FeatureComputer()
         self._indicator_computer = IndicatorComputer()
+        self._use_tsfresh = use_tsfresh
+        self._tsfresh_count = 0
+        if use_tsfresh:
+            try:
+                import tsfresh  # noqa: F401
+
+                self._tsfresh_count = len(TSFRESH_FINANCIAL_PARAMS) * 3  # ~50 features
+            except ImportError:
+                self._use_tsfresh = False
 
     def compute_from_candles(
         self, candles: list[dict[str, Any]]
@@ -290,4 +359,4 @@ class OfflineFeatureEngineer:
 
     @property
     def feature_count(self) -> int:
-        return self._computer.size
+        return self._computer.size + self._tsfresh_count
