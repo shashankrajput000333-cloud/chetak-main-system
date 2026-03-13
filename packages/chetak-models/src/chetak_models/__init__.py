@@ -14,6 +14,7 @@ from chetak_models.kill_switch import (
 from chetak_models.market_calendar import IndianMarketCalendar
 from chetak_models.order import OrderAck, OrderFill, OrderRequest
 from chetak_models.position import Entry, Position, PositionSnapshot
+from chetak_models.sentiment import NewsArticle, SentimentResult
 from chetak_models.strategy import StrategyConfig, StrategyState
 from chetak_models.tick import NormalizedTick, TickData
 
@@ -36,6 +37,9 @@ __all__ = [
     "IndianMarketCalendar",
     # Fundamental
     "FundamentalData",
+    # Sentiment
+    "NewsArticle",
+    "SentimentResult",
     # Kill Switch
     "GlobalHaltProtocol",
     "KillSwitchSource",

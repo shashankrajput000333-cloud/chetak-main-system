@@ -36,6 +36,11 @@ jugaad-data>=0.29
 # Portfolio optimization
 pyportfolioopt>=1.5.4
 
+# NLP / Sentiment
+transformers>=4.40.0
+newspaper4k>=0.9.3
+feedparser>=6.0.0
+
 # Utilities
 structlog==24.4.0
 python-dotenv==1.0.1
