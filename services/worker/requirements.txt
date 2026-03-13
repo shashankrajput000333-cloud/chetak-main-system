@@ -33,6 +33,9 @@ yfinance>=0.2.36,<1.0
 exchange_calendars>=4.5,<5
 jugaad-data>=0.29
 
+# Portfolio optimization
+pyportfolioopt>=1.5.4
+
 # Utilities
 structlog==24.4.0
 python-dotenv==1.0.1

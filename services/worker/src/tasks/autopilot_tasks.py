@@ -171,6 +171,102 @@ def _allocate(
     return results
 
 
+def _compute_hrp_allocations(
+    *,
+    backtest_results: dict[tuple[str, str], dict],
+    live_perf: dict[tuple[str, str], dict],
+    risk_budget: float,
+    min_sharpe: float = 0.3,
+) -> list[AllocationDecision]:
+    """HRP-based allocation using PyPortfolioOpt (env-gated upgrade path).
+
+    Builds a returns DataFrame from backtest daily_returns, runs HRP,
+    then maps weights back to AllocationDecision objects. Falls back to
+    half-Kelly ``_compute_autopilot_allocations`` if pypfopt is unavailable
+    or HRP fails.
+    """
+    try:
+        from chetak_analytics_common.portfolio_optimizer import PortfolioOptimizer
+    except ImportError:
+        logger.warning("pypfopt not available, falling back to half-Kelly")
+        return _compute_autopilot_allocations(
+            backtest_results=backtest_results,
+            live_perf=live_perf,
+            risk_budget=risk_budget,
+            min_sharpe=min_sharpe,
+        )
+
+    import pandas as pd
+
+    # Build returns DataFrame: columns = "strategy_type:symbol", rows = daily returns
+    returns_dict: dict[str, list[float]] = {}
+    key_map: dict[str, tuple[str, str]] = {}  # col_name -> (strategy_type, symbol)
+    for (strategy_type, symbol), bt in backtest_results.items():
+        daily_returns = bt.get("daily_returns", [])
+        if not daily_returns or len(daily_returns) < 5:
+            continue
+        blended_sharpe = bt.get("sharpe_ratio", 0.0)
+        live = live_perf.get((strategy_type, symbol), {})
+        live_sharpe = live.get("sharpe", blended_sharpe)
+        blended = 0.6 * live_sharpe + 0.4 * blended_sharpe
+        if blended < min_sharpe:
+            continue
+        col_name = f"{strategy_type}:{symbol}"
+        returns_dict[col_name] = daily_returns
+        key_map[col_name] = (strategy_type, symbol)
+
+    if not returns_dict:
+        logger.warning("HRP: no strategies with sufficient returns data")
+        return _compute_autopilot_allocations(
+            backtest_results=backtest_results,
+            live_perf=live_perf,
+            risk_budget=risk_budget,
+            min_sharpe=min_sharpe,
+        )
+
+    # Align to same length (truncate to shortest)
+    min_len = min(len(v) for v in returns_dict.values())
+    returns_df = pd.DataFrame({
+        k: v[:min_len] for k, v in returns_dict.items()
+    })
+
+    optimizer = PortfolioOptimizer()
+    weights = optimizer.optimize_hrp(returns_df)
+    logger.info("HRP optimization produced %d non-zero weights", sum(1 for w in weights.values() if w > 0.001))
+
+    decisions: list[AllocationDecision] = []
+    for col_name, weight in weights.items():
+        strategy_type, symbol = key_map[col_name]
+        allocation = round(risk_budget * weight, 2)
+        bt = backtest_results.get((strategy_type, symbol), {})
+        live = live_perf.get((strategy_type, symbol), {})
+        blended = 0.6 * live.get("sharpe", bt.get("sharpe_ratio", 0.0)) + 0.4 * bt.get("sharpe_ratio", 0.0)
+        decisions.append(AllocationDecision(
+            strategy_type=strategy_type,
+            symbol=symbol,
+            allocation=allocation,
+            blended_sharpe=round(blended, 4),
+            active=weight > 0.001,
+            reason="hrp_promoted" if weight > 0.001 else "hrp_zero_weight",
+        ))
+
+    # Add excluded strategies (below min_sharpe or insufficient data)
+    included = {(d.strategy_type, d.symbol) for d in decisions}
+    for (strategy_type, symbol) in backtest_results:
+        if (strategy_type, symbol) not in included:
+            decisions.append(AllocationDecision(
+                strategy_type=strategy_type,
+                symbol=symbol,
+                allocation=0.0,
+                blended_sharpe=0.0,
+                active=False,
+                reason="hrp_excluded",
+            ))
+
+    decisions.sort(key=lambda r: (-r.allocation, r.strategy_type, r.symbol))
+    return decisions
+
+
 async def _store_autopilot_snapshot(
     redis_conn: object,
     decisions: list[AllocationDecision],
@@ -342,11 +438,21 @@ async def _autopilot_daily_async(risk_budget: float) -> dict:
             await redis2.close()
 
         # Compute allocations
-        decisions = _compute_autopilot_allocations(
-            backtest_results=backtest_results,
-            live_perf=live_perf,
-            risk_budget=risk_budget,
+        optimization_method = os.environ.get(
+            "PORTFOLIO_OPTIMIZATION_METHOD", "half_kelly",
         )
+        if optimization_method == "hrp":
+            decisions = _compute_hrp_allocations(
+                backtest_results=backtest_results,
+                live_perf=live_perf,
+                risk_budget=risk_budget,
+            )
+        else:
+            decisions = _compute_autopilot_allocations(
+                backtest_results=backtest_results,
+                live_perf=live_perf,
+                risk_budget=risk_budget,
+            )
 
         if not decisions:
             logger.warning(
