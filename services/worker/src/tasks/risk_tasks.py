@@ -8,8 +8,10 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+from collections import defaultdict
 from typing import Any
 
+import numpy as np
 import orjson
 import redis.asyncio as aioredis
 
@@ -41,19 +43,31 @@ async def _compute_var() -> dict[str, Any]:
     config = WorkerConfig()
     pool = await get_shared_pool(config)
     async with pool.acquire() as conn:
-        # Get current positions
+        # Get current positions (avg_entry_price_paisa is BIGINT in paisa)
         rows = await conn.fetch(
-            """SELECT symbol, quantity, avg_entry_price, sector
-            FROM positions WHERE quantity != 0"""
+            """SELECT symbol, current_qty, avg_entry_price_paisa
+            FROM positions WHERE current_qty != 0"""
         )
 
         if not rows:
             return {"var_95_1d": 0.0, "var_99_1d": 0.0, "portfolio_value": 0.0}
 
-        # Get recent daily returns for VaR calculation
-        symbols = [r["symbol"] for r in rows]
+        # Position values in rupees (paisa / 100)
+        position_values = {
+            r["symbol"]: float(r["current_qty"]) * float(r["avg_entry_price_paisa"]) / 100.0
+            for r in rows
+        }
+        portfolio_value = sum(position_values.values())
+        if portfolio_value == 0:
+            return {"var_95_1d": 0.0, "var_99_1d": 0.0, "portfolio_value": 0.0}
+
+        # Position weights
+        weights = {sym: val / portfolio_value for sym, val in position_values.items()}
+
+        # Get per-symbol daily returns for portfolio-weighted VaR
+        symbols = list(position_values.keys())
         returns_data = await conn.fetch(
-            """SELECT symbol,
+            """SELECT symbol, timestamp::date as dt,
                    (close - LAG(close) OVER (PARTITION BY symbol ORDER BY timestamp)) /
                    NULLIF(LAG(close) OVER (PARTITION BY symbol ORDER BY timestamp), 0) as daily_return
             FROM market_data.ohlcv_daily
@@ -63,22 +77,20 @@ async def _compute_var() -> dict[str, Any]:
             symbols,
         )
 
-        # Simple historical VaR
-        import numpy as np
+        # Group per-symbol returns by date, compute portfolio daily return
+        date_returns: dict[Any, float] = defaultdict(float)
+        for r in returns_data:
+            if r["daily_return"] is not None:
+                sym = r["symbol"]
+                w = weights.get(sym, 0.0)
+                date_returns[r["dt"]] += w * float(r["daily_return"])
 
-        returns = [
-            float(r["daily_return"])
-            for r in returns_data
-            if r["daily_return"] is not None
-        ]
-        if len(returns) < 10:
+        portfolio_returns = list(date_returns.values())
+        if len(portfolio_returns) < 10:
             return {"var_95_1d": 0.0, "var_99_1d": 0.0, "portfolio_value": 0.0}
 
-        portfolio_value = sum(
-            float(r["quantity"]) * float(r["avg_entry_price"]) for r in rows
-        )
-        var_95 = float(np.percentile(returns, 5))  # 5th percentile = 95% VaR
-        var_99 = float(np.percentile(returns, 1))
+        var_95 = float(np.percentile(portfolio_returns, 5))
+        var_99 = float(np.percentile(portfolio_returns, 1))
 
         return {
             "var_95_1d": round(var_95, 6),
