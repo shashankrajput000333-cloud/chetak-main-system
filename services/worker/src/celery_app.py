@@ -287,6 +287,14 @@ app.conf.update(
             "options": {"queue": "data"},
         },
 
+        # ── VaR Monitor ──────────────────────────────────────────────────────
+        # Portfolio VaR: every 5 min (breach alerts to Redis DB 5)
+        "var-monitor-5m": {
+            "task": "tasks.risk_tasks.compute_portfolio_var",
+            "schedule": 300.0,
+            "options": {"queue": "compliance"},
+        },
+
         # ── Pre-Market Scanner ───────────────────────────────────────────────
         # Chartink momentum scan: 08:30 IST (before market open at 09:15)
         "run-scanner-premarket": {
@@ -347,6 +355,7 @@ app.conf.update(
         "worker.persist_fills": {"queue": "data"},
         "worker.persist_trade_log": {"queue": "data"},
         "tasks.bhavcopy_tasks.download_bhavcopy": {"queue": "data"},
+        "tasks.risk_tasks.*": {"queue": "compliance"},
         "tasks.scanner_tasks.*": {"queue": "data"},
     },
 )
