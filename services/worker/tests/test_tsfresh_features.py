@@ -1,6 +1,8 @@
 """Tests for tsfresh feature extraction integration."""
 from __future__ import annotations
 
+from unittest.mock import patch
+
 import numpy as np
 import pandas as pd
 
@@ -21,6 +23,7 @@ class TestTsfreshFeatures:
         })
 
     def test_tsfresh_features_extracted(self):
+        tsfresh = __import__("pytest").importorskip("tsfresh")  # noqa: F841
         from src.ml.feature_engineering import compute_tsfresh_features
 
         df = self._make_ohlcv(200)
@@ -37,6 +40,7 @@ class TestTsfreshFeatures:
         assert "kurtosis" in TSFRESH_FINANCIAL_PARAMS
 
     def test_tsfresh_handles_short_series(self):
+        tsfresh = __import__("pytest").importorskip("tsfresh")  # noqa: F841
         from src.ml.feature_engineering import compute_tsfresh_features
 
         df = self._make_ohlcv(10)  # Very short series
@@ -44,14 +48,23 @@ class TestTsfreshFeatures:
         # Should not crash, may have NaN features
         assert isinstance(features, pd.DataFrame)
 
-    def test_combined_feature_count(self):
+    def test_combined_feature_count_with_tsfresh(self):
+        tsfresh = __import__("pytest").importorskip("tsfresh")  # noqa: F841
         from src.ml.feature_engineering import OfflineFeatureEngineer
 
         eng = OfflineFeatureEngineer(use_tsfresh=True)
-        assert eng.feature_count > 42  # More than pandas-ta alone
+        candles = self._make_ohlcv(200).to_dict("records")
+        matrix, valid = eng.compute_from_candles(candles)
+        assert matrix is not None
+        # Matrix width should exceed base indicator count
+        assert matrix.shape[1] > eng._computer.size
 
     def test_without_tsfresh_fallback(self):
-        from src.ml.feature_engineering import OfflineFeatureEngineer
-
-        eng = OfflineFeatureEngineer(use_tsfresh=False)
-        assert eng.feature_count > 0
+        """Verify compute_tsfresh_features returns empty DF when tsfresh missing."""
+        with patch.dict("sys.modules", {"tsfresh": None}):
+            # Force re-import to hit ImportError path
+            from src.ml.feature_engineering import compute_tsfresh_features
+            df = self._make_ohlcv(100)
+            features = compute_tsfresh_features(df)
+            assert isinstance(features, pd.DataFrame)
+            assert features.empty

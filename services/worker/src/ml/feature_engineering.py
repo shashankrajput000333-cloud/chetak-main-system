@@ -303,12 +303,10 @@ class OfflineFeatureEngineer:
         self._computer = FeatureComputer()
         self._indicator_computer = IndicatorComputer()
         self._use_tsfresh = use_tsfresh
-        self._tsfresh_count = 0
+        self._last_tsfresh_count = 0
         if use_tsfresh:
             try:
                 import tsfresh  # noqa: F401
-
-                self._tsfresh_count = len(TSFRESH_FINANCIAL_PARAMS) * 3  # ~50 features
             except ImportError:
                 self._use_tsfresh = False
 
@@ -317,9 +315,10 @@ class OfflineFeatureEngineer:
     ) -> tuple[np.ndarray | None, list[int]]:
         """Compute feature matrix from a list of OHLCV candle dicts.
 
-        Each candle needs only: open, high, low, close, volume.
+        Each candle needs only: open, high, low, close, volume, symbol, timestamp.
         Technical indicators are computed internally from the OHLCV history
-        and then passed to FeatureComputer.
+        and then passed to FeatureComputer.  When ``use_tsfresh=True``, tsfresh
+        temporal features are horizontally concatenated to the indicator features.
 
         Returns:
             (feature_matrix, valid_indices) where:
@@ -351,7 +350,36 @@ class OfflineFeatureEngineer:
 
         if not features:
             return None, []
-        return np.stack(features), valid_indices
+
+        base_matrix = np.stack(features)
+
+        # Step 3: append tsfresh temporal features if enabled
+        if self._use_tsfresh and len(candles) >= 20:
+            tsfresh_matrix = self._compute_tsfresh_block(candles, valid_indices)
+            if tsfresh_matrix is not None:
+                base_matrix = np.hstack([base_matrix, tsfresh_matrix])
+
+        return base_matrix, valid_indices
+
+    def _compute_tsfresh_block(
+        self, candles: list[dict[str, Any]], valid_indices: list[int],
+    ) -> np.ndarray | None:
+        """Compute tsfresh features and align rows to valid_indices."""
+        ohlcv_df = pd.DataFrame(candles)
+        # Ensure required columns exist
+        for col in ("symbol", "timestamp", "close", "volume"):
+            if col not in ohlcv_df.columns:
+                return None
+
+        tf_df = compute_tsfresh_features(ohlcv_df)
+        if tf_df.empty:
+            return None
+
+        self._last_tsfresh_count = len(tf_df.columns)
+
+        # tsfresh returns one row per symbol; broadcast to all valid indices
+        tf_row = tf_df.iloc[0].values.astype(np.float64)
+        return np.tile(tf_row, (len(valid_indices), 1))
 
     @property
     def feature_names(self) -> list[str]:
@@ -359,4 +387,4 @@ class OfflineFeatureEngineer:
 
     @property
     def feature_count(self) -> int:
-        return self._computer.size + self._tsfresh_count
+        return self._computer.size + self._last_tsfresh_count
