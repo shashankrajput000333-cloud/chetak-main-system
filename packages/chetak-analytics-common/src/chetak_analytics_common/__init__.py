@@ -39,6 +39,9 @@ __all__ = [
     # Options (lazy — requires py_vollib_vectorized)
     "VectorizedGreeksCalculator",
     "GreeksResult",
+    # Options pricer (lazy — uses QuantLib if available, else pure-Python BS)
+    "QuantLibPricer",
+    "OptionPrice",
 ]
 
 
@@ -53,5 +56,15 @@ def __getattr__(name: str):
         )
         globals()["VectorizedGreeksCalculator"] = _VectorizedGreeksCalculator
         globals()["GreeksResult"] = _GreeksResult
+        return globals()[name]
+    if name in ("QuantLibPricer", "OptionPrice"):
+        from chetak_analytics_common.options.quantlib_pricer import (
+            OptionPrice as _OptionPrice,
+        )
+        from chetak_analytics_common.options.quantlib_pricer import (
+            QuantLibPricer as _QuantLibPricer,
+        )
+        globals()["QuantLibPricer"] = _QuantLibPricer
+        globals()["OptionPrice"] = _OptionPrice
         return globals()[name]
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
