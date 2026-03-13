@@ -10,11 +10,13 @@ import asyncio
 import csv
 import io
 import logging
+import os
 import zipfile
 from datetime import date
 from typing import Any
 
 import orjson
+import redis.asyncio as aioredis
 
 from src.celery_app import app
 
@@ -133,31 +135,32 @@ async def _store_bhavcopy(rows: list[dict[str, Any]]) -> int:
     config = WorkerConfig()
     pool = await get_shared_pool(config)
     async with pool.acquire() as conn:
-        count = 0
-        for row in rows:
-            await conn.execute(
-                """INSERT INTO market_data.bhavcopy
-                (symbol, trade_date, open, high, low, close,
-                 total_traded_qty, delivery_qty, delivery_pct)
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-                ON CONFLICT (symbol, trade_date) DO UPDATE SET
-                    delivery_qty = EXCLUDED.delivery_qty,
-                    delivery_pct = EXCLUDED.delivery_pct
-                """,
-                row["symbol"], row["trade_date"],
-                row["open"], row["high"], row["low"], row["close"],
-                row["total_traded_qty"], row["delivery_qty"],
-                row["delivery_pct"],
-            )
-            count += 1
-        return count
+        await conn.executemany(
+            """INSERT INTO market_data.bhavcopy
+            (symbol, trade_date, open, high, low, close,
+             total_traded_qty, delivery_qty, delivery_pct)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+            ON CONFLICT (symbol, trade_date) DO UPDATE SET
+                delivery_qty = EXCLUDED.delivery_qty,
+                delivery_pct = EXCLUDED.delivery_pct
+            """,
+            [
+                (
+                    row["symbol"], row["trade_date"],
+                    row["open"], row["high"], row["low"], row["close"],
+                    row["total_traded_qty"], row["delivery_qty"],
+                    row["delivery_pct"],
+                )
+                for row in rows
+            ],
+        )
+        return len(rows)
 
 
 async def _cache_delivery_scores(rows: list[dict[str, Any]]) -> None:
-    """Cache delivery scores to Redis DB 3 with 24h TTL."""
-    import aioredis
-
-    redis = aioredis.from_url("redis://pulse:6379/3")
+    """Cache delivery data to Redis DB 3 with 24h TTL."""
+    redis_url = os.environ.get("REDIS_URL", "redis://localhost:6379")
+    r = aioredis.from_url(f"{redis_url}/3")
     try:
         for row in rows:
             key = f"delivery:{row['symbol']}"
@@ -166,9 +169,17 @@ async def _cache_delivery_scores(rows: list[dict[str, Any]]) -> None:
                 "trade_date": str(row["trade_date"]),
                 "total_traded_qty": row["total_traded_qty"],
             })
-            await redis.set(key, payload, ex=86400)  # 24h TTL
+            await r.set(key, payload, ex=86400)  # 24h TTL
     finally:
-        await redis.close()
+        await r.close()
+
+
+async def _run_bhavcopy(trade_date: date) -> dict[str, Any]:
+    """Orchestrate download → store → cache in a single event loop."""
+    rows = await _download_bhavcopy(trade_date)
+    stored = await _store_bhavcopy(rows)
+    await _cache_delivery_scores(rows)
+    return {"trade_date": str(trade_date), "symbols_stored": stored}
 
 
 @app.task(name="tasks.bhavcopy_tasks.download_bhavcopy")
@@ -179,9 +190,6 @@ def download_bhavcopy(date_str: str | None = None) -> dict[str, Any]:
     else:
         trade_date = date.today()
 
-    rows = asyncio.run(_download_bhavcopy(trade_date))
-    stored = asyncio.run(_store_bhavcopy(rows))
-    asyncio.run(_cache_delivery_scores(rows))
-
-    logger.info("Bhavcopy %s: %d symbols stored", trade_date, stored)
-    return {"trade_date": str(trade_date), "symbols_stored": stored}
+    result = asyncio.run(_run_bhavcopy(trade_date))
+    logger.info("Bhavcopy %s: %d symbols stored", trade_date, result["symbols_stored"])
+    return result
