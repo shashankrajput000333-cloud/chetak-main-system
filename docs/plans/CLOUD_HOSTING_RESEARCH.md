@@ -307,7 +307,7 @@ Billing: INR, 1 Gbps port, no overselling policy
 | SM 50 | 1 | 4 GB | 50 GB NVMe | 4 TB | ₹299 |
 | SM 100 | 2 | 8 GB | 100 GB NVMe | 8 TB | ₹569 |
 | SM 200 | 4 | 16 GB | 200 GB NVMe | 16 TB | ₹779 |
-| **SM 400** | **8** | **32 GB** | **400 GB NVMe** | **16 TB** | **₹1,679** |
+| **SM 400** | **8** | **32 GB** | **400 GB NVMe** | **16 TB** | **₹2,899** (billing price) |
 
 **Managed Plans (EzerHost manages OS/security):**
 
@@ -322,12 +322,14 @@ Billing: INR, 1 Gbps port, no overselling policy
 | NVME 300 | 8 | 16 GB | 300 GB NVMe | 2 TB | ₹2,299 |
 
 **Assessment for Chetak:**
-- The **SM 400** (₹1,679/mo) is extraordinary value — 8 vCPU, 32 GB, 400 GB NVMe for under ₹1,700
-- **Cheapest option by far** that meets minimum Chetak requirements
+- The **SM 400** actual billing price is **₹2,899/mo** (marketing page shows ₹1,679 — typical hosting upsell)
+- Still competitive at ₹2,899 — cheaper than Contabo VPS 50 (~₹3,100)
 - Self-managed = you install Docker, handle updates, security yourself
-- Mumbai datacenter available — low latency to brokers
+- Delhi NCR / Mumbai datacenter available — low latency to brokers
 - **Limitation**: 8 vCPU (shared), 400 GB storage may need expansion for long-term Kafka/DB
 - **Risk**: Smaller company (since 2019), less proven at scale; managed plans cap at 16 GB RAM
+
+**✅ PURCHASED** (2026-03-13): SM 400 — Ubuntu 24.04 LTS, No Control Panel, Delhi NCR — ₹2,899/mo
 
 ### 5.3 Indian Provider Comparison vs Contabo
 
@@ -337,7 +339,7 @@ Billing: INR, 1 Gbps port, no overselling policy
 | RAM | 32 GB | 32 GB | 64 GB |
 | Storage | 400 GB NVMe | 500 GB NVMe | 300 GB NVMe |
 | Bandwidth | 16 TB | Unlimited | Unlimited |
-| Price | **₹1,679/mo** | ₹7,000/mo | ~₹3,100/mo ($37) |
+| Price | **₹2,899/mo** | ₹7,000/mo | ~₹3,100/mo ($37) |
 | Managed | No (self) | Yes (fully) | No (self) |
 | DC Location | Mumbai/Noida/Pune | India | Navi Mumbai |
 | Support | 24/7 | 24/7 managed | Ticket-based |
@@ -348,7 +350,7 @@ Billing: INR, 1 Gbps port, no overselling policy
 
 | # | Setup | Monthly Cost | Annual Cost | Best For |
 |---|-------|-------------|-------------|----------|
-| 1 | **EzerHost SM 400 (Mumbai)** | **₹1,679** | **₹20,148** | **Cheapest — paper trading, dev** |
+| 1 | **EzerHost SM 400 (Delhi NCR) ✅** | **₹2,899** | **₹34,788** | **PURCHASED — paper trading, dev** |
 | 2 | Contabo VPS 30 + storage | ~₹1,700 ($20) | ~₹20,000 ($240) | Budget dev (tight RAM) |
 | 3 | Contabo VPS 50 + storage | ~₹5,000 ($60) | ~₹60,000 ($720) | Live trading (best specs) |
 | 4 | CloudMinister IN 32 | ₹7,000 | ₹84,000 | Fully managed, hands-off |
@@ -360,27 +362,40 @@ Billing: INR, 1 Gbps port, no overselling policy
 
 ---
 
-## 6. Final Recommendation
+## 7. Final Decision
 
-### For Starting Out (Paper Trading & Development):
+### ✅ Purchased (2026-03-13): EzerHost SM 400
 
-> **Contabo Cloud VPS 50** in Navi Mumbai — 16 vCPU, 64 GB RAM, 300 GB NVMe, unlimited bandwidth
-> **Cost: ~₹3,100/month ($37)**
-> Add 700 GB extra storage for ~₹1,500/month ($18)
-> **Total: ~₹4,600/month (~$55)**
+> **EzerHost SM 400** in Delhi NCR — 8 vCPU, 32 GB RAM, 400 GB NVMe, 16 TB bandwidth
+> **OS**: Ubuntu Server 24.04 LTS (no control panel)
+> **Cost: ₹2,899/month**
+> **Annual: ₹34,788/year**
 
-This gives you 2x the RAM your stack needs (64 GB vs 30 GB requirement), enough CPU headroom for burst workloads, and Mumbai datacenter for low-latency broker connections — all for under ₹5,000/month.
+This meets Chetak's minimum 32 GB RAM requirement, provides 400 GB NVMe for DB + Kafka storage, and costs less than Contabo VPS 50 while billing natively in INR. Delhi NCR datacenter adds ~5-10ms vs Mumbai for broker connections — negligible for the current order flow.
+
+### Setup Checklist (Post-Provisioning):
+
+- [ ] SSH into server, update packages (`apt update && apt upgrade`)
+- [ ] Install Docker Engine + Docker Compose v2
+- [ ] Configure firewall (ufw: allow 22, 3000, 8000, 9090, 3001)
+- [ ] Clone chetak-main-system repo
+- [ ] `cp .env.example .env` and configure credentials
+- [ ] `./scripts/build.sh` to build all images
+- [ ] `docker compose -f infrastructure/docker/docker-compose.yml up -d`
+- [ ] `bash scripts/bootstrap.sh --password <pw>` for first-run setup
+- [ ] `bash scripts/pre-live-check.sh` to verify stack health
+- [ ] Set up daily backups (TimescaleDB pg_dump + Redis RDB)
 
 ### Upgrade Path:
 
-1. **Start**: Contabo VPS 50 (single server, all containers)
-2. **Scale**: Split to 2 Contabo VPS (infra + app separation)
-3. **Production**: Contabo Dedicated Server or AWS with managed RDS
+1. **Now**: EzerHost SM 400, single server, all containers (₹2,899/mo)
+2. **Scale**: Add second EzerHost VPS for infra separation (vault+pulse+herald)
+3. **Production**: Contabo Dedicated or AWS with managed RDS
 4. **Enterprise**: Multi-AZ AWS with auto-scaling groups
 
 ---
 
-## 7. Sources
+## 8. Sources
 
 - [Contabo India — Navi Mumbai DC](https://contabo.com/en/locations/india/)
 - [Contabo VPS Pricing](https://contabo.com/en/vps-server/)
