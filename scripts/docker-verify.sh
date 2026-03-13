@@ -77,8 +77,8 @@ ONESHOT_CONTAINERS=(herald-init forge-init)
 
 # Profile additions
 if [[ "$PROFILE_FLAGS" == *"monitoring-full"* ]]; then
-    HEALTHY_CONTAINERS+=(chronicle tracer)
-    RUNNING_CONTAINERS+=(tracker)
+    HEALTHY_CONTAINERS+=(chronicle tracer flower)
+    RUNNING_CONTAINERS+=(tracker celery-exporter)
 fi
 if [[ "$PROFILE_FLAGS" == *"telegram"* ]]; then
     RUNNING_CONTAINERS+=(messenger)

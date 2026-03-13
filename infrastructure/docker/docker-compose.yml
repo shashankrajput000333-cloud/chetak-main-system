@@ -367,7 +367,7 @@ services:
     image: chetak/rider:dev
     container_name: chetak-rider
     restart: unless-stopped
-    command: ["celery", "-A", "src.celery_app", "worker", "-B", "-Q", "celery,data,orders,maintenance,notifications,simulation,compliance", "--loglevel=info", "--concurrency=4"]
+    command: ["celery", "-A", "src.celery_app", "worker", "-E", "-B", "-Q", "celery,data,orders,maintenance,notifications,simulation,compliance", "--loglevel=info", "--concurrency=4"]
     environment:
       WORKER_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-chetak}:${POSTGRES_PASSWORD:-change-me-local}@vault:5432/${POSTGRES_DB:-trading_db}
       WORKER_REDIS_URL: redis://pulse:6379/0
@@ -412,6 +412,7 @@ services:
     image: chetak/guru:dev
     container_name: chetak-guru
     restart: unless-stopped
+    command: ["celery", "-A", "src.celery_app", "worker", "-E", "-Q", "ml_training", "--loglevel=info", "--concurrency=1"]
     environment:
       WORKER_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-chetak}:${POSTGRES_PASSWORD:-change-me-local}@vault:5432/${POSTGRES_DB:-trading_db}
       WORKER_REDIS_URL: redis://pulse:6379/0
@@ -737,6 +738,54 @@ services:
         limits:
           cpus: "0.5"
           memory: 1G
+
+  # ── Celery Monitoring (monitoring-full profile) ──────────────────────
+  flower:
+    container_name: chetak-flower
+    image: mher/flower:2.0
+    environment:
+      CELERY_BROKER_URL: "redis://pulse:6379/0"
+      FLOWER_PORT: "5555"
+      FLOWER_BASIC_AUTH: "${FLOWER_USER:-admin}:${FLOWER_PASSWORD:-change-me-local}"
+    ports:
+      - "5555:5555"
+    networks:
+      - chetak-infra
+    depends_on:
+      pulse:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:5555/api/workers"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    profiles:
+      - monitoring-full
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M
+
+  celery-exporter:
+    container_name: chetak-celery-exporter
+    image: danihodovic/celery-exporter:latest
+    environment:
+      CE_BROKER_URL: "redis://pulse:6379/0"
+    ports:
+      - "9808:9808"
+    networks:
+      - chetak-infra
+    depends_on:
+      pulse:
+        condition: service_healthy
+    profiles:
+      - monitoring-full
+    deploy:
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 128M
 
   # ============================================================
   # TIER 5: UTILITIES
