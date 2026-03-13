@@ -287,6 +287,14 @@ app.conf.update(
             "options": {"queue": "data"},
         },
 
+        # ── Pre-Market Scanner ───────────────────────────────────────────────
+        # Chartink momentum scan: 08:30 IST (before market open at 09:15)
+        "run-scanner-premarket": {
+            "task": "tasks.scanner_tasks.run_premarket_scan",
+            "schedule": crontab(hour=8, minute=30),
+            "options": {"queue": "data"},
+        },
+
         # ── Fill Persistence Pipeline ──────────────────────────────────────
         # Drain paper fills from Redis Stream to DB (every 5s)
         "persist-fills-5s": {
@@ -339,6 +347,7 @@ app.conf.update(
         "worker.persist_fills": {"queue": "data"},
         "worker.persist_trade_log": {"queue": "data"},
         "tasks.bhavcopy_tasks.download_bhavcopy": {"queue": "data"},
+        "tasks.scanner_tasks.*": {"queue": "data"},
     },
 )
 

@@ -18,5 +18,6 @@ from . import (
     notification_tasks,  # noqa: F401
     order_tasks,  # noqa: F401
     reconciliation_tasks,  # noqa: F401
+    scanner_tasks,  # noqa: F401
     simulation_tasks,  # noqa: F401
 )
