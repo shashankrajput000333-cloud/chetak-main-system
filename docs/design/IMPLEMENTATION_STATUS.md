@@ -1,6 +1,6 @@
 # Chetak Trading Platform -- Implementation Status
 
-> **Last Updated:** 2026-03-10 | **Version:** QCLAW v2.3 Cavalry Edition | **ML Pipeline Wiring + Market Data Management**
+> **Last Updated:** 2026-03-13 | **Version:** QCLAW v2.4 Cavalry Edition | **Gap Features — NLP/Sentiment, Attribution, Options, Portfolio Optimization**
 
 ---
 
@@ -8,16 +8,16 @@
 
 | Metric | Value |
 |--------|-------|
-| **Version** | v2.3.0 (QCLAW Cavalry Edition) |
-| **Service Tests** | 1,466 unit (forge 452, brain 523, scout 147, arena 106, rider 251) + 69 integration = 1,535 |
+| **Version** | v2.4.0 (QCLAW Cavalry Edition) |
+| **Service Tests** | ~1,570+ unit (forge ~460, brain ~525, scout 147, arena 106, rider ~280) + 69 integration = ~1,640 |
 | **Frontend Tests** | 496 (vitest, 49 files) — full page coverage |
-| **Package Tests** | 478 (10 packages: strategies 270, config-common 51, analytics-common 57, infra-common 17, projections 15, events 7, risk-common 34, models 8, features 12, broker-common 7) |
+| **Package Tests** | ~560 (10 packages: strategies ~325, config-common 51, analytics-common ~82, infra-common 17, projections 15, events 7, risk-common 34, models ~12, features 12, broker-common 7) |
 | **Contract Tests** | 43 (cross-service type boundary + schema verification) |
-| **Total Unit Tests** | 2,440 + 43 contract (services 1,466 + frontend 496 + packages 478 + contracts 43) |
-| **Docker Containers** | 15 (all healthy) |
+| **Total Unit Tests** | ~2,700 (services ~1,570 + frontend 496 + packages ~560 + contracts 43) |
+| **Docker Containers** | 14 default + 5 monitoring-full (flower, celery-exporter, chronicle, tracker, tracer) |
 | **Shared Packages** | 11 |
-| **Registered Strategies** | 19 (11 original + 8 cash equity, 17 active + 2 inactive: ml_signal, pair_trading) |
-| **Build Phases** | All complete (Phases 0-12 + Hardening Waves 1-5 + Enhancements E-I + Power E1-E6 + Phase 3+4 + Option C/A + Intelligence Center + Cash Equity + Reconciliation + ML Pipeline Wiring) |
+| **Registered Strategies** | 23 (19 builtin + 4 options: covered_call, bull_call_spread, iron_condor, straddle) |
+| **Build Phases** | All complete (Phases 0-12 + Hardening Waves 1-5 + Enhancements E-I + Power E1-E6 + Phase 3+4 + Option C/A + Intelligence Center + Cash Equity + Reconciliation + ML Pipeline Wiring + Gap Features v2.4) |
 | **Live Verified** | 2026-03-06 full session (Fyers 103K ticks, 8 signals, 7 paper fills, 15/15 containers) |
 
 ### Status Label Convention
@@ -99,6 +99,29 @@ Analyzed 392 documentation files across the codebase, identified 9 recurring pat
 **Contract tests cover**: OrderRequest/Ack/Fill schema invariants, Decimal/float type boundary documentation, Kafka event roundtrips and topic routing, Redis channel name consistency (grep-based source verification), common misspelling detection.
 
 **New scripts**: `sync-doc-values.sh`, `deferred-backlog.sh`, `archive-deprecation.sh`, `helpers/collect_test_counts.py`, `helpers/parse_docker_compose.py`, `helpers/update_claude_tables.py`
+
+### Gap Features v2.4 — NLP/Sentiment, Attribution, Options, Portfolio Optimization (2026-03-13)
+
+13 tasks across 4 phases. 7 feature groups implemented with ~200 new tests.
+
+| Feature Group | Key Files | Tests | Status |
+|--------------|-----------|-------|--------|
+| Flower + celery-exporter | `docker-compose.yml`, `prometheus.yml` | 0 (infra) | BUILT, NOT LIVE (monitoring-full profile) |
+| Bhavcopy download | `tasks/bhavcopy_tasks.py` | ~5 | BUILT, NOT LIVE |
+| Pre-market scanner | `tasks/scanner_tasks.py` | ~5 | BUILT, NOT LIVE |
+| VaR monitor (5m) | `tasks/risk_tasks.py` | ~6 | BUILT, NOT LIVE |
+| tsfresh features | `ml/feature_engineering.py`, `ml/tsfresh_features.py` | ~8 | BUILT, NOT LIVE |
+| Factor attribution | `analytics/performance_attribution.py`, `tasks/attribution_tasks.py` | ~8 | BUILT, NOT LIVE |
+| Portfolio optimization | `chetak_analytics_common/portfolio_optimizer.py` | ~9 | BUILT, NOT LIVE |
+| FinBERT sentiment | `ml/sentiment_scorer.py`, `ml/news_collector.py`, `tasks/sentiment_tasks.py` | ~26 | BUILT, NOT LIVE |
+| QuantLib pricer | `chetak_analytics_common/options/quantlib_pricer.py` | ~16 | BUILT, NOT LIVE |
+| 4 options strategies | `chetak_strategies/options/` (4 modules) | ~55 | BUILT, NOT LIVE |
+
+**New DB tables**: `analytics.factor_attribution`, `analytics.sentiment_scores`
+**New Beat tasks**: `download-bhavcopy-daily` (19:00), `factor-attribution-daily` (16:15), `var-monitor-5m` (every 5m), `run-scanner-premarket` (08:30), `score-news-sentiment` (every 30m 9-16)
+**New Redis keys**: `sentiment:{symbol}` (DB 3, 2h TTL), `sentiment:summary:{date}` (DB 3), `attribution:{date}` (DB 3, 24h TTL), `scanner:premarket:{date}` (DB 3), `bhavcopy:{date}` (DB 3), `risk:var_breach` (DB 5)
+**New packages**: jugaad-data, tsfresh, pyportfolioopt, transformers, newspaper4k, feedparser, QuantLib-Python (all lazy-imported)
+**Strategies**: 19 → 23 (+ covered_call, bull_call_spread, iron_condor, straddle)
 
 ### End-to-End ML Pipeline Wiring + Market Data Management (2026-03-10)
 

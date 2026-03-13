@@ -7,6 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Gap Features v2.4 — NLP/Sentiment, Attribution, Options, Portfolio Optimization (2026-03-13)
+
+7 feature groups implemented across 4 phases: Celery Monitoring, Bhavcopy/Scanner/VaR wiring, tsfresh features, Factor Attribution, Portfolio Optimization, NLP/Sentiment, Options Strategies. Capital target Rs 10K intraday cash equity.
+
+#### Added
+- **Flower + celery-exporter** (monitoring-full profile): Celery task monitoring UI on :5555, Prometheus metrics on :9808. Worker `-E` flag for task events
+- **Bhavcopy download** (rider): `download_bhavcopy` Celery task at 19:00 IST via jugaad-data, delivery percentage tracking, Redis DB 3 caching
+- **Pre-market scanner** (rider): `run_premarket_scan` Celery task at 08:30 IST wrapping ChartinkScanner, Redis DB 3 caching
+- **VaR monitor** (rider): `compute_portfolio_var` every 5 min, parametric VaR (95%/99%), breach alerts to Redis DB 5 `risk:var_breach`
+- **tsfresh features** (rider): 14 curated temporal features (entropy, autocorrelation, partial autocorrelation, etc.) wired into `EnhancedFeatureEngineer.compute_from_candles()`
+- **Brinson-Fachler attribution** (forge/rider): `brinson_decompose()` pure-math function, `analytics.factor_attribution` DB table, `compute_attribution` Celery task at 16:15 IST, `GET /attribution/brinson` endpoint
+- **Portfolio optimization** (chetak-analytics-common): `PortfolioOptimizer` with HRP/EF/Black-Litterman via PyPortfolioOpt, `PORTFOLIO_OPTIMIZATION_METHOD` env var toggle, wired into autopilot_tasks
+- **FinBERT sentiment scorer** (rider): `SentimentScorer` with lazy transformers pipeline, `aggregate_sentiment_scores()` with recency weighting
+- **News collector** (rider): `NewsCollector` with 4 Indian RSS feeds (Moneycontrol, ET, LiveMint, NDTV), `extract_article_text()` via newspaper4k
+- **Symbol extractor** (rider): `extract_symbols()` regex matching against top 20 NSE stocks
+- **Sentiment Celery task** (rider): `score_news_sentiment` every 30 min during market hours, Redis DB 3 `sentiment:{symbol}` (2h TTL), `analytics.sentiment_scores` DB table
+- **QuantLib pricer** (chetak-analytics-common): `QuantLibPricer` with QuantLib backend + pure-Python Black-Scholes fallback, `OptionPrice` dataclass (price + 5 Greeks + IV)
+- **4 options strategies** (chetak-strategies): `covered_call`, `bull_call_spread`, `iron_condor`, `straddle` — all with `@register_strategy`, regime affinity, `select_options_legs()`. 23 total strategies (19 builtin + 4 options)
+- **Sentiment data models** (chetak-models): `NewsArticle` and `SentimentResult` frozen dataclasses
+
+#### Changed
+- **Worker requirements**: Added `jugaad-data`, `tsfresh`, `pyportfolioopt>=1.5.4`, `transformers>=4.40.0`, `newspaper4k>=0.9.3`, `feedparser>=6.0.0`
+- **chetak-analytics-common**: Added `optimization` optional dep (`pyportfolioopt`), `options` optional dep (`QuantLib-Python`)
+- **options.py → options/ package**: `OptionsStrategy` base class moved to `options/__init__.py`, 4 concrete strategies in separate modules
+- **Celery Beat**: 6 new scheduled tasks (bhavcopy, attribution, VaR, scanner, sentiment, tsfresh via existing feature-engineering)
+
 ### Consolidate Monitoring — Replace AlertManager with Grafana Unified Alerting (2026-03-10)
 
 Removed non-functional bugle (AlertManager) container. All 16 alert rules migrated to Grafana 10.3 unified alerting with Telegram notifications. Default containers: 15 to 14. Saves 0.25 CPU + 256M RAM.

@@ -50,6 +50,11 @@ All times are IST (Asia/Kolkata, UTC+5:30, no DST). Rationale for each timing:
 | `data.eod-settlement` | 15:35 daily | NOT 15:30 — 5min buffer for last trades to settle. T+1 starts here |
 | `data.reconcile-intraday` | Every 5 min (09:15-15:30) | Tiered OHLCV reconciliation during market hours. `data` queue |
 | `simulation.autopilot-daily` | 17:30 daily | After auto_backtest (17:00). Strategy allocation via StrategyAllocator |
+| `data.download-bhavcopy` | 19:00 daily | After market close + data finalization. NSE bhavcopy delivery % |
+| `data.factor-attribution` | 16:15 daily | After market close. Brinson-Fachler decomposition |
+| `compliance.var-monitor` | Every 5 min | Portfolio VaR breach alerting. Compliance queue |
+| `data.run-scanner-premarket` | 08:30 daily | Before market open. Chartink momentum scan |
+| `data.score-news-sentiment` | Every 30 min (09-16) | FinBERT scoring of Indian financial news RSS feeds |
 
 ## Queue Routing
 
@@ -111,7 +116,7 @@ rider worker process
 
 ### Task Modules
 - **`tasks/__init__.py`**: Imports all 10 task modules for Celery autodiscovery. New task files MUST be added here or they won't be registered.
-- **Modules**: `data_tasks`, `historical_data`, `historical_writer`, `maintenance_tasks`, `notification_tasks`, `order_tasks`, `ml_tasks`, `simulation_tasks`, `daily_narrative`, `compliance_report`, `backtest_tasks`, `instrument_tasks`, `nse_holidays`, `autopilot_tasks`, `reconciliation_tasks`, `autonomous_tasks`, `fill_persistence`.
+- **Modules**: `data_tasks`, `historical_data`, `historical_writer`, `maintenance_tasks`, `notification_tasks`, `order_tasks`, `ml_tasks`, `simulation_tasks`, `daily_narrative`, `compliance_report`, `backtest_tasks`, `instrument_tasks`, `nse_holidays`, `autopilot_tasks`, `reconciliation_tasks`, `autonomous_tasks`, `fill_persistence`, `bhavcopy_tasks`, `scanner_tasks`, `risk_tasks`, `attribution_tasks`, `sentiment_tasks`.
 
 ### AutoPilot (`tasks/autopilot_tasks.py`)
 - **`autopilot_daily`**: Celery task scheduled at 17:30 IST (after auto_backtest at 17:00). Reads backtest results + live performance, computes half-Kelly allocations via `StrategyAllocator` logic, updates strategies table (is_active + risk_budget), publishes `config:strategy_updated` for changed strategies.

@@ -17,10 +17,15 @@ This is a **Q-Logic** package — pure Python, ZERO infra imports. No asyncpg, r
 src/chetak_strategies/
 ├── base.py              # BaseStrategy ABC + Signal dataclass
 ├── registry.py          # @register_strategy decorator + STRATEGY_REGISTRY
-├── options.py           # OptionsStrategy base (no concrete impls yet)
+├── options/             # Options strategies package
+│   ├── __init__.py      # OptionsStrategy base class
+│   ├── covered_call.py  # CoveredCallStrategy (sell OTM call)
+│   ├── bull_call_spread.py  # BullCallSpreadStrategy (2-leg)
+│   ├── iron_condor.py   # IronCondorStrategy (4-leg)
+│   └── straddle.py      # StraddleStrategy (ATM call+put)
 ├── indicators/
 │   └── engine.py        # IndicatorEngine (multi-timeframe, numpy, optional numba)
-├── builtin/             # 19 registered strategies
+├── builtin/             # 19 registered equity strategies
 │   ├── bollinger_breakout.py
 │   ├── chartink_momentum.py
 │   ├── ema_crossover.py

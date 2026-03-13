@@ -26,6 +26,8 @@ Python 3.12+ (FastAPI, Celery, pytest, ruff) | TypeScript 5.x (React, Vite, vite
 | 8 | Simulation | **arena** | 8003 | `services/simulation/src/` |
 | 9 | Frontend | **visor** | 3000 | `services/frontend/src/` |
 | 10 | Monitoring | **watchtower/mirror** | 9090/3001 | `monitoring/` |
+| 10b | Flower (monitoring-full) | **flower** | 5555 | _(mher/flower:2.0)_ |
+| 10c | Celery Exporter (monitoring-full) | **celery-exporter** | 9808 | _(danihodovic/celery-exporter)_ |
 | 11 | Telegram Bot | **messenger** | - | `services/telegram-bot/src/` |
 | 12 | Monitor | **hawkeye** | - | `services/monitor/src/` |
 
@@ -221,7 +223,7 @@ bash scripts/archive-deprecation.sh --verify       # Check only, don't modify
 - **conftest.py loads everything**: `tests/conftest.py` imports `src.main` which triggers all OMS module imports.
 - **TickEvaluationService Redis params**: `redis_manager` and `redis_db` are optional kwargs (default `None`/`2`). When constructing in tests, ALL 16+ required keyword args must be passed — use `MagicMock()` for deps you're not testing.
 - **Prometheus metrics**: Never create duplicate metric names. Grep actual metric strings before writing docs or dashboards. Prefixes: `oms_`, `engine_`, `feed_`, `worker_`.
-- **Lazy imports for optional deps**: `scipy`, `py_vollib_vectorized` are optional. Use `__getattr__` lazy-load in `__init__.py` — never eager imports.
+- **Lazy imports for optional deps**: `scipy`, `py_vollib_vectorized`, `tsfresh`, `pypfopt`, `QuantLib`, `transformers`, `newspaper4k` are optional. Use `__getattr__` lazy-load in `__init__.py` or import inside function bodies — never eager imports.
 - **chetak_models module names**: `chetak_models.order` (singular), NOT `chetak_models.orders`. Also `.enums`, `.tick`, `.kill_switch`.
 - **IndicatorEngine location**: `strategy-engine/src/signal_pipeline/indicator_engine.py` is a re-export. Edit `packages/chetak-strategies/src/chetak_strategies/indicators/engine.py` instead.
 
@@ -256,28 +258,30 @@ bash scripts/archive-deprecation.sh --verify       # Check only, don't modify
 - **gRPC codegen**: Use `grpcio-tools>=1.68.0,<1.69`. Codegen deps in `scripts/requirements-codegen.txt`, NOT runtime requirements.
 - **Service file counts drift**: Service READMEs have file counts that silently become stale. Always verify with `Glob`.
 
-## Test Count Baseline (2026-03-10)
+## Test Count Baseline (2026-03-13)
 
 | Suite | Expected | Command |
 |-------|----------|---------|
-| Backend (forge) | 452 | `cd services/backend && pytest tests/ -v` |
-| Strategy Engine (brain) | 523 | `cd services/strategy-engine && pytest tests/ -v` |
+| Backend (forge) | ~460 | `cd services/backend && pytest tests/ -v` |
+| Strategy Engine (brain) | ~525 | `cd services/strategy-engine && pytest tests/ -v` |
 | Feed Processor (scout) | 147 | `cd services/feed-processor && pytest tests/ -v` |
 | Simulation (arena) | 106 | `cd services/simulation && pytest tests/ -v` |
-| Strategies | 270 | `cd packages/chetak-strategies && pytest tests/ -v` |
+| Strategies | ~325 | `cd packages/chetak-strategies && pytest tests/ -v` |
 | Events | 7 | `cd packages/chetak-events && pytest tests/ -v` |
 | Projections | 15 | `cd packages/chetak-projections && pytest tests/ -v` |
 | Risk Common | 34 | `cd packages/chetak-risk-common && pytest tests/ -v` |
-| Models | 8 | `cd packages/chetak-models && pytest tests/ -v` |
+| Models | ~12 | `cd packages/chetak-models && pytest tests/ -v` |
 | Config Common | 51 | `cd packages/chetak-config-common && pytest tests/ -v` |
 | Infra Common | 17 | `cd packages/chetak-infra-common && pytest tests/ -v` |
-| Analytics Common | 57 | `cd packages/chetak-analytics-common && pytest tests/ -v` |
+| Analytics Common | ~82 | `cd packages/chetak-analytics-common && pytest tests/ -v` |
 | Features | 12 | `cd packages/chetak-features && pytest tests/ -v` |
 | Broker Common | 7 | `cd packages/chetak-broker-common && pytest tests/ -v` |
-| Worker (rider) | 251 | `cd services/worker && pytest tests/ -v` |
+| Worker (rider) | ~280 | `cd services/worker && pytest tests/ -v` |
 | Frontend (visor) | 496 | `cd services/frontend && npm test` |
 | Monitor (hawkeye) | 46 | `cd services/monitor && pytest tests/ -v` |
-| **Total** | **2,499** | |
+| **Total** | **~2,622** | |
+
+> **Note**: Approximate counts — will be verified in Task 13 (Docker Verify + Integration Test). ~123 new tests added in Gap Features v2.4.
 
 ## Redis Pub/Sub Channels
 
@@ -304,7 +308,7 @@ bash scripts/archive-deprecation.sh --verify       # Check only, don't modify
 | 0 | Celery/Worker |
 | 1 | Feed/Ticks |
 | 2 | Sessions/Engine (incl. `engine:daily_pnl` — 30s TTL, read by OMS DailyLossGuard) |
-| 3 | Cache/Sim/Instruments/AutoPilot |
+| 3 | Cache/Sim/Instruments/AutoPilot/Sentiment (incl. `sentiment:{symbol}` 2h TTL, `attribution:{date}`, `scanner:premarket:{date}`, `bhavcopy:{date}`) |
 | 4 | ML |
 | 5 | OMS |
 
@@ -454,7 +458,7 @@ All documentation MUST use cavalry codenames (ADR-008). Quick reference:
 | First-run setup | `scripts/bootstrap.sh` — seeds admin password, 19 strategies, Nifty 200 instruments (202 from JSON), market data, Redis mappings |
 | Modify daily lifecycle | `lifecycle/daily_orchestrator.py` (brain) — phases call engine internals; `_kafka_producer` set by `main.py` |
 | Modify kill switch | `oms/guards/kill_switch.py` (Logic) + `oms/adapters/kill_switch_sync.py` (OMS) + `communication/kill_switch_sync.py` (engine) + `chetak_models/kill_switch.py` (shared) |
-| Add options strategy | `packages/chetak-strategies/options.py` (base) + `builtin/` + `@register_strategy` |
+| Add options strategy | `packages/chetak-strategies/options/` (base in `__init__.py`) + new module in `options/` + `@register_strategy` |
 | Modify symbol mapping | `oms/symbols/mapper.py` (forge) + `infra-common/instrument_sync.py` + Redis DB 3 `instruments:*` keys |
 | Add arena proxy route | `api/v1/endpoints/backtest.py` (Pydantic model + route + `_arena_request()` forwarding) |
 | Modify margin check | `oms/risk/margin_simulator.py` + `oms/risk/margin_rates.py` (forge) — FundsCache-injected, segment×product-type rates; covers ALL orders in `gateway.py:submit_order()` |
