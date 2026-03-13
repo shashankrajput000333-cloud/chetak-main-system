@@ -3,8 +3,6 @@ from __future__ import annotations
 
 from unittest.mock import AsyncMock, patch
 
-import pytest
-
 
 class TestPreMarketScanner:
     def test_scanner_task_returns_result_count(self):

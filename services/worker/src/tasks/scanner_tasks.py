@@ -61,6 +61,9 @@ async def _run_scan() -> dict[str, Any]:
         ]
         return {"symbols": symbols, "scan_type": "momentum"}
 
+    except httpx.HTTPStatusError:
+        logger.exception("Chartink scan HTTP error — letting Celery retry")
+        raise
     except Exception:
         logger.exception("Chartink scan failed")
         return {"symbols": [], "scan_type": "momentum"}
