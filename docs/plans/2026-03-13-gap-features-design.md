@@ -244,41 +244,47 @@ GET /analytics/sentiment/{symbol}/articles → Recent articles for symbol
 
 ### 2.1 Problem
 
-No return decomposition. Cannot answer "did we outperform because of sector allocation or stock selection?"
+Dimensional PnL breakdown exists (`PerformanceAttributionEngine`, 251 lines) but lacks Brinson-Fachler decomposition (allocation vs selection vs interaction effects) and benchmark-relative analysis.
 
 ### 2.2 Approach
 
-Brinson-Fachler model (institutional standard). Use `brinson_attribution` package for core math. `quantstats-lumi` for tear sheet visualization. Daily post-market Celery task.
+**EXTEND existing `PerformanceAttributionEngine`** (NOT a new system). Add `_brinson_decompose()` method. Add `quantstats-lumi` for tear sheet visualization. Daily post-market Celery task.
 
-### 2.3 Architecture (QCLAW)
+> **Existing code**: `services/backend/src/analytics/performance_attribution.py` — already decomposes PnL by strategy, symbol, hour, day-of-week, sector. Already reads `trade_record.sector`. Attribution API endpoints already mounted at `/analytics/attribution`, `/monthly`, `/by-strategy`.
+
+### 2.3 Architecture (QCLAW) — Extension of Existing Engine
 
 ```
-Q-Logic (packages/chetak-analytics-common)
-├── BrinsonFachlerAttribution (pure math, no I/O)
-│   ├── allocation_effect: (wp - wb) * (rb_sector - rb_total)
-│   ├── selection_effect: wb * (rp_sector - rb_sector)
-│   ├── interaction_effect: (wp - wb) * (rp_sector - rb_sector)
-│   └── total_active = allocation + selection + interaction
+Q-Logic (services/backend/src/analytics/performance_attribution.py) [EXISTING]
+├── PerformanceAttributionEngine [EXISTING — 251 lines]
+│   ├── attribute_by_strategy() [EXISTING]
+│   ├── attribute_by_symbol() [EXISTING]
+│   ├── attribute_by_sector() [EXISTING — already reads sector from trade_record]
+│   ├── attribute_by_hour() [EXISTING]
+│   └── brinson_decompose() [NEW — add Brinson-Fachler math here]
+│       ├── allocation_effect: (wp - wb) * (rb_sector - rb_total)
+│       ├── selection_effect: wb * (rp_sector - rb_sector)
+│       └── interaction_effect: (wp - wb) * (rp_sector - rb_sector)
 │
-└── TearSheetGenerator (quantstats-lumi wrapper)
+└── TearSheetGenerator [NEW — quantstats-lumi wrapper]
     └── HTML report with monthly heatmap, drawdown, rolling Sharpe
 
-Q-Worker (rider) — Celery Beat 16:15 IST
+Q-Worker (rider) — Celery Beat 16:15 IST [NEW task]
 ├── Load portfolio returns from trade_log table
 ├── Load benchmark returns (Nifty 50 from ohlcv_daily)
-├── Map symbols to sectors (instruments table)
-├── Run BrinsonFachlerAttribution.attribute()
+├── Call existing engine's brinson_decompose()
 └── Store → analytics.factor_attribution table
 
-Q-Command (forge API)
-├── GET /analytics/attribution?period=20d
-├── GET /analytics/attribution/sectors
-└── GET /analytics/attribution/tearsheet (HTML download)
+Q-Command (forge API) [EXTEND existing endpoints]
+├── GET /analytics/attribution/brinson?period=20d [NEW]
+└── GET /analytics/attribution/tearsheet (HTML download) [NEW]
 ```
 
 ### 2.4 Sector Mapping
 
-NSE classifies listed companies into ~13 industry sectors. We add a `sector` column to the `instruments` table:
+> **NOTE**: `instruments` table ALREADY has `sector VARCHAR(50)` column (init.sql line 261). No schema change needed.
+
+NSE classifies listed companies into ~13 industry sectors. Sector data already exists in `instruments` table:
 
 | Sector | Example Symbols |
 |--------|----------------|
@@ -356,15 +362,17 @@ Brinson-Fachler math is ~100 lines of pure Python (numpy). No external package n
 
 | File | Action |
 |------|--------|
-| `packages/chetak-analytics-common/src/chetak_analytics_common/attribution.py` | CREATE — BrinsonFachler + data models |
+| `services/backend/src/analytics/performance_attribution.py` | MODIFY — add brinson_decompose() method + data models |
 | `services/worker/src/tasks/attribution_tasks.py` | CREATE — daily Celery task |
 | `services/worker/src/celery_app.py` | MODIFY — add beat schedule |
-| `services/backend/src/api/v1/endpoints/analytics.py` | MODIFY — attribution endpoints |
+| `services/backend/src/api/v1/endpoints/analytics.py` | MODIFY — add /brinson + /tearsheet endpoints |
 | `infrastructure/timescaledb/init.sql` | MODIFY — add factor_attribution table |
-| `scripts/bootstrap.sh` | MODIFY — seed sector mapping in instruments |
 | `services/worker/requirements.txt` | MODIFY — add quantstats-lumi |
-| `tests/packages/test_attribution.py` | CREATE |
+| `tests/backend/test_brinson_attribution.py` | CREATE |
 | `tests/worker/test_attribution_tasks.py` | CREATE |
+
+> **NOT creating**: `packages/chetak-analytics-common/attribution.py` — Brinson math goes into existing engine.
+> **NOT modifying**: `scripts/bootstrap.sh` for sector mapping — `instruments.sector` column already exists.
 
 ---
 
@@ -372,11 +380,13 @@ Brinson-Fachler math is ~100 lines of pure Python (numpy). No external package n
 
 ### 3.1 Problem
 
-Strategy allocation uses heuristic half-Kelly. No mathematically optimal allocation.
+Strategy allocation uses heuristic half-Kelly (StrategyAllocator, 160 lines, production-ready). Works well but not mathematically optimal for portfolio-level diversification.
+
+> **Existing code**: `services/strategy-engine/src/analytics/strategy_allocator.py` — half-Kelly + emergency filter (3+ losses) + min-Sharpe filter + correlation penalty + capping. Wired in `autopilot_tasks.py` at 17:30 IST. `MicroPositionSizer` for per-trade sizing. Redis DB 3 autopilot snapshots.
 
 ### 3.2 Approach
 
-PyPortfolioOpt v1.5.4 wrapping. HRP (default — no covariance inversion needed), Black-Litterman (with backtest performance as views), Efficient Frontier (max Sharpe at rf=7% India 10Y). Integrates with existing StrategyAllocator as an upgrade path.
+PyPortfolioOpt v1.5.4 as **upgrade path** (NOT replacement). HRP for robust allocation when ≥5 strategies have ≥20 days history. Falls back to existing half-Kelly for fewer strategies. Feature-flagged: `PORTFOLIO_OPTIMIZATION_METHOD=half_kelly|hrp|efficient_frontier`.
 
 ### 3.3 Architecture (QCLAW)
 
@@ -618,11 +628,20 @@ New provisioned dashboard: `monitoring/grafana/provisioning/dashboards/celery.js
 
 ### 5.1 Problem
 
-OptionsStrategy base class exists but has zero concrete implementations. Multi-leg builder supports straddle/strangle/spreads/condors/butterflies (214 lines) but no strategy uses it. IV surface computation exists (131 lines) but only exposed via static API endpoint.
+OptionsStrategy base class exists but has zero concrete implementations. Extensive multi-leg infrastructure exists but no strategy uses it.
+
+> **Existing code (542 lines total)**:
+> - `packages/chetak-strategies/options.py` — OptionsStrategy base (68 lines), UnderlyingMapper pattern
+> - `services/backend/src/options/multi_leg.py` — MultiLegBuilder + 7 pre-built templates: long_straddle, short_straddle, long_strangle, bull_call_spread, bear_put_spread, iron_condor, iron_butterfly (215 lines)
+> - `services/backend/src/options/greeks.py` — BlackScholesModel with delta/gamma/theta/vega/rho + Newton-Raphson IV (178 lines)
+> - `services/backend/src/options/payoff.py` — PayoffCalculator for multi-leg P&L diagrams (135 lines)
+> - `services/backend/src/risk/iv_surface.py` — Spline-based IV surface (202 lines)
+> - `services/backend/src/api/v1/endpoints/options.py` — 4 API endpoints mounted at `/options`
+> - `InstrumentMetadataCache.lot_size` — dynamic lot sizes from broker data, `LotSizeCheck` guard validates quantities
 
 ### 5.2 Approach
 
-QuantLib v1.41 for production-grade pricing (replaces custom BlackScholesModel as primary pricer, custom kept as fallback). 4 concrete strategy implementations using existing MultiLegBuilder. All registered via `@register_strategy`. Activated when account grows to ~Rs 15K+ (F&O capital requirement).
+QuantLib v1.41 as **optional** production-grade pricer (fallback to existing BlackScholesModel). 4 concrete strategy implementations using **existing** MultiLegBuilder templates. All registered via `@register_strategy`. Activated when account grows to ~Rs 15K+ (F&O capital requirement).
 
 ### 5.3 Architecture (QCLAW)
 
@@ -828,7 +847,9 @@ SELECT create_hypertable('market_data.bhavcopy', 'trade_date',
 
 ### 6.2 Pre-Market Scanner Wiring
 
-ChartinkScanner already exists at `services/strategy-engine/src/external/chartink_scanner.py`. Wire to Celery beat:
+> **Existing code**: `ChartinkScanner` at `services/strategy-engine/src/external/chartink_scanner.py` — already runs as engine background thread, results cached in Redis DB 3. `chartink_920` strategy already consumes. Only need: Celery task wrapper (~10 lines).
+
+Wire to Celery beat:
 
 ```python
 "run-scanner-premarket": {
@@ -842,7 +863,9 @@ Scanner results cached in Redis DB 3 `scanner:premarket:{date}`. ChartInk920Stra
 
 ### 6.3 VaR Monitor (5-minute)
 
-PortfolioRiskEngine.compute_var() already exists at `services/backend/src/risk/portfolio_risk.py` (386 lines). Wire to periodic Celery task:
+> **Existing code**: `PortfolioRiskEngine.compute_var()` at `services/backend/src/risk/portfolio_risk.py` (386 lines) — computes historical VaR, CVaR, stress tests, concentration checks. All math done. Only need: periodic Celery task + breach alert publisher. Zero algorithm work.
+
+Wire existing method to periodic Celery task:
 
 ```python
 "var-monitor-5m": {
