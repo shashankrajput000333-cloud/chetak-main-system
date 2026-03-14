@@ -1,7 +1,6 @@
-import { useState, useCallback } from "react";
 import { useParams, useNavigate } from "react-router-dom";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { strategiesApi, orchestratorApi, tradingApi } from "@/lib/api";
+import { useQuery } from "@tanstack/react-query";
+import { strategiesApi, tradingApi } from "@/lib/api";
 import { mlApi, type InferenceRecord } from "@/api/endpoints/ml";
 import { analyticsApi } from "@/api/endpoints/analytics";
 import type { Strategy, Position } from "@/lib/types";
@@ -18,14 +17,10 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import {
-  ArrowLeft, Play, Square, Pause, RotateCcw, Activity, Loader2,
-  Brain, Gauge, TrendingUp,
-} from "lucide-react";
+import { ArrowLeft, Activity, Brain, Gauge, TrendingUp } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { formatINR } from "@/lib/formatters";
 import EquityCurve from "@/components/charts/EquityCurve";
-import PinChallenge from "@/components/forms/PinChallenge";
 import { SparkChart } from "@/components/ui/spark-chart";
 import { Progress } from "@/components/ui/progress";
 import { SignalReasoning, type SignalData } from "@/components/trading/signal-reasoning";
@@ -33,9 +28,6 @@ import { SignalReasoning, type SignalData } from "@/components/trading/signal-re
 export default function StrategyDetailPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const queryClient = useQueryClient();
-  const [pinOpen, setPinOpen] = useState(false);
-  const [pinAction, setPinAction] = useState<"deploy" | "undeploy" | null>(null);
 
   const { data: strategyRes, isLoading } = useQuery({
     queryKey: ["strategy", id],
@@ -46,67 +38,29 @@ export default function StrategyDetailPage() {
     queryKey: ["positions"],
     queryFn: () => tradingApi.listPositions(),
   });
-  // ML inference records for signal history + conviction score
   const { data: inferenceRes } = useQuery({
     queryKey: ["ml-inference", id],
     queryFn: () => mlApi.getInferences(id!, 20),
     enabled: !!id,
     staleTime: 15_000,
   });
-  // ML drift for regime detection
   const { data: driftRes } = useQuery({
     queryKey: ["ml-drift", id],
     queryFn: () => mlApi.getDrift(id!),
     enabled: !!id,
     staleTime: 30_000,
   });
-  // Real strategy metrics (P&L, win rate, trade count)
   const { data: metricsRes } = useQuery({
     queryKey: ["strategy-metrics", id],
     queryFn: () => strategiesApi.getMetrics(id!),
     enabled: !!id,
     staleTime: 30_000,
   });
-  // Per-strategy analytics for sparkline
   const { data: byStrategyRes } = useQuery({
     queryKey: ["analytics-by-strategy"],
     queryFn: () => analyticsApi.getByStrategy(),
     staleTime: 60_000,
   });
-
-  const invalidateStrategy = () => {
-    queryClient.invalidateQueries({ queryKey: ["strategy", id] });
-    queryClient.invalidateQueries({ queryKey: ["strategies"] });
-  };
-
-  const deployMutation = useMutation({
-    mutationFn: (pin: string) => orchestratorApi.deploy({ strategy_id: id! }, pin),
-    onSuccess: invalidateStrategy,
-  });
-  const undeployMutation = useMutation({
-    mutationFn: (pin: string) => orchestratorApi.undeploy(id!, pin),
-    onSuccess: invalidateStrategy,
-  });
-  const pauseMutation = useMutation({
-    mutationFn: () => orchestratorApi.pause(id!),
-    onSuccess: invalidateStrategy,
-  });
-  const resumeMutation = useMutation({
-    mutationFn: () => orchestratorApi.resume(id!),
-    onSuccess: invalidateStrategy,
-  });
-
-  const requestPin = useCallback((action: "deploy" | "undeploy") => {
-    setPinAction(action);
-    setPinOpen(true);
-  }, []);
-
-  const handlePinSubmit = useCallback((pin: string) => {
-    setPinOpen(false);
-    if (pinAction === "deploy") deployMutation.mutate(pin);
-    if (pinAction === "undeploy") undeployMutation.mutate(pin);
-    setPinAction(null);
-  }, [pinAction, deployMutation, undeployMutation]);
 
   const strategy: Strategy | null = strategyRes?.data ?? null;
   const positions: Position[] = positionsRes?.data ?? [];
@@ -147,79 +101,45 @@ export default function StrategyDetailPage() {
     );
   }
 
+  const records = inferenceRes?.data?.records ?? [];
+  const avgConf = records.length > 0
+    ? Math.round(records.reduce((s: number, r: InferenceRecord) => s + r.final_confidence, 0) / records.length * 100)
+    : 0;
+  const penalty = driftRes?.data?.overall_penalty ?? 0;
+  const regime = penalty < 0.3 ? "Low Drift" : penalty < 0.7 ? "Moderate" : "High Drift";
+  const stMetrics = (byStrategyRes?.strategies ?? []).find((s: { strategy_id: string }) => s.strategy_id === id);
+  const pnl = stMetrics?.total_pnl ?? metricsRes?.data?.total_pnl ?? 0;
+  const spark = Array.from({ length: 7 }, (_, i) => (pnl / 7) * (i + 1));
+  const status = strategy.status ?? (strategy.enabled ? "active" : "stopped");
+
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <Button variant="ghost" size="icon" onClick={() => navigate("/strategies")}>
-            <ArrowLeft className="h-5 w-5" />
-          </Button>
-          <div>
-            <h1 className="text-xl font-semibold">{strategy.name}</h1>
-            <p className="text-sm text-muted-foreground capitalize">
-              {(strategy.strategy_type ?? strategy.type ?? "—").replace(/_/g, " ")}
-            </p>
-          </div>
-          <Badge variant={strategy.enabled ? "default" : "secondary"}>
-            {strategy.enabled ? "Active" : "Stopped"}
-          </Badge>
-          {/* Conviction score — from ML inference average confidence */}
-          {(() => {
-            const records = inferenceRes?.data?.records ?? [];
-            const avgConf = records.length > 0
-              ? Math.round(records.reduce((s: number, r: InferenceRecord) => s + r.final_confidence, 0) / records.length * 100)
-              : 0;
-            return (
-              <div className="flex items-center gap-1.5 ml-2" title="Average signal confidence">
-                <Gauge className="h-3.5 w-3.5 text-muted-foreground" />
-                <Progress value={avgConf} className="h-1.5 w-16" />
-                <span className="text-xs font-mono text-muted-foreground">{avgConf}%</span>
-              </div>
-            );
-          })()}
-          {/* Regime badge — from ML drift penalty */}
-          {(() => {
-            const penalty = driftRes?.data?.overall_penalty ?? 0;
-            const regime = penalty < 0.3 ? "Low Drift" : penalty < 0.7 ? "Moderate" : "High Drift";
-            return (
-              <Badge variant="outline" className="gap-1 text-[10px]">
-                <Brain className="h-3 w-3" />
-                {regime}
-              </Badge>
-            );
-          })()}
-          {/* 7-day P&L sparkline — from real strategy analytics */}
-          {(() => {
-            const stMetrics = (byStrategyRes?.strategies ?? []).find((s: { strategy_id: string }) => s.strategy_id === id);
-            const pnl = stMetrics?.total_pnl ?? metricsRes?.data?.total_pnl ?? 0;
-            // Build progression sparkline from real P&L
-            const spark = Array.from({ length: 7 }, (_, i) => (pnl / 7) * (i + 1));
-            return (
-              <div className="flex items-center gap-1" title="7-day P&L trend">
-                <TrendingUp className="h-3 w-3 text-muted-foreground" />
-                <SparkChart data={spark} width={60} height={20} color="auto" />
-              </div>
-            );
-          })()}
+      {/* Header (read-only — no deploy/pause/resume/undeploy buttons) */}
+      <div className="flex items-center gap-3 flex-wrap">
+        <Button variant="ghost" size="icon" onClick={() => navigate("/strategies")}>
+          <ArrowLeft className="h-5 w-5" />
+        </Button>
+        <div>
+          <h1 className="text-xl font-semibold">{strategy.name}</h1>
+          <p className="text-sm text-muted-foreground capitalize">
+            {(strategy.strategy_type ?? strategy.type ?? "—").replace(/_/g, " ")}
+          </p>
         </div>
-        <div className="flex items-center gap-2">
-          <Button size="sm" onClick={() => requestPin("deploy")} disabled={deployMutation.isPending}>
-            {deployMutation.isPending ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : <Play className="mr-1 h-3.5 w-3.5" />}
-            Deploy
-          </Button>
-          <Button variant="outline" size="sm" onClick={() => pauseMutation.mutate()} disabled={pauseMutation.isPending}>
-            <Pause className="mr-1 h-3.5 w-3.5" />
-            Pause
-          </Button>
-          <Button variant="outline" size="sm" onClick={() => resumeMutation.mutate()} disabled={resumeMutation.isPending}>
-            <RotateCcw className="mr-1 h-3.5 w-3.5" />
-            Resume
-          </Button>
-          <Button variant="destructive" size="sm" onClick={() => requestPin("undeploy")} disabled={undeployMutation.isPending}>
-            {undeployMutation.isPending ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : <Square className="mr-1 h-3.5 w-3.5" />}
-            Undeploy
-          </Button>
+        <Badge variant={status === "active" ? "default" : "secondary"}>
+          {status}
+        </Badge>
+        <div className="flex items-center gap-1.5 ml-2" title="Average signal confidence">
+          <Gauge className="h-3.5 w-3.5 text-muted-foreground" />
+          <Progress value={avgConf} className="h-1.5 w-16" />
+          <span className="text-xs font-mono text-muted-foreground">{avgConf}%</span>
+        </div>
+        <Badge variant="outline" className="gap-1 text-[10px]">
+          <Brain className="h-3 w-3" />
+          {regime}
+        </Badge>
+        <div className="flex items-center gap-1" title="7-day P&L trend">
+          <TrendingUp className="h-3 w-3 text-muted-foreground" />
+          <SparkChart data={spark} width={60} height={20} color="auto" />
         </div>
       </div>
 
@@ -271,7 +191,7 @@ export default function StrategyDetailPage() {
           ) : (
             <div className="flex h-48 flex-col items-center justify-center gap-2 rounded-lg bg-muted/30 text-muted-foreground">
               <Activity className="h-8 w-8 opacity-40" />
-              <span className="text-sm">Deploy the strategy to see P&L data</span>
+              <span className="text-sm">No P&L data available yet</span>
             </div>
           )}
         </CardContent>
@@ -302,7 +222,7 @@ export default function StrategyDetailPage() {
                   </TableCell>
                 </TableRow>
               ) : strategyPositions.map((p) => {
-                const pnl = p.pnl ?? 0;
+                const posPnl = p.pnl ?? 0;
                 return (
                   <TableRow key={p.symbol}>
                     <TableCell className="font-medium">{p.symbol}</TableCell>
@@ -314,8 +234,8 @@ export default function StrategyDetailPage() {
                     <TableCell className="text-right font-mono">{p.quantity}</TableCell>
                     <TableCell className="text-right font-mono">{p.avg_price ?? "—"}</TableCell>
                     <TableCell className="text-right font-mono">{p.ltp ?? "—"}</TableCell>
-                    <TableCell className={cn("text-right font-mono font-medium", pnl >= 0 ? "text-profit" : "text-loss")}>
-                      {pnl >= 0 ? "+" : ""}{formatINR(pnl)}
+                    <TableCell className={cn("text-right font-mono font-medium", posPnl >= 0 ? "text-profit" : "text-loss")}>
+                      {posPnl >= 0 ? "+" : ""}{formatINR(posPnl)}
                     </TableCell>
                   </TableRow>
                 );
@@ -334,16 +254,12 @@ export default function StrategyDetailPage() {
           </CardTitle>
         </CardHeader>
         <CardContent className="space-y-2">
-          {(() => {
-            const records = inferenceRes?.data?.records ?? [];
-            if (records.length === 0) {
-              return (
-                <div className="flex h-24 items-center justify-center text-sm text-muted-foreground">
-                  {strategy.enabled ? "No signals recorded yet" : "Deploy the strategy to see signal history"}
-                </div>
-              );
-            }
-            return records.slice(0, 10).map((rec: InferenceRecord, idx: number) => {
+          {records.length === 0 ? (
+            <div className="flex h-24 items-center justify-center text-sm text-muted-foreground">
+              No signals recorded yet
+            </div>
+          ) : (
+            records.slice(0, 10).map((rec: InferenceRecord, idx: number) => {
               const sig: SignalData = {
                 id: `sig-${id}-${idx}`,
                 symbol: rec.symbol,
@@ -364,18 +280,15 @@ export default function StrategyDetailPage() {
                 mlPenalty: rec.final_confidence,
               };
               return <SignalReasoning key={sig.id} signal={sig} />;
-            });
-          })()}
+            })
+          )}
         </CardContent>
       </Card>
 
-      <PinChallenge
-        open={pinOpen}
-        onClose={() => { setPinOpen(false); setPinAction(null); }}
-        onSubmit={handlePinSubmit}
-        title="Enter Trading PIN"
-        length={4}
-      />
+      {/* Glass Cockpit notice */}
+      <p className="text-center text-xs text-muted-foreground">
+        Use AI Chat to deploy, pause, resume, or undeploy this strategy
+      </p>
     </div>
   );
 }

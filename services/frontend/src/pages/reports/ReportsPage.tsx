@@ -1,5 +1,5 @@
-import { useQuery, useMutation } from "@tanstack/react-query";
-import { FileText, Download, Receipt, Landmark, Loader2, Shield } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
+import { FileText, Download, Receipt, Landmark, Shield } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -8,24 +8,8 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 import { cn } from "@/lib/utils";
 import { formatINR, formatISTTime } from "@/lib/formatters";
 import { reportingApi } from "@/api/endpoints/reporting";
-import { useReportingStore } from "@/stores/reportingStore";
 
 function TradeExportPanel() {
-  const { exportLoading, setExportLoading } = useReportingStore();
-  const mutation = useMutation({
-    mutationFn: () => reportingApi.exportTrades(),
-    onMutate: () => setExportLoading(true),
-    onSettled: () => setExportLoading(false),
-    onSuccess: (blob) => {
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = "trades.csv";
-      a.click();
-      URL.revokeObjectURL(url);
-    },
-  });
-
   return (
     <Card>
       <CardHeader>
@@ -34,11 +18,9 @@ function TradeExportPanel() {
         </CardTitle>
       </CardHeader>
       <CardContent>
-        <p className="mb-3 text-sm text-muted-foreground">Download trade log as CSV for SEBI compliance.</p>
-        <Button onClick={() => mutation.mutate()} disabled={exportLoading}>
-          {exportLoading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-          Export CSV
-        </Button>
+        <p className="text-sm text-muted-foreground">
+          Use AI Chat to export trade logs as CSV for SEBI compliance.
+        </p>
       </CardContent>
     </Card>
   );
