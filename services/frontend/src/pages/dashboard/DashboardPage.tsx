@@ -268,7 +268,10 @@ export default function DashboardPage() {
 
   const { data: killSwitch } = useQuery<{ active: boolean }>({
     queryKey: ["kill-switch"],
-    queryFn: async () => (await api.get("/risk/kill-switch")).data,
+    queryFn: async () => {
+      const res = await api.get("/risk/kill-switch/status");
+      return { active: res.data?.is_active ?? false };
+    },
     refetchInterval: 3000,
     staleTime: 2000,
   });

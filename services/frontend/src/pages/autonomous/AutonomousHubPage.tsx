@@ -6,51 +6,62 @@ import { cn } from "@/lib/utils";
 import { formatINR } from "@/lib/formatters";
 import api from "@/api/client";
 
-interface TrainingStatus {
-  status: string;
-  last_run?: string;
-  next_run?: string;
-  duration_seconds?: number;
+interface TrainingStatusResponse {
+  downloads?: { status: string; last_run?: string; symbols_count?: number };
+  features?: { status: string; last_run?: string; feature_count?: number };
+  training?: { status: string; last_run?: string; models_trained?: number };
+  walk_forward?: { status: string; last_run?: string; folds_complete?: number };
 }
 
-interface BattlePlanEntry {
-  strategy: string;
-  allocation_pct: number;
-  kelly_fraction: number;
-  status: string;
-  today_pnl: number;
+interface BattlePlanResponse {
+  regime?: { current: string; confidence: number };
+  allocations?: { strategy_id: string; allocation_pct: number; kelly_fraction: number; status: string; today_pnl: number }[];
+  meta_labeler?: { accuracy: number; gate_rate: number };
+  position_sizing?: { method: string; base_risk_pct: number };
 }
 
-interface ReportCard {
-  accuracy: number;
-  sharpe: number;
-  max_drawdown_pct: number;
-  models_active: number;
-  models_total: number;
+interface ReportCardResponse {
+  strategy_performance?: { strategy_id: string; total_pnl: number; days_traded: number }[];
+  daily_pnl?: { date: string; pnl: number }[];
 }
 
 export default function AutonomousHubPage() {
-  const { data: training, isLoading: trainLoading } = useQuery<TrainingStatus>({
+  const { data: training, isLoading: trainLoading } = useQuery<TrainingStatusResponse>({
     queryKey: ["autonomous-training"],
-    queryFn: async () => (await api.get("/autonomous/training-status")).data,
+    queryFn: async () => {
+      try { return (await api.get("/autonomous/training-status")).data; }
+      catch { return {}; }
+    },
     staleTime: 30_000,
     refetchInterval: 30_000,
   });
 
-  const { data: battlePlan, isLoading: planLoading } = useQuery<BattlePlanEntry[]>({
+  const { data: battlePlan, isLoading: planLoading } = useQuery<BattlePlanResponse>({
     queryKey: ["autonomous-battle-plan"],
-    queryFn: async () => (await api.get("/autonomous/battle-plan")).data,
+    queryFn: async () => {
+      try { return (await api.get("/autonomous/battle-plan")).data; }
+      catch { return {}; }
+    },
     staleTime: 60_000,
   });
 
-  const { data: reportCard, isLoading: rcLoading } = useQuery<ReportCard>({
+  const { data: reportCard, isLoading: rcLoading } = useQuery<ReportCardResponse>({
     queryKey: ["autonomous-report-card"],
-    queryFn: async () => (await api.get("/autonomous/report-card")).data,
+    queryFn: async () => {
+      try { return (await api.get("/autonomous/report-card")).data; }
+      catch { return {}; }
+    },
     staleTime: 60_000,
   });
+
+  const trainingStatus = training?.training?.status ?? "idle";
+  const allocations = battlePlan?.allocations ?? [];
+  const strategies = reportCard?.strategy_performance ?? [];
+  const totalPnl = strategies.reduce((sum, s) => sum + (s.total_pnl ?? 0), 0);
+  const positiveCount = strategies.filter(s => s.total_pnl > 0).length;
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4" data-testid="autonomous-hub-page">
       <div>
         <h1 className="text-2xl font-semibold">Autonomous Hub</h1>
         <p className="text-sm text-muted-foreground">
@@ -58,7 +69,7 @@ export default function AutonomousHubPage() {
         </p>
       </div>
 
-      {/* Top row: Training + Report Card + Data Health */}
+      {/* Top row */}
       <div className="grid gap-4 md:grid-cols-3">
         {/* Training Pipeline */}
         <Card>
@@ -70,17 +81,27 @@ export default function AutonomousHubPage() {
               <Skeleton className="h-16 w-full" />
             ) : (
               <div className="space-y-2">
-                <Badge variant={training?.status === "IDLE" ? "secondary" : "default"}>
-                  {training?.status ?? "UNKNOWN"}
+                <Badge variant={trainingStatus === "idle" ? "secondary" : "default"}>
+                  {trainingStatus.toUpperCase()}
                 </Badge>
-                {training?.last_run && (
-                  <p className="text-xs text-muted-foreground">Last: {training.last_run}</p>
-                )}
-                {training?.duration_seconds != null && (
-                  <p className="text-xs text-muted-foreground">
-                    Duration: {Math.floor(training.duration_seconds / 60)}m {training.duration_seconds % 60}s
-                  </p>
-                )}
+                <div className="grid grid-cols-2 gap-2 text-xs text-muted-foreground">
+                  <div>
+                    <span>Downloads</span>
+                    <p className="font-medium text-foreground">{training?.downloads?.status ?? "idle"}</p>
+                  </div>
+                  <div>
+                    <span>Features</span>
+                    <p className="font-medium text-foreground">{training?.features?.feature_count ?? 0} computed</p>
+                  </div>
+                  <div>
+                    <span>Models</span>
+                    <p className="font-medium text-foreground">{training?.training?.models_trained ?? 0} trained</p>
+                  </div>
+                  <div>
+                    <span>Walk-Forward</span>
+                    <p className="font-medium text-foreground">{training?.walk_forward?.folds_complete ?? 0} folds</p>
+                  </div>
+                </div>
               </div>
             )}
           </CardContent>
@@ -94,45 +115,55 @@ export default function AutonomousHubPage() {
           <CardContent>
             {rcLoading ? (
               <Skeleton className="h-16 w-full" />
-            ) : reportCard ? (
+            ) : (
               <div className="grid grid-cols-2 gap-2 text-sm">
                 <div>
-                  <span className="text-xs text-muted-foreground">Accuracy</span>
-                  <p className="font-mono-price font-semibold">{reportCard.accuracy}%</p>
+                  <span className="text-xs text-muted-foreground">Strategies</span>
+                  <p className="font-mono-price font-semibold">{strategies.length}</p>
                 </div>
                 <div>
-                  <span className="text-xs text-muted-foreground">Sharpe</span>
-                  <p className="font-mono-price font-semibold">{reportCard.sharpe.toFixed(2)}</p>
+                  <span className="text-xs text-muted-foreground">Profitable</span>
+                  <p className="font-mono-price font-semibold text-profit">{positiveCount}/{strategies.length}</p>
                 </div>
                 <div>
-                  <span className="text-xs text-muted-foreground">Max DD</span>
-                  <p className="font-mono-price font-semibold text-loss">-{reportCard.max_drawdown_pct.toFixed(1)}%</p>
+                  <span className="text-xs text-muted-foreground">Total P&L</span>
+                  <p className={cn("font-mono-price font-semibold", totalPnl >= 0 ? "text-profit" : "text-loss")}>
+                    {totalPnl >= 0 ? "+" : ""}{formatINR(totalPnl)}
+                  </p>
                 </div>
                 <div>
-                  <span className="text-xs text-muted-foreground">Models</span>
-                  <p className="font-mono-price font-semibold">{reportCard.models_active}/{reportCard.models_total}</p>
+                  <span className="text-xs text-muted-foreground">Meta Labeler</span>
+                  <p className="font-mono-price font-semibold">
+                    {battlePlan?.meta_labeler?.accuracy ? `${(battlePlan.meta_labeler.accuracy * 100).toFixed(0)}%` : "N/A"}
+                  </p>
                 </div>
               </div>
-            ) : (
-              <p className="text-sm text-muted-foreground">No report card available</p>
             )}
           </CardContent>
         </Card>
 
-        {/* Capital Guard */}
+        {/* Capital Guard + Regime */}
         <Card>
           <CardHeader className="pb-3">
-            <CardTitle className="text-sm font-medium">Capital Guard</CardTitle>
+            <CardTitle className="text-sm font-medium">Regime & Guard</CardTitle>
           </CardHeader>
           <CardContent>
-            <div className="space-y-1 text-sm">
+            <div className="space-y-2 text-sm">
               <div className="flex justify-between">
-                <span className="text-muted-foreground">Guard Checks</span>
-                <Badge variant="default" className="text-[10px]">6/6 PASS</Badge>
+                <span className="text-muted-foreground">Regime</span>
+                <Badge variant="outline">{battlePlan?.regime?.current ?? "unknown"}</Badge>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-muted-foreground">Confidence</span>
+                <span className="font-mono-price">{((battlePlan?.regime?.confidence ?? 0) * 100).toFixed(0)}%</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-muted-foreground">Sizing</span>
+                <span className="font-medium">{battlePlan?.position_sizing?.method ?? "micro"}</span>
               </div>
               <div className="flex justify-between">
                 <span className="text-muted-foreground">Mode</span>
-                <span className="font-medium">PAPER</span>
+                <Badge variant="default" className="text-[10px]">PAPER</Badge>
               </div>
             </div>
           </CardContent>
@@ -151,17 +182,17 @@ export default function AutonomousHubPage() {
                 <Skeleton key={i} className="h-8 w-full" />
               ))}
             </div>
-          ) : !battlePlan || battlePlan.length === 0 ? (
+          ) : allocations.length === 0 ? (
             <p className="text-sm text-muted-foreground">No battle plan generated yet (runs at 17:30 IST)</p>
           ) : (
             <div className="space-y-1">
-              {battlePlan.map((entry) => (
-                <div key={entry.strategy} className="flex items-center justify-between rounded px-2 py-1.5 text-sm hover:bg-muted/30">
+              {allocations.map((entry) => (
+                <div key={entry.strategy_id} className="flex items-center justify-between rounded px-2 py-1.5 text-sm hover:bg-muted/30">
                   <div className="flex items-center gap-3">
                     <Badge variant={entry.status === "active" ? "default" : "secondary"} className="text-[10px] w-8 justify-center">
                       {entry.status === "active" ? "ON" : "OFF"}
                     </Badge>
-                    <span className="font-medium">{entry.strategy}</span>
+                    <span className="font-medium">{entry.strategy_id}</span>
                   </div>
                   <div className="flex items-center gap-4 text-xs">
                     <span className="text-muted-foreground">{entry.allocation_pct}%</span>
@@ -179,6 +210,33 @@ export default function AutonomousHubPage() {
           )}
         </CardContent>
       </Card>
+
+      {/* Strategy Performance from Report Card */}
+      {strategies.length > 0 && (
+        <Card>
+          <CardHeader className="pb-3">
+            <CardTitle className="text-sm font-medium">Strategy Performance</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <div className="space-y-1">
+              {strategies.slice(0, 15).map((s) => (
+                <div key={s.strategy_id} className="flex items-center justify-between rounded px-2 py-1.5 text-sm hover:bg-muted/30">
+                  <span className="font-medium">{s.strategy_id}</span>
+                  <div className="flex items-center gap-4 text-xs">
+                    <span className="text-muted-foreground">{s.days_traded}d</span>
+                    <span className={cn(
+                      "font-mono-price font-medium min-w-[80px] text-right",
+                      s.total_pnl >= 0 ? "text-profit" : "text-loss",
+                    )}>
+                      {s.total_pnl >= 0 ? "+" : ""}{formatINR(s.total_pnl)}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </CardContent>
+        </Card>
+      )}
     </div>
   );
 }

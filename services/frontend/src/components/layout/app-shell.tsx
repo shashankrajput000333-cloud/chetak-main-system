@@ -42,8 +42,8 @@ export default function AppShell() {
   const { data: killSwitch } = useQuery<KillSwitchResponse>({
     queryKey: ["kill-switch"],
     queryFn: async () => {
-      const res = await api.get("/risk/kill-switch");
-      return res.data;
+      const res = await api.get("/risk/kill-switch/status");
+      return { active: res.data?.is_active ?? false, reason: res.data?.reason };
     },
     refetchInterval: KILL_SWITCH_POLL_MS,
     retry: 1,
