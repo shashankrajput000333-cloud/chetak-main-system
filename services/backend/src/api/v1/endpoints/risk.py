@@ -1,8 +1,9 @@
-"""Risk management endpoints -- VaR, stress tests, concentration, correlations, kill switch."""
+"""Risk management endpoints -- VaR, stress tests, concentration, correlations, kill switch, regime, OTR."""
 from __future__ import annotations
 
 from decimal import Decimal
 
+import orjson
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel
 
@@ -181,6 +182,84 @@ async def get_correlations(
     return CorrelationResponse(
         pairs=pairs, high_correlation_count=getattr(result, "high_correlation_count", 0),
     )
+
+
+# ---------------------------------------------------------------------------
+# v3.0 Dashboard Endpoints — Regime + OTR
+# ---------------------------------------------------------------------------
+
+
+class RegimeResponse(BaseModel):
+    regime: str = "unknown"
+    confidence: float = 0.0
+    hurst: float = 0.5
+    volatility_regime: str = "normal"
+    updated_at: str = ""
+
+
+@router.get("/regime", response_model=RegimeResponse)
+async def get_regime(
+    request: Request,
+    _: dict = Depends(require_roles("admin", "trader")),
+    __: None = Depends(risk_limiter),
+):
+    """Get current market regime from brain engine via Redis DB 2."""
+    rm = getattr(request.app.state, "redis_manager", None)
+    if rm is None:
+        return RegimeResponse()
+    try:
+        redis = await rm.get(2, decode_responses=False)
+        raw = await redis.get("engine:regime")
+        if raw:
+            data = orjson.loads(raw)
+            return RegimeResponse(
+                regime=data.get("regime", "unknown"),
+                confidence=round(float(data.get("confidence", 0.0)), 3),
+                hurst=round(float(data.get("hurst", 0.5)), 3),
+                volatility_regime=data.get("volatility_regime", "normal"),
+                updated_at=str(data.get("updated_at", "")),
+            )
+    except Exception:
+        pass
+    return RegimeResponse()
+
+
+class OTRResponse(BaseModel):
+    current_otr: float = 0.0
+    threshold: float = 50.0
+    status: str = "ok"
+    orders_sent: int = 0
+    orders_filled: int = 0
+
+
+@router.get("/otr", response_model=OTRResponse)
+async def get_otr(
+    request: Request,
+    _: dict = Depends(require_roles("admin", "trader")),
+    __: None = Depends(risk_limiter),
+):
+    """Get Order-to-Trade Ratio from sentinel worker via Redis."""
+    rm = getattr(request.app.state, "redis_manager", None)
+    if rm is None:
+        return OTRResponse()
+    try:
+        redis = await rm.get(2, decode_responses=False)
+        raw = await redis.get("sentinel:otr")
+        if raw:
+            data = orjson.loads(raw)
+            otr = float(data.get("otr", 0.0))
+            threshold = float(data.get("threshold", 50.0))
+            status = "critical" if otr >= threshold else ("warning" if otr >= threshold * 0.8 else "ok")
+            return OTRResponse(
+                current_otr=round(otr, 2),
+                threshold=threshold,
+                status=status,
+                orders_sent=int(data.get("orders_sent", 0)),
+                orders_filled=int(data.get("orders_filled", 0)),
+            )
+    except Exception:
+        pass
+    return OTRResponse()
 
 
 # ---------------------------------------------------------------------------

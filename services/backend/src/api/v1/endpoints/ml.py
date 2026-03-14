@@ -14,6 +14,7 @@ ml_limiter = rate_limiter.dependency("ml", max_requests=60, window_seconds=60)
 _PIPELINE_KEY = "ml:pipeline:status"
 _DRIFT_KEY_PREFIX = "ml:drift:"
 _INFERENCE_KEY_PREFIX = "ml:inferences:"
+_ANOMALY_STATE_PREFIX = "ml:anomaly:"
 
 
 # ── Response Models ──────────────────────────────────────────────
@@ -166,3 +167,101 @@ async def ml_inference_history(
         strategy_id=strategy_id,
         records=[InferenceRecord(**r) for r in records],
     )
+
+
+# ── v3.0: Anomaly State ────────────────────────────────────────
+
+
+class SymbolAnomalyState(BaseModel):
+    symbol: str
+    threshold_multiplier: float = 1.5
+    effective_threshold: float = 4.5
+    observations: int = 0
+    fpr: float = 0.0
+    status: str = "warmup"
+
+
+class AnomalyStateResponse(BaseModel):
+    symbols: list[SymbolAnomalyState] = []
+    total_symbols: int = 0
+
+
+@router.get("/anomaly-state", response_model=AnomalyStateResponse)
+async def ml_anomaly_state(
+    request: Request,
+    _: dict = Depends(require_roles("admin", "trader")),
+    __: None = Depends(ml_limiter),
+):
+    """Get per-symbol anomaly detector state from Redis DB 2."""
+    rm = getattr(request.app.state, "redis_manager", None)
+    if rm is None:
+        return AnomalyStateResponse()
+    try:
+        redis = await rm.get(2, decode_responses=False)
+        # MlStatePublisher stores per-symbol state
+        raw = await redis.get("ml:anomaly:state")
+        if raw:
+            data = orjson.loads(raw)
+            symbols = [
+                SymbolAnomalyState(
+                    symbol=s.get("symbol", ""),
+                    threshold_multiplier=round(float(s.get("threshold_multiplier", 1.5)), 2),
+                    effective_threshold=round(float(s.get("effective_threshold", 4.5)), 2),
+                    observations=int(s.get("observations", 0)),
+                    fpr=round(float(s.get("fpr", 0.0)), 4),
+                    status="active" if int(s.get("observations", 0)) >= 200 else "warmup",
+                )
+                for s in data.get("symbols", [])
+            ]
+            return AnomalyStateResponse(symbols=symbols, total_symbols=len(symbols))
+    except Exception:
+        pass
+    return AnomalyStateResponse()
+
+
+# ── v3.0: Calibration Curve ────────────────────────────────────
+
+
+class CalibrationBin(BaseModel):
+    predicted: float
+    actual: float
+    count: int
+
+
+class CalibrationResponse(BaseModel):
+    bins: list[CalibrationBin] = []
+    brier_score: float = 0.0
+    model_name: str = ""
+
+
+@router.get("/calibration", response_model=CalibrationResponse)
+async def ml_calibration(
+    request: Request,
+    _: dict = Depends(require_roles("admin", "trader")),
+    __: None = Depends(ml_limiter),
+):
+    """Get model calibration curve data from Redis DB 4 (ML store)."""
+    rm = getattr(request.app.state, "redis_manager", None)
+    if rm is None:
+        return CalibrationResponse()
+    try:
+        redis = await rm.get(4, decode_responses=False)
+        raw = await redis.get("ml:calibration")
+        if raw:
+            data = orjson.loads(raw)
+            bins = [
+                CalibrationBin(
+                    predicted=round(float(b.get("predicted", 0.0)), 3),
+                    actual=round(float(b.get("actual", 0.0)), 3),
+                    count=int(b.get("count", 0)),
+                )
+                for b in data.get("bins", [])
+            ]
+            return CalibrationResponse(
+                bins=bins,
+                brier_score=round(float(data.get("brier_score", 0.0)), 4),
+                model_name=data.get("model_name", ""),
+            )
+    except Exception:
+        pass
+    return CalibrationResponse()

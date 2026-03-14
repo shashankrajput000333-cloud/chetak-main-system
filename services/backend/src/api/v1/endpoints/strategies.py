@@ -278,3 +278,58 @@ async def get_strategy_metrics(
         winning_trades=winning,
         losing_trades=losing,
     )
+
+
+# ---------------------------------------------------------------------------
+# v3.0: Regime Performance Breakdown
+# ---------------------------------------------------------------------------
+
+
+class RegimePerformanceEntry(BaseModel):
+    regime: str
+    trades: int = 0
+    win_rate: float = 0.0
+    total_pnl: float = 0.0
+
+
+class RegimePerformanceResponse(BaseModel):
+    strategy_id: str
+    entries: list[RegimePerformanceEntry] = []
+
+
+@router.get("/{strategy_id}/regime-performance", response_model=RegimePerformanceResponse)
+async def get_regime_performance(
+    strategy_id: str,
+    request: Request,
+    _: dict = Depends(require_roles("admin", "trader")),
+    repo: StrategyRepository = Depends(get_strategy_repo),
+):
+    """Get per-regime win rates for a strategy from Redis."""
+    record = await repo.get_by_id(strategy_id)
+    if not record:
+        raise HTTPException(status_code=404, detail="Strategy not found")
+
+    import orjson as _orjson
+
+    rm = getattr(request.app.state, "redis_manager", None)
+    if rm is None:
+        return RegimePerformanceResponse(strategy_id=strategy_id)
+
+    try:
+        redis = await rm.get(2, decode_responses=False)
+        raw = await redis.get(f"perf:{strategy_id}:regime")
+        if raw:
+            data = _orjson.loads(raw)
+            entries = [
+                RegimePerformanceEntry(
+                    regime=e.get("regime", "unknown"),
+                    trades=int(e.get("trades", 0)),
+                    win_rate=round(float(e.get("win_rate", 0.0)), 2),
+                    total_pnl=round(float(e.get("total_pnl", 0.0)), 2),
+                )
+                for e in data.get("regimes", [])
+            ]
+            return RegimePerformanceResponse(strategy_id=strategy_id, entries=entries)
+    except Exception:
+        pass
+    return RegimePerformanceResponse(strategy_id=strategy_id)

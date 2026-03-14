@@ -1,16 +1,19 @@
-"""Market-data endpoints -- historical candles, downloads, gap detection.
+"""Market-data endpoints -- historical candles, downloads, gap detection, bhavcopy, scanner.
 
 Provides read/write access to the historical data pipeline:
 - GET  /candles            -- query pre-aggregated OHLCV candles
 - POST /download           -- trigger a broker historical download
 - GET  /gaps               -- detect missing candle intervals
 - GET  /status             -- pipeline health / latest timestamps
+- GET  /bhavcopy           -- daily delivery % data
+- GET  /scanner/premarket  -- pre-market scanner results
 """
 from __future__ import annotations
 
 import logging
 from datetime import datetime, timedelta, timezone
 
+import orjson
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict
 
@@ -263,3 +266,111 @@ async def get_fundamentals(request: Request, symbol: str):
         low_52w=float(row["low_52w"]) if row.get("low_52w") else None,
         updated_at=str(row.get("updated_at", "")),
     )
+
+
+# ---------------------------------------------------------------------------
+# v3.0 Dashboard Endpoints — Bhavcopy + Scanner
+# ---------------------------------------------------------------------------
+
+
+class BhavcopyEntry(BaseModel):
+    symbol: str
+    delivery_pct: float = 0.0
+    total_traded_qty: int = 0
+    delivered_qty: int = 0
+    close: float = 0.0
+    change_pct: float = 0.0
+
+
+class BhavcopyResponse(BaseModel):
+    date: str = ""
+    entries: list[BhavcopyEntry] = []
+
+
+@router.get(
+    "/bhavcopy",
+    response_model=BhavcopyResponse,
+    dependencies=[Depends(require_roles("admin", "trader")), Depends(candle_limiter)],
+)
+async def get_bhavcopy(
+    request: Request,
+    date: str | None = Query(None, description="Date YYYY-MM-DD (default: today)"),
+):
+    """Get bhavcopy delivery % data from Redis DB 3."""
+    target_date = date or datetime.now(IST).strftime("%Y-%m-%d")
+    rm = getattr(request.app.state, "redis_manager", None)
+    if rm is None:
+        return BhavcopyResponse(date=target_date)
+    try:
+        redis = await rm.get(3, decode_responses=False)
+        raw = await redis.get(f"bhavcopy:{target_date}")
+        if raw:
+            data = orjson.loads(raw)
+            entries = [
+                BhavcopyEntry(
+                    symbol=e.get("symbol", ""),
+                    delivery_pct=round(float(e.get("delivery_pct", 0.0)), 2),
+                    total_traded_qty=int(e.get("total_traded_qty", 0)),
+                    delivered_qty=int(e.get("delivered_qty", 0)),
+                    close=round(float(e.get("close", 0.0)), 2),
+                    change_pct=round(float(e.get("change_pct", 0.0)), 2),
+                )
+                for e in data.get("entries", data) if isinstance(e, dict)
+            ]
+            return BhavcopyResponse(date=target_date, entries=entries)
+    except Exception:
+        pass
+    return BhavcopyResponse(date=target_date)
+
+
+class ScannerResult(BaseModel):
+    symbol: str
+    signal_type: str = ""
+    score: float = 0.0
+    reason: str = ""
+    gap_pct: float = 0.0
+
+
+class ScannerPremarketResponse(BaseModel):
+    date: str = ""
+    results: list[ScannerResult] = []
+    scan_time: str = ""
+
+
+@router.get(
+    "/scanner/premarket",
+    response_model=ScannerPremarketResponse,
+    dependencies=[Depends(require_roles("admin", "trader")), Depends(candle_limiter)],
+)
+async def get_premarket_scanner(
+    request: Request,
+    date: str | None = Query(None, description="Date YYYY-MM-DD (default: today)"),
+):
+    """Get pre-market scanner results from Redis DB 3."""
+    target_date = date or datetime.now(IST).strftime("%Y-%m-%d")
+    rm = getattr(request.app.state, "redis_manager", None)
+    if rm is None:
+        return ScannerPremarketResponse(date=target_date)
+    try:
+        redis = await rm.get(3, decode_responses=False)
+        raw = await redis.get(f"scanner:premarket:{target_date}")
+        if raw:
+            data = orjson.loads(raw)
+            results = [
+                ScannerResult(
+                    symbol=r.get("symbol", ""),
+                    signal_type=r.get("signal_type", r.get("type", "")),
+                    score=round(float(r.get("score", 0.0)), 3),
+                    reason=r.get("reason", ""),
+                    gap_pct=round(float(r.get("gap_pct", 0.0)), 2),
+                )
+                for r in data.get("results", data) if isinstance(r, dict)
+            ]
+            return ScannerPremarketResponse(
+                date=target_date,
+                results=results,
+                scan_time=str(data.get("scan_time", "")),
+            )
+    except Exception:
+        pass
+    return ScannerPremarketResponse(date=target_date)
