@@ -1,142 +1,47 @@
 /**
- * Tests for MonteCarloPage.
+ * Tests for MonteCarloPage v3.0 (Glass Cockpit — read-only).
  */
 import { describe, it, expect } from "vitest";
-import { render, screen, waitFor } from "@/test/utils/render";
-import { http, HttpResponse } from "msw";
-import { server } from "@/test/mocks/server";
+import { render, screen } from "@/test/utils/render";
 import MonteCarloPage from "./MonteCarloPage";
 
-// The Axios client uses baseURL = /api/v1, so all endpoint paths are prefixed.
-const MONTE_CARLO_URL = "/api/v1/monte-carlo/run";
-
-describe("MonteCarloPage", () => {
-  describe("rendering", () => {
-    it("should render the page heading", () => {
-      render(<MonteCarloPage />);
-      expect(screen.getByText("Monte Carlo Simulation")).toBeInTheDocument();
-    });
-
-    it("should render the simulation config card", () => {
-      render(<MonteCarloPage />);
-      expect(screen.getByText("Simulation Config")).toBeInTheDocument();
-    });
+describe("MonteCarloPage v3.0", () => {
+  it("should render the page heading", () => {
+    render(<MonteCarloPage />);
+    expect(screen.getByText("Monte Carlo Simulation")).toBeInTheDocument();
   });
 
-  describe("form fields", () => {
-    it("should render the Trade P&Ls textarea", () => {
-      render(<MonteCarloPage />);
-      expect(screen.getByLabelText("Trade P&Ls (comma-separated)")).toBeInTheDocument();
-    });
-
-    it("should pre-populate the P&L textarea with default values", () => {
-      render(<MonteCarloPage />);
-      const textarea = screen.getByLabelText(
-        "Trade P&Ls (comma-separated)",
-      ) as HTMLTextAreaElement;
-      expect(textarea.value).toBe("100,-50,200,-30,150,-80,120,-40");
-    });
-
-    it("should render the Simulations input field", () => {
-      render(<MonteCarloPage />);
-      expect(screen.getByText("Simulations")).toBeInTheDocument();
-    });
-
-    it("should render the Initial Capital input field", () => {
-      render(<MonteCarloPage />);
-      expect(screen.getByText("Initial Capital (₹)")).toBeInTheDocument();
-    });
-
-    it("should render the Ruin Threshold input field", () => {
-      render(<MonteCarloPage />);
-      expect(screen.getByText("Ruin Threshold")).toBeInTheDocument();
-    });
-
-    it("should render the Trades Forward input field", () => {
-      render(<MonteCarloPage />);
-      expect(screen.getByText("Trades Forward")).toBeInTheDocument();
-    });
-
-    it("should render the Run Monte Carlo button", () => {
-      render(<MonteCarloPage />);
-      expect(
-        screen.getByRole("button", { name: /run monte carlo/i }),
-      ).toBeInTheDocument();
-    });
+  it("should display AI Chat guidance text", () => {
+    render(<MonteCarloPage />);
+    expect(
+      screen.getByText(/use ai chat to run monte carlo simulations/i),
+    ).toBeInTheDocument();
   });
 
-  describe("empty results state", () => {
-    it("should show empty results panel before running simulation", () => {
-      render(<MonteCarloPage />);
-      expect(
-        screen.getByText("Run a simulation to see results"),
-      ).toBeInTheDocument();
-    });
+  it("should display parameter guidance in subtext", () => {
+    render(<MonteCarloPage />);
+    expect(
+      screen.getByText(/specify trade p&ls, number of simulations, initial capital/i),
+    ).toBeInTheDocument();
   });
 
-  describe("results panel", () => {
-    it("should display results after a successful simulation", async () => {
-      server.use(
-        http.post(MONTE_CARLO_URL, () => {
-          return HttpResponse.json({
-            result_uid: "mc-001",
-            status: "completed",
-            probability_of_ruin: 0.12,
-            median_final_capital: 1250000,
-            mean_final_capital: 1300000,
-            percentile_5: 800000,
-            percentile_25: 1000000,
-            percentile_75: 1500000,
-            percentile_95: 1800000,
-            median_max_dd: 0.15,
-            p95_max_dd: 0.3,
-            fan_chart: [],
-            message: "",
-          });
-        }),
-      );
-
+  describe("no mutation controls (Glass Cockpit)", () => {
+    it("should NOT have a Run Monte Carlo button", () => {
       render(<MonteCarloPage />);
-
-      screen.getByRole("button", { name: /run monte carlo/i }).click();
-
-      await waitFor(() => {
-        expect(screen.getByText("Results")).toBeInTheDocument();
-        expect(screen.getByText("Probability of Ruin")).toBeInTheDocument();
-        expect(screen.getByText("Median Final Capital")).toBeInTheDocument();
-        expect(screen.getByText("5th Percentile")).toBeInTheDocument();
-        expect(screen.getByText("95th Percentile")).toBeInTheDocument();
-      });
+      expect(screen.queryByRole("button", { name: /run monte carlo/i })).not.toBeInTheDocument();
     });
 
-    it("should display formatted probability of ruin", async () => {
-      server.use(
-        http.post(MONTE_CARLO_URL, () => {
-          return HttpResponse.json({
-            result_uid: "mc-002",
-            status: "completed",
-            probability_of_ruin: 0.25,
-            median_final_capital: 1100000,
-            mean_final_capital: 1150000,
-            percentile_5: 700000,
-            percentile_25: 900000,
-            percentile_75: 1400000,
-            percentile_95: 1700000,
-            median_max_dd: 0.18,
-            p95_max_dd: 0.35,
-            fan_chart: [],
-            message: "",
-          });
-        }),
-      );
-
+    it("should NOT have any form inputs", () => {
       render(<MonteCarloPage />);
-      screen.getByRole("button", { name: /run monte carlo/i }).click();
+      expect(screen.queryByLabelText("Trade P&Ls (comma-separated)")).not.toBeInTheDocument();
+      expect(screen.queryByText("Simulations")).not.toBeInTheDocument();
+      expect(screen.queryByText("Initial Capital")).not.toBeInTheDocument();
+      expect(screen.queryByText("Ruin Threshold")).not.toBeInTheDocument();
+    });
 
-      await waitFor(() => {
-        // 0.25 * 100 = 25.0%
-        expect(screen.getByText("25.0%")).toBeInTheDocument();
-      });
+    it("should NOT have any buttons", () => {
+      render(<MonteCarloPage />);
+      expect(screen.queryAllByRole("button")).toHaveLength(0);
     });
   });
 });

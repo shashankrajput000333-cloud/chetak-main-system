@@ -1,11 +1,8 @@
-import { useState } from "react";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { KeyRound, Wifi, Loader2 } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
+import { MessageSquare } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { brokersApi } from "@/lib/api";
-import CredentialModal from "./components/CredentialModal";
 
 interface BrokerCard {
   name: string;
@@ -30,10 +27,6 @@ const BROKER_COLORS: Record<string, string> = {
 };
 
 export default function BrokersPage() {
-  const queryClient = useQueryClient();
-  const [credentialBroker, setCredentialBroker] = useState<BrokerCard | null>(null);
-  const [feedback, setFeedback] = useState<{ type: "success" | "error"; message: string } | null>(null);
-
   const { data: brokersRes, isError } = useQuery({
     queryKey: ["brokers"],
     queryFn: () => brokersApi.list(),
@@ -54,53 +47,13 @@ export default function BrokersPage() {
     return MOCK_BROKERS;
   })();
 
-  const credentialMutation = useMutation({
-    mutationFn: (args: { broker: string; creds: { api_key?: string; api_secret?: string; totp_secret?: string } }) =>
-      brokersApi.updateCredentials(args.broker, args.creds),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["brokers"] });
-      setFeedback({ type: "success", message: "Credentials saved successfully" });
-      setCredentialBroker(null);
-      setTimeout(() => setFeedback(null), 3000);
-    },
-    onError: (err: Error) => {
-      setFeedback({ type: "error", message: err.message || "Failed to save credentials" });
-    },
-  });
-
-  const testMutation = useMutation({
-    mutationFn: (broker: string) => brokersApi.testConnection(broker),
-    onSuccess: (res) => {
-      const connected = res.data?.connected;
-      setFeedback({ type: connected ? "success" : "error", message: connected ? "Connection test passed!" : "Connection test failed" });
-      queryClient.invalidateQueries({ queryKey: ["brokers"] });
-      setTimeout(() => setFeedback(null), 3000);
-    },
-    onError: (err: Error) => {
-      setFeedback({ type: "error", message: err.message || "Connection test failed" });
-    },
-  });
-
-  const handleSave = async (credentials: { apiKey: string; apiSecret: string; totpSecret?: string }) => {
-    if (!credentialBroker) return;
-    credentialMutation.mutate({
-      broker: credentialBroker.name,
-      creds: { api_key: credentials.apiKey, api_secret: credentials.apiSecret, totp_secret: credentials.totpSecret || undefined },
-    });
-  };
-
   return (
     <div className="space-y-6">
       <h1 className="text-2xl font-semibold">Brokers</h1>
 
-      {feedback && (
-        <div className={cn(
-          "rounded-lg border px-4 py-2 text-sm",
-          feedback.type === "success" ? "border-profit/30 bg-profit/5 text-profit" : "border-loss/30 bg-loss/5 text-loss",
-        )}>
-          {feedback.message}
-        </div>
-      )}
+      <p className="flex items-center gap-1.5 text-sm text-muted-foreground">
+        <MessageSquare className="h-4 w-4" /> Use AI Chat to manage broker connections and credentials.
+      </p>
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {brokers.map((broker) => (
@@ -131,29 +84,10 @@ export default function BrokersPage() {
                   <span className="font-mono tabular-nums">{broker.last_tick}</span>
                 </div>
               </div>
-
-              <div className="mt-4 flex gap-2">
-                <Button variant="outline" size="sm" className="flex-1" onClick={() => setCredentialBroker(broker)}>
-                  <KeyRound className="mr-1 h-3.5 w-3.5" /> Credentials
-                </Button>
-                <Button variant="ghost" size="icon" onClick={() => testMutation.mutate(broker.name)} disabled={testMutation.isPending} title="Test connection">
-                  {testMutation.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Wifi className="h-4 w-4" />}
-                </Button>
-              </div>
             </CardContent>
           </Card>
         ))}
       </div>
-
-      {credentialBroker && (
-        <CredentialModal
-          open={!!credentialBroker}
-          onClose={() => setCredentialBroker(null)}
-          brokerName={credentialBroker.name}
-          brokerDisplayName={credentialBroker.display_name}
-          onSave={handleSave}
-        />
-      )}
     </div>
   );
 }

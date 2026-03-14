@@ -1,122 +1,63 @@
 /**
- * Tests for OptionsPage.
+ * Tests for OptionsPage v3.0 (Glass Cockpit — read-only).
  */
 import { describe, it, expect, vi } from "vitest";
-import { render, screen, waitFor } from "@/test/utils/render";
+import { render, screen } from "@/test/utils/render";
 import OptionsPage from "./OptionsPage";
 
-// Mock options API — no backend in tests
-vi.mock("@/api/endpoints/options", () => ({
-  optionsApi: {
-    computeGreeks: vi.fn().mockResolvedValue({
-      delta: 0.52,
-      gamma: 0.018,
-      theta: -14.5,
-      vega: 22.3,
-      rho: 4.8,
-      price: 245.0,
-    }),
-    computePayoff: vi.fn().mockResolvedValue({
-      points: [],
-      max_profit: 0,
-      max_loss: 0,
-      breakeven_points: [],
-    }),
-    buildStrategy: vi.fn().mockResolvedValue({
-      name: "Bull Call Spread",
-      description: "",
-      legs: [],
-      net_premium: 0,
-    }),
-  },
+// Mock the options store — greeksResult starts null (no pre-computed data)
+vi.mock("@/stores/optionsStore", () => ({
+  useOptionsStore: vi.fn(() => ({
+    greeksResult: null,
+    payoffResult: null,
+  })),
 }));
 
-describe("OptionsPage", () => {
+describe("OptionsPage v3.0", () => {
   describe("rendering", () => {
     it("renders the page heading", () => {
       render(<OptionsPage />);
       expect(screen.getByText("Options Trading")).toBeInTheDocument();
     });
 
-    it("renders the Greeks Calculator card", () => {
+    it("renders the Options Greeks card", () => {
       render(<OptionsPage />);
-      expect(screen.getByText("Greeks Calculator")).toBeInTheDocument();
+      expect(screen.getByText("Options Greeks")).toBeInTheDocument();
     });
 
-    it("renders the Compute Greeks button", () => {
+    it("renders the AI Chat guidance text", () => {
       render(<OptionsPage />);
-      expect(screen.getByRole("button", { name: /compute greeks/i })).toBeInTheDocument();
-    });
-  });
-
-  describe("Greeks Calculator form fields", () => {
-    it("renders the Spot Price input", () => {
-      render(<OptionsPage />);
-      expect(screen.getByLabelText("Spot Price")).toBeInTheDocument();
+      expect(
+        screen.getByText(/use ai chat to calculate options greeks/i),
+      ).toBeInTheDocument();
     });
 
-    it("renders the Strike Price input", () => {
-      render(<OptionsPage />);
-      expect(screen.getByLabelText("Strike Price")).toBeInTheDocument();
-    });
-
-    it("renders the Time to Expiry input", () => {
-      render(<OptionsPage />);
-      expect(screen.getByLabelText("Time to Expiry")).toBeInTheDocument();
-    });
-
-    it("renders the Volatility input", () => {
-      render(<OptionsPage />);
-      expect(screen.getByLabelText("Volatility")).toBeInTheDocument();
-    });
-
-    it("renders the Risk-Free Rate input", () => {
-      render(<OptionsPage />);
-      expect(screen.getByLabelText("Risk-Free Rate")).toBeInTheDocument();
-    });
-
-    it("renders the option type selector with CE as default", () => {
-      render(<OptionsPage />);
-      expect(screen.getByText("Call (CE)")).toBeInTheDocument();
-    });
-  });
-
-  describe("payoff chart empty state", () => {
     it("renders empty payoff state when no payoff computed", () => {
       render(<OptionsPage />);
       expect(
-        screen.getByText("Compute a payoff to see the chart")
+        screen.getByText("Compute a payoff to see the chart"),
       ).toBeInTheDocument();
     });
   });
 
-  describe("greeks result display", () => {
-    it("shows delta label after greeks are computed", async () => {
-      const { getByRole } = render(<OptionsPage />);
-      // Trigger the mutation
-      const computeBtn = getByRole("button", { name: /compute greeks/i });
-      computeBtn.click();
-      await waitFor(() => {
-        expect(screen.getByText("delta")).toBeInTheDocument();
-      });
+  describe("no mutation controls (Glass Cockpit)", () => {
+    it("should NOT have a Compute Greeks button", () => {
+      render(<OptionsPage />);
+      expect(screen.queryByRole("button", { name: /compute greeks/i })).not.toBeInTheDocument();
     });
 
-    it("shows gamma label after greeks are computed", async () => {
-      const { getByRole } = render(<OptionsPage />);
-      const computeBtn = getByRole("button", { name: /compute greeks/i });
-      computeBtn.click();
-      await waitFor(() => {
-        expect(screen.getByText("gamma")).toBeInTheDocument();
-      });
+    it("should NOT have form inputs for Spot Price, Strike Price, etc.", () => {
+      render(<OptionsPage />);
+      expect(screen.queryByLabelText("Spot Price")).not.toBeInTheDocument();
+      expect(screen.queryByLabelText("Strike Price")).not.toBeInTheDocument();
+      expect(screen.queryByLabelText("Time to Expiry")).not.toBeInTheDocument();
+      expect(screen.queryByLabelText("Volatility")).not.toBeInTheDocument();
+      expect(screen.queryByLabelText("Risk-Free Rate")).not.toBeInTheDocument();
     });
 
-    it("shows theta label after greeks are computed", async () => {
-      const { getByRole } = render(<OptionsPage />);
-      const computeBtn = getByRole("button", { name: /compute greeks/i });
-      computeBtn.click();
-      await waitFor(() => {
-        expect(screen.getByText("theta")).toBeInTheDocument();
-      });
+    it("should NOT have any buttons", () => {
+      render(<OptionsPage />);
+      expect(screen.queryAllByRole("button")).toHaveLength(0);
     });
   });
 });

@@ -1,77 +1,42 @@
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { Shield, AlertTriangle, PieChart, Activity, Power } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
+import { Shield, AlertTriangle, PieChart, Activity, Power, MessageSquare } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { Separator } from "@/components/ui/separator";
 import { cn } from "@/lib/utils";
 import { formatINR } from "@/lib/formatters";
 import { riskApi } from "@/api/endpoints/risk";
 import api from "@/api/client";
-import PinChallenge from "@/components/forms/PinChallenge";
-import { useState, useCallback } from "react";
 
 function KillSwitchBanner() {
-  const queryClient = useQueryClient();
-  const [pinOpen, setPinOpen] = useState(false);
-
   const { data: killSwitch } = useQuery<{ active: boolean }>({
     queryKey: ["kill-switch"],
     queryFn: async () => (await api.get("/risk/kill-switch")).data,
     refetchInterval: 3000,
   });
 
-  const toggleMutation = useMutation({
-    mutationFn: (pin: string) =>
-      api.post("/risk/kill-switch/toggle", null, {
-        headers: { "X-Trading-PIN": pin },
-      }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["kill-switch"] }),
-  });
-
   const active = killSwitch?.active ?? false;
 
-  const handlePin = useCallback(
-    (pin: string) => {
-      setPinOpen(false);
-      toggleMutation.mutate(pin);
-    },
-    [toggleMutation],
-  );
-
   return (
-    <>
-      <Card className={cn(active && "border-loss/50 bg-loss/5")}>
-        <CardContent className="flex items-center justify-between py-4">
-          <div className="flex items-center gap-3">
-            <Power className={cn("h-6 w-6", active ? "text-loss" : "text-muted-foreground")} />
-            <div>
-              <p className="font-semibold">
-                Kill Switch: <span className={active ? "text-loss" : "text-profit"}>{active ? "ACTIVE" : "INACTIVE"}</span>
-              </p>
-              <p className="text-sm text-muted-foreground">
-                {active ? "All trading halted. No new orders will be processed." : "System is operating normally."}
-              </p>
-            </div>
+    <Card className={cn(active && "border-loss/50 bg-loss/5")}>
+      <CardContent className="flex items-center justify-between py-4">
+        <div className="flex items-center gap-3">
+          <Power className={cn("h-6 w-6", active ? "text-loss" : "text-muted-foreground")} />
+          <div>
+            <p className="font-semibold">
+              Kill Switch: <span className={active ? "text-loss" : "text-profit"}>{active ? "ACTIVE" : "INACTIVE"}</span>
+            </p>
+            <p className="text-sm text-muted-foreground">
+              {active ? "All trading halted. No new orders will be processed." : "System is operating normally."}
+            </p>
           </div>
-          <Button
-            variant={active ? "outline" : "destructive"}
-            onClick={() => setPinOpen(true)}
-            disabled={toggleMutation.isPending}
-          >
-            {active ? "Deactivate" : "Activate Kill Switch"}
-          </Button>
-        </CardContent>
-      </Card>
-      <PinChallenge
-        open={pinOpen}
-        onClose={() => setPinOpen(false)}
-        onSubmit={handlePin}
-        title={active ? "Deactivate Kill Switch" : "Activate Kill Switch"}
-        length={4}
-      />
-    </>
+        </div>
+        <p className="flex items-center gap-1.5 text-sm text-muted-foreground">
+          <MessageSquare className="h-4 w-4" /> Use AI Chat to toggle kill switch
+        </p>
+      </CardContent>
+    </Card>
   );
 }
 
@@ -233,7 +198,7 @@ export default function RiskPage() {
   return (
     <div className="space-y-6">
       <h1 className="flex items-center gap-2 text-2xl font-semibold">
-        <Shield className="h-6 w-6" /> Risk Management
+        <Shield className="h-6 w-6" /> Risk & Compliance
       </h1>
 
       <KillSwitchBanner />

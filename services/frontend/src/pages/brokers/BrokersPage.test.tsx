@@ -1,14 +1,14 @@
 /**
- * Tests for BrokersPage.
+ * Tests for BrokersPage v3.0 (Glass Cockpit — read-only).
  */
-import { describe, it, expect, vi } from "vitest";
-import { render, screen, waitFor, fireEvent } from "@/test/utils/render";
+import { describe, it, expect } from "vitest";
+import { render, screen, waitFor } from "@/test/utils/render";
 import BrokersPage from "./BrokersPage";
 
 // BrokersPage falls back to MOCK_BROKERS (Fyers, Zerodha, Upstox, Shoonya)
 // when the API query fails (no backend in test environment).
 
-describe("BrokersPage", () => {
+describe("BrokersPage v3.0", () => {
   describe("rendering", () => {
     it("should render the page heading", () => {
       render(<BrokersPage />);
@@ -23,6 +23,13 @@ describe("BrokersPage", () => {
         expect(screen.getByText("Upstox")).toBeInTheDocument();
         expect(screen.getByText("Shoonya")).toBeInTheDocument();
       });
+    });
+
+    it("should display AI Chat guidance text", () => {
+      render(<BrokersPage />);
+      expect(
+        screen.getByText(/use ai chat to manage broker connections/i),
+      ).toBeInTheDocument();
     });
   });
 
@@ -84,120 +91,6 @@ describe("BrokersPage", () => {
     });
   });
 
-  describe("credentials button", () => {
-    it("should display four Credentials buttons (one per broker)", async () => {
-      render(<BrokersPage />);
-      await waitFor(() => {
-        const buttons = screen.getAllByRole("button", { name: /credentials/i });
-        expect(buttons.length).toBe(4);
-      });
-    });
-
-    it("should open credential modal when Credentials button is clicked", async () => {
-      render(<BrokersPage />);
-      await waitFor(() => {
-        expect(screen.getAllByRole("button", { name: /credentials/i }).length).toBe(4);
-      });
-      fireEvent.click(screen.getAllByRole("button", { name: /credentials/i })[0]);
-      await waitFor(() => {
-        expect(screen.getByText("Manage Credentials")).toBeInTheDocument();
-      });
-    });
-
-    it("should show broker name in credential modal description", async () => {
-      render(<BrokersPage />);
-      await waitFor(() => {
-        expect(screen.getAllByRole("button", { name: /credentials/i }).length).toBe(4);
-      });
-      fireEvent.click(screen.getAllByRole("button", { name: /credentials/i })[0]);
-      await waitFor(() => {
-        expect(screen.getByText(/update api credentials for/i)).toBeInTheDocument();
-      });
-    });
-  });
-
-  describe("credential modal", () => {
-    it("should display API Key input field in the modal", async () => {
-      render(<BrokersPage />);
-      await waitFor(() => {
-        expect(screen.getAllByRole("button", { name: /credentials/i }).length).toBe(4);
-      });
-      fireEvent.click(screen.getAllByRole("button", { name: /credentials/i })[0]);
-      await waitFor(() => {
-        expect(screen.getByLabelText("API Key")).toBeInTheDocument();
-      });
-    });
-
-    it("should display API Secret input field in the modal", async () => {
-      render(<BrokersPage />);
-      await waitFor(() => {
-        expect(screen.getAllByRole("button", { name: /credentials/i }).length).toBe(4);
-      });
-      fireEvent.click(screen.getAllByRole("button", { name: /credentials/i })[0]);
-      await waitFor(() => {
-        expect(screen.getByLabelText("API Secret")).toBeInTheDocument();
-      });
-    });
-
-    it("should display TOTP Secret input field in the modal", async () => {
-      render(<BrokersPage />);
-      await waitFor(() => {
-        expect(screen.getAllByRole("button", { name: /credentials/i }).length).toBe(4);
-      });
-      fireEvent.click(screen.getAllByRole("button", { name: /credentials/i })[0]);
-      await waitFor(() => {
-        expect(screen.getByLabelText("TOTP Secret (optional)")).toBeInTheDocument();
-      });
-    });
-
-    it("should display Save and Cancel buttons in the modal", async () => {
-      render(<BrokersPage />);
-      await waitFor(() => {
-        expect(screen.getAllByRole("button", { name: /credentials/i }).length).toBe(4);
-      });
-      fireEvent.click(screen.getAllByRole("button", { name: /credentials/i })[0]);
-      await waitFor(() => {
-        expect(screen.getByRole("button", { name: /save/i })).toBeInTheDocument();
-        expect(screen.getByRole("button", { name: /cancel/i })).toBeInTheDocument();
-      });
-    });
-
-    it("should close the modal when Cancel is clicked", async () => {
-      render(<BrokersPage />);
-      await waitFor(() => {
-        expect(screen.getAllByRole("button", { name: /credentials/i }).length).toBe(4);
-      });
-      fireEvent.click(screen.getAllByRole("button", { name: /credentials/i })[0]);
-      await waitFor(() => {
-        expect(screen.getByText("Manage Credentials")).toBeInTheDocument();
-      });
-      fireEvent.click(screen.getByRole("button", { name: /cancel/i }));
-      await waitFor(() => {
-        expect(screen.queryByText("Manage Credentials")).not.toBeInTheDocument();
-      });
-    });
-  });
-
-  describe("test connection button", () => {
-    it("should display four test connection (Wifi) icon buttons", async () => {
-      render(<BrokersPage />);
-      await waitFor(() => {
-        const btns = screen.getAllByRole("button", { name: /test connection/i });
-        expect(btns.length).toBe(4);
-      });
-    });
-
-    it("should have enabled test connection buttons by default", async () => {
-      render(<BrokersPage />);
-      await waitFor(() => {
-        const btns = screen.getAllByRole("button", { name: /test connection/i });
-        btns.forEach(function(btn) {
-          expect(btn).not.toBeDisabled();
-        });
-      });
-    });
-  });
-
   describe("broker avatar initials", () => {
     it("should display initial F for Fyers", async () => {
       render(<BrokersPage />);
@@ -225,6 +118,34 @@ describe("BrokersPage", () => {
       await waitFor(() => {
         expect(screen.getByText("S")).toBeInTheDocument();
       });
+    });
+  });
+
+  describe("no mutation controls (Glass Cockpit)", () => {
+    it("should NOT have any Credentials buttons", async () => {
+      render(<BrokersPage />);
+      await waitFor(() => {
+        expect(screen.getByText("Fyers")).toBeInTheDocument();
+      });
+      expect(screen.queryAllByRole("button", { name: /credentials/i })).toHaveLength(0);
+    });
+
+    it("should NOT have any Test Connection buttons", async () => {
+      render(<BrokersPage />);
+      await waitFor(() => {
+        expect(screen.getByText("Fyers")).toBeInTheDocument();
+      });
+      expect(screen.queryAllByRole("button", { name: /test connection/i })).toHaveLength(0);
+    });
+
+    it("should NOT have a credential modal", async () => {
+      render(<BrokersPage />);
+      await waitFor(() => {
+        expect(screen.getByText("Fyers")).toBeInTheDocument();
+      });
+      expect(screen.queryByText("Manage Credentials")).not.toBeInTheDocument();
+      expect(screen.queryByLabelText("API Key")).not.toBeInTheDocument();
+      expect(screen.queryByLabelText("API Secret")).not.toBeInTheDocument();
     });
   });
 });
