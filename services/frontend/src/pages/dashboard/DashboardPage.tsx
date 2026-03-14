@@ -17,7 +17,8 @@ import { dashboardApi, type DashboardSummary, type LivePnl } from "@/api/endpoin
 import { riskApi, type RegimeInfo } from "@/api/endpoints/risk";
 import { tradingApi, strategiesApi } from "@/lib/api";
 import api from "@/api/client";
-import type { Order, Strategy } from "@/lib/types";
+import type { Order, Position, Strategy } from "@/lib/types";
+import { PnlTicker } from "@/components/trading/pnl-ticker";
 
 // ---------------------------------------------------------------------------
 // Sub-components
@@ -285,6 +286,12 @@ export default function DashboardPage() {
     refetchInterval: 5000,
   });
 
+  const { data: positionsRes } = useQuery({
+    queryKey: ["positions"],
+    queryFn: () => tradingApi.listPositions(),
+    refetchInterval: 5000,
+  });
+
   const { data: regime, isLoading: regimeLoading } = useQuery<RegimeInfo>({
     queryKey: ["regime"],
     queryFn: () => riskApi.getRegime(),
@@ -295,6 +302,8 @@ export default function DashboardPage() {
   const killSwitchActive = killSwitch?.active ?? false;
   const strategies: Strategy[] = strategiesRes?.data ?? [];
   const orders: Order[] = ordersRes?.data ?? [];
+  const positions: Position[] = positionsRes?.data ?? [];
+  const tickerItems = positions.map((p) => ({ symbol: p.symbol, pnl: p.pnl ?? 0 }));
 
   const dayPnl = livePnl?.day_pnl ?? summary?.day_pnl ?? 0;
   const portfolioValue = summary?.portfolio_value ?? 0;
@@ -327,6 +336,9 @@ export default function DashboardPage() {
           <ISTClock />
         </div>
       </div>
+
+      {/* ── E1: Floating P&L Ticker ── */}
+      {tickerItems.length > 0 && <PnlTicker items={tickerItems} />}
 
       {/* ── KPI Row: 5 Cards ── */}
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-5">

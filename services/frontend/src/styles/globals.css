@@ -200,3 +200,38 @@
     animation: flash-loss 0.6s ease-out;
   }
 }
+
+/* ── Color-Blind Safe Mode (E14) ── */
+[data-colorblind="true"] {
+  --color-profit: #14b8a6;
+  --color-profit-foreground: #ffffff;
+  --color-loss: #f97316;
+  --color-loss-foreground: #ffffff;
+  --color-chart-2: #14b8a6;
+  --color-chart-3: #f97316;
+}
+
+/* ── Reduced Motion Mode (E16) ── */
+[data-reduced-motion="true"] *,
+[data-reduced-motion="true"] *::before,
+[data-reduced-motion="true"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+}
+
+/* ── P&L Ticker Marquee (E1) ── */
+@keyframes ticker-scroll {
+  0% { transform: translateX(0); }
+  100% { transform: translateX(-50%); }
+}
+
+.pnl-ticker-track {
+  animation: ticker-scroll 30s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pnl-ticker-track {
+    animation: none;
+  }
+}

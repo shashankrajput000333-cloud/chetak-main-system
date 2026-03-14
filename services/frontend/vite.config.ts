@@ -43,6 +43,8 @@ export default defineConfig(({ mode }) => {
               "@radix-ui/react-popover",
               "@radix-ui/react-select",
             ],
+            "vendor-nivo": ["@nivo/heatmap"],
+            "vendor-speedometer": ["react-d3-speedometer"],
           },
         },
       },

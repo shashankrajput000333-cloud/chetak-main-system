@@ -7,6 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Activity } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useStrategyNav } from "@/hooks/useStrategyNav";
 
 // ---------------------------------------------------------------------------
 // Strategy Type Grouping (Enhancement E2)
@@ -57,13 +58,16 @@ const statusColor: Record<string, string> = {
   inactive: "bg-muted-foreground",
 };
 
-function StrategyCard({ strategy, onClick }: { strategy: Strategy; onClick: () => void }) {
+function StrategyCard({ strategy, onClick, selected }: { strategy: Strategy; onClick: () => void; selected?: boolean }) {
   const pnl = (strategy.parameters as Record<string, unknown>)?.["pnl"] as number | undefined;
   const status = strategy.status ?? (strategy.enabled ? "active" : "stopped");
 
   return (
     <Card
-      className="cursor-pointer transition-colors hover:bg-muted/30"
+      className={cn(
+        "cursor-pointer transition-colors hover:bg-muted/30",
+        selected && "ring-2 ring-primary bg-primary/5",
+      )}
       onClick={onClick}
     >
       <CardContent className="p-4 space-y-2">
@@ -126,6 +130,7 @@ export default function StrategiesPage() {
 
   const strategies: Strategy[] = strategiesRes?.data ?? [];
   const groups = groupStrategies(strategies);
+  const { selectedId } = useStrategyNav(strategies.map((s) => s.id));
   const activeCount = strategies.filter((s) => s.status === "active" || s.enabled).length;
 
   return (
@@ -181,6 +186,7 @@ export default function StrategiesPage() {
                     <StrategyCard
                       key={s.id}
                       strategy={s}
+                      selected={s.id === selectedId}
                       onClick={() => navigate(`/strategies/${s.id}`)}
                     />
                   ))}

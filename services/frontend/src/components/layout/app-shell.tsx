@@ -23,6 +23,8 @@ export default function AppShell() {
   const [cmdOpen, setCmdOpen] = useState(false);
   const location = useLocation();
   const density = useUIStore((s) => s.density);
+  const colorBlind = useUIStore((s) => s.colorBlind);
+  const reducedMotion = useUIStore((s) => s.reducedMotion);
 
   // Ctrl+K keyboard shortcut
   useEffect(() => {
@@ -51,7 +53,12 @@ export default function AppShell() {
   const killSwitchActive = killSwitch?.active ?? false;
 
   return (
-    <div className="flex min-h-screen bg-background" data-density={density}>
+    <div
+      className="flex min-h-screen bg-background"
+      data-density={density}
+      data-colorblind={colorBlind ? "true" : undefined}
+      data-reduced-motion={reducedMotion ? "true" : undefined}
+    >
       <Sidebar />
 
       <div
