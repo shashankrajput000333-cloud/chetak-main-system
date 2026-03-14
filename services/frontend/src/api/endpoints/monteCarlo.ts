@@ -49,4 +49,12 @@ export const monteCarloApi = {
     return MonteCarloResponseSchema.parse(data);
   },
 
+  async getLatestResult(): Promise<MonteCarloResponse | null> {
+    try {
+      const { data } = await api.get('/monte-carlo/results');
+      return MonteCarloResponseSchema.parse(data);
+    } catch {
+      return null;
+    }
+  },
 };
