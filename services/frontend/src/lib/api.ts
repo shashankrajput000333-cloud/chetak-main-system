@@ -98,8 +98,8 @@ export const authApi = {
 };
 
 export const strategiesApi = {
-  list: () => api.get<Strategy[]>("/strategies"),
-  create: (data: Record<string, unknown>) => api.post<Strategy>("/strategies", data),
+  list: () => api.get<Strategy[]>("/strategies/"),
+  create: (data: Record<string, unknown>) => api.post<Strategy>("/strategies/", data),
   get: (id: string) => api.get<Strategy>(`/strategies/${id}`),
   update: (id: string, data: Record<string, unknown>) => api.patch<Strategy>(`/strategies/${id}`, data),
   delete: (id: string) => api.delete(`/strategies/${id}`),
@@ -136,14 +136,14 @@ export const tradingApi = {
       },
       pin ? { headers: { "X-Trading-PIN": pin } } : undefined,
     ),
-  listOrders: () => api.get<Order[]>("/trading/orders"),
+  listOrders: () => api.get<Order[]>("/trading/orders/"),
   getOrder: (orderId: string) => api.get<Order>(`/trading/orders/${orderId}`),
   cancelOrder: (orderId: string, pin?: string) =>
     api.delete<Order>(
       `/trading/orders/${orderId}`,
       pin ? { headers: { "X-Trading-PIN": pin } } : undefined,
     ),
-  listPositions: () => api.get<Position[]>("/trading/positions"),
+  listPositions: () => api.get<Position[]>("/trading/positions/"),
   livePnl: () =>
     api.get<{
       total_realized: number;
@@ -162,7 +162,7 @@ export const tradingApi = {
 };
 
 export const brokersApi = {
-  list: () => api.get<BrokerStatus[]>("/brokers"),
+  list: () => api.get<BrokerStatus[]>("/brokers/"),
   get: (brokerName: string) => api.get<BrokerStatus>(`/brokers/${brokerName}`),
   updateCredentials: (
     brokerName: string,
