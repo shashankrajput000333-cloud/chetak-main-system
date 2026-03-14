@@ -9,7 +9,6 @@ import {
   Activity,
   BarChart3,
   Wallet,
-  ShieldAlert,
   Clock,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -134,7 +133,7 @@ function StrategyStatusGrid({ strategies }: { strategies: Strategy[] }) {
               variant="outline"
               className={cn(
                 "gap-1 text-xs",
-                statusColor[s.status] ?? statusColor.stopped,
+                statusColor[s.status ?? "stopped"] ?? statusColor.stopped,
               )}
             >
               <div
@@ -187,7 +186,7 @@ function RecentFills({ orders }: { orders: Order[] }) {
                   <span className="text-muted-foreground">×{o.quantity}</span>
                 </div>
                 <span className="font-mono-price text-muted-foreground">
-                  {formatINR(o.price_paisa / 100)}
+                  {formatINR((o.price_paisa ?? o.price ?? 0) / 100)}
                 </span>
               </div>
             ))}

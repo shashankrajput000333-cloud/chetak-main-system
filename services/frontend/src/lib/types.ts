@@ -16,6 +16,7 @@ export interface Strategy {
   name: string;
   type?: string;
   strategy_type?: string;
+  status?: string;
   symbols: string[];
   parameters?: Record<string, unknown>;
   params?: Record<string, unknown>;
@@ -73,6 +74,7 @@ export interface Position {
   quantity: number;
   avg_price?: number;
   avg_entry?: number;
+  current_price?: number;
   ltp?: number;
   pnl?: number;
   pnl_percent?: number;
