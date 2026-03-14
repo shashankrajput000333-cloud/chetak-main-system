@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Frontend v3.0 — Autonomous Mission Control Dashboard (2026-03-14)
+
+Glass Cockpit transformation: 26-page read-only autonomous monitoring dashboard with 17 enhancements (E1-E17). All mutations routed through AI Chat. Institutional navy dark theme (#0a0e17).
+
+#### Added
+- **14 new backend endpoints**: drawdown, rolling-metrics, returns-histogram, sentiment, fill-quality, correlation-risk, regime, otr, anomaly-state, calibration, bhavcopy, scanner/premarket, regime-performance, system/health. 28 new backend tests (486 total)
+- **11 enhancement components**: E4 Execution Quality, E5 TWRR Toggle, E6 Trade Explanation Cards (SEBI), E7 Signal Rejection Log (SEBI), E8 SEBI Compliance Traffic Light, E9 Order Rejection Analytics, E10 Latency Waterfall, E11 Win Rate Heatmap, E12 Confidence Intervals, E13 PnL Attribution Drilldown, E17 Circuit Breaker Status
+- **E3 Keyboard Navigation**: useStrategyKeyboardNav hook (j/k/Enter/Esc)
+- **E14/E16 Accessibility**: color-blind mode toggle, reduced motion toggle, density selector panel
+- **E15 Virtualized Table**: scroll-based row virtualization for 10K+ rows
+- **5 simulate pages fleshed out**: BacktestResults (quant tearsheet), PortfolioBacktest, StressTest, MlBacktest, ScannerResults — all Glass Cockpit
+- **WalkForward + MonteCarlo**: stub → full results display with KPI cards and data tables
+
+#### Changed
+- **system_health.py**: New endpoint module mounted at `/system`
+- **Frontend test count**: 496 → 659 (+163 new tests, 63 test files)
+- **Backend test count**: 458 → 486 (+28 new endpoint tests)
+
 ### Gap Features v2.4 — NLP/Sentiment, Attribution, Options, Portfolio Optimization (2026-03-13)
 
 7 feature groups implemented across 4 phases: Celery Monitoring, Bhavcopy/Scanner/VaR wiring, tsfresh features, Factor Attribution, Portfolio Optimization, NLP/Sentiment, Options Strategies. Capital target Rs 10K intraday cash equity.
