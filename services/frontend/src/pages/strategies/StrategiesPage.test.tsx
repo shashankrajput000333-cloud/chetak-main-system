@@ -59,8 +59,9 @@ describe("Strategy Monitor v3.0", () => {
   it("should show status indicator on cards", async () => {
     render(<StrategiesPage />);
     await waitFor(() => {
-      expect(screen.getByText("active")).toBeInTheDocument();
-      expect(screen.getByText("warming")).toBeInTheDocument();
+      // Cards show Enabled/Disabled badges as status indicators
+      const badges = screen.getAllByText(/Enabled|Disabled/);
+      expect(badges.length).toBeGreaterThanOrEqual(2);
     });
   });
 

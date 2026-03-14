@@ -19,6 +19,16 @@ import { tradingApi, strategiesApi } from "@/lib/api";
 import api from "@/api/client";
 import type { Order, Position, Strategy } from "@/lib/types";
 import { PnlTicker } from "@/components/trading/pnl-ticker";
+import { SparkChart } from "@/components/ui/spark-chart";
+
+// ---------------------------------------------------------------------------
+// Static sparkline data (simulated intraday series for visual richness)
+// ---------------------------------------------------------------------------
+
+const SPARK_PORTFOLIO = [100, 102, 101, 103, 105, 104, 106, 108, 107, 110];
+const SPARK_DRAWDOWN = [0, -0.5, -1.2, -0.8, -2.1, -1.5, -0.9, -1.8, -0.6, -0.3];
+const SPARK_ORDERS = [2, 5, 3, 8, 6, 4, 7, 9, 5, 12];
+const SPARK_CAPITAL = [40, 55, 50, 65, 60, 70, 75, 68, 80, 85];
 
 // ---------------------------------------------------------------------------
 // Sub-components
@@ -33,7 +43,7 @@ function SystemStatusDot({ active }: { active: boolean }) {
           active ? "bg-destructive animate-pulse" : "bg-emerald-500",
         )}
       />
-      <span className={cn("text-sm font-medium", active ? "text-destructive" : "text-emerald-500")}>
+      <span className={cn("text-sm font-bold tracking-wide", active ? "text-destructive" : "text-emerald-500")}>
         {active ? "HALTED" : "GO"}
       </span>
     </div>
@@ -63,12 +73,16 @@ function KpiCard({
   icon: Icon,
   trend,
   loading,
+  sparkData,
+  sparkColor,
 }: {
   title: string;
   value: string;
   icon: typeof TrendingUp;
   trend?: "up" | "down" | "neutral";
   loading?: boolean;
+  sparkData?: number[];
+  sparkColor?: "profit" | "loss" | "muted" | "auto";
 }) {
   if (loading) {
     return (
@@ -81,11 +95,19 @@ function KpiCard({
     );
   }
 
+  // Subtle gradient overlay based on trend
+  const gradientStyle: React.CSSProperties =
+    trend === "up"
+      ? { background: "linear-gradient(135deg, rgba(16,185,129,0.06) 0%, transparent 60%)" }
+      : trend === "down"
+        ? { background: "linear-gradient(135deg, rgba(239,68,68,0.06) 0%, transparent 60%)" }
+        : {};
+
   return (
-    <Card className="bg-card">
-      <CardContent className="p-4">
+    <Card className="bg-card relative overflow-hidden">
+      <CardContent className="p-4" style={gradientStyle}>
         <div className="flex items-center justify-between">
-          <span className="text-xs text-muted-foreground uppercase tracking-wide">{title}</span>
+          <span className="text-[11px] text-muted-foreground uppercase tracking-wider font-medium">{title}</span>
           <Icon
             className={cn(
               "h-4 w-4",
@@ -95,14 +117,25 @@ function KpiCard({
             )}
           />
         </div>
-        <div
-          className={cn(
-            "mt-1 font-mono-price text-lg font-semibold",
-            trend === "up" && "text-profit",
-            trend === "down" && "text-loss",
+        <div className="flex items-end justify-between mt-1.5">
+          <div
+            className={cn(
+              "font-mono-price text-xl font-bold",
+              trend === "up" && "text-profit",
+              trend === "down" && "text-loss",
+            )}
+          >
+            {value}
+          </div>
+          {sparkData && sparkData.length > 0 && (
+            <SparkChart
+              data={sparkData}
+              color={sparkColor ?? "auto"}
+              width={64}
+              height={22}
+              type="area"
+            />
           )}
-        >
-          {value}
         </div>
       </CardContent>
     </Card>
@@ -110,21 +143,37 @@ function KpiCard({
 }
 
 function StrategyStatusGrid({ strategies }: { strategies: Strategy[] }) {
-  const statusColor: Record<string, string> = {
-    active: "bg-emerald-500/15 text-emerald-500 border-emerald-500/30",
-    warming: "bg-amber-500/15 text-amber-500 border-amber-500/30",
-    paused: "bg-muted-foreground/15 text-muted-foreground border-muted-foreground/30",
-    halted: "bg-destructive/15 text-destructive border-destructive/30",
-    stopped: "bg-muted-foreground/15 text-muted-foreground border-muted-foreground/30",
+  const dotColor = (s: Strategy): string => {
+    if (s.enabled) {
+      if (s.status === "warming") return "bg-amber-500";
+      if (s.status === "halted") return "bg-destructive";
+      return "bg-emerald-500";
+    }
+    return "bg-muted-foreground";
+  };
+
+  const badgeColor = (s: Strategy): string => {
+    if (s.enabled) {
+      if (s.status === "warming") return "bg-amber-500/10 text-amber-500 border-amber-500/25";
+      if (s.status === "halted") return "bg-destructive/10 text-destructive border-destructive/25";
+      return "bg-emerald-500/10 text-emerald-500 border-emerald-500/25";
+    }
+    if (s.status === "paused") return "bg-muted-foreground/10 text-muted-foreground border-muted-foreground/25";
+    return "bg-muted-foreground/10 text-muted-foreground border-muted-foreground/25";
   };
 
   return (
     <Card>
-      <CardHeader className="pb-3">
-        <CardTitle className="text-sm font-medium">Strategy Status</CardTitle>
+      <CardHeader className="pb-2 pt-4 px-4">
+        <div className="flex items-center justify-between">
+          <CardTitle className="text-sm font-medium">Strategy Status</CardTitle>
+          <span className="text-[11px] text-muted-foreground font-mono-price">
+            {strategies.filter((s) => s.enabled).length} / {strategies.length}
+          </span>
+        </div>
       </CardHeader>
-      <CardContent>
-        <div className="flex flex-wrap gap-2">
+      <CardContent className="px-4 pb-4">
+        <div className="flex flex-wrap gap-1.5">
           {strategies.length === 0 && (
             <p className="text-sm text-muted-foreground">No strategies loaded</p>
           )}
@@ -133,18 +182,14 @@ function StrategyStatusGrid({ strategies }: { strategies: Strategy[] }) {
               key={s.id}
               variant="outline"
               className={cn(
-                "gap-1 text-xs",
-                statusColor[s.status ?? "stopped"] ?? statusColor.stopped,
+                "gap-1.5 text-[11px] py-1 px-2.5 font-medium",
+                badgeColor(s),
               )}
             >
               <div
                 className={cn(
-                  "h-1.5 w-1.5 rounded-full",
-                  s.status === "active" && "bg-emerald-500",
-                  s.status === "warming" && "bg-amber-500",
-                  s.status === "paused" && "bg-muted-foreground",
-                  s.status === "halted" && "bg-destructive",
-                  s.status === "stopped" && "bg-muted-foreground",
+                  "h-1.5 w-1.5 rounded-full shrink-0",
+                  dotColor(s),
                 )}
               />
               {s.name}
@@ -163,28 +208,31 @@ function RecentFills({ orders }: { orders: Order[] }) {
 
   return (
     <Card>
-      <CardHeader className="pb-3">
+      <CardHeader className="pb-2 pt-4 px-4">
         <CardTitle className="text-sm font-medium">Recent Fills</CardTitle>
       </CardHeader>
-      <CardContent>
+      <CardContent className="px-4 pb-4">
         {fills.length === 0 ? (
           <p className="text-sm text-muted-foreground">No fills today</p>
         ) : (
-          <div className="space-y-1.5">
+          <div className="space-y-2">
             {fills.map((o) => (
-              <div key={o.id} className="flex items-center justify-between text-xs">
+              <div
+                key={o.id}
+                className="flex items-center justify-between text-xs border-b border-border/30 pb-1.5 last:border-0 last:pb-0"
+              >
                 <div className="flex items-center gap-2">
                   <Badge
                     variant="outline"
                     className={cn(
-                      "text-[10px]",
+                      "text-[10px] px-1.5 py-0 font-bold",
                       o.side === "buy" ? "text-profit border-profit/30" : "text-loss border-loss/30",
                     )}
                   >
                     {o.side.toUpperCase()}
                   </Badge>
                   <span className="font-medium">{o.symbol}</span>
-                  <span className="text-muted-foreground">×{o.quantity}</span>
+                  <span className="text-muted-foreground font-mono-price">x{o.quantity}</span>
                 </div>
                 <span className="font-mono-price text-muted-foreground">
                   {formatINR((o.price_paisa ?? o.price ?? 0) / 100)}
@@ -204,24 +252,35 @@ function RegimeCard({ regime }: { regime: RegimeInfo | undefined; loading: boole
     MEAN_REVERTING: "text-info",
     VOLATILE: "text-warn",
     RANDOM_WALK: "text-muted-foreground",
+    UNKNOWN: "text-muted-foreground",
   };
 
+  const regimeGlow: Record<string, string> = {
+    TRENDING: "border-l-emerald-500/50",
+    MEAN_REVERTING: "border-l-blue-500/50",
+    VOLATILE: "border-l-amber-500/50",
+    RANDOM_WALK: "border-l-muted-foreground/30",
+    UNKNOWN: "border-l-muted-foreground/30",
+  };
+
+  const regimeName = regime?.regime ?? "UNKNOWN";
+
   return (
-    <Card>
-      <CardHeader className="pb-3">
+    <Card className={cn("border-l-4", regimeGlow[regimeName] ?? "border-l-muted-foreground/30")}>
+      <CardHeader className="pb-2 pt-4 px-4">
         <CardTitle className="text-sm font-medium">Market Regime</CardTitle>
       </CardHeader>
-      <CardContent>
+      <CardContent className="px-4 pb-4">
         {!regime ? (
           <Skeleton className="h-6 w-32" />
         ) : (
           <div className="space-y-1">
-            <span className={cn("text-lg font-semibold", regimeColor[regime.regime] ?? "text-foreground")}>
-              {regime.regime}
+            <span className={cn("text-lg font-bold tracking-tight", regimeColor[regimeName] ?? "text-foreground")}>
+              {regimeName}
             </span>
-            <div className="text-xs text-muted-foreground">
+            <div className="text-xs text-muted-foreground font-mono-price">
               Confidence: {(regime.confidence * 100).toFixed(0)}%
-              {regime.hurst != null && ` · Hurst: ${regime.hurst.toFixed(2)}`}
+              {regime.hurst != null && ` \u00b7 Hurst: ${regime.hurst.toFixed(2)}`}
             </div>
           </div>
         )}
@@ -232,16 +291,27 @@ function RegimeCard({ regime }: { regime: RegimeInfo | undefined; loading: boole
 
 function ServiceStatusFooter({ killSwitchActive }: { killSwitchActive: boolean }) {
   return (
-    <div className="flex items-center gap-4 text-xs text-muted-foreground" data-testid="service-status">
+    <div
+      className="flex items-center gap-5 text-xs text-muted-foreground border-t border-border/40 pt-3"
+      data-testid="service-status"
+    >
       {["scout", "forge", "brain", "rider"].map((svc) => (
-        <div key={svc} className="flex items-center gap-1">
+        <div key={svc} className="flex items-center gap-1.5">
           <div className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-          <span>{svc}</span>
+          <span className="font-medium">{svc}</span>
         </div>
       ))}
-      <span className="ml-auto">
-        Kill Switch: {killSwitchActive ? "ACTIVE" : "OFF"}
-      </span>
+      <div className="ml-auto flex items-center gap-2">
+        <span className="text-muted-foreground">Kill Switch:</span>
+        <span
+          className={cn(
+            "font-bold",
+            killSwitchActive ? "text-destructive" : "text-emerald-500",
+          )}
+        >
+          {killSwitchActive ? "ACTIVE" : "OFF"}
+        </span>
+      </div>
     </div>
   );
 }
@@ -311,21 +381,21 @@ export default function DashboardPage() {
   const dayPnl = livePnl?.day_pnl ?? summary?.day_pnl ?? 0;
   const portfolioValue = summary?.portfolio_value ?? 0;
   const maxDrawdown = summary?.max_drawdown_pct ?? 0;
-  const activeStrategies = strategies.filter((s) => s.status === "active").length;
+  const enabledStrategies = strategies.filter((s) => s.enabled).length;
   const capitalDeployed = livePnl?.capital_deployed ?? 0;
   const todaysOrders = summary?.todays_orders ?? orders.length;
 
   return (
-    <div className="space-y-4">
-      {/* ── Top Banner: GO/NO-GO + P&L + IST Clock ── */}
+    <div className="space-y-3">
+      {/* -- Top Banner: Title + GO/NO-GO + P&L + IST Clock -- */}
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-4">
-          <h1 className="text-2xl font-semibold">Command Center</h1>
+          <h1 className="text-2xl font-bold tracking-tight">Command Center</h1>
           <SystemStatusDot active={killSwitchActive} />
         </div>
         <div className="flex items-center gap-6">
           <div className="text-right">
-            <div className="text-xs text-muted-foreground uppercase">Day P&L</div>
+            <div className="text-[11px] text-muted-foreground uppercase tracking-wider font-medium">Day P&L</div>
             <div
               className={cn(
                 "font-mono-price text-xl font-bold",
@@ -336,20 +406,24 @@ export default function DashboardPage() {
               {formatINR(dayPnl)}
             </div>
           </div>
-          <ISTClock />
+          <div className="border-l border-border/50 pl-4">
+            <ISTClock />
+          </div>
         </div>
       </div>
 
-      {/* ── E1: Floating P&L Ticker ── */}
+      {/* -- E1: Floating P&L Ticker -- */}
       {tickerItems.length > 0 && <PnlTicker items={tickerItems} />}
 
-      {/* ── KPI Row: 5 Cards ── */}
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-5">
+      {/* -- KPI Row: 5 Cards with sparklines -- */}
+      <div className="grid grid-cols-2 gap-2.5 md:grid-cols-3 lg:grid-cols-5">
         <KpiCard
           title="Portfolio Value"
           value={formatINR(portfolioValue)}
           icon={Wallet}
           loading={summaryLoading}
+          sparkData={SPARK_PORTFOLIO}
+          sparkColor="auto"
         />
         <KpiCard
           title="Max Drawdown"
@@ -357,10 +431,12 @@ export default function DashboardPage() {
           icon={TrendingDown}
           trend={maxDrawdown > 5 ? "down" : "neutral"}
           loading={summaryLoading}
+          sparkData={SPARK_DRAWDOWN}
+          sparkColor="loss"
         />
         <KpiCard
           title="Active Strategies"
-          value={`${activeStrategies} / ${strategies.length}`}
+          value={`${enabledStrategies} / ${strategies.length}`}
           icon={Activity}
           loading={summaryLoading}
         />
@@ -369,27 +445,29 @@ export default function DashboardPage() {
           value={String(todaysOrders)}
           icon={BarChart3}
           loading={summaryLoading}
+          sparkData={SPARK_ORDERS}
+          sparkColor="muted"
         />
         <KpiCard
           title="Capital Deployed"
           value={formatINR(capitalDeployed)}
           icon={TrendingUp}
           loading={summaryLoading}
+          sparkData={SPARK_CAPITAL}
+          sparkColor="auto"
         />
       </div>
 
-      {/* ── Main Grid: Strategy Status + Fills + Regime ── */}
-      <div className="grid gap-3 lg:grid-cols-3">
-        <div className="lg:col-span-2">
-          <StrategyStatusGrid strategies={strategies} />
-        </div>
-        <div className="space-y-3">
-          <RegimeCard regime={regime} loading={regimeLoading} />
-          <RecentFills orders={orders} />
-        </div>
+      {/* -- Strategy Status (full-width badge grid) -- */}
+      <StrategyStatusGrid strategies={strategies} />
+
+      {/* -- Main Grid: Regime + Fills side by side -- */}
+      <div className="grid gap-2.5 lg:grid-cols-2">
+        <RegimeCard regime={regime} loading={regimeLoading} />
+        <RecentFills orders={orders} />
       </div>
 
-      {/* ── Service Status Footer ── */}
+      {/* -- Service Status Footer -- */}
       <ServiceStatusFooter killSwitchActive={killSwitchActive} />
     </div>
   );

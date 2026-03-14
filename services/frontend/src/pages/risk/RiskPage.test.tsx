@@ -1,11 +1,11 @@
 /**
- * Tests for RiskPage v3.0 (Glass Cockpit — read-only).
+ * Tests for RiskPage v3.0 (Glass Cockpit -- read-only).
  */
 import { describe, it, expect, vi } from "vitest";
 import { render, screen, waitFor } from "@/test/utils/render";
 import RiskPage from "./RiskPage";
 
-// Mock risk API and client — no backend in tests
+// Mock risk API and client -- no backend in tests
 vi.mock("@/api/endpoints/risk", () => ({
   riskApi: {
     getVaR: vi.fn().mockResolvedValue({
@@ -35,7 +35,22 @@ vi.mock("@/api/endpoints/risk", () => ({
 
 vi.mock("@/api/client", () => ({
   default: {
-    get: vi.fn().mockResolvedValue({ data: { active: false } }),
+    get: vi.fn().mockImplementation((url: string) => {
+      if (url === "/risk/kill-switch") {
+        return Promise.resolve({ data: { active: false } });
+      }
+      if (url === "/risk/otr") {
+        return Promise.resolve({
+          data: { otr: 12.5, limit: 50, order_count: 25, trade_count: 2 },
+        });
+      }
+      if (url === "/risk/regime") {
+        return Promise.resolve({
+          data: { regime: "TRENDING", confidence: 0.82, hurst: 0.65 },
+        });
+      }
+      return Promise.resolve({ data: {} });
+    }),
   },
 }));
 
@@ -106,6 +121,53 @@ describe("RiskPage v3.0", () => {
       await waitFor(() => {
         expect(screen.getByText("Flash Crash -10%")).toBeInTheDocument();
         expect(screen.getByText("Rate Hike")).toBeInTheDocument();
+      });
+    });
+  });
+
+  describe("OTR panel", () => {
+    it("should display OTR values", async () => {
+      render(<RiskPage />);
+      await waitFor(() => {
+        expect(screen.getByText("12.5 / 50.0")).toBeInTheDocument();
+      });
+    });
+
+    it("should display order and trade counts", async () => {
+      render(<RiskPage />);
+      await waitFor(() => {
+        expect(screen.getByText("Sent: 25")).toBeInTheDocument();
+        expect(screen.getByText("Filled: 2")).toBeInTheDocument();
+      });
+    });
+
+    it("should show OK badge when within limits", async () => {
+      render(<RiskPage />);
+      await waitFor(() => {
+        expect(screen.getByText("OK")).toBeInTheDocument();
+      });
+    });
+  });
+
+  describe("regime panel", () => {
+    it("should display current regime", async () => {
+      render(<RiskPage />);
+      await waitFor(() => {
+        expect(screen.getByText("TRENDING")).toBeInTheDocument();
+      });
+    });
+
+    it("should display confidence percentage", async () => {
+      render(<RiskPage />);
+      await waitFor(() => {
+        expect(screen.getByText("82%")).toBeInTheDocument();
+      });
+    });
+
+    it("should display Hurst exponent", async () => {
+      render(<RiskPage />);
+      await waitFor(() => {
+        expect(screen.getByText("0.65")).toBeInTheDocument();
       });
     });
   });

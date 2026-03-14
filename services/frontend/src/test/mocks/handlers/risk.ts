@@ -72,4 +72,25 @@ export const riskHandlers = [
       high_correlation_count: 1,
     });
   }),
+
+  // GET /risk/otr
+  http.get(`${API_BASE}/risk/otr`, async () => {
+    await delay(50);
+    return HttpResponse.json({
+      otr: 8.5,
+      limit: 50,
+      order_count: 17,
+      trade_count: 2,
+    });
+  }),
+
+  // GET /risk/regime
+  http.get(`${API_BASE}/risk/regime`, async () => {
+    await delay(50);
+    return HttpResponse.json({
+      regime: "TRENDING",
+      confidence: 0.75,
+      hurst: 0.62,
+    });
+  }),
 ];

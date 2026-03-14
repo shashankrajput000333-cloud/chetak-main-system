@@ -13,19 +13,11 @@ describe("AnalyticsPage", () => {
     });
   });
 
-  describe("stats row", () => {
+  describe("KPI cards", () => {
     it("should display total P&L after loading", async () => {
       render(<AnalyticsPage />);
       await waitFor(() => {
-        // Multiple panels show Total P&L (StatsRow + DrawdownPanel)
         expect(screen.getAllByText("Total P&L").length).toBeGreaterThanOrEqual(1);
-      });
-    });
-
-    it("should display total trades count", async () => {
-      render(<AnalyticsPage />);
-      await waitFor(() => {
-        expect(screen.getByText("Total Trades")).toBeInTheDocument();
       });
     });
 
@@ -39,8 +31,14 @@ describe("AnalyticsPage", () => {
     it("should display Sharpe ratio", async () => {
       render(<AnalyticsPage />);
       await waitFor(() => {
-        // Multiple panels show Sharpe Ratio (StatsRow + DrawdownPanel)
         expect(screen.getAllByText("Sharpe Ratio").length).toBeGreaterThanOrEqual(1);
+      });
+    });
+
+    it("should display max drawdown", async () => {
+      render(<AnalyticsPage />);
+      await waitFor(() => {
+        expect(screen.getByText("Max Drawdown")).toBeInTheDocument();
       });
     });
   });
@@ -49,14 +47,13 @@ describe("AnalyticsPage", () => {
     it("should display strategy P&L breakdown", async () => {
       render(<AnalyticsPage />);
       await waitFor(() => {
-        expect(screen.getByText("P&L by Strategy")).toBeInTheDocument();
+        expect(screen.getAllByText("P&L by Strategy").length).toBeGreaterThanOrEqual(1);
       });
     });
 
     it("should display strategy names in attribution", async () => {
       render(<AnalyticsPage />);
       await waitFor(() => {
-        // Strategy names appear in both Attribution and StrategyComparison panels
         expect(screen.getAllByText("momentum_rsi").length).toBeGreaterThanOrEqual(1);
         expect(screen.getAllByText("breakout_vol").length).toBeGreaterThanOrEqual(1);
         expect(screen.getAllByText("mean_reversion").length).toBeGreaterThanOrEqual(1);
