@@ -1,44 +1,14 @@
 /**
- * Tests for DashboardPage.
+ * Tests for Command Center (DashboardPage) v3.0.
  */
-import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, waitFor, fireEvent } from "@/test/utils/render";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { render, screen, waitFor } from "@/test/utils/render";
 import DashboardPage from "./DashboardPage";
 import {
   setMockOrders,
   setMockPositions,
   setMockStrategies,
 } from "@/test/mocks/handlers";
-
-// Mock react-grid-layout — renders children without layout engine
-vi.mock("react-grid-layout", () => ({
-  Responsive: ({ children }: { children: React.ReactNode }) => (
-    <div data-testid="grid-layout">{children}</div>
-  ),
-}));
-
-// Mock lightweight-charts — avoid canvas errors in jsdom
-vi.mock("lightweight-charts", () => ({
-  createChart: () => ({
-    addSeries: () => ({ setData: vi.fn(), update: vi.fn(), priceScale: () => ({ applyOptions: vi.fn() }) }),
-    applyOptions: vi.fn(),
-    timeScale: () => ({ fitContent: vi.fn() }),
-    remove: vi.fn(),
-  }),
-  CandlestickSeries: {},
-  HistogramSeries: {},
-}));
-
-// Mock recharts ResponsiveContainer to avoid resize observer issues in jsdom
-vi.mock("recharts", async () => {
-  const actual = await vi.importActual("recharts");
-  return {
-    ...actual,
-    ResponsiveContainer: ({ children }: { children: React.ReactNode }) => (
-      <div data-testid="responsive-container" style={{ width: 200, height: 100 }}>{children}</div>
-    ),
-  };
-});
 
 // Mock the dashboard API endpoint
 vi.mock("@/api/endpoints/dashboard", () => ({
@@ -55,50 +25,34 @@ vi.mock("@/api/endpoints/dashboard", () => ({
       realized_pnl: 45000,
       unrealized_pnl: 30000,
     }),
-  },
-}));
-
-// Mock analytics API (must include ALL methods used by child widgets)
-vi.mock("@/api/endpoints/analytics", () => ({
-  analyticsApi: {
-    getAttribution: vi.fn().mockResolvedValue({
+    getLivePnl: vi.fn().mockResolvedValue({
       total_pnl: 75000,
-      total_trades: 50,
-      win_rate: 62.5,
-      sharpe_ratio: 1.45,
-      by_strategy: [],
-      by_symbol: [],
-    }),
-    getByStrategy: vi.fn().mockResolvedValue({
-      strategies: [],
+      realized_pnl: 45000,
+      unrealized_pnl: 30000,
+      day_pnl: 15000,
+      capital_deployed: 500000,
     }),
   },
 }));
 
-// Override ResizeObserver to actually fire callback so width > 0
-let resizeTimers: ReturnType<typeof setTimeout>[] = [];
-beforeEach(() => {
-  resizeTimers = [];
-  global.ResizeObserver = vi.fn().mockImplementation((callback: ResizeObserverCallback) => {
-    const t = setTimeout(() => {
-      try {
-        callback([{ contentRect: { width: 1200, height: 800 } }] as unknown as ResizeObserverEntry[], {} as ResizeObserver);
-      } catch { /* ignore post-teardown calls */ }
-    }, 10);
-    resizeTimers.push(t);
-    return {
-      observe: vi.fn(),
-      unobserve: vi.fn(),
-      disconnect: vi.fn(),
-    };
-  });
-});
+// Mock risk API
+vi.mock("@/api/endpoints/risk", () => ({
+  riskApi: {
+    getRegime: vi.fn().mockResolvedValue({
+      regime: "TRENDING",
+      confidence: 0.82,
+    }),
+  },
+}));
 
-afterEach(() => {
-  resizeTimers.forEach(clearTimeout);
-});
+// Mock API client
+vi.mock("@/api/client", () => ({
+  default: {
+    get: vi.fn().mockResolvedValue({ data: { active: false } }),
+  },
+}));
 
-describe("DashboardPage", () => {
+describe("Command Center v3.0", () => {
   beforeEach(() => {
     setMockOrders([
       { id: "ORD-001", symbol: "RELIANCE", side: "buy", quantity: 100, price_paisa: 285000, status: "filled", order_type: "market", created_at: "2026-02-26T10:00:00Z" },
@@ -112,63 +66,66 @@ describe("DashboardPage", () => {
     ]);
   });
 
-  describe("rendering", () => {
-    it("should render the command center heading", () => {
+  describe("mission control layout", () => {
+    it("should render the Command Center heading", () => {
       render(<DashboardPage />);
       expect(screen.getByText("Command Center")).toBeInTheDocument();
     });
 
-    it("should render reset layout button", () => {
-      render(<DashboardPage />);
-      expect(screen.getByText("Reset Layout")).toBeInTheDocument();
-    });
-
-    it("should render P&L widget heading", async () => {
+    it("should display system GO/NO-GO status dot", async () => {
       render(<DashboardPage />);
       await waitFor(() => {
-        expect(screen.getByText("Portfolio P&L")).toBeInTheDocument();
+        expect(screen.getByTestId("system-status-dot")).toBeInTheDocument();
       });
     });
 
-    it("should render Active Positions widget heading", async () => {
+    it("should show IST clock", async () => {
       render(<DashboardPage />);
       await waitFor(() => {
-        expect(screen.getByText("Active Positions")).toBeInTheDocument();
-      });
-    });
-
-    it("should render Recent Orders widget heading", async () => {
-      render(<DashboardPage />);
-      await waitFor(() => {
-        expect(screen.getByText("Recent Orders")).toBeInTheDocument();
+        expect(screen.getByTestId("ist-clock")).toBeInTheDocument();
       });
     });
   });
 
-  describe("positions widget", () => {
-    it("should display position symbol once loaded", async () => {
+  describe("KPI row", () => {
+    it("should display portfolio value card", async () => {
       render(<DashboardPage />);
       await waitFor(() => {
-        // Position symbol rendered in PositionsWidget table
-        const cells = screen.getAllByText("RELIANCE");
-        expect(cells.length).toBeGreaterThanOrEqual(1);
+        expect(screen.getByText("Portfolio Value")).toBeInTheDocument();
+      });
+    });
+
+    it("should display max drawdown card", async () => {
+      render(<DashboardPage />);
+      await waitFor(() => {
+        expect(screen.getByText("Max Drawdown")).toBeInTheDocument();
+      });
+    });
+
+    it("should display active strategies count", async () => {
+      render(<DashboardPage />);
+      await waitFor(() => {
+        expect(screen.getByText("Active Strategies")).toBeInTheDocument();
+      });
+    });
+
+    it("should display capital deployed", async () => {
+      render(<DashboardPage />);
+      await waitFor(() => {
+        expect(screen.getByText("Capital Deployed")).toBeInTheDocument();
       });
     });
   });
 
-  describe("orders widget", () => {
-    it("should display order symbols once loaded", async () => {
+  describe("strategy status grid", () => {
+    it("should render strategy status section", async () => {
       render(<DashboardPage />);
       await waitFor(() => {
-        // OrdersWidget renders o.symbol in table cells
-        const cells = screen.getAllByText("RELIANCE");
-        expect(cells.length).toBeGreaterThanOrEqual(1);
+        expect(screen.getByText("Strategy Status")).toBeInTheDocument();
       });
     });
-  });
 
-  describe("strategies widget", () => {
-    it("should display strategy names once loaded", async () => {
+    it("should display strategy names from API", async () => {
       render(<DashboardPage />);
       await waitFor(() => {
         expect(screen.getByText("EMA Crossover")).toBeInTheDocument();
@@ -176,11 +133,49 @@ describe("DashboardPage", () => {
     });
   });
 
-  describe("layout persistence", () => {
-    it("should call localStorage on reset layout click", () => {
+  describe("market regime", () => {
+    it("should display market regime section", async () => {
       render(<DashboardPage />);
-      fireEvent.click(screen.getByText("Reset Layout"));
-      expect(window.localStorage.removeItem).toHaveBeenCalled();
+      await waitFor(() => {
+        expect(screen.getByText("Market Regime")).toBeInTheDocument();
+      });
+    });
+  });
+
+  describe("system footer", () => {
+    it("should display service status dots", async () => {
+      render(<DashboardPage />);
+      await waitFor(() => {
+        expect(screen.getByTestId("service-status")).toBeInTheDocument();
+      });
+    });
+  });
+
+  describe("no mutation controls (Glass Cockpit)", () => {
+    it("should NOT have any order entry buttons", () => {
+      render(<DashboardPage />);
+      expect(screen.queryByText("Place Order")).not.toBeInTheDocument();
+      expect(screen.queryByText("Submit")).not.toBeInTheDocument();
+    });
+
+    it("should NOT have strategy toggle switches", () => {
+      render(<DashboardPage />);
+      expect(screen.queryByRole("switch")).not.toBeInTheDocument();
+    });
+
+    it("should NOT have widget library or add/remove controls", () => {
+      render(<DashboardPage />);
+      expect(screen.queryByText("Add Widget")).not.toBeInTheDocument();
+      expect(screen.queryByText("Reset Layout")).not.toBeInTheDocument();
+    });
+  });
+
+  describe("recent fills", () => {
+    it("should display recent fills section", async () => {
+      render(<DashboardPage />);
+      await waitFor(() => {
+        expect(screen.getByText("Recent Fills")).toBeInTheDocument();
+      });
     });
   });
 });

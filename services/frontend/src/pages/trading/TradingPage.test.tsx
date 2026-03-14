@@ -1,134 +1,84 @@
 /**
- * Tests for TradingPage.
+ * Tests for Positions & Orders (TradingPage) v3.0.
  */
 import { describe, it, expect, vi } from "vitest";
-import userEvent from "@testing-library/user-event";
 import { render, screen, waitFor } from "@/test/utils/render";
 import TradingPage from "./TradingPage";
 
-// Mock chart components to avoid canvas errors in jsdom
-vi.mock("@/components/charts", () => ({
-  CandlestickChart: () => <div data-testid="candlestick-chart" />,
-  VolumeChart: () => <div data-testid="volume-chart" />,
+// Mock trading API directly
+vi.mock("@/lib/api", () => ({
+  tradingApi: {
+    listOrders: vi.fn().mockResolvedValue({ data: [] }),
+    listPositions: vi.fn().mockResolvedValue({ data: [] }),
+  },
+  strategiesApi: { list: vi.fn().mockResolvedValue({ data: [] }) },
+  orchestratorApi: { status: vi.fn().mockResolvedValue({}) },
 }));
 
-// Mock PinChallenge — not under test here
-vi.mock("@/components/forms/PinChallenge", () => ({
-  default: () => null,
-}));
-
-// Mock useMarketData — WebSocket won't connect in tests
-vi.mock("@/hooks/useMarketData", () => ({
-  useMarketData: () => ({ ticks: {}, isStale: false }),
-}));
-
-describe("TradingPage", () => {
-  describe("rendering", () => {
-    it("renders the page heading", () => {
+describe("Positions & Orders v3.0", () => {
+  describe("page heading", () => {
+    it("should render Positions & Orders heading", () => {
       render(<TradingPage />);
-      expect(screen.getByText("Trading")).toBeInTheDocument();
+      expect(screen.getByText("Positions & Orders")).toBeInTheDocument();
     });
 
-    it("renders the Order Entry card", () => {
+    it("should show initial subtitle text", () => {
       render(<TradingPage />);
-      expect(screen.getByText("Order Entry")).toBeInTheDocument();
-    });
-
-    it("renders the Symbol input field", () => {
-      render(<TradingPage />);
-      expect(screen.getByLabelText("Symbol")).toBeInTheDocument();
-    });
-
-    it("renders BUY and SELL side toggle buttons", () => {
-      render(<TradingPage />);
-      // Both BUY and SELL toggle buttons are always rendered in the form.
-      // Use getAllByRole since "Place Buy Order" submit also matches /buy/i.
-      const buyButtons = screen.getAllByRole("button", { name: /buy/i });
-      const sellButtons = screen.getAllByRole("button", { name: /sell/i });
-      expect(buyButtons.length).toBeGreaterThanOrEqual(1);
-      expect(sellButtons.length).toBeGreaterThanOrEqual(1);
-    });
-
-    it("renders the order type selector showing MARKET default", () => {
-      render(<TradingPage />);
-      // MARKET appears at least once in the SelectTrigger display value
-      const marketElements = screen.getAllByText("MARKET");
-      expect(marketElements.length).toBeGreaterThanOrEqual(1);
-    });
-
-    it("renders the Quantity input", () => {
-      render(<TradingPage />);
-      expect(screen.getByLabelText("Quantity")).toBeInTheDocument();
-    });
-
-    it("renders the Price input", () => {
-      render(<TradingPage />);
-      expect(screen.getByLabelText("Price")).toBeInTheDocument();
-    });
-
-    it("renders the chart area", () => {
-      render(<TradingPage />);
-      expect(screen.getByTestId("candlestick-chart")).toBeInTheDocument();
-      expect(screen.getByTestId("volume-chart")).toBeInTheDocument();
+      expect(screen.getByText(/orders today/i)).toBeInTheDocument();
     });
   });
 
-  describe("blotter tabs", () => {
-    it("renders the Positions tab trigger", () => {
+  describe("positions table", () => {
+    it("should render Active Positions section", () => {
       render(<TradingPage />);
-      expect(screen.getByRole("tab", { name: /positions/i })).toBeInTheDocument();
+      expect(screen.getByText("Active Positions")).toBeInTheDocument();
     });
 
-    it("renders the Open Orders tab trigger", () => {
-      render(<TradingPage />);
-      expect(screen.getByRole("tab", { name: /open orders/i })).toBeInTheDocument();
-    });
-
-    it("renders the Order History tab trigger", () => {
-      render(<TradingPage />);
-      expect(screen.getByRole("tab", { name: /order history/i })).toBeInTheDocument();
-    });
-  });
-
-  describe("empty states", () => {
-    it("shows No positions empty state when positions list is empty", async () => {
+    it("should show empty state when no positions", async () => {
       render(<TradingPage />);
       await waitFor(() => {
-        expect(screen.getByText("No positions")).toBeInTheDocument();
-      });
-    });
-
-    it("shows No orders empty state after switching to Open Orders tab", async () => {
-      const user = userEvent.setup();
-      render(<TradingPage />);
-      const openOrdersTab = screen.getByRole("tab", { name: /open orders/i });
-      await user.click(openOrdersTab);
-      await waitFor(() => {
-        expect(screen.getByText("No orders")).toBeInTheDocument();
-      });
-    });
-
-    it("shows No order history empty state after switching to Order History tab", async () => {
-      const user = userEvent.setup();
-      render(<TradingPage />);
-      const historyTab = screen.getByRole("tab", { name: /order history/i });
-      await user.click(historyTab);
-      await waitFor(() => {
-        expect(screen.getByText("No order history")).toBeInTheDocument();
+        expect(screen.getByText(/no open positions/i)).toBeInTheDocument();
       });
     });
   });
 
-  describe("order form defaults", () => {
-    it("defaults to BUY side with Place Buy Order submit button", () => {
+  describe("order blotter", () => {
+    it("should have tab filters", () => {
       render(<TradingPage />);
-      expect(screen.getByRole("button", { name: /place buy order/i })).toBeInTheDocument();
+      expect(screen.getByText(/all orders/i)).toBeInTheDocument();
+    });
+  });
+
+  describe("no mutation controls (Glass Cockpit)", () => {
+    it("should NOT have order entry form", () => {
+      render(<TradingPage />);
+      expect(screen.queryByText("Order Entry")).not.toBeInTheDocument();
+      expect(screen.queryByLabelText("Symbol")).not.toBeInTheDocument();
+      expect(screen.queryByText("Place Buy Order")).not.toBeInTheDocument();
+      expect(screen.queryByText("Place Sell Order")).not.toBeInTheDocument();
     });
 
-    it("renders the Stop Loss input field", () => {
+    it("should NOT have cancel or close buttons", () => {
       render(<TradingPage />);
-      // Default order type is MARKET, label shows "SL (opt)"
-      expect(screen.getByLabelText(/sl \(opt\)/i)).toBeInTheDocument();
+      expect(screen.queryByLabelText("Cancel order")).not.toBeInTheDocument();
+      expect(screen.queryByLabelText("Close position")).not.toBeInTheDocument();
+    });
+
+    it("should NOT have PIN challenge dialog", () => {
+      render(<TradingPage />);
+      expect(screen.queryByText("Enter Trading PIN")).not.toBeInTheDocument();
+    });
+
+    it("should show AI Chat guidance text", () => {
+      render(<TradingPage />);
+      expect(screen.getByText(/use ai chat/i)).toBeInTheDocument();
+    });
+  });
+
+  describe("Net P&L display", () => {
+    it("should show Net P&L label", () => {
+      render(<TradingPage />);
+      expect(screen.getByText("Net P&L")).toBeInTheDocument();
     });
   });
 });

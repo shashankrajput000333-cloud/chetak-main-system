@@ -54,6 +54,22 @@ const CorrelationResponseSchema = z.object({
 });
 export type CorrelationResponse = z.infer<typeof CorrelationResponseSchema>;
 
+const RegimeSchema = z.object({
+  regime: z.string(),
+  confidence: z.number(),
+  hurst: z.number().optional(),
+  adx: z.number().optional(),
+});
+export type RegimeInfo = z.infer<typeof RegimeSchema>;
+
+const OtrSchema = z.object({
+  otr: z.number(),
+  limit: z.number().default(50),
+  order_count: z.number().int().default(0),
+  trade_count: z.number().int().default(0),
+});
+export type OtrInfo = z.infer<typeof OtrSchema>;
+
 // ---------------------------------------------------------------------------
 // API
 // ---------------------------------------------------------------------------
@@ -77,5 +93,15 @@ export const riskApi = {
   async getCorrelations(): Promise<CorrelationResponse> {
     const { data } = await api.get('/risk/correlations');
     return CorrelationResponseSchema.parse(data);
+  },
+
+  async getRegime(): Promise<RegimeInfo> {
+    const { data } = await api.get('/risk/regime');
+    return RegimeSchema.parse(data);
+  },
+
+  async getOtr(): Promise<OtrInfo> {
+    const { data } = await api.get('/risk/otr');
+    return OtrSchema.parse(data);
   },
 };

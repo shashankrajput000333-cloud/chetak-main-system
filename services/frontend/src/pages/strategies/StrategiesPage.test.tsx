@@ -1,5 +1,5 @@
 /**
- * Tests for StrategiesPage.
+ * Tests for Strategy Monitor (StrategiesPage) v3.0.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, waitFor, fireEvent } from "@/test/utils/render";
@@ -16,7 +16,7 @@ vi.mock("react-router-dom", async () => {
   };
 });
 
-describe("StrategiesPage", () => {
+describe("Strategy Monitor v3.0", () => {
   beforeEach(() => {
     mockNavigate.mockClear();
     setMockStrategies([
@@ -32,10 +32,10 @@ describe("StrategiesPage", () => {
       },
       {
         id: "strat-002",
-        name: "Mean Reversion",
-        description: "Bollinger band mean reversion",
+        name: "Bollinger Breakout",
+        description: "Bollinger band breakout",
         type: "mean_reversion",
-        status: "inactive",
+        status: "warming",
         parameters: { lookback: 20, std_dev: 2 },
         created_at: "2026-01-02T00:00:00Z",
         updated_at: "2026-01-02T00:00:00Z",
@@ -43,32 +43,65 @@ describe("StrategiesPage", () => {
     ]);
   });
 
-  describe("rendering", () => {
-    it("should render the page heading", () => {
-      render(<StrategiesPage />);
-      expect(screen.getByText("Strategies")).toBeInTheDocument();
-    });
+  it("should render Strategy Monitor heading", () => {
+    render(<StrategiesPage />);
+    expect(screen.getByText("Strategy Monitor")).toBeInTheDocument();
+  });
 
-    it("should render the create button", () => {
-      render(<StrategiesPage />);
-      expect(screen.getByText("Create")).toBeInTheDocument();
+  it("should render strategy cards", async () => {
+    render(<StrategiesPage />);
+    await waitFor(() => {
+      expect(screen.getByText("EMA Crossover")).toBeInTheDocument();
+      expect(screen.getByText("Bollinger Breakout")).toBeInTheDocument();
     });
+  });
 
-    it("should render strategy cards by default", async () => {
-      render(<StrategiesPage />);
-      await waitFor(() => {
-        expect(screen.getByText("EMA Crossover")).toBeInTheDocument();
-        expect(screen.getByText("Mean Reversion")).toBeInTheDocument();
-      });
+  it("should show status indicator on cards", async () => {
+    render(<StrategiesPage />);
+    await waitFor(() => {
+      expect(screen.getByText("active")).toBeInTheDocument();
+      expect(screen.getByText("warming")).toBeInTheDocument();
     });
+  });
 
-    it("should display strategy type badges", async () => {
-      render(<StrategiesPage />);
-      await waitFor(() => {
-        expect(screen.getByText("momentum")).toBeInTheDocument();
-        expect(screen.getByText("mean reversion")).toBeInTheDocument();
-      });
+  it("should show strategy type grouping (E2)", async () => {
+    render(<StrategiesPage />);
+    await waitFor(() => {
+      // "Momentum" appears as group heading AND card type — both present = grouping works
+      const matches = screen.getAllByText(/momentum/i);
+      expect(matches.length).toBeGreaterThanOrEqual(2);
     });
+  });
+
+  it("should NOT have create strategy button (moved to AI Chat)", () => {
+    render(<StrategiesPage />);
+    expect(screen.queryByText("Create")).not.toBeInTheDocument();
+    expect(screen.queryByText("Create Strategy")).not.toBeInTheDocument();
+    expect(screen.queryByText("New Strategy")).not.toBeInTheDocument();
+  });
+
+  it("should NOT have enable/disable switches", () => {
+    render(<StrategiesPage />);
+    expect(screen.queryByRole("switch")).not.toBeInTheDocument();
+  });
+
+  it("should NOT have delete buttons", () => {
+    render(<StrategiesPage />);
+    expect(screen.queryByText("Delete")).not.toBeInTheDocument();
+  });
+
+  it("should NOT have view toggle (card/table)", () => {
+    render(<StrategiesPage />);
+    expect(screen.queryByRole("radio")).not.toBeInTheDocument();
+  });
+
+  it("should navigate to strategy detail on card click", async () => {
+    render(<StrategiesPage />);
+    await waitFor(() => {
+      expect(screen.getByText("EMA Crossover")).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByText("EMA Crossover"));
+    expect(mockNavigate).toHaveBeenCalledWith("/strategies/strat-001");
   });
 
   describe("empty state", () => {
@@ -76,41 +109,7 @@ describe("StrategiesPage", () => {
       setMockStrategies([]);
       render(<StrategiesPage />);
       await waitFor(() => {
-        expect(screen.getByText(/no strategies yet/i)).toBeInTheDocument();
-      });
-    });
-  });
-
-  describe("view toggle", () => {
-    it("should render both card and table toggle buttons", () => {
-      render(<StrategiesPage />);
-      // Toggle group items are rendered
-      const toggleItems = screen.getAllByRole("radio");
-      expect(toggleItems.length).toBeGreaterThanOrEqual(2);
-    });
-  });
-
-  describe("navigation", () => {
-    it("should navigate to strategy detail on card click", async () => {
-      render(<StrategiesPage />);
-      await waitFor(() => {
-        expect(screen.getByText("EMA Crossover")).toBeInTheDocument();
-      });
-      // Card click navigates to detail
-      fireEvent.click(screen.getByText("EMA Crossover"));
-      expect(mockNavigate).toHaveBeenCalledWith("/strategies/strat-001");
-    });
-  });
-
-  describe("create modal", () => {
-    it("should open create modal on button click", async () => {
-      render(<StrategiesPage />);
-      fireEvent.click(screen.getByText("Create"));
-      // Modal should open — look for form elements
-      await waitFor(() => {
-        // The CreateStrategyModal should render (either dialog title or form)
-        const dialog = document.querySelector("[role='dialog']");
-        expect(dialog || screen.queryByText(/create strategy/i)).toBeTruthy();
+        expect(screen.getByText(/no strategies loaded/i)).toBeInTheDocument();
       });
     });
   });
