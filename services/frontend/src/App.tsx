@@ -13,37 +13,64 @@ const AppShell = lazy(() => import("@/components/layout/app-shell"));
 const LoginPage = lazy(() => import("@/pages/auth/LoginPage"));
 const RegisterPage = lazy(() => import("@/pages/auth/RegisterPage"));
 
-// App pages (with sidebar)
+// Zone 1: Monitor
 const DashboardPage = lazy(() => import("@/pages/dashboard/DashboardPage"));
 const StrategiesPage = lazy(() => import("@/pages/strategies/StrategiesPage"));
 const StrategyDetailPage = lazy(
   () => import("@/pages/strategies/StrategyDetailPage"),
 );
+const MarketPulsePage = lazy(() => import("@/pages/market/MarketPulsePage"));
 const TradingPage = lazy(() => import("@/pages/trading/TradingPage"));
-const BrokersPage = lazy(() => import("@/pages/brokers/BrokersPage"));
-const SimulationPage = lazy(
-  () => import("@/pages/simulation/SimulationPage"),
-);
-const OrchestratorPage = lazy(
-  () => import("@/pages/orchestrator/OrchestratorPage"),
-);
-const OptionsPage = lazy(() => import("@/pages/options/OptionsPage"));
-const RiskPage = lazy(() => import("@/pages/risk/RiskPage"));
+
+// Zone 2: Performance
 const AnalyticsPage = lazy(() => import("@/pages/analytics/AnalyticsPage"));
-const MonteCarloPage = lazy(
-  () => import("@/pages/montecarlo/MonteCarloPage"),
-);
 const ReportsPage = lazy(() => import("@/pages/reports/ReportsPage"));
-const WalkForwardPage = lazy(
-  () => import("@/pages/walkforward/WalkForwardPage"),
-);
-const AuditPage = lazy(() => import("@/pages/audit/AuditPage"));
-const MlDashboardPage = lazy(() => import("@/pages/ml/MlDashboardPage"));
 const JournalPage = lazy(() => import("@/pages/journal/JournalPage"));
-const ChatPage = lazy(() => import("@/pages/chat/ChatPage"));
+
+// Zone 3: Intelligence
+const MlDashboardPage = lazy(() => import("@/pages/ml/MlDashboardPage"));
+const AutonomousHubPage = lazy(
+  () => import("@/pages/autonomous/AutonomousHubPage"),
+);
 const IntelligenceCenterPage = lazy(
   () => import("@/pages/intelligence/IntelligenceCenterPage"),
 );
+const SentimentPage = lazy(() => import("@/pages/sentiment/SentimentPage"));
+const WalkForwardPage = lazy(
+  () => import("@/pages/walkforward/WalkForwardPage"),
+);
+const MonteCarloPage = lazy(
+  () => import("@/pages/montecarlo/MonteCarloPage"),
+);
+
+// Zone 4: System
+const RiskPage = lazy(() => import("@/pages/risk/RiskPage"));
+const SystemHealthPage = lazy(
+  () => import("@/pages/system/SystemHealthPage"),
+);
+const OptionsPage = lazy(() => import("@/pages/options/OptionsPage"));
+const BrokersPage = lazy(() => import("@/pages/brokers/BrokersPage"));
+const AuditPage = lazy(() => import("@/pages/audit/AuditPage"));
+
+// Zone 5: Simulate
+const BacktestResultsPage = lazy(
+  () => import("@/pages/backtest/BacktestResultsPage"),
+);
+const PortfolioBacktestPage = lazy(
+  () => import("@/pages/backtest/PortfolioBacktestPage"),
+);
+const StressTestPage = lazy(
+  () => import("@/pages/backtest/StressTestPage"),
+);
+const MlBacktestPage = lazy(
+  () => import("@/pages/backtest/MlBacktestPage"),
+);
+const ScannerResultsPage = lazy(
+  () => import("@/pages/scanner/ScannerResultsPage"),
+);
+
+// Always visible
+const ChatPage = lazy(() => import("@/pages/chat/ChatPage"));
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -131,6 +158,7 @@ export default function App() {
                   </ProtectedRoute>
                 }
               >
+                {/* Zone 1: Monitor */}
                 <Route index element={<DashboardPage />} />
                 <Route
                   path="strategies"
@@ -149,6 +177,14 @@ export default function App() {
                   }
                 />
                 <Route
+                  path="market"
+                  element={
+                    <RequireRole roles={["admin", "trader"]}>
+                      <MarketPulsePage />
+                    </RequireRole>
+                  }
+                />
+                <Route
                   path="trading"
                   element={
                     <RequireRole roles={["admin", "trader"]}>
@@ -156,67 +192,13 @@ export default function App() {
                     </RequireRole>
                   }
                 />
-                <Route
-                  path="brokers"
-                  element={
-                    <RequireRole roles={["admin"]}>
-                      <BrokersPage />
-                    </RequireRole>
-                  }
-                />
-                <Route
-                  path="simulation"
-                  element={
-                    <RequireRole roles={["admin", "trader"]}>
-                      <SimulationPage />
-                    </RequireRole>
-                  }
-                />
-                <Route
-                  path="orchestrator"
-                  element={
-                    <RequireRole roles={["admin"]}>
-                      <OrchestratorPage />
-                    </RequireRole>
-                  }
-                />
-                <Route
-                  path="options"
-                  element={
-                    <RequireRole roles={["admin", "trader"]}>
-                      <OptionsPage />
-                    </RequireRole>
-                  }
-                />
-                <Route
-                  path="risk"
-                  element={
-                    <RequireRole roles={["admin", "trader"]}>
-                      <RiskPage />
-                    </RequireRole>
-                  }
-                />
+
+                {/* Zone 2: Performance */}
                 <Route
                   path="analytics"
                   element={
                     <RequireRole roles={["admin", "trader"]}>
                       <AnalyticsPage />
-                    </RequireRole>
-                  }
-                />
-                <Route
-                  path="journal"
-                  element={
-                    <RequireRole roles={["admin", "trader"]}>
-                      <JournalPage />
-                    </RequireRole>
-                  }
-                />
-                <Route
-                  path="monte-carlo"
-                  element={
-                    <RequireRole roles={["admin", "trader"]}>
-                      <MonteCarloPage />
                     </RequireRole>
                   }
                 />
@@ -229,10 +211,94 @@ export default function App() {
                   }
                 />
                 <Route
+                  path="journal"
+                  element={
+                    <RequireRole roles={["admin", "trader"]}>
+                      <JournalPage />
+                    </RequireRole>
+                  }
+                />
+
+                {/* Zone 3: Intelligence */}
+                <Route
+                  path="ml"
+                  element={
+                    <RequireRole roles={["admin", "trader"]}>
+                      <MlDashboardPage />
+                    </RequireRole>
+                  }
+                />
+                <Route
+                  path="autonomous"
+                  element={
+                    <RequireRole roles={["admin", "trader"]}>
+                      <AutonomousHubPage />
+                    </RequireRole>
+                  }
+                />
+                <Route
+                  path="intelligence"
+                  element={
+                    <RequireRole roles={["admin", "trader"]}>
+                      <IntelligenceCenterPage />
+                    </RequireRole>
+                  }
+                />
+                <Route
+                  path="sentiment"
+                  element={
+                    <RequireRole roles={["admin", "trader"]}>
+                      <SentimentPage />
+                    </RequireRole>
+                  }
+                />
+                <Route
                   path="walk-forward"
                   element={
                     <RequireRole roles={["admin", "trader"]}>
                       <WalkForwardPage />
+                    </RequireRole>
+                  }
+                />
+                <Route
+                  path="monte-carlo"
+                  element={
+                    <RequireRole roles={["admin", "trader"]}>
+                      <MonteCarloPage />
+                    </RequireRole>
+                  }
+                />
+
+                {/* Zone 4: System */}
+                <Route
+                  path="risk"
+                  element={
+                    <RequireRole roles={["admin", "trader"]}>
+                      <RiskPage />
+                    </RequireRole>
+                  }
+                />
+                <Route
+                  path="system"
+                  element={
+                    <RequireRole roles={["admin", "trader"]}>
+                      <SystemHealthPage />
+                    </RequireRole>
+                  }
+                />
+                <Route
+                  path="options"
+                  element={
+                    <RequireRole roles={["admin", "trader"]}>
+                      <OptionsPage />
+                    </RequireRole>
+                  }
+                />
+                <Route
+                  path="brokers"
+                  element={
+                    <RequireRole roles={["admin"]}>
+                      <BrokersPage />
                     </RequireRole>
                   }
                 />
@@ -244,27 +310,55 @@ export default function App() {
                     </RequireRole>
                   }
                 />
+
+                {/* Zone 5: Simulate */}
                 <Route
-                  path="ml"
+                  path="backtest"
                   element={
                     <RequireRole roles={["admin", "trader"]}>
-                      <MlDashboardPage />
+                      <BacktestResultsPage />
                     </RequireRole>
                   }
                 />
+                <Route
+                  path="backtest/portfolio"
+                  element={
+                    <RequireRole roles={["admin", "trader"]}>
+                      <PortfolioBacktestPage />
+                    </RequireRole>
+                  }
+                />
+                <Route
+                  path="backtest/stress"
+                  element={
+                    <RequireRole roles={["admin", "trader"]}>
+                      <StressTestPage />
+                    </RequireRole>
+                  }
+                />
+                <Route
+                  path="backtest/ml"
+                  element={
+                    <RequireRole roles={["admin", "trader"]}>
+                      <MlBacktestPage />
+                    </RequireRole>
+                  }
+                />
+                <Route
+                  path="scanner"
+                  element={
+                    <RequireRole roles={["admin", "trader"]}>
+                      <ScannerResultsPage />
+                    </RequireRole>
+                  }
+                />
+
+                {/* Always visible */}
                 <Route
                   path="chat"
                   element={
                     <RequireRole roles={["admin", "trader"]}>
                       <ChatPage />
-                    </RequireRole>
-                  }
-                />
-                <Route
-                  path="intelligence"
-                  element={
-                    <RequireRole roles={["admin", "trader"]}>
-                      <IntelligenceCenterPage />
                     </RequireRole>
                   }
                 />

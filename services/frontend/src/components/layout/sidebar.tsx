@@ -12,20 +12,24 @@ import { Separator } from "@/components/ui/separator";
 import {
   LayoutDashboard,
   ArrowRightLeft,
-  LineChart,
-  Radio,
-  ShieldAlert,
+  Activity,
+  Globe,
   BarChart3,
-  Calculator,
-  FlaskConical,
-  Dice5,
-  GitBranch,
-  Plug,
   FileText,
-  ScrollText,
-  Brain,
-  BrainCircuit,
   BookOpen,
+  BrainCircuit,
+  Cpu,
+  Brain,
+  TrendingUp,
+  Target,
+  Microscope,
+  ShieldAlert,
+  Server,
+  Calculator,
+  Plug,
+  ScrollText,
+  FlaskConical,
+  ScanSearch,
   MessageSquareMore,
   PanelLeftClose,
   PanelLeft,
@@ -45,48 +49,57 @@ interface NavGroup {
 
 const NAV_GROUPS: NavGroup[] = [
   {
-    title: "Overview",
+    title: "Monitor",
     items: [
-      { icon: LayoutDashboard, label: "Dashboard", path: "/" },
-      { icon: ArrowRightLeft, label: "Trading", path: "/trading" },
-      { icon: MessageSquareMore, label: "AI Chat", path: "/chat" },
+      { icon: LayoutDashboard, label: "Command Center", path: "/" },
+      { icon: Activity, label: "Strategy Monitor", path: "/strategies" },
+      { icon: Globe, label: "Market Pulse", path: "/market" },
+      { icon: ArrowRightLeft, label: "Positions & Orders", path: "/trading" },
     ],
   },
   {
-    title: "Strategies",
+    title: "Performance",
     items: [
-      { icon: LineChart, label: "Strategies", path: "/strategies" },
-      { icon: Radio, label: "Orchestrator", path: "/orchestrator" },
-      { icon: Brain, label: "Intelligence", path: "/intelligence" },
-    ],
-  },
-  {
-    title: "Risk & Analytics",
-    items: [
-      { icon: ShieldAlert, label: "Risk", path: "/risk" },
       { icon: BarChart3, label: "Analytics", path: "/analytics" },
+      { icon: FileText, label: "Reports", path: "/reports" },
       { icon: BookOpen, label: "Trade Journal", path: "/journal" },
-      { icon: Calculator, label: "Options", path: "/options" },
-      { icon: BrainCircuit, label: "ML Dashboard", path: "/ml" },
     ],
   },
   {
-    title: "Simulation",
+    title: "Intelligence",
     items: [
-      { icon: FlaskConical, label: "Simulation", path: "/simulation" },
-      { icon: Dice5, label: "Monte Carlo", path: "/monte-carlo" },
-      { icon: GitBranch, label: "Walk-Forward", path: "/walk-forward" },
+      { icon: BrainCircuit, label: "ML Pipeline", path: "/ml" },
+      { icon: Cpu, label: "Autonomous Hub", path: "/autonomous" },
+      { icon: Brain, label: "Intelligence", path: "/intelligence" },
+      { icon: TrendingUp, label: "Sentiment", path: "/sentiment" },
+      { icon: Target, label: "Walk-Forward", path: "/walk-forward" },
+      { icon: Microscope, label: "Monte Carlo", path: "/monte-carlo" },
     ],
   },
   {
     title: "System",
     items: [
+      { icon: ShieldAlert, label: "Risk & Compliance", path: "/risk" },
+      { icon: Server, label: "System Health", path: "/system" },
+      { icon: Calculator, label: "Options Lab", path: "/options" },
       { icon: Plug, label: "Brokers", path: "/brokers" },
-      { icon: FileText, label: "Reports", path: "/reports" },
       { icon: ScrollText, label: "Audit", path: "/audit" },
     ],
   },
+  {
+    title: "Simulate",
+    items: [
+      { icon: FlaskConical, label: "Backtest Results", path: "/backtest" },
+      { icon: ScanSearch, label: "Scanner Results", path: "/scanner" },
+    ],
+  },
 ];
+
+const CHAT_ITEM: NavItem = {
+  icon: MessageSquareMore,
+  label: "AI Chat",
+  path: "/chat",
+};
 
 const STORAGE_KEY = "chetak-sidebar-collapsed";
 
@@ -118,6 +131,40 @@ export function Sidebar() {
     return location.pathname.startsWith(path);
   };
 
+  const renderNavButton = (item: NavItem) => {
+    const active = isActive(item.path);
+    const btn = (
+      <Button
+        key={item.path}
+        variant={active ? "secondary" : "ghost"}
+        size={collapsed ? "icon" : "default"}
+        className={cn(
+          "w-full justify-start",
+          active &&
+            "bg-primary/15 text-primary hover:bg-primary/20 hover:text-primary",
+          collapsed && "justify-center",
+        )}
+        onClick={() => navigate(item.path)}
+        aria-current={active ? "page" : undefined}
+      >
+        <item.icon className="size-4 shrink-0" />
+        {!collapsed && <span className="truncate">{item.label}</span>}
+      </Button>
+    );
+
+    if (collapsed) {
+      return (
+        <Tooltip key={item.path} delayDuration={0}>
+          <TooltipTrigger asChild>{btn}</TooltipTrigger>
+          <TooltipContent side="right" sideOffset={8}>
+            {item.label}
+          </TooltipContent>
+        </Tooltip>
+      );
+    }
+    return btn;
+  };
+
   return (
     <aside
       className={cn(
@@ -143,43 +190,13 @@ export function Sidebar() {
                   {group.title}
                 </span>
               )}
-              {group.items.map((item) => {
-                const active = isActive(item.path);
-                const btn = (
-                  <Button
-                    key={item.path}
-                    variant={active ? "secondary" : "ghost"}
-                    size={collapsed ? "icon" : "default"}
-                    className={cn(
-                      "w-full justify-start",
-                      active &&
-                        "bg-primary/15 text-primary hover:bg-primary/20 hover:text-primary",
-                      collapsed && "justify-center",
-                    )}
-                    onClick={() => navigate(item.path)}
-                    aria-current={active ? "page" : undefined}
-                  >
-                    <item.icon className="size-4 shrink-0" />
-                    {!collapsed && (
-                      <span className="truncate">{item.label}</span>
-                    )}
-                  </Button>
-                );
-
-                if (collapsed) {
-                  return (
-                    <Tooltip key={item.path} delayDuration={0}>
-                      <TooltipTrigger asChild>{btn}</TooltipTrigger>
-                      <TooltipContent side="right" sideOffset={8}>
-                        {item.label}
-                      </TooltipContent>
-                    </Tooltip>
-                  );
-                }
-                return btn;
-              })}
+              {group.items.map((item) => renderNavButton(item))}
             </div>
           ))}
+
+          {/* AI Chat — always visible, separated */}
+          <Separator className="my-2" />
+          {renderNavButton(CHAT_ITEM)}
         </nav>
       </ScrollArea>
 

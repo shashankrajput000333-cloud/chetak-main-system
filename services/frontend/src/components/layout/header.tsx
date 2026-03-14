@@ -9,24 +9,20 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Badge } from "@/components/ui/badge";
-import { Search, LogOut, User, Settings } from "lucide-react";
+import { Search, LogOut, User, Settings, ShieldAlert } from "lucide-react";
 import { MarketStatus } from "@/components/trading/market-status";
 import { MarketTicker } from "@/components/trading/market-ticker";
 import { ConnectionBadge } from "@/components/trading/connection-badge";
-import { KillSwitchButton } from "@/components/trading/kill-switch-button";
+import { cn } from "@/lib/utils";
 
 interface HeaderProps {
   onSearchClick: () => void;
   killSwitchActive: boolean;
-  killSwitchLoading: boolean;
-  onKillSwitchToggle: () => void;
 }
 
 export function Header({
   onSearchClick,
   killSwitchActive,
-  killSwitchLoading,
-  onKillSwitchToggle,
 }: HeaderProps) {
   const navigate = useNavigate();
   const username = useAuthStore((s) => s.username);
@@ -61,16 +57,22 @@ export function Header({
         <MarketTicker />
       </div>
 
-      {/* Right: status indicators + kill switch + user */}
+      {/* Right: status indicators + kill switch status (read-only) + user */}
       <div className="flex items-center gap-3">
         <MarketStatus />
         <ConnectionBadge />
 
-        <KillSwitchButton
-          isActive={killSwitchActive}
-          onToggle={onKillSwitchToggle}
-          loading={killSwitchLoading}
-        />
+        {/* Kill switch status indicator (display only — toggle via AI Chat T3) */}
+        <Badge
+          variant={killSwitchActive ? "destructive" : "secondary"}
+          className={cn(
+            "gap-1 text-xs",
+            killSwitchActive && "animate-pulse",
+          )}
+        >
+          <ShieldAlert className="size-3" />
+          {killSwitchActive ? "HALTED" : "GO"}
+        </Badge>
 
         <DropdownMenu>
           <DropdownMenuTrigger asChild>

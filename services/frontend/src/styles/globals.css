@@ -11,58 +11,63 @@
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
-  --color-background: #0a0a0f;
-  --color-foreground: #e4e4ec;
-  --color-card: #111118;
-  --color-card-foreground: #e4e4ec;
-  --color-popover: #111118;
-  --color-popover-foreground: #e4e4ec;
-  --color-primary: #6366f1;
+  /* ── Institutional Navy Dark Theme ── */
+  --color-background: #0a0e17;
+  --color-foreground: #e8e9eb;
+  --color-card: #111827;
+  --color-card-foreground: #e8e9eb;
+  --color-popover: #111827;
+  --color-popover-foreground: #e8e9eb;
+  --color-primary: #3b82f6;
   --color-primary-foreground: #ffffff;
-  --color-secondary: #1a1a24;
-  --color-secondary-foreground: #e4e4ec;
-  --color-muted: #1a1a24;
-  --color-muted-foreground: #a0a0b0;
-  --color-accent: #1a1a24;
-  --color-accent-foreground: #e4e4ec;
-  --color-destructive: #ff1744;
+  --color-secondary: #1e293b;
+  --color-secondary-foreground: #e8e9eb;
+  --color-muted: #1e293b;
+  --color-muted-foreground: #8e96b0;
+  --color-accent: #1e293b;
+  --color-accent-foreground: #e8e9eb;
+  --color-destructive: #ef4444;
   --color-destructive-foreground: #ffffff;
-  --color-border: #2a2a38;
-  --color-input: #2a2a38;
-  --color-ring: #6366f1;
-  --color-chart-1: #6366f1;
-  --color-chart-2: #00c853;
-  --color-chart-3: #ff1744;
+  --color-border: #1e293b;
+  --color-input: #1e293b;
+  --color-ring: #3b82f6;
+  --color-chart-1: #3b82f6;
+  --color-chart-2: #10b981;
+  --color-chart-3: #ef4444;
   --color-chart-4: #f59e0b;
   --color-chart-5: #0ea5e9;
   --radius: 0.5rem;
 
   /* Trading-specific tokens */
-  --color-profit: #00c853;
+  --color-profit: #10b981;
   --color-profit-foreground: #ffffff;
-  --color-loss: #ff1744;
+  --color-loss: #ef4444;
   --color-loss-foreground: #ffffff;
   --color-warn: #f59e0b;
-  --color-info: #0ea5e9;
+  --color-info: #3b82f6;
+  --color-critical: #ff1493;
+
+  /* Hover state */
+  --color-hover: #1e3a5f;
 
   /* Sidebar */
-  --color-sidebar: #0d0d14;
-  --color-sidebar-foreground: #a0a0b0;
-  --color-sidebar-primary: #6366f1;
+  --color-sidebar: #0b1120;
+  --color-sidebar-foreground: #8e96b0;
+  --color-sidebar-primary: #3b82f6;
   --color-sidebar-primary-foreground: #ffffff;
-  --color-sidebar-accent: #1a1a24;
-  --color-sidebar-accent-foreground: #e4e4ec;
-  --color-sidebar-border: #2a2a38;
-  --color-sidebar-ring: #6366f1;
+  --color-sidebar-accent: #1e293b;
+  --color-sidebar-accent-foreground: #e8e9eb;
+  --color-sidebar-border: #1e293b;
+  --color-sidebar-ring: #3b82f6;
 
   /* Surface elevation tokens (for SVG gauges, tracks, overlays) */
-  --color-surface-100: #111118;
-  --color-surface-200: #1a1a24;
-  --color-surface-300: #222233;
-  --color-surface-400: #2a2a38;
-  --color-surface-500: #3a3a4a;
-  --color-surface-600: #4a4a5a;
-  --color-surface-700: #5a5a6a;
+  --color-surface-100: #111827;
+  --color-surface-200: #1e293b;
+  --color-surface-300: #243044;
+  --color-surface-400: #2d3f56;
+  --color-surface-500: #374e68;
+  --color-surface-600: #4a6280;
+  --color-surface-700: #5e7898;
 
   /* Radius scale */
   --radius-sm: calc(var(--radius) - 4px);
@@ -154,23 +159,23 @@
 
 /* ── Price Flash Animations ── */
 @keyframes flash-profit {
-  0% { background-color: rgba(0, 200, 83, 0.25); }
+  0% { background-color: rgba(16, 185, 129, 0.25); }
   100% { background-color: transparent; }
 }
 
 @keyframes flash-loss {
-  0% { background-color: rgba(255, 23, 68, 0.25); }
+  0% { background-color: rgba(239, 68, 68, 0.25); }
   100% { background-color: transparent; }
 }
 
 @keyframes pulse-glow-profit {
-  0%, 100% { box-shadow: 0 0 0 0 rgba(0, 200, 83, 0); }
-  50% { box-shadow: 0 0 8px 2px rgba(0, 200, 83, 0.3); }
+  0%, 100% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0); }
+  50% { box-shadow: 0 0 8px 2px rgba(16, 185, 129, 0.3); }
 }
 
 @keyframes pulse-glow-loss {
-  0%, 100% { box-shadow: 0 0 0 0 rgba(255, 23, 68, 0); }
-  50% { box-shadow: 0 0 8px 2px rgba(255, 23, 68, 0.3); }
+  0%, 100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0); }
+  50% { box-shadow: 0 0 8px 2px rgba(239, 68, 68, 0.3); }
 }
 
 @layer components {

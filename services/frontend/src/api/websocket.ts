@@ -89,9 +89,9 @@ class WebSocketClient {
   private token: string | null = null;
   private reconnectAttempts = 0;
   private maxReconnectDelay = 30000; // 30 seconds
-  private reconnectTimeout: number | null = null;
-  private pingInterval: number | null = null;
-  private pongTimeout: number | null = null;
+  private reconnectTimeout: ReturnType<typeof setTimeout> | null = null;
+  private pingInterval: ReturnType<typeof setInterval> | null = null;
+  private pongTimeout: ReturnType<typeof setTimeout> | null = null;
   private isConnecting = false;
   private shouldReconnect = true;
 
