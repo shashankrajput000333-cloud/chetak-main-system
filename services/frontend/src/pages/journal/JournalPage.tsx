@@ -6,6 +6,7 @@
  */
 import { useState, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { motion } from "motion/react";
 import {
   BookOpen,
   TrendingUp,
@@ -20,7 +21,7 @@ import {
 } from "lucide-react";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-// Button not used — sort headers use inline clickable divs
+import { CardSpotlight } from "@/components/ui/card-spotlight";
 import {
   Select,
   SelectContent,
@@ -135,17 +136,24 @@ function StatCards({ stats, isLoading }: { stats: TradeStats | undefined; isLoad
 
   return (
     <div className="grid grid-cols-2 gap-4 lg:grid-cols-3 xl:grid-cols-6">
-      {cards.map((c) => (
-        <Card key={c.label}>
-          <CardContent className="py-4">
-            <div className="flex items-center gap-2 text-sm text-muted-foreground">
-              <c.icon className="h-4 w-4" /> {c.label}
-            </div>
-            <p className={cn("mt-1 text-2xl font-semibold font-mono tabular-nums", c.color)}>
-              {c.value}
-            </p>
-          </CardContent>
-        </Card>
+      {cards.map((c, i) => (
+        <motion.div
+          key={c.label}
+          initial={{ opacity: 0, y: 10, scale: 0.97 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          transition={{ duration: 0.25, delay: i * 0.05 }}
+        >
+          <CardSpotlight className="h-full">
+            <CardContent className="py-4">
+              <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                <c.icon className="h-4 w-4" /> {c.label}
+              </div>
+              <p className={cn("mt-1 text-2xl font-semibold font-mono tabular-nums", c.color)}>
+                {c.value}
+              </p>
+            </CardContent>
+          </CardSpotlight>
+        </motion.div>
       ))}
     </div>
   );
@@ -403,9 +411,14 @@ export default function JournalPage() {
   return (
     <div className="space-y-6">
       {/* Header */}
-      <h1 className="flex items-center gap-2 text-2xl font-semibold">
+      <motion.h1
+        className="flex items-center gap-2 text-2xl font-semibold"
+        initial={{ opacity: 0, y: -8 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.3 }}
+      >
         <BookOpen className="h-6 w-6" /> Trade Journal
-      </h1>
+      </motion.h1>
 
       {/* Stats Cards */}
       <StatCards stats={stats} isLoading={statsLoading} />

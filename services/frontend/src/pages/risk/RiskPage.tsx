@@ -1,8 +1,15 @@
+import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { motion } from "motion/react";
 import { Shield, AlertTriangle, PieChart, Activity, Power, MessageSquare, Gauge, Brain } from "lucide-react";
+import { ResponsiveHeatMap } from "@nivo/heatmap";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
+import { MovingBorder } from "@/components/ui/moving-border";
+import { RadialGauge } from "@/components/ui/radial-gauge";
+import { CardSpotlight } from "@/components/ui/card-spotlight";
+import { StaggeredList } from "@/components/ui/staggered-list";
 import { cn } from "@/lib/utils";
 import { formatINR } from "@/lib/formatters";
 import { riskApi } from "@/api/endpoints/risk";
@@ -21,7 +28,7 @@ function KillSwitchBanner() {
 
   const active = killSwitch?.active ?? false;
 
-  return (
+  const inner = (
     <Card className={cn(active ? "border-loss/50 bg-loss/5" : "border-profit/30 bg-profit/5")}>
       <CardContent className="flex items-center justify-between py-4">
         <div className="flex items-center gap-3">
@@ -46,10 +53,20 @@ function KillSwitchBanner() {
       </CardContent>
     </Card>
   );
+
+  if (active) {
+    return (
+      <MovingBorder color="var(--color-loss)" duration={2} borderWidth={2}>
+        {inner}
+      </MovingBorder>
+    );
+  }
+
+  return inner;
 }
 
 /* -------------------------------------------------------------------------- */
-/*  Value at Risk                                                             */
+/*  Value at Risk — with radial gauge                                         */
 /* -------------------------------------------------------------------------- */
 
 function VaRDashboard() {
@@ -69,43 +86,59 @@ function VaRDashboard() {
   }
   if (!data) return null;
 
-  const metrics = [
-    { label: "VaR 95%", value: data.var_95, color: "text-loss" },
-    { label: "VaR 99%", value: data.var_99, color: "text-loss" },
-    { label: "CVaR 95%", value: data.cvar_95, color: "text-amber-400" },
-    { label: "Portfolio Value", value: data.portfolio_value, color: "text-primary" },
-  ];
+  const portfolioValue = data.portfolio_value || 1;
+  const var95Pct = Math.abs(data.var_95 / portfolioValue) * 100;
 
   return (
-    <Card>
+    <CardSpotlight>
       <CardHeader className="pb-3">
         <CardTitle className="flex items-center gap-2 text-sm font-medium">
           <AlertTriangle className="h-4 w-4 text-amber-400" /> Value at Risk
         </CardTitle>
       </CardHeader>
       <CardContent>
-        <div className="grid grid-cols-2 gap-3">
-          {metrics.map((m) => (
-            <div key={m.label} className="rounded-lg bg-muted/50 p-3 text-center">
-              <div className="text-xs text-muted-foreground">{m.label}</div>
-              <div
-                className={cn(
-                  "text-lg font-mono tabular-nums",
-                  m.value === 0 ? "text-muted-foreground" : m.color,
-                )}
-              >
-                {formatINR(m.value)}
+        <div className="flex items-start gap-6">
+          <RadialGauge
+            value={var95Pct}
+            max={100}
+            label="VaR 95% (% of portfolio)"
+            unit="%"
+            size={130}
+            strokeWidth={10}
+            zones={[
+              { upTo: 0.33, color: "var(--color-profit)" },
+              { upTo: 0.66, color: "var(--color-warn)" },
+              { upTo: 1.0, color: "var(--color-loss)" },
+            ]}
+          />
+          <div className="flex-1 grid grid-cols-2 gap-3">
+            {[
+              { label: "VaR 95%", value: data.var_95, color: "text-loss" },
+              { label: "VaR 99%", value: data.var_99, color: "text-loss" },
+              { label: "CVaR 95%", value: data.cvar_95, color: "text-amber-400" },
+              { label: "Portfolio Value", value: data.portfolio_value, color: "text-primary" },
+            ].map((m) => (
+              <div key={m.label} className="rounded-lg bg-muted/50 p-3 text-center">
+                <div className="text-xs text-muted-foreground">{m.label}</div>
+                <div
+                  className={cn(
+                    "text-lg font-mono tabular-nums",
+                    m.value === 0 ? "text-muted-foreground" : m.color,
+                  )}
+                >
+                  {formatINR(m.value)}
+                </div>
               </div>
-            </div>
-          ))}
+            ))}
+          </div>
         </div>
       </CardContent>
-    </Card>
+    </CardSpotlight>
   );
 }
 
 /* -------------------------------------------------------------------------- */
-/*  Stress Test Scenarios                                                     */
+/*  Stress Test Scenarios — animated bars                                     */
 /* -------------------------------------------------------------------------- */
 
 function StressTestCards() {
@@ -136,51 +169,56 @@ function StressTestCards() {
   const maxImpact = Math.max(...data.results.map((r) => Math.abs(r.impact_pct)), 1);
 
   return (
-    <Card>
+    <CardSpotlight>
       <CardHeader className="pb-3">
         <CardTitle className="text-sm font-medium">Stress Test Scenarios</CardTitle>
       </CardHeader>
-      <CardContent className="space-y-2">
-        {data.results.map((r) => {
-          const barWidth = Math.max((Math.abs(r.impact_pct) / maxImpact) * 100, 4);
-          return (
-            <div
-              key={r.scenario_name}
-              className="flex items-center justify-between rounded-lg bg-muted/50 px-3 py-2"
-            >
-              <div className="flex items-center gap-3 flex-1 min-w-0">
-                <span className="text-sm truncate">{r.scenario_name}</span>
-                <div
-                  className={cn(
-                    "h-1.5 rounded-full",
-                    r.impact < 0 ? "bg-loss/40" : "bg-profit/40",
-                  )}
-                  style={{ width: `${barWidth}%`, maxWidth: "40%" }}
-                />
+      <CardContent>
+        <StaggeredList staggerMs={80} durationMs={300}>
+          {data.results.map((r) => {
+            const barWidth = Math.max((Math.abs(r.impact_pct) / maxImpact) * 100, 4);
+            return (
+              <div
+                key={r.scenario_name}
+                className="flex items-center justify-between rounded-lg bg-muted/50 px-3 py-2"
+              >
+                <div className="flex items-center gap-3 flex-1 min-w-0">
+                  <span className="text-sm truncate">{r.scenario_name}</span>
+                  <motion.div
+                    className={cn(
+                      "h-1.5 rounded-full",
+                      r.impact < 0 ? "bg-loss/40" : "bg-profit/40",
+                    )}
+                    initial={{ width: 0 }}
+                    animate={{ width: `${barWidth}%` }}
+                    transition={{ duration: 0.4, ease: "easeOut" }}
+                    style={{ maxWidth: "40%" }}
+                  />
+                </div>
+                <div className="text-right ml-3 shrink-0">
+                  <span
+                    className={cn(
+                      "text-sm font-mono tabular-nums",
+                      r.impact < 0 ? "text-loss" : r.impact > 0 ? "text-profit" : "text-muted-foreground",
+                    )}
+                  >
+                    {formatINR(r.impact)}
+                  </span>
+                  <span className="ml-2 text-xs text-muted-foreground">
+                    ({r.impact_pct.toFixed(1)}%)
+                  </span>
+                </div>
               </div>
-              <div className="text-right ml-3 shrink-0">
-                <span
-                  className={cn(
-                    "text-sm font-mono tabular-nums",
-                    r.impact < 0 ? "text-loss" : r.impact > 0 ? "text-profit" : "text-muted-foreground",
-                  )}
-                >
-                  {formatINR(r.impact)}
-                </span>
-                <span className="ml-2 text-xs text-muted-foreground">
-                  ({r.impact_pct.toFixed(1)}%)
-                </span>
-              </div>
-            </div>
-          );
-        })}
+            );
+          })}
+        </StaggeredList>
       </CardContent>
-    </Card>
+    </CardSpotlight>
   );
 }
 
 /* -------------------------------------------------------------------------- */
-/*  OTR (Order-to-Trade Ratio)                                                */
+/*  OTR — with radial gauge                                                   */
 /* -------------------------------------------------------------------------- */
 
 function OtrPanel() {
@@ -220,28 +258,44 @@ function OtrPanel() {
         : "bg-profit/20 text-profit border-profit/50";
 
   return (
-    <Card>
+    <CardSpotlight>
       <CardHeader className="pb-3">
         <CardTitle className="flex items-center gap-2 text-sm font-medium">
           <Gauge className="h-4 w-4 text-primary" /> OTR (Order-to-Trade Ratio)
         </CardTitle>
       </CardHeader>
-      <CardContent className="space-y-3">
-        <div className="flex items-center justify-between">
-          <span className="text-lg font-mono tabular-nums">
-            {otr.toFixed(1)} / {limit.toFixed(1)}
-          </span>
-          <Badge variant="outline" className={cn("text-xs", statusColor)}>
-            {statusLabel}
-          </Badge>
-        </div>
-        <Progress value={Math.min(pct, 100)} className="h-2" />
-        <div className="flex justify-between text-xs text-muted-foreground">
-          <span>Sent: {orderCount}</span>
-          <span>Filled: {tradeCount}</span>
+      <CardContent>
+        <div className="flex items-start gap-6">
+          <RadialGauge
+            value={otr}
+            max={limit}
+            label="OTR"
+            size={120}
+            strokeWidth={9}
+            zones={[
+              { upTo: 0.6, color: "var(--color-profit)" },
+              { upTo: 0.8, color: "var(--color-warn)" },
+              { upTo: 1.0, color: "var(--color-loss)" },
+            ]}
+          />
+          <div className="flex-1 space-y-3">
+            <div className="flex items-center justify-between">
+              <span className="text-lg font-mono tabular-nums">
+                {otr.toFixed(1)} / {limit.toFixed(1)}
+              </span>
+              <Badge variant="outline" className={cn("text-xs", statusColor)}>
+                {statusLabel}
+              </Badge>
+            </div>
+            <Progress value={Math.min(pct, 100)} className="h-2" />
+            <div className="flex justify-between text-xs text-muted-foreground">
+              <span>Sent: {orderCount}</span>
+              <span>Filled: {tradeCount}</span>
+            </div>
+          </div>
         </div>
       </CardContent>
-    </Card>
+    </CardSpotlight>
   );
 }
 
@@ -288,7 +342,7 @@ function RegimePanel() {
     regime === "VOLATILE" ? "high" : regime === "TRENDING" ? "low" : "normal";
 
   return (
-    <Card>
+    <CardSpotlight>
       <CardHeader className="pb-3">
         <CardTitle className="flex items-center gap-2 text-sm font-medium">
           <Brain className="h-4 w-4 text-primary" /> Regime
@@ -314,7 +368,7 @@ function RegimePanel() {
           <span className="text-sm">{volatilityLabel}</span>
         </div>
       </CardContent>
-    </Card>
+    </CardSpotlight>
   );
 }
 
@@ -340,7 +394,7 @@ function ConcentrationPanel() {
   if (!data) return null;
 
   return (
-    <Card>
+    <CardSpotlight>
       <CardHeader className="pb-3">
         <CardTitle className="flex items-center gap-2 text-sm font-medium">
           <PieChart className="h-4 w-4 text-primary" /> Concentration
@@ -357,7 +411,7 @@ function ConcentrationPanel() {
           )}
         </div>
         {data.entries.length > 0 && (
-          <div className="space-y-1.5">
+          <StaggeredList staggerMs={50}>
             {data.entries.slice(0, 8).map((e) => (
               <div key={e.symbol} className="flex items-center justify-between text-sm">
                 <span>{e.symbol}</span>
@@ -369,10 +423,10 @@ function ConcentrationPanel() {
                 </div>
               </div>
             ))}
-          </div>
+          </StaggeredList>
         )}
       </CardContent>
-    </Card>
+    </CardSpotlight>
   );
 }
 
@@ -386,6 +440,35 @@ function CorrelationPanel() {
     queryFn: () => riskApi.getCorrelations(),
   });
 
+  // Transform pairs into a symmetric heatmap matrix for @nivo/heatmap
+  const heatmapData = useMemo(() => {
+    if (!data || data.pairs.length === 0) return [];
+
+    // Collect unique symbols
+    const symbolSet = new Set<string>();
+    for (const p of data.pairs) {
+      symbolSet.add(p.symbol_a);
+      symbolSet.add(p.symbol_b);
+    }
+    const symbols = Array.from(symbolSet).sort();
+
+    // Build correlation lookup
+    const corrMap = new Map<string, number>();
+    for (const p of data.pairs) {
+      corrMap.set(`${p.symbol_a}:${p.symbol_b}`, p.correlation);
+      corrMap.set(`${p.symbol_b}:${p.symbol_a}`, p.correlation);
+    }
+
+    // Build nivo heatmap rows: { id: symbolA, data: [{ x: symbolB, y: corr }] }
+    return symbols.map((sym) => ({
+      id: sym.replace("NSE:", ""),
+      data: symbols.map((other) => ({
+        x: other.replace("NSE:", ""),
+        y: sym === other ? 1 : (corrMap.get(`${sym}:${other}`) ?? 0),
+      })),
+    }));
+  }, [data]);
+
   if (isLoading) {
     return (
       <Card>
@@ -398,7 +481,7 @@ function CorrelationPanel() {
   if (!data) return null;
 
   return (
-    <Card>
+    <CardSpotlight>
       <CardHeader className="pb-3">
         <CardTitle className="flex items-center gap-2 text-sm font-medium">
           <Activity className="h-4 w-4 text-profit" /> Correlations
@@ -409,8 +492,51 @@ function CorrelationPanel() {
           High correlation pairs:{" "}
           <span className="font-medium text-amber-400">{data.high_correlation_count}</span>
         </div>
-        {data.pairs.length > 0 && (
-          <div className="space-y-1.5">
+        {heatmapData.length > 0 ? (
+          <div style={{ height: Math.max(heatmapData.length * 36 + 40, 180) }}>
+            <ResponsiveHeatMap
+              data={heatmapData}
+              margin={{ top: 30, right: 10, bottom: 10, left: 70 }}
+              axisTop={{
+                tickSize: 0,
+                tickPadding: 5,
+                tickRotation: -45,
+              }}
+              axisLeft={{
+                tickSize: 0,
+                tickPadding: 5,
+              }}
+              colors={{
+                type: "diverging",
+                scheme: "red_yellow_green",
+                minValue: -1,
+                maxValue: 1,
+              }}
+              emptyColor="var(--color-surface-200)"
+              borderWidth={1}
+              borderColor="var(--color-border)"
+              labelTextColor={{ from: "color", modifiers: [["darker", 2.5]] }}
+              theme={{
+                text: { fill: "var(--color-muted-foreground)", fontSize: 10 },
+                axis: {
+                  ticks: { text: { fill: "var(--color-muted-foreground)", fontSize: 10 } },
+                },
+                tooltip: {
+                  container: {
+                    background: "var(--color-card)",
+                    border: "1px solid var(--color-border)",
+                    borderRadius: "8px",
+                    fontSize: 12,
+                    color: "var(--color-foreground)",
+                  },
+                },
+              }}
+              animate
+              motionConfig="gentle"
+            />
+          </div>
+        ) : (
+          <StaggeredList staggerMs={40}>
             {data.pairs.slice(0, 10).map((p, i) => (
               <div key={i} className="flex items-center justify-between text-sm">
                 <span>
@@ -428,10 +554,10 @@ function CorrelationPanel() {
                 </span>
               </div>
             ))}
-          </div>
+          </StaggeredList>
         )}
       </CardContent>
-    </Card>
+    </CardSpotlight>
   );
 }
 
@@ -442,9 +568,14 @@ function CorrelationPanel() {
 export default function RiskPage() {
   return (
     <div className="space-y-6">
-      <h1 className="flex items-center gap-2 text-2xl font-semibold">
+      <motion.h1
+        className="flex items-center gap-2 text-2xl font-semibold"
+        initial={{ opacity: 0, y: -8 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.3 }}
+      >
         <Shield className="h-6 w-6" /> Risk & Compliance
-      </h1>
+      </motion.h1>
 
       <KillSwitchBanner />
 

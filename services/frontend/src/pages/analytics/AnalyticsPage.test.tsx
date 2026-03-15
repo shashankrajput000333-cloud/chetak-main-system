@@ -1,8 +1,8 @@
 /**
- * Tests for AnalyticsPage.
+ * Tests for AnalyticsPage v3.0 — tabbed layout with animated tabs.
  */
 import { describe, it, expect } from "vitest";
-import { render, screen, waitFor } from "@/test/utils/render";
+import { render, screen, waitFor, fireEvent } from "@/test/utils/render";
 import AnalyticsPage from "./AnalyticsPage";
 
 describe("AnalyticsPage", () => {
@@ -10,6 +10,13 @@ describe("AnalyticsPage", () => {
     it("should render the page heading", () => {
       render(<AnalyticsPage />);
       expect(screen.getByText("Performance Analytics")).toBeInTheDocument();
+    });
+
+    it("should render animated tab buttons", () => {
+      render(<AnalyticsPage />);
+      expect(screen.getByText("Overview")).toBeInTheDocument();
+      expect(screen.getByText("Charts")).toBeInTheDocument();
+      expect(screen.getByText("Strategies")).toBeInTheDocument();
     });
   });
 
@@ -43,11 +50,11 @@ describe("AnalyticsPage", () => {
     });
   });
 
-  describe("P&L attribution", () => {
-    it("should display strategy P&L breakdown", async () => {
+  describe("P&L attribution (overview tab)", () => {
+    it("should display strategy P&L breakdown on overview tab", async () => {
       render(<AnalyticsPage />);
       await waitFor(() => {
-        expect(screen.getAllByText("P&L by Strategy").length).toBeGreaterThanOrEqual(1);
+        expect(screen.getByText("P&L Attribution by Strategy")).toBeInTheDocument();
       });
     });
 
@@ -61,7 +68,7 @@ describe("AnalyticsPage", () => {
     });
   });
 
-  describe("monthly heatmap", () => {
+  describe("monthly heatmap (overview tab)", () => {
     it("should display monthly returns heading", async () => {
       render(<AnalyticsPage />);
       await waitFor(() => {
@@ -74,6 +81,16 @@ describe("AnalyticsPage", () => {
       await waitFor(() => {
         expect(screen.getByText("+3.2%")).toBeInTheDocument();
         expect(screen.getByText("-0.8%")).toBeInTheDocument();
+      });
+    });
+  });
+
+  describe("strategies tab", () => {
+    it("should display strategy table when strategies tab is selected", async () => {
+      render(<AnalyticsPage />);
+      fireEvent.click(screen.getByText("Strategies"));
+      await waitFor(() => {
+        expect(screen.getByText("P&L by Strategy")).toBeInTheDocument();
       });
     });
   });

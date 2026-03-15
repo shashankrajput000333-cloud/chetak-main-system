@@ -1,8 +1,15 @@
 import { useState, useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { motion } from "motion/react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
+import { AuroraBackground } from "@/components/ui/aurora-background";
+import { TextGenerateEffect } from "@/components/ui/text-generate-effect";
+import { CardSpotlight } from "@/components/ui/card-spotlight";
+import { InfiniteMovingCards } from "@/components/ui/infinite-moving-cards";
+import { NumberTicker } from "@/components/ui/number-ticker";
+import { SparkChart } from "@/components/ui/spark-chart";
 import {
   TrendingUp,
   TrendingDown,
@@ -19,7 +26,6 @@ import { tradingApi, strategiesApi } from "@/lib/api";
 import api from "@/api/client";
 import type { Order, Position, Strategy } from "@/lib/types";
 import { PnlTicker } from "@/components/trading/pnl-ticker";
-import { SparkChart } from "@/components/ui/spark-chart";
 
 // ---------------------------------------------------------------------------
 // Static sparkline data (simulated intraday series for visual richness)
@@ -40,7 +46,7 @@ function SystemStatusDot({ active }: { active: boolean }) {
       <div
         className={cn(
           "h-3 w-3 rounded-full",
-          active ? "bg-destructive animate-pulse" : "bg-emerald-500",
+          active ? "bg-destructive animate-pulse" : "bg-emerald-500 status-dot-pulse",
         )}
       />
       <span className={cn("text-sm font-bold tracking-wide", active ? "text-destructive" : "text-emerald-500")}>
@@ -70,32 +76,35 @@ function ISTClock() {
 function KpiCard({
   title,
   value,
+  numericValue,
   icon: Icon,
   trend,
   loading,
   sparkData,
   sparkColor,
+  index = 0,
 }: {
   title: string;
   value: string;
+  numericValue?: number;
   icon: typeof TrendingUp;
   trend?: "up" | "down" | "neutral";
   loading?: boolean;
   sparkData?: number[];
   sparkColor?: "profit" | "loss" | "muted" | "auto";
+  index?: number;
 }) {
   if (loading) {
     return (
-      <Card className="bg-card">
-        <CardContent className="p-4">
+      <CardSpotlight className="bg-card">
+        <div className="p-4">
           <Skeleton className="h-4 w-20 mb-2" />
           <Skeleton className="h-6 w-28" />
-        </CardContent>
-      </Card>
+        </div>
+      </CardSpotlight>
     );
   }
 
-  // Subtle gradient overlay based on trend
   const gradientStyle: React.CSSProperties =
     trend === "up"
       ? { background: "linear-gradient(135deg, rgba(16,185,129,0.06) 0%, transparent 60%)" }
@@ -104,41 +113,58 @@ function KpiCard({
         : {};
 
   return (
-    <Card className="bg-card relative overflow-hidden">
-      <CardContent className="p-4" style={gradientStyle}>
-        <div className="flex items-center justify-between">
-          <span className="text-[11px] text-muted-foreground uppercase tracking-wider font-medium">{title}</span>
-          <Icon
-            className={cn(
-              "h-4 w-4",
-              trend === "up" && "text-profit",
-              trend === "down" && "text-loss",
-              (!trend || trend === "neutral") && "text-muted-foreground",
-            )}
-          />
-        </div>
-        <div className="flex items-end justify-between mt-1.5">
-          <div
-            className={cn(
-              "font-mono-price text-xl font-bold",
-              trend === "up" && "text-profit",
-              trend === "down" && "text-loss",
-            )}
-          >
-            {value}
-          </div>
-          {sparkData && sparkData.length > 0 && (
-            <SparkChart
-              data={sparkData}
-              color={sparkColor ?? "auto"}
-              width={64}
-              height={22}
-              type="area"
+    <motion.div
+      initial={{ opacity: 0, y: 12, scale: 0.96 }}
+      animate={{ opacity: 1, y: 0, scale: 1 }}
+      transition={{ duration: 0.3, delay: index * 0.06, ease: "easeOut" }}
+    >
+      <CardSpotlight>
+        <div className="p-4" style={gradientStyle}>
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] text-muted-foreground uppercase tracking-wider font-medium">{title}</span>
+            <Icon
+              className={cn(
+                "h-4 w-4",
+                trend === "up" && "text-profit",
+                trend === "down" && "text-loss",
+                (!trend || trend === "neutral") && "text-muted-foreground",
+              )}
             />
-          )}
+          </div>
+          <div className="flex items-end justify-between mt-1.5">
+            <div
+              className={cn(
+                "font-mono-price text-xl font-bold",
+                trend === "up" && "text-profit",
+                trend === "down" && "text-loss",
+              )}
+            >
+              {numericValue != null ? (
+                <NumberTicker
+                  value={numericValue}
+                  formatter={(v) => {
+                    if (title === "Max Drawdown") return `${v.toFixed(1)}%`;
+                    if (title === "Active Strategies") return value;
+                    return formatINR(v);
+                  }}
+                />
+              ) : (
+                value
+              )}
+            </div>
+            {sparkData && sparkData.length > 0 && (
+              <SparkChart
+                data={sparkData}
+                color={sparkColor ?? "auto"}
+                width={64}
+                height={22}
+                type="area"
+              />
+            )}
+          </div>
         </div>
-      </CardContent>
-    </Card>
+      </CardSpotlight>
+    </motion.div>
   );
 }
 
@@ -177,23 +203,30 @@ function StrategyStatusGrid({ strategies }: { strategies: Strategy[] }) {
           {strategies.length === 0 && (
             <p className="text-sm text-muted-foreground">No strategies loaded</p>
           )}
-          {strategies.map((s) => (
-            <Badge
+          {strategies.map((s, i) => (
+            <motion.div
               key={s.id}
-              variant="outline"
-              className={cn(
-                "gap-1.5 text-[11px] py-1 px-2.5 font-medium",
-                badgeColor(s),
-              )}
+              initial={{ opacity: 0, scale: 0.9 }}
+              animate={{ opacity: 1, scale: 1 }}
+              transition={{ duration: 0.2, delay: i * 0.03 }}
             >
-              <div
+              <Badge
+                variant="outline"
                 className={cn(
-                  "h-1.5 w-1.5 rounded-full shrink-0",
-                  dotColor(s),
+                  "gap-1.5 text-[11px] py-1 px-2.5 font-medium",
+                  badgeColor(s),
                 )}
-              />
-              {s.name}
-            </Badge>
+              >
+                <div
+                  className={cn(
+                    "h-1.5 w-1.5 rounded-full shrink-0",
+                    dotColor(s),
+                    s.enabled && s.status !== "halted" && "status-dot-pulse",
+                  )}
+                />
+                {s.name}
+              </Badge>
+            </motion.div>
           ))}
         </div>
       </CardContent>
@@ -201,48 +234,53 @@ function StrategyStatusGrid({ strategies }: { strategies: Strategy[] }) {
   );
 }
 
+function FillChip({ order }: { order: Order }) {
+  return (
+    <div className="flex items-center gap-2 rounded-lg border border-border/40 bg-card px-3 py-2 min-w-[160px]">
+      <Badge
+        variant="outline"
+        className={cn(
+          "text-[10px] px-1.5 py-0 font-bold",
+          order.side === "buy" ? "text-profit border-profit/30" : "text-loss border-loss/30",
+        )}
+      >
+        {order.side.toUpperCase()}
+      </Badge>
+      <span className="font-medium text-xs">{order.symbol}</span>
+      <span className="text-muted-foreground font-mono-price text-xs ml-auto">
+        {formatINR((order.price_paisa ?? order.price ?? 0) / 100)}
+      </span>
+    </div>
+  );
+}
+
 function RecentFills({ orders }: { orders: Order[] }) {
   const fills = orders
     .filter((o) => o.status === "filled")
-    .slice(0, 8);
+    .slice(0, 12);
+
+  if (fills.length === 0) {
+    return (
+      <Card>
+        <CardHeader className="pb-2 pt-4 px-4">
+          <CardTitle className="text-sm font-medium">Recent Fills</CardTitle>
+        </CardHeader>
+        <CardContent className="px-4 pb-4">
+          <p className="text-sm text-muted-foreground">No fills today</p>
+        </CardContent>
+      </Card>
+    );
+  }
 
   return (
-    <Card>
-      <CardHeader className="pb-2 pt-4 px-4">
-        <CardTitle className="text-sm font-medium">Recent Fills</CardTitle>
-      </CardHeader>
-      <CardContent className="px-4 pb-4">
-        {fills.length === 0 ? (
-          <p className="text-sm text-muted-foreground">No fills today</p>
-        ) : (
-          <div className="space-y-2">
-            {fills.map((o) => (
-              <div
-                key={o.id}
-                className="flex items-center justify-between text-xs border-b border-border/30 pb-1.5 last:border-0 last:pb-0"
-              >
-                <div className="flex items-center gap-2">
-                  <Badge
-                    variant="outline"
-                    className={cn(
-                      "text-[10px] px-1.5 py-0 font-bold",
-                      o.side === "buy" ? "text-profit border-profit/30" : "text-loss border-loss/30",
-                    )}
-                  >
-                    {o.side.toUpperCase()}
-                  </Badge>
-                  <span className="font-medium">{o.symbol}</span>
-                  <span className="text-muted-foreground font-mono-price">x{o.quantity}</span>
-                </div>
-                <span className="font-mono-price text-muted-foreground">
-                  {formatINR((o.price_paisa ?? o.price ?? 0) / 100)}
-                </span>
-              </div>
-            ))}
-          </div>
-        )}
-      </CardContent>
-    </Card>
+    <div className="space-y-2">
+      <h3 className="text-sm font-medium text-muted-foreground px-1">Recent Fills</h3>
+      <InfiniteMovingCards speed={35}>
+        {fills.map((o) => (
+          <FillChip key={o.id} order={o} />
+        ))}
+      </InfiniteMovingCards>
+    </div>
   );
 }
 
@@ -297,7 +335,7 @@ function ServiceStatusFooter({ killSwitchActive }: { killSwitchActive: boolean }
     >
       {["scout", "forge", "brain", "rider"].map((svc) => (
         <div key={svc} className="flex items-center gap-1.5">
-          <div className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+          <div className="h-1.5 w-1.5 rounded-full bg-emerald-500 status-dot-pulse" />
           <span className="font-medium">{svc}</span>
         </div>
       ))}
@@ -321,7 +359,6 @@ function ServiceStatusFooter({ killSwitchActive }: { killSwitchActive: boolean }
 // ---------------------------------------------------------------------------
 
 export default function DashboardPage() {
-  // Data queries
   const { data: summary, isLoading: summaryLoading } = useQuery<DashboardSummary>({
     queryKey: ["dashboard-summary"],
     queryFn: () => dashboardApi.getSummary(),
@@ -387,84 +424,106 @@ export default function DashboardPage() {
 
   return (
     <div className="space-y-3">
-      {/* -- Top Banner: Title + GO/NO-GO + P&L + IST Clock -- */}
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-4">
-          <h1 className="text-2xl font-bold tracking-tight">Command Center</h1>
-          <SystemStatusDot active={killSwitchActive} />
-        </div>
-        <div className="flex items-center gap-6">
-          <div className="text-right">
-            <div className="text-[11px] text-muted-foreground uppercase tracking-wider font-medium">Day P&L</div>
-            <div
-              className={cn(
-                "font-mono-price text-xl font-bold",
-                dayPnl >= 0 ? "text-profit" : "text-loss",
-              )}
-            >
-              {dayPnl >= 0 ? "+" : ""}
-              {formatINR(dayPnl)}
+      {/* -- Aurora Header: Title + GO/NO-GO + P&L + IST Clock -- */}
+      <AuroraBackground className="rounded-xl px-5 py-4">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-4">
+            <TextGenerateEffect
+              words="Command Center"
+              className="text-2xl font-bold tracking-tight"
+              delay={60}
+            />
+            <SystemStatusDot active={killSwitchActive} />
+          </div>
+          <div className="flex items-center gap-6">
+            <div className="text-right">
+              <div className="text-[11px] text-muted-foreground uppercase tracking-wider font-medium">Day P&L</div>
+              <div
+                className={cn(
+                  "font-mono-price text-xl font-bold",
+                  dayPnl >= 0 ? "text-profit" : "text-loss",
+                )}
+              >
+                {dayPnl >= 0 ? "+" : ""}
+                <NumberTicker
+                  value={dayPnl}
+                  formatter={(v) => formatINR(Math.abs(v))}
+                  stiffness={80}
+                  damping={25}
+                />
+              </div>
+            </div>
+            <div className="border-l border-border/50 pl-4">
+              <ISTClock />
             </div>
           </div>
-          <div className="border-l border-border/50 pl-4">
-            <ISTClock />
-          </div>
         </div>
-      </div>
+      </AuroraBackground>
 
       {/* -- E1: Floating P&L Ticker -- */}
       {tickerItems.length > 0 && <PnlTicker items={tickerItems} />}
 
-      {/* -- KPI Row: 5 Cards with sparklines -- */}
+      {/* -- KPI Row: 5 Cards with sparklines + spotlight hover -- */}
       <div className="grid grid-cols-2 gap-2.5 md:grid-cols-3 lg:grid-cols-5">
         <KpiCard
           title="Portfolio Value"
           value={formatINR(portfolioValue)}
+          numericValue={portfolioValue}
           icon={Wallet}
           loading={summaryLoading}
           sparkData={SPARK_PORTFOLIO}
           sparkColor="auto"
+          index={0}
         />
         <KpiCard
           title="Max Drawdown"
           value={`${maxDrawdown.toFixed(1)}%`}
+          numericValue={maxDrawdown}
           icon={TrendingDown}
           trend={maxDrawdown > 5 ? "down" : "neutral"}
           loading={summaryLoading}
           sparkData={SPARK_DRAWDOWN}
           sparkColor="loss"
+          index={1}
         />
         <KpiCard
           title="Active Strategies"
           value={`${enabledStrategies} / ${strategies.length}`}
           icon={Activity}
           loading={summaryLoading}
+          index={2}
         />
         <KpiCard
           title="Today's Orders"
           value={String(todaysOrders)}
+          numericValue={todaysOrders}
           icon={BarChart3}
           loading={summaryLoading}
           sparkData={SPARK_ORDERS}
           sparkColor="muted"
+          index={3}
         />
         <KpiCard
           title="Capital Deployed"
           value={formatINR(capitalDeployed)}
+          numericValue={capitalDeployed}
           icon={TrendingUp}
           loading={summaryLoading}
           sparkData={SPARK_CAPITAL}
           sparkColor="auto"
+          index={4}
         />
       </div>
 
       {/* -- Strategy Status (full-width badge grid) -- */}
       <StrategyStatusGrid strategies={strategies} />
 
-      {/* -- Main Grid: Regime + Fills side by side -- */}
+      {/* -- Recent Fills (scrolling strip) -- */}
+      <RecentFills orders={orders} />
+
+      {/* -- Main Grid: Regime + extras side by side -- */}
       <div className="grid gap-2.5 lg:grid-cols-2">
         <RegimeCard regime={regime} loading={regimeLoading} />
-        <RecentFills orders={orders} />
       </div>
 
       {/* -- Service Status Footer -- */}

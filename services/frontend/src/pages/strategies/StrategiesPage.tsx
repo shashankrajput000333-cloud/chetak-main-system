@@ -1,12 +1,16 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
+import { motion } from "motion/react";
 import { strategiesApi } from "@/lib/api";
 import type { Strategy } from "@/lib/types";
-import { Card, CardContent } from "@/components/ui/card";
+import { CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Activity, ChevronDown, ChevronRight } from "lucide-react";
+import { CardSpotlight } from "@/components/ui/card-spotlight";
+import { FocusCards } from "@/components/ui/focus-cards";
+import { StaggeredList } from "@/components/ui/staggered-list";
+import { Activity, ChevronRight } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { formatINR } from "@/lib/formatters";
 import { useStrategyNav } from "@/hooks/useStrategyNav";
@@ -115,12 +119,13 @@ function StrategyCard({
   const isEnabled = strategy.enabled;
   const status = strategy.status ?? (isEnabled ? "active" : "stopped");
   const pnl = (strategy.parameters as Record<string, unknown>)?.["pnl"] as number | undefined;
+  const winRate = (strategy.parameters as Record<string, unknown>)?.["win_rate"] as number | undefined;
+  const trades = (strategy.parameters as Record<string, unknown>)?.["trade_count"] as number | undefined;
 
   return (
-    <Card
+    <CardSpotlight
       className={cn(
         "cursor-pointer transition-all duration-200",
-        "hover:border-primary/30 hover:shadow-md hover:shadow-primary/5",
         selected && "ring-2 ring-primary bg-primary/5",
       )}
       onClick={onClick}
@@ -134,6 +139,7 @@ function StrategyCard({
               isEnabled
                 ? (statusDotColor[status] ?? statusDotColor.stopped)
                 : "bg-muted-foreground",
+              isEnabled && status !== "halted" && "status-dot-pulse",
             )}
           />
           <div className="min-w-0 flex-1">
@@ -170,8 +176,14 @@ function StrategyCard({
             {isEnabled ? "Enabled" : "Disabled"}
           </Badge>
         </div>
+
+        {/* Row 3: Hover-reveal extra data */}
+        <div className="opacity-0 group-hover:opacity-100 transition-opacity duration-200 text-[10px] text-muted-foreground flex gap-3">
+          {winRate != null && <span>WR: {(winRate * 100).toFixed(0)}%</span>}
+          {trades != null && <span>Trades: {trades}</span>}
+        </div>
       </CardContent>
-    </Card>
+    </CardSpotlight>
   );
 }
 
@@ -210,11 +222,12 @@ function StrategyGroup({
         className="flex items-center justify-between w-full mb-2.5 group"
       >
         <div className="flex items-center gap-2">
-          {open ? (
-            <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" />
-          ) : (
+          <motion.div
+            animate={{ rotate: open ? 90 : 0 }}
+            transition={{ duration: 0.15 }}
+          >
             <ChevronRight className="h-3.5 w-3.5 text-muted-foreground" />
-          )}
+          </motion.div>
           <h2 className="text-xs font-bold text-muted-foreground uppercase tracking-widest">
             {label}
           </h2>
@@ -235,9 +248,9 @@ function StrategyGroup({
         )}
       </button>
 
-      {/* Cards grid */}
+      {/* Cards grid with focus blur effect */}
       {open && (
-        <div className="grid grid-cols-2 gap-2.5 md:grid-cols-3 lg:grid-cols-4">
+        <FocusCards blurAmount={2}>
           {items.map((s) => (
             <StrategyCard
               key={s.id}
@@ -246,7 +259,7 @@ function StrategyGroup({
               onClick={() => onCardClick(s.id)}
             />
           ))}
-        </div>
+        </FocusCards>
       )}
     </div>
   );
@@ -276,7 +289,14 @@ export default function StrategiesPage() {
       {/* Header */}
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight">Strategy Monitor</h1>
+          <motion.h1
+            className="text-2xl font-bold tracking-tight"
+            initial={{ opacity: 0, y: -8 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.3 }}
+          >
+            Strategy Monitor
+          </motion.h1>
           <p className="text-sm text-muted-foreground mt-0.5">
             <span className="font-mono-price font-semibold">{strategies.length}</span> strategies
             {" \u00b7 "}
@@ -294,15 +314,15 @@ export default function StrategiesPage() {
         </div>
       ) : strategies.length === 0 ? (
         /* Empty state */
-        <Card>
+        <CardSpotlight>
           <CardContent className="flex flex-col items-center justify-center py-12">
             <Activity className="mb-3 h-10 w-10 text-muted-foreground opacity-40" />
             <p className="text-muted-foreground">No strategies loaded</p>
           </CardContent>
-        </Card>
+        </CardSpotlight>
       ) : (
-        /* Strategy groups */
-        <div className="space-y-6">
+        /* Strategy groups with staggered entrance */
+        <StaggeredList staggerMs={100} durationMs={300}>
           {groups.map((group) => (
             <StrategyGroup
               key={group.key}
@@ -312,7 +332,7 @@ export default function StrategiesPage() {
               onCardClick={(id) => navigate(`/strategies/${id}`)}
             />
           ))}
-        </div>
+        </StaggeredList>
       )}
     </div>
   );

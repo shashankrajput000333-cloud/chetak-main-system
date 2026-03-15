@@ -5,6 +5,8 @@ import { describe, it, expect, vi } from "vitest";
 import { render, screen, waitFor } from "@/test/utils/render";
 import SystemHealthPage from "./SystemHealthPage";
 
+// Need to wait for TextGenerateEffect animation start
+
 vi.mock("@/api/client", () => ({
   default: {
     get: vi.fn().mockResolvedValue({
@@ -32,9 +34,11 @@ vi.mock("@/api/client", () => ({
 
 describe("SystemHealthPage", () => {
   describe("rendering", () => {
-    it("should render the page heading", () => {
+    it("should render the page heading", async () => {
       render(<SystemHealthPage />);
-      expect(screen.getByText("System Health")).toBeInTheDocument();
+      await waitFor(() => {
+        expect(screen.getByText((_, el) => el?.tagName === "H1" && /System Health/.test(el.textContent ?? ""))).toBeInTheDocument();
+      });
     });
 
     it("should display infrastructure monitoring subtitle", () => {

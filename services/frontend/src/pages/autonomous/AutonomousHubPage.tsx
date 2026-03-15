@@ -1,7 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { motion } from "motion/react";
+import { CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
+import { CardSpotlight } from "@/components/ui/card-spotlight";
+import { StaggeredList } from "@/components/ui/staggered-list";
+import { NumberTicker } from "@/components/ui/number-ticker";
 import { cn } from "@/lib/utils";
 import { formatINR } from "@/lib/formatters";
 import api from "@/api/client";
@@ -62,17 +66,26 @@ export default function AutonomousHubPage() {
 
   return (
     <div className="space-y-4" data-testid="autonomous-hub-page">
-      <div>
+      <motion.div
+        initial={{ opacity: 0, y: -8 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.3 }}
+      >
         <h1 className="text-2xl font-semibold">Autonomous Hub</h1>
         <p className="text-sm text-muted-foreground">
           Self-learning pipeline overview and daily battle plan
         </p>
-      </div>
+      </motion.div>
 
       {/* Top row */}
       <div className="grid gap-4 md:grid-cols-3">
         {/* Training Pipeline */}
-        <Card>
+        <motion.div
+          initial={{ opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.3, delay: 0.06 }}
+        >
+        <CardSpotlight>
           <CardHeader className="pb-3">
             <CardTitle className="text-sm font-medium">Training Pipeline</CardTitle>
           </CardHeader>
@@ -105,10 +118,16 @@ export default function AutonomousHubPage() {
               </div>
             )}
           </CardContent>
-        </Card>
+        </CardSpotlight>
+        </motion.div>
 
         {/* Report Card */}
-        <Card>
+        <motion.div
+          initial={{ opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.3, delay: 0.12 }}
+        >
+        <CardSpotlight>
           <CardHeader className="pb-3">
             <CardTitle className="text-sm font-medium">Report Card</CardTitle>
           </CardHeader>
@@ -128,7 +147,7 @@ export default function AutonomousHubPage() {
                 <div>
                   <span className="text-xs text-muted-foreground">Total P&L</span>
                   <p className={cn("font-mono-price font-semibold", totalPnl >= 0 ? "text-profit" : "text-loss")}>
-                    {totalPnl >= 0 ? "+" : ""}{formatINR(totalPnl)}
+                    {totalPnl >= 0 ? "+" : ""}<NumberTicker value={totalPnl} formatter={(v) => formatINR(v)} />
                   </p>
                 </div>
                 <div>
@@ -140,10 +159,16 @@ export default function AutonomousHubPage() {
               </div>
             )}
           </CardContent>
-        </Card>
+        </CardSpotlight>
+        </motion.div>
 
         {/* Capital Guard + Regime */}
-        <Card>
+        <motion.div
+          initial={{ opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.3, delay: 0.18 }}
+        >
+        <CardSpotlight>
           <CardHeader className="pb-3">
             <CardTitle className="text-sm font-medium">Regime & Guard</CardTitle>
           </CardHeader>
@@ -167,11 +192,12 @@ export default function AutonomousHubPage() {
               </div>
             </div>
           </CardContent>
-        </Card>
+        </CardSpotlight>
+        </motion.div>
       </div>
 
       {/* Battle Plan Table */}
-      <Card>
+      <CardSpotlight>
         <CardHeader className="pb-3">
           <CardTitle className="text-sm font-medium">Today&apos;s Battle Plan</CardTitle>
         </CardHeader>
@@ -185,7 +211,7 @@ export default function AutonomousHubPage() {
           ) : allocations.length === 0 ? (
             <p className="text-sm text-muted-foreground">No battle plan generated yet (runs at 17:30 IST)</p>
           ) : (
-            <div className="space-y-1">
+            <StaggeredList staggerMs={50} durationMs={250}>
               {allocations.map((entry) => (
                 <div key={entry.strategy_id} className="flex items-center justify-between rounded px-2 py-1.5 text-sm hover:bg-muted/30">
                   <div className="flex items-center gap-3">
@@ -206,19 +232,19 @@ export default function AutonomousHubPage() {
                   </div>
                 </div>
               ))}
-            </div>
+            </StaggeredList>
           )}
         </CardContent>
-      </Card>
+      </CardSpotlight>
 
       {/* Strategy Performance from Report Card */}
       {strategies.length > 0 && (
-        <Card>
+        <CardSpotlight>
           <CardHeader className="pb-3">
             <CardTitle className="text-sm font-medium">Strategy Performance</CardTitle>
           </CardHeader>
           <CardContent>
-            <div className="space-y-1">
+            <StaggeredList staggerMs={40}>
               {strategies.slice(0, 15).map((s) => (
                 <div key={s.strategy_id} className="flex items-center justify-between rounded px-2 py-1.5 text-sm hover:bg-muted/30">
                   <span className="font-medium">{s.strategy_id}</span>
@@ -233,9 +259,9 @@ export default function AutonomousHubPage() {
                   </div>
                 </div>
               ))}
-            </div>
+            </StaggeredList>
           </CardContent>
-        </Card>
+        </CardSpotlight>
       )}
     </div>
   );

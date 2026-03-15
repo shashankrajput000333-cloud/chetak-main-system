@@ -1,9 +1,10 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { motion } from "motion/react";
 import {
   BrainCircuit, Activity, AlertTriangle, Gauge, TrendingUp, ArrowRight,
 } from "lucide-react";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
 import {
@@ -23,6 +24,10 @@ import {
 } from "@/components/ui/table";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
+import { CardSpotlight } from "@/components/ui/card-spotlight";
+import { Terminal } from "@/components/ui/terminal";
+import { StaggeredList } from "@/components/ui/staggered-list";
+import { RadialGauge } from "@/components/ui/radial-gauge";
 import { cn } from "@/lib/utils";
 import { strategiesApi } from "@/lib/api";
 import { mlApi } from "@/api/endpoints/ml";
@@ -49,7 +54,7 @@ function PipelineStatusCards({ status }: { status: MlPipelineStatus | null }) {
   return (
     <div className="grid gap-4 md:grid-cols-3">
       {/* Anomaly Detector */}
-      <Card>
+      <CardSpotlight>
         <CardHeader className="pb-2">
           <CardTitle className="flex items-center gap-2 text-sm font-medium">
             <AlertTriangle className="h-4 w-4" /> Anomaly Detector
@@ -73,13 +78,13 @@ function PipelineStatusCards({ status }: { status: MlPipelineStatus | null }) {
           </div>
           <div className="flex items-center justify-between text-sm">
             <span className="text-muted-foreground">Threshold</span>
-            <span className="font-mono text-xs tabular-nums">{ad.threshold.toFixed(1)}σ</span>
+            <span className="font-mono text-xs tabular-nums">{ad.threshold.toFixed(1)}\u03c3</span>
           </div>
         </CardContent>
-      </Card>
+      </CardSpotlight>
 
       {/* Drift Monitor */}
-      <Card>
+      <CardSpotlight>
         <CardHeader className="pb-2">
           <CardTitle className="flex items-center gap-2 text-sm font-medium">
             <Activity className="h-4 w-4" /> Drift Monitor
@@ -104,10 +109,10 @@ function PipelineStatusCards({ status }: { status: MlPipelineStatus | null }) {
             </p>
           )}
         </CardContent>
-      </Card>
+      </CardSpotlight>
 
       {/* Model Server */}
-      <Card>
+      <CardSpotlight>
         <CardHeader className="pb-2">
           <CardTitle className="flex items-center gap-2 text-sm font-medium">
             <BrainCircuit className="h-4 w-4" /> Model Server
@@ -145,7 +150,7 @@ function PipelineStatusCards({ status }: { status: MlPipelineStatus | null }) {
             </div>
           )}
         </CardContent>
-      </Card>
+      </CardSpotlight>
     </div>
   );
 }
@@ -165,29 +170,36 @@ function DriftBarChart({ features }: { features: DriftFeature[] }) {
 
   return (
     <div className="space-y-2">
-      {features.map((f) => {
-        const pct = (f.psi / maxPsi) * 100;
-        const color =
-          f.severity === "high" ? "bg-loss" :
-          f.severity === "warn" ? "bg-amber-400" :
-          "bg-profit";
-        return (
-          <div key={f.feature} className="flex items-center gap-3">
-            <span className="w-28 truncate text-sm">{f.feature}</span>
-            <div className="flex-1 h-4 rounded bg-muted/30">
-              <div className={cn("h-full rounded", color)} style={{ width: `${Math.max(pct, 2)}%` }} />
+      <StaggeredList staggerMs={40}>
+        {features.map((f) => {
+          const pct = (f.psi / maxPsi) * 100;
+          const color =
+            f.severity === "high" ? "bg-loss" :
+            f.severity === "warn" ? "bg-amber-400" :
+            "bg-profit";
+          return (
+            <div key={f.feature} className="flex items-center gap-3">
+              <span className="w-28 truncate text-sm">{f.feature}</span>
+              <div className="flex-1 h-4 rounded bg-muted/30">
+                <motion.div
+                  className={cn("h-full rounded", color)}
+                  initial={{ width: 0 }}
+                  animate={{ width: `${Math.max(pct, 2)}%` }}
+                  transition={{ duration: 0.4, ease: "easeOut" }}
+                />
+              </div>
+              <span className={cn(
+                "w-14 text-right font-mono text-xs tabular-nums",
+                f.severity === "high" ? "text-loss" :
+                f.severity === "warn" ? "text-amber-400" :
+                "text-muted-foreground",
+              )}>
+                {f.psi.toFixed(3)}
+              </span>
             </div>
-            <span className={cn(
-              "w-14 text-right font-mono text-xs tabular-nums",
-              f.severity === "high" ? "text-loss" :
-              f.severity === "warn" ? "text-amber-400" :
-              "text-muted-foreground",
-            )}>
-              {f.psi.toFixed(3)}
-            </span>
-          </div>
-        );
-      })}
+          );
+        })}
+      </StaggeredList>
       <div className="flex gap-4 pt-2 text-[10px] text-muted-foreground">
         <span className="flex items-center gap-1"><span className="inline-block h-2 w-2 rounded bg-profit" /> &lt;0.10 OK</span>
         <span className="flex items-center gap-1"><span className="inline-block h-2 w-2 rounded bg-amber-400" /> 0.10-0.25 Warn</span>
@@ -210,15 +222,15 @@ function ConfidenceWaterfall({ record }: { record: InferenceRecord | null }) {
 
   const steps = [
     { label: "Model Score", value: record.model_score },
-    { label: "× Anomaly", value: record.anomaly_penalty },
-    { label: "× Drift", value: record.drift_penalty },
-    { label: "× Regime", value: record.regime_penalty },
-    { label: "× Correlation", value: record.correlation_penalty },
+    { label: "\u00d7 Anomaly", value: record.anomaly_penalty },
+    { label: "\u00d7 Drift", value: record.drift_penalty },
+    { label: "\u00d7 Regime", value: record.regime_penalty },
+    { label: "\u00d7 Correlation", value: record.correlation_penalty },
     { label: "= Final", value: record.final_confidence },
   ];
 
   return (
-    <div className="space-y-2">
+    <StaggeredList staggerMs={50}>
       {steps.map((step, i) => {
         const isLast = i === steps.length - 1;
         const pct = Math.abs(step.value) * 100;
@@ -226,9 +238,11 @@ function ConfidenceWaterfall({ record }: { record: InferenceRecord | null }) {
           <div key={step.label} className="flex items-center gap-3">
             <span className={cn("w-28 text-sm", isLast && "font-medium")}>{step.label}</span>
             <div className="flex-1 h-4 rounded bg-muted/30">
-              <div
+              <motion.div
                 className={cn("h-full rounded", isLast ? "bg-primary" : step.value < 0.8 ? "bg-amber-400" : "bg-profit/60")}
-                style={{ width: `${Math.max(pct, 2)}%` }}
+                initial={{ width: 0 }}
+                animate={{ width: `${Math.max(pct, 2)}%` }}
+                transition={{ duration: 0.4, ease: "easeOut" }}
               />
             </div>
             <span className={cn("w-12 text-right font-mono text-xs tabular-nums", isLast && "font-medium")}>
@@ -237,33 +251,27 @@ function ConfidenceWaterfall({ record }: { record: InferenceRecord | null }) {
           </div>
         );
       })}
-    </div>
+    </StaggeredList>
   );
 }
 
 // ─── Penalty Gauge ──────────────────────────────────────────
 
-function PenaltyGauge({ penalty }: { penalty: number }) {
-  const pct = penalty * 100;
+function PenaltyGaugePanel({ penalty }: { penalty: number }) {
   return (
-    <div className="flex flex-col items-center py-4">
-      <div className="relative h-28 w-28">
-        <svg viewBox="0 0 100 100" className="h-full w-full -rotate-90">
-          <circle cx="50" cy="50" r="40" fill="none" stroke="var(--color-muted)" strokeWidth="8" />
-          <circle
-            cx="50" cy="50" r="40" fill="none"
-            stroke={pct >= 80 ? "var(--color-profit)" : pct >= 50 ? "var(--color-primary)" : "var(--color-loss)"}
-            strokeWidth="8"
-            strokeDasharray={`${pct * 2.51} 251`}
-            strokeLinecap="round"
-          />
-        </svg>
-        <div className="absolute inset-0 flex flex-col items-center justify-center">
-          <span className="text-2xl font-bold font-mono tabular-nums">{pct.toFixed(0)}%</span>
-        </div>
-      </div>
-      <span className="mt-2 text-sm text-muted-foreground">Combined Penalty</span>
-    </div>
+    <RadialGauge
+      value={penalty * 100}
+      max={100}
+      label="Combined Penalty"
+      unit="%"
+      size={130}
+      strokeWidth={10}
+      zones={[
+        { upTo: 0.5, color: "var(--color-loss)" },
+        { upTo: 0.8, color: "var(--color-primary)" },
+        { upTo: 1.0, color: "var(--color-profit)" },
+      ]}
+    />
   );
 }
 
@@ -362,12 +370,22 @@ export default function MlDashboardPage() {
   const inferences = inferenceRes?.data?.records ?? [];
   const overallPenalty = driftRes?.data?.overall_penalty ?? status?.adaptive_sizer?.current_penalty ?? 1.0;
 
+  // Build training log lines from inference data for terminal display
+  const terminalLines = inferences.slice(0, 20).map((r) =>
+    `[${new Date(r.timestamp).toLocaleTimeString("en-IN")}] ${r.symbol} | score=${r.model_score.toFixed(2)} penalty=${r.final_confidence.toFixed(2)} → ${r.signal} x${r.quantity}`
+  );
+
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between">
-        <h1 className="flex items-center gap-2 text-2xl font-semibold">
+        <motion.h1
+          className="flex items-center gap-2 text-2xl font-semibold"
+          initial={{ opacity: 0, y: -8 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.3 }}
+        >
           <BrainCircuit className="h-6 w-6" /> ML Dashboard
-        </h1>
+        </motion.h1>
         <div className="flex items-center gap-2">
           <Label className="text-sm text-muted-foreground">Strategy:</Label>
           <Select value={selectedStrategy} onValueChange={setSelectedStrategy}>
@@ -396,7 +414,7 @@ export default function MlDashboardPage() {
 
       {/* Drift + Penalty Gauge */}
       <div className="grid gap-6 lg:grid-cols-3">
-        <Card className="lg:col-span-2">
+        <CardSpotlight className="lg:col-span-2">
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-sm font-medium">
               <Activity className="h-4 w-4" /> Feature Drift (PSI)
@@ -405,39 +423,51 @@ export default function MlDashboardPage() {
           <CardContent>
             <DriftBarChart features={driftFeatures} />
           </CardContent>
-        </Card>
+        </CardSpotlight>
 
-        <Card>
+        <CardSpotlight>
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-sm font-medium">
               <Gauge className="h-4 w-4" /> Penalty Gauge
             </CardTitle>
           </CardHeader>
-          <CardContent>
-            <PenaltyGauge penalty={overallPenalty} />
+          <CardContent className="flex items-center justify-center">
+            <PenaltyGaugePanel penalty={overallPenalty} />
           </CardContent>
-        </Card>
+        </CardSpotlight>
       </div>
 
-      {/* Confidence Waterfall */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2 text-sm font-medium">
-            <TrendingUp className="h-4 w-4" /> Confidence Waterfall
-            {selectedRecord && (
-              <span className="ml-2 text-xs text-muted-foreground">
-                {selectedRecord.symbol} @ {new Date(selectedRecord.timestamp).toLocaleTimeString("en-IN")}
-              </span>
-            )}
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          <ConfidenceWaterfall record={selectedRecord ?? inferences[0] ?? null} />
-        </CardContent>
-      </Card>
+      {/* Terminal + Confidence Waterfall side by side */}
+      <div className="grid gap-6 lg:grid-cols-2">
+        {/* Training/Inference Terminal */}
+        <div>
+          <Terminal
+            lines={terminalLines}
+            title="Inference Log"
+            maxHeight={220}
+          />
+        </div>
 
-      {/* Inference Log */}
-      <Card>
+        {/* Confidence Waterfall */}
+        <CardSpotlight>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2 text-sm font-medium">
+              <TrendingUp className="h-4 w-4" /> Confidence Waterfall
+              {selectedRecord && (
+                <span className="ml-2 text-xs text-muted-foreground">
+                  {selectedRecord.symbol} @ {new Date(selectedRecord.timestamp).toLocaleTimeString("en-IN")}
+                </span>
+              )}
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <ConfidenceWaterfall record={selectedRecord ?? inferences[0] ?? null} />
+          </CardContent>
+        </CardSpotlight>
+      </div>
+
+      {/* Inference Log Table */}
+      <CardSpotlight>
         <CardHeader>
           <CardTitle className="flex items-center gap-2 text-sm font-medium">
             <ArrowRight className="h-4 w-4" /> Recent Inferences
@@ -449,7 +479,7 @@ export default function MlDashboardPage() {
         <CardContent>
           <InferenceTable records={inferences} onSelect={setSelectedRecord} />
         </CardContent>
-      </Card>
+      </CardSpotlight>
     </div>
   );
 }

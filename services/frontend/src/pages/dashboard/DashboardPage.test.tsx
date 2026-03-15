@@ -67,9 +67,11 @@ describe("Command Center v3.0", () => {
   });
 
   describe("mission control layout", () => {
-    it("should render the Command Center heading", () => {
+    it("should render the Command Center heading", async () => {
       render(<DashboardPage />);
-      expect(screen.getByText("Command Center")).toBeInTheDocument();
+      await waitFor(() => {
+        expect(screen.getByText((_, el) => el?.tagName === "H1" && /Command Center/.test(el.textContent ?? ""))).toBeInTheDocument();
+      });
     });
 
     it("should display system GO/NO-GO status dot", async () => {

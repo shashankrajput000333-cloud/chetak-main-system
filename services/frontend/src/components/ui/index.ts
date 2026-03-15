@@ -45,6 +45,28 @@ export type { ToastProps, ToastVariant } from "./Toast";
 export { default as Sidebar } from "./Sidebar";
 export type { SidebarProps, SidebarItem } from "./Sidebar";
 
+// ──────────────────────────────────────────────────────────────
+// Atmospheric / Aceternity-style components (v3.0 visual polish)
+// ──────────────────────────────────────────────────────────────
+export { AuroraBackground } from "./aurora-background";
+export { Spotlight } from "./spotlight";
+export { MovingBorder } from "./moving-border";
+export { CardSpotlight } from "./card-spotlight";
+export { FocusCards } from "./focus-cards";
+export { BentoGrid, BentoGridItem } from "./bento-grid";
+export { FloatingDock } from "./floating-dock";
+export { TextGenerateEffect } from "./text-generate-effect";
+export { AnimatedTabs } from "./animated-tabs";
+export { Terminal } from "./terminal";
+export { InfiniteMovingCards } from "./infinite-moving-cards";
+export { StatsCard, StatsSection } from "./stats-sections";
+export { RadialGauge } from "./radial-gauge";
+export { GlassmorphismOverlay } from "./glassmorphism-overlay";
+export { StaggeredList } from "./staggered-list";
+export { NumberTicker } from "./number-ticker";
+export { AnimatedList } from "./animated-list";
+export { SparkChart } from "./spark-chart";
+
 // Feedback components
 export { default as ErrorBoundary } from "../feedback/ErrorBoundary";
 export { default as LoadingSpinner } from "../feedback/LoadingSpinner";

@@ -1,7 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
+import { motion } from "motion/react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
+import { CardSpotlight } from "@/components/ui/card-spotlight";
+import { TextGenerateEffect } from "@/components/ui/text-generate-effect";
 import { cn } from "@/lib/utils";
 import api from "@/api/client";
 
@@ -67,24 +70,44 @@ export default function SystemHealthPage() {
 
   const celeryWorkers = health?.celery?.workers ?? 0;
 
+  const statusText = allHealthy
+    ? "ALL SYSTEMS HEALTHY"
+    : `${totalCount - healthyCount} SERVICES DOWN`;
+
   return (
     <div className="space-y-4">
       {/* Header */}
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-2xl font-semibold">System Health</h1>
-          <p className="text-sm text-muted-foreground">
+          <TextGenerateEffect
+            words="System Health"
+            className="text-2xl font-semibold"
+            as="h1"
+            delay={70}
+          />
+          <p className="text-sm text-muted-foreground mt-1">
             Infrastructure Monitoring
           </p>
         </div>
-        <Badge
-          variant={allHealthy ? "default" : "destructive"}
-          className="text-sm px-3 py-1"
-        >
-          {allHealthy
-            ? `${healthyCount}/${totalCount} HEALTHY`
-            : `${totalCount - healthyCount} DOWN`}
-        </Badge>
+        <div className="flex items-center gap-3">
+          <TextGenerateEffect
+            words={statusText}
+            className={cn(
+              "text-sm font-bold tracking-wide",
+              allHealthy ? "text-profit" : "text-loss",
+            )}
+            as="span"
+            delay={50}
+          />
+          <Badge
+            variant={allHealthy ? "default" : "destructive"}
+            className="text-sm px-3 py-1"
+          >
+            {allHealthy
+              ? `${healthyCount}/${totalCount} HEALTHY`
+              : `${totalCount - healthyCount} DOWN`}
+          </Badge>
+        </div>
       </div>
 
       {/* Container Status Grid */}
@@ -101,31 +124,37 @@ export default function SystemHealthPage() {
             </div>
           ) : (
             <div className="grid grid-cols-3 gap-3 md:grid-cols-5">
-              {containers.map((svc) => {
+              {containers.map((svc, i) => {
                 const isHealthy = svc.status === "healthy";
                 return (
-                  <div
+                  <motion.div
                     key={svc.codename}
-                    className={cn(
-                      "flex flex-col items-center gap-1 rounded-lg border p-3",
-                      isHealthy
-                        ? "border-profit/20 bg-profit/5"
-                        : "border-loss/20 bg-loss/5",
-                    )}
+                    initial={{ opacity: 0, scale: 0.95 }}
+                    animate={{ opacity: 1, scale: 1 }}
+                    transition={{ duration: 0.2, delay: i * 0.04 }}
                   >
-                    <div
+                    <CardSpotlight
                       className={cn(
-                        "h-2.5 w-2.5 rounded-full",
-                        isHealthy ? "bg-emerald-500" : "bg-destructive",
+                        "flex flex-col items-center gap-1 p-3",
+                        isHealthy
+                          ? "border-profit/20 bg-profit/5"
+                          : "border-loss/20 bg-loss/5",
                       )}
-                    />
-                    <span className="text-xs font-medium">{svc.codename}</span>
-                    {svc.port != null && svc.port > 0 && (
-                      <span className="text-[10px] text-muted-foreground">
-                        :{svc.port}
-                      </span>
-                    )}
-                  </div>
+                    >
+                      <div
+                        className={cn(
+                          "h-2.5 w-2.5 rounded-full",
+                          isHealthy ? "bg-emerald-500 status-dot-pulse" : "bg-destructive animate-pulse",
+                        )}
+                      />
+                      <span className="text-xs font-medium">{svc.codename}</span>
+                      {svc.port != null && svc.port > 0 && (
+                        <span className="text-[10px] text-muted-foreground">
+                          :{svc.port}
+                        </span>
+                      )}
+                    </CardSpotlight>
+                  </motion.div>
                 );
               })}
             </div>
@@ -136,8 +165,8 @@ export default function SystemHealthPage() {
       {/* Infrastructure Metrics */}
       <div className="grid gap-4 md:grid-cols-4">
         {/* Kafka */}
-        <Card>
-          <CardContent className="p-4">
+        <CardSpotlight>
+          <div className="p-4">
             <p className="text-xs text-muted-foreground">Kafka Lag</p>
             <p className="mt-1 font-mono-price text-lg font-semibold">
               {health ? kafkaLag : "\u2014"}
@@ -153,12 +182,12 @@ export default function SystemHealthPage() {
             >
               {kafkaConnected ? "connected" : "unknown"}
             </Badge>
-          </CardContent>
-        </Card>
+          </div>
+        </CardSpotlight>
 
         {/* DB Pool */}
-        <Card>
-          <CardContent className="p-4">
+        <CardSpotlight>
+          <div className="p-4">
             <p className="text-xs text-muted-foreground">DB Pool</p>
             <p className="mt-1 font-mono-price text-lg font-semibold">
               {health ? `${dbActive}/${dbPoolSize} active` : "\u2014"}
@@ -174,12 +203,12 @@ export default function SystemHealthPage() {
             >
               {dbConnected ? "connected" : "disconnected"}
             </Badge>
-          </CardContent>
-        </Card>
+          </div>
+        </CardSpotlight>
 
         {/* Redis */}
-        <Card>
-          <CardContent className="p-4">
+        <CardSpotlight>
+          <div className="p-4">
             <p className="text-xs text-muted-foreground">Redis</p>
             <p className="mt-1 font-mono-price text-lg font-semibold">
               {health ? `${redisMemMb.toFixed(1)} MB` : "\u2014"}
@@ -195,18 +224,18 @@ export default function SystemHealthPage() {
             >
               {redisConnected ? "connected" : "disconnected"}
             </Badge>
-          </CardContent>
-        </Card>
+          </div>
+        </CardSpotlight>
 
         {/* Celery Workers */}
-        <Card>
-          <CardContent className="p-4">
+        <CardSpotlight>
+          <div className="p-4">
             <p className="text-xs text-muted-foreground">Celery Workers</p>
             <p className="mt-1 font-mono-price text-lg font-semibold">
               {health ? `${celeryWorkers} workers` : "\u2014"}
             </p>
-          </CardContent>
-        </Card>
+          </div>
+        </CardSpotlight>
       </div>
     </div>
   );
