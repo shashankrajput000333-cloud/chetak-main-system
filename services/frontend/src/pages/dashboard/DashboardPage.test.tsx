@@ -1,14 +1,27 @@
 /**
- * Tests for Command Center (DashboardPage) v3.0.
+ * Tests for Command Center (DashboardPage) v3.1 — widget grid layout.
  */
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, waitFor } from "@/test/utils/render";
 import DashboardPage from "./DashboardPage";
 import {
-  setMockOrders,
   setMockPositions,
-  setMockStrategies,
 } from "@/test/mocks/handlers";
+
+// Mock react-grid-layout v2 (renders children directly without measuring DOM)
+vi.mock("react-grid-layout", () => {
+  const { createRef } = require("react");
+  const ResponsiveGridLayout = ({ children }: { children: React.ReactNode }) => (
+    <div data-testid="grid-layout">{children}</div>
+  );
+  const useContainerWidth = () => ({
+    width: 1200,
+    containerRef: createRef(),
+    mounted: true,
+    measureWidth: () => {},
+  });
+  return { ResponsiveGridLayout, Responsive: ResponsiveGridLayout, useContainerWidth, default: ResponsiveGridLayout };
+});
 
 // Mock the dashboard API endpoint
 vi.mock("@/api/endpoints/dashboard", () => ({
@@ -35,34 +48,44 @@ vi.mock("@/api/endpoints/dashboard", () => ({
   },
 }));
 
-// Mock risk API
-vi.mock("@/api/endpoints/risk", () => ({
-  riskApi: {
-    getRegime: vi.fn().mockResolvedValue({
-      regime: "TRENDING",
-      confidence: 0.82,
-    }),
-  },
-}));
-
 // Mock API client
 vi.mock("@/api/client", () => ({
   default: {
-    get: vi.fn().mockResolvedValue({ data: { active: false } }),
+    get: vi.fn().mockResolvedValue({ data: { is_active: false } }),
   },
 }));
 
-describe("Command Center v3.0", () => {
+// Mock widget registry to avoid lazy-loading issues in tests
+vi.mock("./widget-registry", () => {
+  const { createElement } = require("react");
+  const makeWidget = (name: string) => ({
+    id: name,
+    title: name,
+    icon: () => null,
+    category: "overview",
+    defaultSize: { w: 6, h: 4 },
+    minSize: { w: 4, h: 3 },
+    supportsLinking: false,
+    component: () => createElement("div", { "data-testid": `widget-${name}` }, name),
+  });
+
+  return {
+    widgetRegistry: new Map(
+      ["market-overview", "session-timer", "equity", "strategies", "pnl", "risk", "activity", "chart", "watchlist", "positions", "orders"]
+        .map((id) => [id, makeWidget(id)]),
+    ),
+  };
+});
+
+// Mock workspace selector
+vi.mock("./components/workspace-selector", () => ({
+  WorkspaceSelector: () => <div data-testid="workspace-selector">Workspaces</div>,
+}));
+
+describe("Command Center v3.1 — Widget Grid", () => {
   beforeEach(() => {
-    setMockOrders([
-      { id: "ORD-001", symbol: "RELIANCE", side: "buy", quantity: 100, price_paisa: 285000, status: "filled", order_type: "market", created_at: "2026-02-26T10:00:00Z" },
-      { id: "ORD-002", symbol: "TCS", side: "sell", quantity: 50, price_paisa: 342000, status: "pending", order_type: "limit", created_at: "2026-02-26T10:30:00Z" },
-    ]);
     setMockPositions([
       { symbol: "RELIANCE", quantity: 100, avg_price_paisa: 284000, current_price_paisa: 285000, unrealized_pnl_paisa: 100000, side: "long" },
-    ]);
-    setMockStrategies([
-      { id: "strat-001", name: "EMA Crossover", description: "Simple EMA crossover", type: "momentum", status: "active", parameters: { fast_period: 9, slow_period: 21 }, created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z" },
     ]);
   });
 
@@ -87,65 +110,43 @@ describe("Command Center v3.0", () => {
         expect(screen.getByTestId("ist-clock")).toBeInTheDocument();
       });
     });
-  });
 
-  describe("KPI row", () => {
-    it("should display portfolio value card", async () => {
+    it("should display workspace selector", async () => {
       render(<DashboardPage />);
       await waitFor(() => {
-        expect(screen.getByText("Portfolio Value")).toBeInTheDocument();
-      });
-    });
-
-    it("should display max drawdown card", async () => {
-      render(<DashboardPage />);
-      await waitFor(() => {
-        expect(screen.getByText("Max Drawdown")).toBeInTheDocument();
-      });
-    });
-
-    it("should display active strategies count", async () => {
-      render(<DashboardPage />);
-      await waitFor(() => {
-        expect(screen.getByText("Active Strategies")).toBeInTheDocument();
-      });
-    });
-
-    it("should display capital deployed", async () => {
-      render(<DashboardPage />);
-      await waitFor(() => {
-        expect(screen.getByText("Capital Deployed")).toBeInTheDocument();
+        expect(screen.getByTestId("workspace-selector")).toBeInTheDocument();
       });
     });
   });
 
-  describe("strategy status grid", () => {
-    it("should render strategy status section", async () => {
+  describe("widget grid", () => {
+    it("should render the grid layout container", async () => {
       render(<DashboardPage />);
       await waitFor(() => {
-        expect(screen.getByText("Strategy Status")).toBeInTheDocument();
+        expect(screen.getByTestId("grid-layout")).toBeInTheDocument();
       });
     });
 
-    it("should display strategy names from API", async () => {
+    it("should render widgets from the default layout", async () => {
       render(<DashboardPage />);
       await waitFor(() => {
-        expect(screen.getByText("EMA Crossover")).toBeInTheDocument();
+        expect(screen.getByTestId("widget-pnl")).toBeInTheDocument();
+        expect(screen.getByTestId("widget-risk")).toBeInTheDocument();
+        expect(screen.getByTestId("widget-activity")).toBeInTheDocument();
       });
     });
-  });
 
-  describe("market regime", () => {
-    it("should display market regime section", async () => {
+    it("should render market overview and session timer widgets", async () => {
       render(<DashboardPage />);
       await waitFor(() => {
-        expect(screen.getByText("Market Regime")).toBeInTheDocument();
+        expect(screen.getByTestId("widget-market-overview")).toBeInTheDocument();
+        expect(screen.getByTestId("widget-session-timer")).toBeInTheDocument();
       });
     });
   });
 
   describe("system footer", () => {
-    it("should display service status dots", async () => {
+    it("should display service status bar", async () => {
       render(<DashboardPage />);
       await waitFor(() => {
         expect(screen.getByTestId("service-status")).toBeInTheDocument();
@@ -169,15 +170,6 @@ describe("Command Center v3.0", () => {
       render(<DashboardPage />);
       expect(screen.queryByText("Add Widget")).not.toBeInTheDocument();
       expect(screen.queryByText("Reset Layout")).not.toBeInTheDocument();
-    });
-  });
-
-  describe("recent fills", () => {
-    it("should display recent fills section", async () => {
-      render(<DashboardPage />);
-      await waitFor(() => {
-        expect(screen.getByText("Recent Fills")).toBeInTheDocument();
-      });
     });
   });
 });

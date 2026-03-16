@@ -1,7 +1,11 @@
 /**
  * Market Overview Strip — horizontal row of index mini-cards.
- * Shows NIFTY 50, BANKNIFTY, NIFTY IT, INDIA VIX with sparklines.
+ * Shows NIFTY 50, BANKNIFTY, NIFTY IT, INDIA VIX with live sparklines.
+ *
+ * Tracks session-open price per symbol (first tick seen) and accumulates
+ * last 20 LTP values for real sparklines.
  */
+import { useRef } from "react";
 import { Card } from "@/components/ui/card";
 import { SparkChart } from "@/components/ui/spark-chart";
 import { useMarketData } from "@/hooks/useMarketData";
@@ -14,11 +18,13 @@ const INDICES = [
   { symbol: "INDIAVIX", label: "INDIA VIX" },
 ];
 
-/** Generate synthetic sparkline data for demo (replaced by real data when ticks arrive) */
+const MAX_SPARK_POINTS = 20;
+
+/** Generate synthetic sparkline data for demo (before real ticks arrive) */
 function syntheticSparkline(base: number): number[] {
   const points: number[] = [];
   let v = base;
-  for (let i = 0; i < 20; i++) {
+  for (let i = 0; i < MAX_SPARK_POINTS; i++) {
     v += (Math.random() - 0.48) * base * 0.002;
     points.push(v);
   }
@@ -29,19 +35,41 @@ export function MarketOverview() {
   const symbols = INDICES.map((i) => i.symbol);
   const { ticks } = useMarketData(symbols);
 
+  // Track session-open price (first tick seen) and sparkline history per symbol
+  const sessionOpenRef = useRef<Map<string, number>>(new Map());
+  const sparkHistoryRef = useRef<Map<string, number[]>>(new Map());
+
   return (
     <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
       {INDICES.map(({ symbol, label }) => {
         const tick = ticks[symbol];
         const ltp = tick?.ltp ?? 0;
-        // TickData doesn't carry change/changePct yet — use 0 until feed provides it
-        const changePct = 0;
-        const isUp = ltp > 0;
 
-        // Use real recent values if available, otherwise synthetic
-        const sparkData = ltp > 0
-          ? syntheticSparkline(ltp)
-          : syntheticSparkline(20000);
+        // Record first-seen price as session open
+        if (ltp > 0 && !sessionOpenRef.current.has(symbol)) {
+          sessionOpenRef.current.set(symbol, ltp);
+        }
+
+        // Accumulate sparkline history
+        if (ltp > 0) {
+          const history = sparkHistoryRef.current.get(symbol) ?? [];
+          if (history.length === 0 || history[history.length - 1] !== ltp) {
+            const updated = [...history, ltp].slice(-MAX_SPARK_POINTS);
+            sparkHistoryRef.current.set(symbol, updated);
+          }
+        }
+
+        const openPrice = sessionOpenRef.current.get(symbol);
+        const changePct = openPrice && openPrice > 0
+          ? ((ltp - openPrice) / openPrice) * 100
+          : 0;
+        const isUp = changePct >= 0;
+
+        // Use real accumulated history when available, otherwise synthetic
+        const realHistory = sparkHistoryRef.current.get(symbol);
+        const sparkData = realHistory && realHistory.length >= 2
+          ? realHistory
+          : syntheticSparkline(ltp > 0 ? ltp : 20000);
 
         return (
           <Card
@@ -53,7 +81,7 @@ export function MarketOverview() {
                 {label}
               </p>
               <p className="font-mono text-sm font-semibold tabular-nums text-foreground">
-                {ltp > 0 ? ltp.toLocaleString("en-IN") : "—"}
+                {ltp > 0 ? ltp.toLocaleString("en-IN") : "\u2014"}
               </p>
               <p
                 className={cn(

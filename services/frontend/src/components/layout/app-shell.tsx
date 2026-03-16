@@ -9,6 +9,8 @@ import { KillSwitchBanner } from "@/components/trading/kill-switch-banner";
 import ErrorBoundary from "@/components/feedback/ErrorBoundary";
 import { Toaster } from "@/components/ui/sonner";
 import { useUIStore } from "@/stores/uiStore";
+import { useWebSocket } from "@/hooks/useWebSocket";
+import { wsClient } from "@/api/websocket";
 import api from "@/api/client";
 
 const KILL_SWITCH_POLL_MS = 3000;
@@ -25,6 +27,17 @@ export default function AppShell() {
   const density = useUIStore((s) => s.density);
   const colorBlind = useUIStore((s) => s.colorBlind);
   const reducedMotion = useUIStore((s) => s.reducedMotion);
+
+  // Global WebSocket connection — initializes on auth, subscribes to core channels
+  const { isConnected } = useWebSocket();
+
+  useEffect(() => {
+    if (isConnected) {
+      wsClient.subscribe("orders");
+      wsClient.subscribe("positions");
+      wsClient.subscribe("strategy_status");
+    }
+  }, [isConnected]);
 
   // Ctrl+K keyboard shortcut
   useEffect(() => {

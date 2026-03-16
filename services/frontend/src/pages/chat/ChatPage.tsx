@@ -25,6 +25,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import PinChallenge from "@/components/forms/PinChallenge";
 import {
   Tooltip,
   TooltipContent,
@@ -575,6 +576,8 @@ export default function ChatPage() {
   const [provider, setProvider] = useState<AIProvider>(() => {
     return (localStorage.getItem("chetak-ai-provider") as AIProvider) || "claude";
   });
+  const [pinDialogOpen, setPinDialogOpen] = useState(false);
+  const [pendingToolId, setPendingToolId] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -658,11 +661,17 @@ export default function ChatPage() {
     inputRef.current?.focus();
   };
 
-  const handleConfirmTool = useCallback(async (toolId: string) => {
+  const handleConfirmTool = useCallback((toolId: string) => {
     if (!conversationId) return;
-    // TODO: Open PIN challenge dialog first for T2/T3
-    const pin = prompt("Enter trading PIN:");
-    if (!pin) return;
+    setPendingToolId(toolId);
+    setPinDialogOpen(true);
+  }, [conversationId]);
+
+  const handlePinSubmit = useCallback(async (pin: string) => {
+    setPinDialogOpen(false);
+    const toolId = pendingToolId;
+    setPendingToolId(null);
+    if (!conversationId || !toolId) return;
 
     try {
       await chatApi.confirmTool(conversationId, toolId, pin);
@@ -700,7 +709,7 @@ export default function ChatPage() {
         },
       ]);
     }
-  }, [conversationId]);
+  }, [conversationId, pendingToolId]);
 
   const handleRejectTool = useCallback(async (toolId: string) => {
     if (conversationId) {
@@ -873,6 +882,14 @@ export default function ChatPage() {
           AI responses may be inaccurate. All trading actions require explicit confirmation. Kill switch overrides AI.
         </p>
       </div>
+
+      {/* PIN Challenge Dialog for T2/T3 tool confirmations */}
+      <PinChallenge
+        open={pinDialogOpen}
+        onClose={() => { setPinDialogOpen(false); setPendingToolId(null); }}
+        onSubmit={handlePinSubmit}
+        title="Confirm Trading Action"
+      />
     </div>
   );
 }
