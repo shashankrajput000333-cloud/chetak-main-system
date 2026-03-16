@@ -38,6 +38,36 @@ async def _ensure_consumer_group(redis, stream: str, group: str) -> None:
             raise
 
 
+async def _read_pending_and_new(redis, group: str, consumer: str, stream: str) -> list:
+    """Two-phase read: pending messages first (id=0), then new (id=>).
+
+    Redis Streams XREADGROUP with '>' only returns never-delivered messages.
+    Messages that were delivered but not ACKed (pending) require id='0'.
+    Without this, a failed batch permanently stalls the consumer.
+    """
+    all_entries: list[tuple[str, dict]] = []
+
+    # Phase 1: claim pending messages (delivered but not ACKed)
+    pending = await redis.xreadgroup(
+        group, consumer, {stream: "0"}, count=_BATCH_SIZE,
+    )
+    if pending:
+        for _stream_name, entries in pending:
+            all_entries.extend(entries)
+
+    # Phase 2: read new messages (never delivered)
+    remaining = _BATCH_SIZE - len(all_entries)
+    if remaining > 0:
+        new = await redis.xreadgroup(
+            group, consumer, {stream: ">"}, count=remaining, block=1000,
+        )
+        if new:
+            for _stream_name, entries in new:
+                all_entries.extend(entries)
+
+    return all_entries
+
+
 async def _drain_fills() -> int:
     """Read from fills:persist stream and write to orders + fills tables."""
     import redis.asyncio as aioredis
@@ -51,32 +81,26 @@ async def _drain_fills() -> int:
     try:
         await _ensure_consumer_group(r, _STREAM_FILLS, _GROUP_FILLS)
 
-        # Read pending + new messages
-        messages = await r.xreadgroup(
-            _GROUP_FILLS,
-            _CONSUMER_NAME,
-            {_STREAM_FILLS: ">"},
-            count=_BATCH_SIZE,
-            block=1000,
+        entries = await _read_pending_and_new(
+            r, _GROUP_FILLS, _CONSUMER_NAME, _STREAM_FILLS,
         )
 
-        if not messages:
+        if not entries:
             return 0
 
         pool = await get_shared_pool()
         processed = 0
 
-        for _stream_name, entries in messages:
-            for msg_id, fields in entries:
-                try:
-                    await _write_fill_to_db(pool, fields)
-                    await r.xack(_STREAM_FILLS, _GROUP_FILLS, msg_id)
-                    processed += 1
-                except Exception:
-                    logger.exception(
-                        "Failed to persist fill: order=%s — will retry",
-                        fields.get("order_id", "?"),
-                    )
+        for msg_id, fields in entries:
+            try:
+                await _write_fill_to_db(pool, fields)
+                await r.xack(_STREAM_FILLS, _GROUP_FILLS, msg_id)
+                processed += 1
+            except Exception:
+                logger.exception(
+                    "Failed to persist fill: order=%s — will retry next cycle",
+                    fields.get("order_id", "?"),
+                )
 
         if processed > 0:
             logger.info("Persisted %d paper fills to DB", processed)
@@ -109,6 +133,11 @@ async def _write_fill_to_db(pool, fields: dict) -> None:
 
     fill_id = f"{order_id}-{timestamp_ms}"
 
+    # Build metadata JSONB with algo_id (orders table has no algo_id column)
+    metadata = {}
+    if algo_id:
+        metadata["algo_id"] = algo_id
+
     async with pool.acquire() as conn:
         async with conn.transaction():
             # Upsert order record (first fill creates, subsequent update)
@@ -117,7 +146,7 @@ async def _write_fill_to_db(pool, fields: dict) -> None:
                 INSERT INTO orders (
                     order_id, strategy_id, symbol, side, order_type, product_type,
                     quantity, price_paisa, status, filled_quantity,
-                    avg_fill_price_paisa, fees_paisa, fill_source, algo_id,
+                    avg_fill_price_paisa, fees_paisa, fill_source, metadata,
                     created_at, updated_at
                 ) VALUES (
                     $1, $2, $3, $4, $5, $6,
@@ -142,7 +171,7 @@ async def _write_fill_to_db(pool, fields: dict) -> None:
                 fill_price_paisa, # $8
                 fees_paisa,       # $9
                 fill_source,      # $10
-                algo_id,          # $11
+                metadata,         # $11  (JSONB — stores algo_id)
                 ts,               # $12
             )
 
@@ -186,31 +215,26 @@ async def _drain_trade_log() -> int:
     try:
         await _ensure_consumer_group(r, _STREAM_TRADE_LOG, _GROUP_TRADE_LOG)
 
-        messages = await r.xreadgroup(
-            _GROUP_TRADE_LOG,
-            _CONSUMER_NAME,
-            {_STREAM_TRADE_LOG: ">"},
-            count=_BATCH_SIZE,
-            block=1000,
+        entries = await _read_pending_and_new(
+            r, _GROUP_TRADE_LOG, _CONSUMER_NAME, _STREAM_TRADE_LOG,
         )
 
-        if not messages:
+        if not entries:
             return 0
 
         pool = await get_shared_pool()
         processed = 0
 
-        for _stream_name, entries in messages:
-            for msg_id, fields in entries:
-                try:
-                    await _write_trade_log_to_db(pool, fields)
-                    await r.xack(_STREAM_TRADE_LOG, _GROUP_TRADE_LOG, msg_id)
-                    processed += 1
-                except Exception:
-                    logger.exception(
-                        "Failed to persist trade_log: order=%s — will retry",
-                        fields.get("order_id", "?"),
-                    )
+        for msg_id, fields in entries:
+            try:
+                await _write_trade_log_to_db(pool, fields)
+                await r.xack(_STREAM_TRADE_LOG, _GROUP_TRADE_LOG, msg_id)
+                processed += 1
+            except Exception:
+                logger.exception(
+                    "Failed to persist trade_log: order=%s — will retry next cycle",
+                    fields.get("order_id", "?"),
+                )
 
         if processed > 0:
             logger.info("Persisted %d trade_log entries to DB", processed)

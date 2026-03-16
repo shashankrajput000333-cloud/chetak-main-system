@@ -417,6 +417,8 @@ class StrategyExecutionEngine:
                 logger.info("Order transport: Redis pub/sub (default)")
             self._order_publisher.set_transport(transport)
         else:
+            # Paper mode: connect Redis for fill persistence (no OMS listeners)
+            await self._order_publisher.connect_redis()
             logger.info("PAPER TRADING MODE -- orders will be simulated locally")
 
         # Wire order publisher to services that need it (late binding)

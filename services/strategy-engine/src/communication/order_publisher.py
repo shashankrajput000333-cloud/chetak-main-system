@@ -151,12 +151,7 @@ class OrderPublisher:
 
     async def connect(self) -> None:
         """Connect to Redis and start fill + ack subscriptions."""
-        if self._redis_manager:
-            self._redis = await self._redis_manager.get(self._redis_db, decode_responses=False)
-        else:
-            self._redis = Redis.from_url(self._redis_url, decode_responses=False)
-            await self._redis.ping()
-        logger.info("OrderPublisher connected to Redis (db=%d)", self._redis_db)
+        await self.connect_redis()
 
         # Subscribe to fills and acks
         self._pubsub = self._redis.pubsub()
@@ -169,6 +164,21 @@ class OrderPublisher:
         self._heartbeat_task = asyncio.create_task(
             self._heartbeat_monitor(), name="oms-heartbeat"
         )
+
+    async def connect_redis(self) -> None:
+        """Connect to Redis for stream persistence (no pub/sub or heartbeat).
+
+        Used in paper mode where OMS listeners are unnecessary but Redis
+        Streams are needed for ``fills:persist`` persistence.
+        """
+        if self._redis is not None:
+            return
+        if self._redis_manager:
+            self._redis = await self._redis_manager.get(self._redis_db, decode_responses=False)
+        else:
+            self._redis = Redis.from_url(self._redis_url, decode_responses=False)
+            await self._redis.ping()
+        logger.info("OrderPublisher Redis connected (db=%d)", self._redis_db)
 
     def set_transport(self, transport) -> None:
         """Inject OrderTransport for pluggable delivery (DIP)."""
@@ -246,6 +256,7 @@ class OrderPublisher:
                 "idempotency_key": order.idempotency_key,
                 "trailing_stop_pct": order.trailing_stop_pct,
                 "product_type": order.product_type.value,
+                "metadata": order.metadata if order.metadata else {},
             }
         )
         try:
@@ -276,6 +287,26 @@ class OrderPublisher:
             order.quantity,
             order.price,
         )
+
+        # Publish decision event for UI activity feed (fire-and-forget)
+        try:
+            import time as _time
+
+            decision_event = orjson.dumps({
+                "type": "signal_generated",
+                "strategy_id": order.strategy_id,
+                "symbol": order.symbol,
+                "side": order.side.value,
+                "quantity": order.quantity,
+                "confidence": (order.metadata or {}).get("signal_confidence", 0.0),
+                "regime": (order.metadata or {}).get("regime", "unknown"),
+                "combined_penalty": (order.metadata or {}).get("combined_penalty", 1.0),
+                "timestamp": _time.time(),
+            })
+            await self._redis.publish("decisions:feed", decision_event)
+        except Exception:
+            logger.debug("decisions:feed publish failed", exc_info=True)
+
         return True
 
     async def _simulate_fill(self, order: OrderRequest) -> None:

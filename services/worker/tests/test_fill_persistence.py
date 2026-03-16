@@ -132,9 +132,27 @@ class TestWriteFillToDb:
         fields = _make_fill_fields(fill_source="PAPER")
         await _write_fill_to_db(pool, fields)
 
-        # Orders insert: fill_source should be $10 parameter
+        # Orders insert: fill_source is $10 parameter
         args = conn.execute.call_args_list[0][0]
         assert args[10] == "PAPER"
+
+    @pytest.mark.asyncio
+    async def test_algo_id_stored_in_metadata_jsonb(self):
+        """algo_id is stored in metadata JSONB, not as a separate column."""
+        from src.tasks.fill_persistence import _write_fill_to_db
+
+        conn = AsyncMock()
+        conn.transaction = lambda: _make_async_cm(conn)
+        pool = MagicMock()
+        pool.acquire = lambda: _make_async_cm(conn)
+
+        fields = _make_fill_fields()
+        fields["algo_id"] = "ALGO-001"
+        await _write_fill_to_db(pool, fields)
+
+        # Orders insert: metadata ($11) should contain algo_id
+        args = conn.execute.call_args_list[0][0]
+        assert args[11] == {"algo_id": "ALGO-001"}
 
     @pytest.mark.asyncio
     async def test_idempotent_fill_insert(self):
@@ -240,8 +258,10 @@ class TestDrainFills:
 
         fields = _make_fill_fields()
         mock_redis = AsyncMock()
-        mock_redis.xreadgroup = AsyncMock(return_value=[
-            ("fills:persist", [("1-0", fields)]),
+        # Two-phase read: pending (id="0") returns entries, new (id=">") returns empty
+        mock_redis.xreadgroup = AsyncMock(side_effect=[
+            [("fills:persist", [("1-0", fields)])],  # pending phase
+            [],                                       # new phase
         ])
 
         conn = AsyncMock()
@@ -263,7 +283,8 @@ class TestDrainFills:
         from src.tasks.fill_persistence import _drain_fills
 
         mock_redis = AsyncMock()
-        mock_redis.xreadgroup = AsyncMock(return_value=[])
+        # Two-phase read: both return empty
+        mock_redis.xreadgroup = AsyncMock(side_effect=[[], []])
 
         with patch("src.tasks.fill_persistence.WorkerConfig") as mock_config, \
              patch("redis.asyncio.from_url", return_value=mock_redis):
@@ -281,8 +302,10 @@ class TestDrainFills:
         fields_bad = _make_fill_fields(order_id="paper-2")
 
         mock_redis = AsyncMock()
-        mock_redis.xreadgroup = AsyncMock(return_value=[
-            ("fills:persist", [("1-0", fields_bad), ("2-0", fields_good)]),
+        # Two-phase read: pending returns both entries, new returns empty
+        mock_redis.xreadgroup = AsyncMock(side_effect=[
+            [("fills:persist", [("1-0", fields_bad), ("2-0", fields_good)])],
+            [],
         ])
 
         conn = AsyncMock()
@@ -309,6 +332,69 @@ class TestDrainFills:
 
         # Only the second message should succeed (1 ack)
         assert mock_redis.xack.call_count == 1
+
+
+# ---------------------------------------------------------------------------
+# _read_pending_and_new
+# ---------------------------------------------------------------------------
+
+class TestReadPendingAndNew:
+    @pytest.mark.asyncio
+    async def test_reads_pending_then_new(self):
+        """Phase 1 reads pending (id=0), Phase 2 reads new (id=>)."""
+        from src.tasks.fill_persistence import _read_pending_and_new
+
+        mock_redis = AsyncMock()
+        pending_entry = ("p1-0", {"key": "pending"})
+        new_entry = ("n1-0", {"key": "new"})
+        mock_redis.xreadgroup = AsyncMock(side_effect=[
+            [("stream", [pending_entry])],  # pending phase
+            [("stream", [new_entry])],       # new phase
+        ])
+
+        result = await _read_pending_and_new(
+            mock_redis, "group", "consumer", "stream",
+        )
+
+        assert len(result) == 2
+        assert result[0] == pending_entry
+        assert result[1] == new_entry
+
+    @pytest.mark.asyncio
+    async def test_pending_only_when_batch_full(self):
+        """If pending fills the batch, new phase is skipped."""
+        from src.tasks.fill_persistence import _read_pending_and_new, _BATCH_SIZE
+
+        mock_redis = AsyncMock()
+        entries = [("id-{i}", {"key": str(i)}) for i in range(_BATCH_SIZE)]
+        mock_redis.xreadgroup = AsyncMock(return_value=[("stream", entries)])
+
+        result = await _read_pending_and_new(
+            mock_redis, "group", "consumer", "stream",
+        )
+
+        assert len(result) == _BATCH_SIZE
+        # Only one call (pending phase), new phase skipped
+        assert mock_redis.xreadgroup.call_count == 1
+
+    @pytest.mark.asyncio
+    async def test_empty_pending_reads_new(self):
+        """When no pending messages, only new messages are returned."""
+        from src.tasks.fill_persistence import _read_pending_and_new
+
+        mock_redis = AsyncMock()
+        new_entry = ("n1-0", {"key": "new"})
+        mock_redis.xreadgroup = AsyncMock(side_effect=[
+            [],                              # no pending
+            [("stream", [new_entry])],       # new phase
+        ])
+
+        result = await _read_pending_and_new(
+            mock_redis, "group", "consumer", "stream",
+        )
+
+        assert len(result) == 1
+        assert result[0] == new_entry
 
 
 # ---------------------------------------------------------------------------
