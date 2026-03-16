@@ -404,7 +404,7 @@ class TestReadPendingAndNew:
     @pytest.mark.asyncio
     async def test_pending_only_when_batch_full(self):
         """If pending fills the batch, new phase is skipped."""
-        from src.tasks.fill_persistence import _read_pending_and_new, _BATCH_SIZE
+        from src.tasks.fill_persistence import _BATCH_SIZE, _read_pending_and_new
 
         mock_redis = AsyncMock()
         entries = [("id-{i}", {"key": str(i)}) for i in range(_BATCH_SIZE)]
