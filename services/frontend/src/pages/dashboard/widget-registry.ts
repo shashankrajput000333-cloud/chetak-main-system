@@ -11,10 +11,12 @@ import {
   LineChart,
   List,
   BarChart3,
+  BarChart2,
   ClipboardList,
   Activity,
   Zap,
   Clock,
+  Timer,
   Gauge,
   CalendarDays,
   Globe,
@@ -280,6 +282,57 @@ export const widgetRegistry = new Map<string, WidgetDefinition>([
       component: lazy(() =>
         import("./widgets/market-overview").then((m) => ({
           default: m.MarketOverview,
+        })),
+      ),
+    },
+  ],
+  [
+    "strategy-perf",
+    {
+      id: "strategy-perf",
+      title: "Strategy Performance",
+      icon: BarChart2,
+      category: "analytics",
+      defaultSize: { w: 12, h: 5 },
+      minSize: { w: 8, h: 3 },
+      supportsLinking: false,
+      component: lazy(() =>
+        import("./widgets/strategy-performance").then((m) => ({
+          default: m.StrategyPerformance,
+        })),
+      ),
+    },
+  ],
+  [
+    "rolling-sharpe",
+    {
+      id: "rolling-sharpe",
+      title: "Rolling Sharpe",
+      icon: TrendingUp,
+      category: "analytics",
+      defaultSize: { w: 12, h: 5 },
+      minSize: { w: 8, h: 3 },
+      supportsLinking: false,
+      component: lazy(() =>
+        import("./widgets/rolling-sharpe").then((m) => ({
+          default: m.RollingSharpe,
+        })),
+      ),
+    },
+  ],
+  [
+    "tod-heatmap",
+    {
+      id: "tod-heatmap",
+      title: "Time-of-Day P&L",
+      icon: Timer,
+      category: "analytics",
+      defaultSize: { w: 8, h: 4 },
+      minSize: { w: 6, h: 3 },
+      supportsLinking: false,
+      component: lazy(() =>
+        import("./widgets/tod-heatmap").then((m) => ({
+          default: m.TodHeatmap,
         })),
       ),
     },

@@ -603,3 +603,68 @@ async def get_correlation_risk(
     ]
     max_penalty = min(e.penalty for e in entries) if entries else 1.0
     return CorrelationRiskResponse(entries=entries, max_penalty=round(max_penalty, 3))
+
+
+# ── Time-of-Day P&L Heatmap ───────────────────────────────────
+
+
+class TimeOfDayEntry(BaseModel):
+    hour: int
+    trade_count: int = 0
+    avg_pnl: float = 0.0
+    total_pnl: float = 0.0
+    win_rate: float = 0.0
+
+
+class TimeOfDayResponse(BaseModel):
+    entries: list[TimeOfDayEntry] = []
+
+
+@router.get("/time-of-day", response_model=TimeOfDayResponse)
+async def get_time_of_day(
+    _: dict = Depends(require_roles("admin", "trader")),
+    __: None = Depends(analytics_limiter),
+    trade_repo: TradeLogRepository = Depends(get_trade_log_repo),
+):
+    """Get P&L distribution by hour of trading day (IST)."""
+    from datetime import datetime, timedelta, timezone
+
+    trades = await trade_repo.list_trades(limit=10_000)
+    if not trades:
+        return TimeOfDayResponse()
+
+    # Group by hour of day (IST = UTC+5:30)
+    ist = timezone(timedelta(hours=5, minutes=30))
+    hourly: dict[int, list[float]] = defaultdict(list)
+    for t in trades:
+        ts = t.get("timestamp") or t.get("created_at")
+        pnl = float(t.get("pnl", t.get("realized_pnl", 0.0)))
+        if ts and pnl != 0.0:
+            if isinstance(ts, str):
+                dt = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+            elif isinstance(ts, int | float):
+                dt = datetime.fromtimestamp(
+                    ts / 1000 if ts > 1e12 else ts, tz=timezone.utc,  # noqa: UP017
+                )
+            else:
+                dt = ts
+            hour = dt.astimezone(ist).hour
+            if 9 <= hour <= 15:  # NSE market hours only
+                hourly[hour].append(pnl)
+
+    entries = []
+    for hour in range(9, 16):
+        pnls = hourly.get(hour, [])
+        if pnls:
+            wins = sum(1 for p in pnls if p > 0)
+            entries.append(TimeOfDayEntry(
+                hour=hour,
+                trade_count=len(pnls),
+                avg_pnl=round(sum(pnls) / len(pnls), 2),
+                total_pnl=round(sum(pnls), 2),
+                win_rate=round(wins / len(pnls) * 100, 1),
+            ))
+        else:
+            entries.append(TimeOfDayEntry(hour=hour))
+
+    return TimeOfDayResponse(entries=entries)
