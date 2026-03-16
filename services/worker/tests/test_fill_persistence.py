@@ -198,6 +198,47 @@ class TestWriteTradeLogToDb:
         assert "INSERT INTO trade_log" in sql
 
     @pytest.mark.asyncio
+    async def test_net_value_uses_brain_pnl(self):
+        """net_value should use brain's pre-computed realized PnL, not exit proceeds."""
+        from src.tasks.fill_persistence import _write_trade_log_to_db
+
+        conn = AsyncMock()
+        pool = MagicMock()
+        pool.acquire = lambda: _make_async_cm(conn)
+
+        # Brain sends pnl=66.25 for: entry=2456.75, exit=2470.00, qty=5
+        fields = _make_trade_log_fields(
+            entry_price="2456.75", exit_price="2470.00",
+            quantity="5", pnl="66.25", fees="0",
+        )
+        await _write_trade_log_to_db(pool, fields)
+
+        # net_value ($12) should be 66.25 (realized PnL), NOT 12350.0 (exit proceeds)
+        args = conn.execute.call_args[0]
+        assert args[12] == 66.25
+
+    @pytest.mark.asyncio
+    async def test_net_value_fallback_without_pnl(self):
+        """Without pnl field, net_value falls back to (exit - entry) * qty - fees."""
+        from src.tasks.fill_persistence import _write_trade_log_to_db
+
+        conn = AsyncMock()
+        pool = MagicMock()
+        pool.acquire = lambda: _make_async_cm(conn)
+
+        fields = _make_trade_log_fields(
+            entry_price="100.0", exit_price="110.0",
+            quantity="10", fees="5.0",
+        )
+        # Remove pnl field to test fallback
+        del fields["pnl"]
+        await _write_trade_log_to_db(pool, fields)
+
+        # (110 - 100) * 10 - 5 = 95.0
+        args = conn.execute.call_args[0]
+        assert args[12] == 95.0
+
+    @pytest.mark.asyncio
     async def test_trade_log_fill_source(self):
         from src.tasks.fill_persistence import _write_trade_log_to_db
 

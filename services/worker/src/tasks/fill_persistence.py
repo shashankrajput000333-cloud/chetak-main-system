@@ -260,7 +260,13 @@ async def _write_trade_log_to_db(pool, fields: dict) -> None:
 
     ts = datetime.fromtimestamp(timestamp_ms / 1000, tz=UTC) if timestamp_ms else datetime.now(UTC)
 
-    net_value = (exit_price * quantity) - fees
+    # Use brain's pre-computed realized PnL (accounts for long/short + fees).
+    # Fallback to gross-proceeds only if pnl field is missing (legacy messages).
+    pnl_str = fields.get("pnl")
+    if pnl_str is not None:
+        net_value = float(pnl_str)
+    else:
+        net_value = (exit_price - entry_price) * quantity - fees
 
     async with pool.acquire() as conn:
         await conn.execute(
