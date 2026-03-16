@@ -182,6 +182,50 @@ bash scripts/archive-deprecation.sh --verify       # Check only, don't modify
 - Max 15 lines of business logic per API handler
 - Max 300 lines per file
 
+## Implementation Discipline (Mandatory)
+
+Every agent and session MUST follow these 8 rules. They are non-negotiable.
+
+### Rule 1: Discovery Before Code
+Before creating or modifying ANY file:
+1. **Glob** for existing files matching what you're about to build (e.g., `**/Widget*.tsx`, `**/use*.ts`)
+2. **Grep** for existing implementations of the same concept (e.g., `useWebSocket`, `PinChallenge`, `formatINR`)
+3. **Read** the relevant registry/router/index file that would wire the new code (e.g., `widget-registry.ts`, `router.py`, `main.py`)
+4. Document what you found BEFORE writing any new code
+
+### Rule 2: Wire Everything You Build
+After creating ANY new component, endpoint, hook, store, widget, task, or service:
+1. Verify it is **imported** in the consuming file (router, registry, page, main.py, celery_app.py)
+2. Verify it is **rendered/called** — an import without usage is dead code
+3. **Grep for the export name** across the codebase — if only 1 result (the definition itself), it's unwired
+4. **Run tests** — new code without exercising tests may be silently broken
+
+### Rule 3: Validate After Implementation
+After completing ANY implementation:
+1. **Type-check**: `npx tsc --noEmit` (frontend) or `mypy` (backend)
+2. **Lint**: `ruff check --config pyproject.toml` (Python) or `npm run lint` (frontend)
+3. **Test**: Run relevant suite, verify pass count hasn't dropped
+4. **Smoke-test**: Verify the component actually renders / endpoint actually responds
+NEVER claim "done" without running verification commands and reporting output.
+
+### Rule 4: Use Existing Components First
+Before building ANY new element, check these inventories:
+- **Frontend**: `components/ui/` (25+ shadcn), `components/trading/`, `components/forms/`, `components/charts/`, `hooks/`, `stores/`, `lib/formatters.ts`, `lib/api.ts`
+- **Backend**: `chetak-models`, `chetak-config-common` (@async_retry, Registry), `chetak-infra-common` (RedisManager, KafkaProducerManager), `chetak-analytics-common` (fill_math), `chetak-risk-common`, `chetak-events`
+If existing code does 80% of what you need, EXTEND it — don't rebuild.
+
+### Rule 5: No Orphaned Code
+Every file you create must have at least ONE consumer. Verify with grep — definition + at least one import = 2+ matches.
+
+### Rule 6: Depth Over Speed — No Shortcuts
+NEVER propose "quick fix", "simplified version", or "we can add this later". Every implementation must be researched, complete, comprehensive, and planned. Anti-patterns: hardcoding data ("for now"), skipping tests ("later"), proposing simplified versions, rewriting instead of extending.
+
+### Rule 7: Anti-Amnesia — Read Before You Act
+At the start of ANY implementation task: read `CLAUDE.md`, read relevant service `CLAUDE.md`, run `git log --oneline -20`, run `git diff --stat HEAD~5`, check memory. Prevents rebuilding what was already built in a prior session.
+
+### Rule 8: Verify Before You Call — No API Guessing
+When using ANY library API not verified in this session: check `node_modules/<pkg>/dist/*.d.ts`, or use Context7 MCP, or use Perplexity, or read source. NEVER assume API from memory. High-risk: react-grid-layout v1→v2, recharts v2→v3, lightweight-charts v4→v5, motion vs framer-motion, Tailwind v3→v4.
+
 ## Shared Infrastructure Patterns
 
 - **`RedisManager`** (`chetak-infra-common`): Multi-DB lazy connections. Use `await manager.get(db)` not raw `aioredis.from_url()`

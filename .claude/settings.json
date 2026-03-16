@@ -67,6 +67,42 @@
             "command": "python -c \"import os,json,subprocess,sys; t=os.environ.get('CLAUDE_TOOL_INPUT',''); fp=json.loads(t).get('file_path','') if t.startswith('{') else ''; fp and fp.endswith('.py') and subprocess.run([sys.executable,'-m','ruff','check','--config','pyproject.toml','--fix','--quiet',fp],capture_output=True); sys.exit(0)\""
           }
         ]
+      },
+      {
+        "matcher": "Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python -c \"import os,sys,json,subprocess; t=os.environ.get('CLAUDE_TOOL_INPUT',''); fp=json.loads(t).get('file_path','') if t.startswith('{') else ''; is_comp=fp.endswith('.tsx') and any(d in fp.replace(chr(92),'/') for d in ['components/','widgets/']); name=os.path.basename(fp).replace('.tsx','') if is_comp else ''; result=subprocess.run(['grep','-r',name,os.path.dirname(fp)],capture_output=True,text=True) if name else None; count=len([l for l in result.stdout.strip().split(chr(10)) if l.strip()]) if result and result.stdout.strip() else 0; print('WARNING: New component created but not imported anywhere. Remember to wire it in the consuming page/registry/layout.') if is_comp and count<=1 else None; sys.exit(0)\" 2>/dev/null; exit 0"
+          }
+        ]
+      },
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python -c \"import os,sys,json,subprocess; t=os.environ.get('CLAUDE_TOOL_INPUT',''); fp=json.loads(t).get('file_path','') if t.startswith('{') else ''; is_ep=fp.endswith('.py') and 'endpoints' in fp and 'api' in fp; mod=os.path.basename(fp).replace('.py','') if is_ep else ''; result=subprocess.run(['grep','-l',mod,'services/backend/src/api/v1/router.py'],capture_output=True) if mod else None; found=result.returncode==0 if result else True; print('WARNING: Endpoint file modified but not found in router.py imports. Verify include_router().') if is_ep and not found else None; sys.exit(0)\" 2>/dev/null; exit 0"
+          }
+        ]
+      },
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python -c \"import os,sys,json; t=os.environ.get('CLAUDE_TOOL_INPUT',''); fp=json.loads(t).get('file_path','') if t.startswith('{') else ''; sys.exit(0) if 'widget-registry' not in fp else None; import subprocess; reg=subprocess.run(['grep','-oP','\\\"[a-z][-a-z]+\\\"',fp],capture_output=True,text=True); layout=subprocess.run(['grep','-oP','i:\\s*\\\"[a-z][-a-z]+\\\"','services/frontend/src/hooks/useLayoutPersist.ts'],capture_output=True,text=True); reg_ids=set(s.strip('\\\"') for s in reg.stdout.strip().split(chr(10)) if s.strip()) if reg.stdout.strip() else set(); layout_ids=set(s.split('\\\"')[1] for s in layout.stdout.strip().split(chr(10)) if '\\\"' in s) if layout.stdout.strip() else set(); missing=reg_ids-layout_ids-{'default'}; print(f'WARNING: Widgets registered but not in any layout: {missing}') if missing else None; sys.exit(0)\" 2>/dev/null; exit 0"
+          }
+        ]
+      },
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python -c \"import os,sys,json,re; t=os.environ.get('CLAUDE_TOOL_INPUT',''); fp=json.loads(t).get('file_path','') if t.startswith('{') else ''; is_ui=fp.endswith('.tsx') and any(d in fp.replace(chr(92),'/') for d in ['pages/','widgets/']); sys.exit(0) if not is_ui or not os.path.exists(fp) else None; content=open(fp,encoding='utf-8').read(); patterns={'hardcoded array':r'=\\s*\\[\\d+\\s*,\\s*\\d+','fake split':r'\\*\\s*0\\.[3-7]','hardcoded zero change':r'changePct\\s*=\\s*0','browser prompt':r'prompt\\s*\\('}; found={k for k,v in patterns.items() if re.search(v,content)}; print(f'WARNING: Possible hardcoded/fake data detected: {found}') if found else None; sys.exit(0)\" 2>/dev/null; exit 0"
+          }
+        ]
       }
     ]
   },
@@ -78,7 +114,7 @@
     "commit-commands@claude-plugins-official": true,
     "context7@claude-plugins-official": true,
     "feature-dev@claude-plugins-official": true,
-    "frontend-design@claude-plugins-official": false,
+    "frontend-design@claude-plugins-official": true,
     "greptile@claude-plugins-official": false,
     "hookify@claude-plugins-official": false,
     "playwright@claude-plugins-official": false,
