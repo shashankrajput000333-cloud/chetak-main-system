@@ -95,6 +95,12 @@ class WebSocketClient {
   private isConnecting = false;
   private shouldReconnect = true;
 
+  // rAF tick batching — accumulate ticks, flush once per frame (max 4/sec)
+  private tickBuffer: Map<string, { symbol: string; ltp: number; volume: number; timestamp: number }> = new Map();
+  private tickRafId: ReturnType<typeof requestAnimationFrame> | null = null;
+  private lastTickFlush = 0;
+  private static readonly TICK_FLUSH_INTERVAL = 250; // 4 FPS max for tick updates
+
   private constructor() {}
 
   public static getInstance(): WebSocketClient {
@@ -201,14 +207,14 @@ class WebSocketClient {
           break;
 
         case "tick": {
-          // Convert websocket tick data to store format
+          // Batch ticks via rAF — prevents re-render storms at 100+ ticks/sec
           const storeTick = {
             symbol: message.data.symbol,
             ltp: message.data.ltp,
             volume: message.data.volume,
             timestamp: new Date(message.data.timestamp).getTime(),
           };
-          useMarketStore.getState().updateTick(storeTick);
+          this.enqueueTick(storeTick);
           break;
         }
 
@@ -354,6 +360,33 @@ class WebSocketClient {
         this.connect(this.token);
       }
     }, delay);
+  }
+
+  private enqueueTick(tick: { symbol: string; ltp: number; volume: number; timestamp: number }): void {
+    this.tickBuffer.set(tick.symbol, tick);
+
+    const now = performance.now();
+    const elapsed = now - this.lastTickFlush;
+
+    if (elapsed >= WebSocketClient.TICK_FLUSH_INTERVAL) {
+      // Enough time passed — flush on next frame
+      if (this.tickRafId) cancelAnimationFrame(this.tickRafId);
+      this.tickRafId = requestAnimationFrame(() => this.flushTicks());
+    } else if (!this.tickRafId) {
+      // Schedule flush for next frame
+      this.tickRafId = requestAnimationFrame(() => this.flushTicks());
+    }
+  }
+
+  private flushTicks(): void {
+    this.tickRafId = null;
+    if (this.tickBuffer.size === 0) return;
+
+    const ticks = Array.from(this.tickBuffer.values());
+    this.tickBuffer.clear();
+    this.lastTickFlush = performance.now();
+
+    useMarketStore.getState().batchUpdateTicks(ticks);
   }
 
   public isConnected(): boolean {

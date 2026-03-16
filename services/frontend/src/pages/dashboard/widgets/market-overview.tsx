@@ -2,13 +2,14 @@
  * Market Overview Strip — horizontal row of index mini-cards.
  * Shows NIFTY 50, BANKNIFTY, NIFTY IT, INDIA VIX with live sparklines.
  *
- * Tracks session-open price per symbol (first tick seen) and accumulates
- * last 20 LTP values for real sparklines.
+ * Tracks session-open price per symbol (first tick seen), accumulates
+ * last 20 LTP values for real sparklines, and flashes on tick changes.
  */
-import { useRef } from "react";
+import { useRef, useMemo } from "react";
 import { Card } from "@/components/ui/card";
 import { SparkChart } from "@/components/ui/spark-chart";
 import { useMarketData } from "@/hooks/useMarketData";
+import { usePriceFlash } from "@/hooks/usePriceFlash";
 import { cn } from "@/lib/utils";
 
 const INDICES = [
@@ -38,6 +39,13 @@ export function MarketOverview() {
   // Track session-open price (first tick seen) and sparkline history per symbol
   const sessionOpenRef = useRef<Map<string, number>>(new Map());
   const sparkHistoryRef = useRef<Map<string, number[]>>(new Map());
+
+  // Price flash — detect uptick/downtick per symbol
+  const flashItems = useMemo(
+    () => INDICES.map(({ symbol }) => ({ key: symbol, value: ticks[symbol]?.ltp ?? 0 })),
+    [ticks],
+  );
+  const flashMap = usePriceFlash(flashItems);
 
   return (
     <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
@@ -71,21 +79,35 @@ export function MarketOverview() {
           ? realHistory
           : syntheticSparkline(ltp > 0 ? ltp : 20000);
 
+        // Price flash direction for this symbol
+        const flash = flashMap.get(symbol);
+
         return (
           <Card
             key={symbol}
-            className="flex items-center justify-between gap-3 px-4 py-3 border-border/40"
+            className={cn(
+              "flex items-center justify-between gap-3 px-4 py-3 border-border/40 transition-colors",
+              flash === "up" && "flash-up",
+              flash === "down" && "flash-down",
+            )}
           >
             <div className="min-w-0 flex-1">
               <p className="truncate text-[11px] font-medium text-muted-foreground">
                 {label}
               </p>
-              <p className="font-mono text-sm font-semibold tabular-nums text-foreground">
+              <p
+                className={cn(
+                  "font-mono-price text-sm font-semibold tabular-nums",
+                  flash === "up" && "text-profit",
+                  flash === "down" && "text-loss",
+                  !flash && "text-foreground",
+                )}
+              >
                 {ltp > 0 ? ltp.toLocaleString("en-IN") : "\u2014"}
               </p>
               <p
                 className={cn(
-                  "font-mono text-[11px] tabular-nums",
+                  "font-mono-price text-[11px] tabular-nums",
                   isUp ? "text-profit" : "text-loss",
                 )}
               >

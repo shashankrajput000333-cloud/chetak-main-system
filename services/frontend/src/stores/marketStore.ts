@@ -28,6 +28,9 @@ interface MarketState {
   
   // Update tick data for a symbol
   updateTick: (tick: TickData) => void;
+
+  // Batch update multiple ticks in one render cycle
+  batchUpdateTicks: (ticks: TickData[]) => void;
   
   // Update candle data for a symbol
   updateCandle: (symbol: string, candle: CandleData) => void;
@@ -57,6 +60,17 @@ export const useMarketStore = create<MarketState>((set, get) => ({
     set((state) => {
       const newTicks = new Map(state.ticks);
       newTicks.set(tick.symbol, tick);
+      return { ticks: newTicks };
+    });
+  },
+
+  batchUpdateTicks: (ticks: TickData[]) => {
+    if (ticks.length === 0) return;
+    set((state) => {
+      const newTicks = new Map(state.ticks);
+      for (const tick of ticks) {
+        newTicks.set(tick.symbol, tick);
+      }
       return { ticks: newTicks };
     });
   },
