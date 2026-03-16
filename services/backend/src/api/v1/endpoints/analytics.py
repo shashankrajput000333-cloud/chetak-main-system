@@ -218,14 +218,21 @@ async def _redis_keys_pattern(request: Request, db: int, pattern: str) -> list[s
     """Get keys matching a pattern from a specific Redis DB."""
     rm = getattr(request.app.state, "redis_manager", None)
     if rm is None:
+        import logging
+        logging.getLogger(__name__).warning("redis_manager is None — cannot read Redis DB %d for pattern %s", db, pattern)
         return []
     try:
         redis = await rm.get(db, decode_responses=True)
+        dbsize = await redis.dbsize()
         keys: list[str] = []
         async for key in redis.scan_iter(match=pattern, count=200):
             keys.append(key)
+        import logging
+        logging.getLogger(__name__).info("Redis scan db=%d pattern=%s: dbsize=%d found=%d", db, pattern, dbsize, len(keys))
         return keys
-    except Exception:
+    except Exception as exc:
+        import logging
+        logging.getLogger(__name__).error("Redis keys scan failed (db=%d, pattern=%s): %s", db, pattern, exc)
         return []
 
 

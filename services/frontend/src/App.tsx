@@ -1,9 +1,9 @@
-import { Suspense, lazy } from "react";
+import { Suspense, lazy, useEffect, useState } from "react";
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { useAuthStore, type UserRole } from "@/stores/authStore";
-import { AUTH_DISABLED } from "@/config";
+import { AUTH_DISABLED, API_BASE_URL } from "@/config";
 import { Skeleton } from "@/components/ui/skeleton";
 
 // Layout
@@ -87,6 +87,41 @@ const queryClient = new QueryClient({
   },
 });
 
+/**
+ * Auto-login when AUTH_DISABLED=true — obtains a real JWT from the backend
+ * so API calls don't fail with 401. Uses admin/admin123 default credentials.
+ */
+function useAutoLogin() {
+  const { isAuthenticated, login } = useAuthStore();
+  const [ready, setReady] = useState(isAuthenticated || !AUTH_DISABLED);
+
+  useEffect(() => {
+    if (!AUTH_DISABLED || isAuthenticated) {
+      setReady(true);
+      return;
+    }
+
+    // Auto-login with default credentials
+    fetch(`${API_BASE_URL}/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: "admin", password: "admin123" }),
+    })
+      .then((res) => res.json())
+      .then((data) => {
+        if (data.access_token) {
+          login(data.access_token, "admin", data.role ?? "admin");
+        }
+      })
+      .catch(() => {
+        // Backend might be down — proceed anyway, queries will fail gracefully
+      })
+      .finally(() => setReady(true));
+  }, [isAuthenticated, login]);
+
+  return ready;
+}
+
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
   // Skip auth gate when DISABLE_AUTH=true or in dev mode
@@ -126,6 +161,12 @@ function PageLoading() {
 }
 
 export default function App() {
+  const autoLoginReady = useAutoLogin();
+
+  if (!autoLoginReady) {
+    return <PageLoading />;
+  }
+
   return (
     <QueryClientProvider client={queryClient}>
       <TooltipProvider delayDuration={300}>
