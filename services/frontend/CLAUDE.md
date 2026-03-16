@@ -120,6 +120,7 @@ Destructive actions require trading PIN via `PinChallenge` dialog → `/api/v1/a
 ## Gotchas
 
 ### Build & Deploy
+- **Color system is complete**: globals.css has institutional navy (`#0a0e17`), reduced white (`#e8e9eb`), price flash animations (`flash-up`/`flash-down` classes), colorblind palettes (`[data-colorblind="true"]`), status dot pulse, glass morphism. Don't rebuild — extend via CSS variables.
 - **nginx.conf hostnames baked in**: `proxy_pass http://forge:8000`. Must rebuild visor image after hostname change.
 - **nginx SSE proxy**: `/api/v1/chat` has separate location block with `proxy_buffering off` and 300s timeout.
 - **Dockerfile**: node:22-alpine with `--max-old-space-size=4096` for larger bundle build.
@@ -130,6 +131,7 @@ Destructive actions require trading PIN via `PinChallenge` dialog → `/api/v1/a
 - **Token in localStorage**: Persists across tabs/refreshes.
 - **Role validation client-side only**: Server MUST enforce RBAC independently.
 - **Zustand store isolation**: Cross-store reads via `useOtherStore.getState()` (not hooks).
+- **Analytics API endpoints exist**: `/analytics/rolling-metrics` (Sharpe/Sortino), `/analytics/drawdown`, `/analytics/by-strategy`, `/analytics/correlation-risk`, `/analytics/fill-quality`, `/analytics/sentiment`, `/analytics/returns-histogram`, `/analytics/time-of-day`. Check before building new data endpoints.
 
 ### Indian Market Display
 - **INR formatting**: `formatINR()` from `lib/formatters.ts`. Uses `en-IN` locale (₹1,00,000).

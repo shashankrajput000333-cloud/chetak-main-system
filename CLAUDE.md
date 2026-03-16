@@ -257,9 +257,22 @@ When using ANY library API not verified in this session: check `node_modules/<pk
 - **Unmounted endpoint modules**: `algo_management.py` and `queries.py` have route decorators but are NOT imported in `router.py` — dead code, unreachable.
 - **Endpoint code ≠ endpoint wired**: Always verify BOTH that (1) the endpoint code reads from a data source AND (2) something actively writes to that data source. An endpoint that queries an empty table is functionally dead. See `docs/API_CONTRACT.md` reliability tags.
 
+### Indicator & Strategy Pipeline
+- **Indicator key contract**: Every strategy's `indicators.get("key")` must match keys produced by `IndicatorEngine`. Test: `test_indicator_key_contracts.py` (21 parameterized tests). New strategies MUST pass this test.
+- **ATR uses Wilder's smoothing**: `_atr()` in `indicators/engine.py` uses SMA seed + exponential. NOT `np.mean()`. Verified against TradingView. Test: `test_atr_wilders.py`.
+- **Shared IndicatorEngine warmup**: `warmup_all()` MUST pass `indicator_engine=engine._shared_indicators`. Without this, shared engine starts cold (20-min delay). Fixed in both `main.py` and `daily_orchestrator.py`.
+- **AdaptiveSizer floor-of-1**: For accounts where `capital >= price` but half-Kelly computes qty=0, sizer returns 1. Prevents small accounts from being unable to trade.
+- **`_stamp_algo_id` must propagate ALL fields**: When reconstructing frozen `OrderRequest`, include `product_type=order.product_type` and `metadata=order.metadata`. Missing fields revert to defaults (CNC→MIS = forced squareoff).
+- **Kill switch fill fence shared**: `OrderReconciliationService._fill_service` wired in `gateway.configure()`. Both services share `_kill_switch_cancelling` flag. Without this, fills slip through during cancel sweep.
+- **MetaLabeler regime**: `tick_evaluation.py` MetaLabeler call uses local `current_regime` variable, NOT `getattr(self, '_current_regime')` (TickEvaluationService has no such attribute).
+
 ### Code & Types
+- **react-grid-layout v2 API**: Uses `ResponsiveGridLayout` + `useContainerWidth()` hook. NOT `WidthProvider(Responsive)` (v1 pattern). Check `node_modules/react-grid-layout/dist/index.d.ts` for actual exports.
+- **Widget wiring is TWO steps**: (1) Register in `widget-registry.ts` with lazy import AND (2) add widget ID to at least one layout in `useLayoutPersist.ts`. Missing step 2 = registered but invisible. Use `code-completeness-verifier` agent to detect.
 - **Python 3.12 UnionType**: `get_type_hints()` with `X | None` returns `types.UnionType`, not `typing.Union`. Handle both in type-checking tests.
 - **Decimal/float boundary at runtime**: `Position.avg_entry_price` and `OrderFill.fill_price` are `Decimal`. Tick prices and config percentages are `float`. Python raises `TypeError` for `Decimal * float`. At computation boundaries (paper fills, exit checks, trailing stops), convert with `float(decimal_val)` or `Decimal(str(float_val))`. Unit tests don't catch this because they mock the tick→position pipeline.
+- **`orders` table has NO `algo_id` column**: Store `algo_id` in the `metadata JSONB` column instead. The `fills` table also lacks `algo_id`. Always cross-check column names against `init.sql` before writing INSERTs.
+- **Paper mode Redis gap**: `OrderPublisher.connect()` starts pub/sub + heartbeat (live mode only). Paper mode must call `connect_redis()` instead — otherwise `self._redis` is `None` and all stream writes (`fills:persist`) silently return.
 - **NormalizedTick field**: Use `tick.price` not `tick.ltp` -- the field was renamed during model consolidation.
 - **Signal.confidence clamped**: `Signal.__init__` clamps to [0, 1]. Strategies cannot set confidence > 1.0 or < 0.0.
 - **detect_segment uses regex**: `endswith("CE")` falsely matches "RELIANCE". Use `margin_rates.detect_segment()` which requires `\d+(?:CE|PE)$` (digit before CE/PE).
@@ -296,21 +309,23 @@ When using ANY library API not verified in this session: check `node_modules/<pk
 - **lucide-react version**: Must use `lucide-react>=0.400` with React 19.
 - **Celery Prometheus multiproc**: `PROMETHEUS_MULTIPROC_DIR` must exist BEFORE any `prometheus_client` imports. Worker Dockerfile pre-creates it.
 - **curl_cffi**: Required by `upstox_auth.py` for Cloudflare bypass. Bundles libcurl — no system deps needed.
+- **redis version pin**: ALL shared packages (`chetak-infra-common`, `chetak-projections`) must pin `redis>=5.0,<6.0`. Celery 5.4's kombu calls `ConnectionPool.get_connection(command_name)` — API removed in redis 7.x. Unbounded `redis>=5.0` pulls 7.3 which crashes.
+- **yfinance API version**: v1.2.0 changed column names `Open/High/Low/Close` → `open/high/low/close`. `yahoo_fetcher.py` uses `row.get("Open", row.get("open"))` for compat.
 
 ### Docs & History
 - **Historical docs**: `docs/archive/` and `docs/progress/` are point-in-time records -- never update during renames.
 - **gRPC codegen**: Use `grpcio-tools>=1.68.0,<1.69`. Codegen deps in `scripts/requirements-codegen.txt`, NOT runtime requirements.
 - **Service file counts drift**: Service READMEs have file counts that silently become stale. Always verify with `Glob`.
 
-## Test Count Baseline (2026-03-13)
+## Test Count Baseline (2026-03-16)
 
 | Suite | Expected | Command |
 |-------|----------|---------|
-| Backend (forge) | 458 | `cd services/backend && pytest tests/ -v` |
-| Strategy Engine (brain) | 524 | `cd services/strategy-engine && pytest tests/ -v` |
+| Backend (forge) | 498 | `cd services/backend && pytest tests/ -v` |
+| Strategy Engine (brain) | 544 | `cd services/strategy-engine && pytest tests/ -v` |
 | Feed Processor (scout) | 168 | `cd services/feed-processor && pytest tests/ -v` |
 | Simulation (arena) | 106 | `cd services/simulation && pytest tests/ -v` |
-| Strategies | 325 | `cd packages/chetak-strategies && pytest tests/ -v` |
+| Strategies | 381 | `cd packages/chetak-strategies && pytest tests/ -v` |
 | Events | 7 | `cd packages/chetak-events && pytest tests/ -v` |
 | Projections | 15 | `cd packages/chetak-projections && pytest tests/ -v` |
 | Risk Common | 34 | `cd packages/chetak-risk-common && pytest tests/ -v` |
@@ -321,9 +336,10 @@ When using ANY library API not verified in this session: check `node_modules/<pk
 | Features | 12 | `cd packages/chetak-features && pytest tests/ -v` |
 | Broker Common | 7 | `cd packages/chetak-broker-common && pytest tests/ -v` |
 | Worker (rider) | 319 | `cd services/worker && pytest tests/ -v` |
-| Frontend (visor) | 496 | `cd services/frontend && npm test` |
+| Frontend (visor) | 673 | `cd services/frontend && npm test` |
+| Contract Tests | 95 | `pytest tests/contract/ -v` |
 | Monitor (hawkeye) | 46 | `cd services/monitor && pytest tests/ -v` |
-| **Total** | **2,675** | |
+| **Total** | **~3,200** | |
 
 > **Note**: Worker has 1 pre-existing failure (`test_model_registry.py::TestLinearTrainer` — scikit-learn version compat, `multi_class` param removed). 17 tests skip without ML libs (tsfresh, xgboost, etc.). Analytics-common has 6 skips without pypfopt/QuantLib.
 
@@ -402,6 +418,9 @@ Skills are auto-discovered by Claude Code. Use `/help` to see available skills i
 | `compliance-reviewer` | OTR calculator, audit log, kill switch, SEBI mandates |
 | `database-reviewer` | SQL injection, missing indexes, N+1 patterns, TimescaleDB |
 | `docker-reviewer` | deps-base compatibility, requirements.txt, container security |
+| `frontend-implementer` | Hard-gate discovery, shadcn/existing-component-first, wiring checklist |
+| `backend-implementer` | Hard-gate discovery, QCLAW compliance, shared-package reuse, wiring checklist |
+| `code-completeness-verifier` | Post-implementation wiring audit, orphan detection, fake data detection |
 
 ### Hooks (Auto-Enforced)
 
