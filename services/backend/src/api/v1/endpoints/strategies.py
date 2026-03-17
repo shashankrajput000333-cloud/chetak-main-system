@@ -252,6 +252,7 @@ async def get_strategy_metrics(
             strategy_id,
         )
     except Exception:
+        logger.warning("get_strategy_metrics DB query failed for %s", strategy_id, exc_info=True)
         rows = []
 
     total_pnl = 0.0
@@ -331,5 +332,5 @@ async def get_regime_performance(
             ]
             return RegimePerformanceResponse(strategy_id=strategy_id, entries=entries)
     except Exception:
-        pass
+        logger.warning("get_regime_performance Redis read failed for %s", strategy_id, exc_info=True)
     return RegimePerformanceResponse(strategy_id=strategy_id)

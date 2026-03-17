@@ -1,6 +1,7 @@
 """Analytics endpoints -- performance attribution, reporting, and v3.0 dashboards."""
 from __future__ import annotations
 
+import logging
 import math
 from collections import defaultdict
 
@@ -13,6 +14,8 @@ from ....core.auth import require_roles
 from ....core.rate_limit import rate_limiter
 from ....repositories.base import TradeLogRepository
 from ...deps import get_trade_log_repo
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter()
 analytics_limiter = rate_limiter.dependency("analytics_query", max_requests=20, window_seconds=60)
@@ -199,34 +202,6 @@ async def get_brinson_attribution(
 # ---------------------------------------------------------------------------
 
 
-@router.get("/debug-redis")
-async def debug_redis(request: Request):
-    """Temporary diagnostic — check Redis cross-DB access from analytics."""
-    rm = getattr(request.app.state, "redis_manager", None)
-    if rm is None:
-        return {"error": "redis_manager is None", "state_attrs": list(vars(request.app.state).keys())}
-    try:
-        redis = await rm.get(2, decode_responses=True)
-        dbsize = await redis.dbsize()
-        keys = []
-        async for key in redis.scan_iter(match="perf:*:daily_returns", count=200):
-            keys.append(key)
-        sample = {}
-        if keys:
-            sample = await redis.hgetall(keys[0])
-        return {
-            "redis_manager_type": type(rm).__name__,
-            "base_url": getattr(rm, "_base_url", "unknown"),
-            "connections": list(str(k) for k in getattr(rm, "_connections", {}).keys()),
-            "db2_dbsize": dbsize,
-            "daily_returns_keys": len(keys),
-            "sample_key": keys[0] if keys else None,
-            "sample_entries": len(sample),
-        }
-    except Exception as exc:
-        return {"error": f"{type(exc).__name__}: {exc}"}
-
-
 async def _redis_get(request: Request, db: int, key: str) -> dict | None:
     """Read a JSON value from a specific Redis DB."""
     rm = getattr(request.app.state, "redis_manager", None)
@@ -238,7 +213,7 @@ async def _redis_get(request: Request, db: int, key: str) -> dict | None:
         if raw:
             return orjson.loads(raw)
     except Exception:
-        pass
+        logger.warning("_redis_get DB=%d key=%s failed", db, key, exc_info=True)
     return None
 
 
@@ -246,8 +221,7 @@ async def _redis_keys_pattern(request: Request, db: int, pattern: str) -> list[s
     """Get keys matching a pattern from a specific Redis DB."""
     rm = getattr(request.app.state, "redis_manager", None)
     if rm is None:
-        import logging
-        logging.getLogger(__name__).warning("redis_manager is None — cannot read Redis DB %d for pattern %s", db, pattern)
+        logger.warning("redis_manager is None — cannot read Redis DB %d for pattern %s", db, pattern)
         return []
     try:
         redis = await rm.get(db, decode_responses=True)
@@ -256,6 +230,7 @@ async def _redis_keys_pattern(request: Request, db: int, pattern: str) -> list[s
             keys.append(key)
         return keys
     except Exception:
+        logger.warning("_redis_keys_pattern DB=%d pattern=%s failed", db, pattern, exc_info=True)
         return []
 
 
@@ -286,14 +261,18 @@ async def get_drawdown(
     daily_pnl: dict[str, float] = defaultdict(float)
     try:
         redis_conn = await rm.get(2, decode_responses=True)
-        keys: list[str] = []
-        async for key in redis_conn.scan_iter(match="perf:*:daily_returns", count=200):
-            keys.append(key)
-        for key in keys:
-            data = await redis_conn.hgetall(key)
-            for date_str, pnl_str in data.items():
-                daily_pnl[date_str] += float(pnl_str)
+        async for key in redis_conn.scan_iter(match="perf:*", count=500):
+            key_str = key if isinstance(key, str) else key.decode()
+            parts = key_str.split(":")
+            # Only date-keyed snapshots: perf:{sid}:{YYYY-MM-DD} (3 parts, last is 10 chars)
+            if len(parts) != 3 or len(parts[2]) != 10 or not parts[2][0].isdigit():
+                continue
+            raw = await redis_conn.get(key_str)
+            if raw:
+                snapshot = orjson.loads(raw)
+                daily_pnl[parts[2]] += float(snapshot.get("total_pnl", 0.0))
     except Exception:
+        logger.warning("get_drawdown Redis read failed", exc_info=True)
         return DrawdownResponse()
 
     if not daily_pnl:
@@ -369,27 +348,28 @@ async def get_rolling_metrics(
     __: None = Depends(analytics_limiter),
 ):
     """Compute rolling Sharpe/Sortino/Calmar from daily returns."""
-    # Direct Redis access (bypassing _redis_keys_pattern to debug)
     rm = getattr(request.app.state, "redis_manager", None)
     if rm is None:
-        return RollingMetricsResponse()
-    try:
-        redis_conn = await rm.get(2, decode_responses=True)
-        keys: list[str] = []
-        async for key in redis_conn.scan_iter(match="perf:*:daily_returns", count=200):
-            keys.append(key)
-    except Exception:
-        keys = []
-    if not keys:
         return RollingMetricsResponse()
 
     daily_pnl: dict[str, float] = defaultdict(float)
     try:
-        for key in keys:
-            data = await redis_conn.hgetall(key)
-            for date_str, pnl_str in data.items():
-                daily_pnl[date_str] += float(pnl_str)
+        redis_conn = await rm.get(2, decode_responses=True)
+        async for key in redis_conn.scan_iter(match="perf:*", count=500):
+            key_str = key if isinstance(key, str) else key.decode()
+            parts = key_str.split(":")
+            # Only date-keyed snapshots: perf:{sid}:{YYYY-MM-DD} (3 parts, last is 10 chars)
+            if len(parts) != 3 or len(parts[2]) != 10 or not parts[2][0].isdigit():
+                continue
+            raw = await redis_conn.get(key_str)
+            if raw:
+                snapshot = orjson.loads(raw)
+                daily_pnl[parts[2]] += float(snapshot.get("total_pnl", 0.0))
     except Exception:
+        logger.warning("get_rolling_metrics Redis read failed", exc_info=True)
+        return RollingMetricsResponse()
+
+    if not daily_pnl:
         return RollingMetricsResponse()
 
     sorted_dates = sorted(daily_pnl.keys())
@@ -524,6 +504,7 @@ async def get_sentiment(
                 articles=int(data.get("articles", 0)), direction=direction,
             ))
     except Exception:
+        logger.warning("get_sentiment Redis read failed", exc_info=True)
         return SentimentResponse()
 
     if not symbols:
@@ -583,6 +564,7 @@ async def get_fill_quality(
             for s in scores
         ]
     except Exception:
+        logger.warning("get_fill_quality scorer read failed", exc_info=True)
         entries = []
 
     if not entries:

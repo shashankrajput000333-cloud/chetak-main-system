@@ -408,12 +408,13 @@ class TestModelsList:
 class TestRealMoneyToggle:
     @pytest.mark.asyncio
     async def test_toggle_writes_to_redis(self, app_with_mocks) -> None:
+        import json as _json
+
         app, _, redis3, _, _ = app_with_mocks
-        redis3.hset = AsyncMock()
-        redis3.hgetall = AsyncMock(return_value={
-            "real_money_enabled": "True",
-            "real_money_toggled_at": "2026-03-09T18:00:00Z",
-        })
+        # Now uses GET/SET (STRING), not HSET/HGETALL (HASH)
+        existing_config = _json.dumps({"risk_budget": 500_000})
+        redis3.get = AsyncMock(return_value=existing_config)
+        redis3.set = AsyncMock()
 
         async with AsyncClient(
             transport=ASGITransport(app=app), base_url="http://test"
@@ -428,18 +429,20 @@ class TestRealMoneyToggle:
         assert data["enabled"] is True
         assert data["status"] == "updated"
         assert "config" in data
-        assert data["config"]["real_money_enabled"] == "True"
 
-        # Verify Redis HSET was called
-        assert redis3.hset.call_count == 2  # enabled + toggled_at
+        # Verify Redis SET was called (single write with merged config)
+        assert redis3.set.call_count == 1
+        written_val = _json.loads(redis3.set.call_args[0][1])
+        assert written_val["real_money_enabled"] is True
+        assert "real_money_toggled_at" in written_val
 
     @pytest.mark.asyncio
     async def test_toggle_disable(self, app_with_mocks) -> None:
+        import json as _json
+
         app, _, redis3, _, _ = app_with_mocks
-        redis3.hset = AsyncMock()
-        redis3.hgetall = AsyncMock(return_value={
-            "real_money_enabled": "False",
-        })
+        redis3.get = AsyncMock(return_value=_json.dumps({"real_money_enabled": True}))
+        redis3.set = AsyncMock()
 
         async with AsyncClient(
             transport=ASGITransport(app=app), base_url="http://test"

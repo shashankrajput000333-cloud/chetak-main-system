@@ -1,6 +1,7 @@
 """Trading endpoints -- manual order placement and management."""
 from __future__ import annotations
 
+import logging
 import time
 from uuid import uuid4
 
@@ -12,6 +13,8 @@ from ....core.rate_limit import rate_limiter
 from ....notifications.in_app_notifier import in_app_notifier
 from ....repositories.base import FillRepository, OrderRepository
 from ...deps import get_fill_repo, get_order_repo
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter()
 order_limiter = rate_limiter.dependency("trading_orders", max_requests=30, window_seconds=60)
@@ -235,6 +238,7 @@ async def list_positions(
     try:
         fills = await fill_repo.list_recent(limit=10000)
     except Exception:
+        logger.warning("list_positions fill_repo read failed", exc_info=True)
         return []
 
     # Aggregate fills into net positions per symbol
@@ -371,6 +375,7 @@ async def get_live_pnl(
         open_count = sum(1 for o in all_orders if o.status in ("submitted", "open", "partial"))
         filled_count = sum(1 for o in all_orders if o.status == "filled")
     except Exception:
+        logger.warning("get_live_pnl order count failed", exc_info=True)
         open_count = 0
         filled_count = 0
 
@@ -535,3 +540,36 @@ async def get_order_latency(
         waterfall=wf,
         total_latency_ms=total,
     )
+
+
+# ── Decision Context ──────────────────────────────────────────
+
+
+class DecisionContextResponse(BaseModel):
+    order_id: str
+    decision: dict = {}
+
+
+@router.get("/orders/{order_id}/decision", response_model=DecisionContextResponse)
+async def get_order_decision(
+    order_id: str,
+    _: dict = Depends(require_roles("admin", "trader", "viewer")),
+    order_repo: OrderRepository = Depends(get_order_repo),
+):
+    """Get decision context (signal confidence, regime, penalties) for an order.
+
+    Reads the ``metadata`` JSONB column from the orders table. Populated
+    by signal_service when the order is created.
+    """
+    record = await order_repo.get_by_order_id(order_id)
+    if not record:
+        raise HTTPException(status_code=404, detail="Order not found")
+    metadata = getattr(record, "metadata", None) or {}
+    if isinstance(metadata, str):
+        import orjson
+
+        try:
+            metadata = orjson.loads(metadata)
+        except Exception:
+            metadata = {}
+    return DecisionContextResponse(order_id=order_id, decision=metadata)

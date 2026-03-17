@@ -470,28 +470,27 @@ async def data_status(request: Request) -> dict:
 async def real_money_toggle(body: RealMoneyToggleRequest, request: Request) -> dict:
     """Toggle real money mode on/off."""
     redis3 = await _get_redis(request, 3)
-    if redis3 is not None:
-        try:
-            await redis3.hset(
-                "autopilot:config",
-                "real_money_enabled",
-                str(body.enabled),
-            )
-            await redis3.hset(
-                "autopilot:config",
-                "real_money_toggled_at",
-                datetime.now(UTC).isoformat(),
-            )
-        except Exception:
-            logger.warning("Failed to write autopilot config to Redis", exc_info=True)
-
-    # Read back current config
     config: dict = {}
     if redis3 is not None:
         try:
-            config = await redis3.hgetall("autopilot:config")
+            # Read existing config (STRING/JSON), merge new fields, write back
+            raw = await redis3.get("autopilot:config")
+            config = json.loads(raw) if raw else {}
+            config["real_money_enabled"] = body.enabled
+            config["real_money_toggled_at"] = datetime.now(UTC).isoformat()
+            await redis3.set("autopilot:config", json.dumps(config))
         except Exception:
-            pass
+            logger.warning("Failed to write autopilot config to Redis", exc_info=True)
+            config = {}
+
+    # Read back current config
+    if redis3 is not None and not config:
+        try:
+            raw = await redis3.get("autopilot:config")
+            config = json.loads(raw) if raw else {}
+        except Exception:
+            logger.warning("Failed to read back autopilot config", exc_info=True)
+            config = {}
 
     return {
         "enabled": body.enabled,

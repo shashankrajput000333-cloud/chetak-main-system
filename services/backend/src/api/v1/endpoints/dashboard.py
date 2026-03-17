@@ -1,6 +1,7 @@
 """Dashboard summary endpoint -- aggregate data for frontend dashboard."""
 from __future__ import annotations
 
+import logging
 import time
 
 from fastapi import APIRouter, Depends, Request
@@ -10,6 +11,8 @@ from ....core.auth import require_roles
 from ....core.rate_limit import rate_limiter
 from ....repositories.base import FillRepository, OrderRepository, StrategyRepository
 from ...deps import get_fill_repo, get_order_repo, get_strategy_repo
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter()
 dashboard_limiter = rate_limiter.dependency("dashboard", max_requests=30, window_seconds=60)
@@ -45,6 +48,7 @@ async def dashboard_summary(
         all_strategies = await strategy_repo.list_strategies()
         active_strategies = [s for s in all_strategies if s.enabled]
     except Exception:
+        logger.warning("dashboard_summary strategy list failed", exc_info=True)
         all_strategies = []
         active_strategies = []
 
@@ -54,6 +58,7 @@ async def dashboard_summary(
         open_count = sum(1 for o in all_orders if o.status in ("submitted", "open", "partial"))
         filled_count = sum(1 for o in all_orders if o.status == "filled")
     except Exception:
+        logger.warning("dashboard_summary order list failed", exc_info=True)
         all_orders = []
         open_count = 0
         filled_count = 0
@@ -67,6 +72,7 @@ async def dashboard_summary(
             pos_qty[key] = pos_qty.get(key, 0) + f.quantity
         position_count = sum(1 for q in pos_qty.values() if q > 0)
     except Exception:
+        logger.warning("dashboard_summary fill list failed", exc_info=True)
         position_count = 0
 
     # Kill switch

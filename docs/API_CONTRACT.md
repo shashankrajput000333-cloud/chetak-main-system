@@ -267,6 +267,14 @@ Each endpoint is marked with a reliability tag:
 | Response | `{ "strategy_id": string, "total_trades": int, "winning_trades": int, "losing_trades": int, "win_rate": float, "total_pnl": float, "avg_pnl": float, "max_drawdown": float }` |
 | Source | `analytics.trade_journal` table |
 
+### `GET /strategies/{strategy_id}/regime-performance` `[DORMANT]`
+
+| Field | Value |
+|-------|-------|
+| Auth | Bearer JWT (admin, trader) |
+| Response | `{ "strategy_id": string, "entries": [{ "regime": string, "trades": int, "win_rate": float, "total_pnl": float }] }` |
+| Notes | **DORMANT**: Reads `perf:{strategy_id}:regime` from Redis DB 2. Regime performance is tracked in-memory by the strategy engine but never written to Redis. Always returns empty entries. |
+
 ---
 
 ## 5. Trading
@@ -724,6 +732,72 @@ Request body:
 | Auth | Bearer JWT |
 | Response | `ByStrategyEntry[]` (per-strategy Sharpe, max_drawdown_pct, PnL) |
 
+### `GET /analytics/drawdown` `[LIVE]`
+
+| Field | Value |
+|-------|-------|
+| Auth | Bearer JWT (admin, trader) |
+| Response | `{ "max_drawdown_pct": float, "current_drawdown_pct": float, "points": [{ "date": string, "drawdown_pct": float }] }` |
+| Source | Redis DB 2 `perf:{sid}:{YYYY-MM-DD}` snapshot keys |
+| Notes | Data-dependent: returns empty until daily performance snapshots exist in Redis. |
+
+### `GET /analytics/rolling-metrics` `[LIVE]`
+
+| Field | Value |
+|-------|-------|
+| Auth | Bearer JWT (admin, trader) |
+| Response | `{ "entries": [{ "date": string, "sharpe_30": float, "sharpe_60": float, "sharpe_90": float, "sortino_30": float, "calmar_30": float }] }` |
+| Source | Redis DB 2 `perf:{sid}:{YYYY-MM-DD}` snapshot keys |
+| Notes | Data-dependent: requires 31+ daily snapshots for meaningful rolling windows. |
+
+### `GET /analytics/sentiment` `[DORMANT]`
+
+| Field | Value |
+|-------|-------|
+| Auth | Bearer JWT (admin, trader) |
+| Response | `{ "market_score": float, "market_direction": string, "symbols": [{ "symbol": string, "score": float, "articles": int, "direction": string }] }` |
+| Notes | **DORMANT**: Reads `sentiment:*` keys from Redis DB 3. FinBERT sentiment task exists (`services/worker/src/tasks/fundamentals_tasks.py`) but is not scheduled in Celery beat. Always returns empty. |
+
+### `GET /analytics/attribution/brinson` `[DORMANT]`
+
+| Field | Value |
+|-------|-------|
+| Auth | Bearer JWT (admin, trader) |
+| Response | `{ "period_days": int, "portfolio_return": float, "benchmark_return": float, "allocation_effect": float, "selection_effect": float, "sectors": [] }` |
+| Notes | **DORMANT**: Brinson-Fachler decomposition engine exists but is called with empty dicts — always returns zeros. Needs portfolio weights and benchmark weights wiring. |
+
+### `GET /analytics/fill-quality` `[LIVE]`
+
+| Field | Value |
+|-------|-------|
+| Auth | Bearer JWT (admin, trader) |
+| Response | `{ "entries": [{ "symbol": string, "avg_slippage_bps": float, "fill_rate": float, "avg_latency_ms": float, "total_fills": int }], "overall_slippage_bps": float, "overall_fill_rate": float }` |
+| Source | OMS `FillQualityScorer` (in-memory rolling window) |
+
+### `GET /analytics/correlation-risk` `[LIVE]`
+
+| Field | Value |
+|-------|-------|
+| Auth | Bearer JWT (admin, trader) |
+| Response | `{ "entries": [{ "pair": string, "correlation": float, "penalty": float }], "max_penalty": float }` |
+| Source | Redis DB 2 `ml:correlation_penalties` |
+
+### `GET /analytics/time-of-day` `[LIVE]`
+
+| Field | Value |
+|-------|-------|
+| Auth | Bearer JWT (admin, trader) |
+| Response | `{ "entries": [{ "hour": int, "trade_count": int, "avg_pnl": float, "total_pnl": float, "win_rate": float }] }` |
+| Source | `trade_log` table |
+
+### `GET /analytics/returns-histogram` `[LIVE]`
+
+| Field | Value |
+|-------|-------|
+| Auth | Bearer JWT (admin, trader) |
+| Response | `{ "bins": [{ "bin_start": float, "bin_end": float, "count": int }], "mean": float, "median": float, "skew": float, "total_trades": int }` |
+| Source | `trade_log` table |
+
 ---
 
 ## 11. Reporting
@@ -815,6 +889,24 @@ Request body:
 | Auth | Bearer JWT |
 | Response | `{ "symbol": string, "pe_ratio": float, "pb_ratio": float, "market_cap": float, "sector": string, "earnings_date": string, "dividend_yield": float, "high_52w": float, "low_52w": float }` |
 | Notes | **DORMANT**: `fundamental_data` table exists but `scripts/ingest_fundamentals.py` is never scheduled. Always returns 404. Needs ingestion wiring (e.g., Celery task or bootstrap script). |
+
+### `GET /market-data/bhavcopy` `[DORMANT]`
+
+| Field | Value |
+|-------|-------|
+| Auth | Bearer JWT |
+| Query | `?date=2026-03-17` (optional, defaults to today) |
+| Response | `{ "date": string, "entries": [{ "symbol": string, "delivery_pct": float, ... }] }` |
+| Notes | **DORMANT**: Reads `bhavcopy:{date}` from Redis DB 3. Bhavcopy download Celery task exists but has not confirmed the Redis key format matches. Returns empty when key absent. |
+
+### `GET /market-data/scanner/premarket` `[DORMANT]`
+
+| Field | Value |
+|-------|-------|
+| Auth | Bearer JWT |
+| Query | `?date=2026-03-17` (optional, defaults to today) |
+| Response | `{ "date": string, "entries": [{ "symbol": string, "change_pct": float, ... }] }` |
+| Notes | **DORMANT**: Reads `scanner:premarket:{date}` from Redis DB 3. ChartinkScanner task exists but has not confirmed the Redis key format matches. Returns empty when key absent. |
 
 ---
 
@@ -1344,12 +1436,13 @@ Request body:
 
 > These endpoints read from Redis and the ML pipeline. Data is populated by Celery beat tasks (daily_learning, walk_forward_validator, training_pipeline).
 
-### `GET /autonomous/training-status` `[LIVE]`
+### `GET /autonomous/training-status` `[PARTIAL]`
 
 | Field | Value |
 |-------|-------|
 | Auth | Bearer JWT |
 | Response | `{ "downloads": { "status": string, "last_run": string, "symbols_count": int }, "training": { "status": string, "last_run": string, "models_trained": int }, "walk_forward": { "status": string, "last_run": string, "folds_complete": int } }` |
+| Notes | **PARTIAL**: `downloads` section reads `autonomous:download:status` from Redis DB 3 — only populated when autonomous download task runs. `features` section reads from `ml_features.models` table. Returns idle defaults when no training has run. |
 
 ### `GET /autonomous/battle-plan` `[LIVE]`
 
