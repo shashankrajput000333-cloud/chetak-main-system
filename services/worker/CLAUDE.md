@@ -40,6 +40,7 @@ All times are IST (Asia/Kolkata, UTC+5:30, no DST). Rationale for each timing:
 | `maintenance.archive-logs` | 01:00 daily | Before cleanup at 02:00 |
 | `notifications.daily-summary` | 16:15 daily | After market close, before historical download |
 | `notifications.weekly-report` | 18:00 Saturday | Weekend review before next trading week |
+| `ml.ensure-ml-ready` | 08:00 daily | Pre-market ML readiness: backfill data + train models if missing. `ml_training` queue |
 | `ml.retrain-models` | 22:00 daily | After all market data finalized. GPU-intensive, no contention |
 | `ml.feature-engineering` | 21:00 daily | Before retraining. Feature extraction pipeline |
 | `ml.model-evaluation` | 06:00 daily | Early morning. Eval yesterday's model on overnight data |
@@ -116,7 +117,7 @@ rider worker process
 
 ### Task Modules
 - **`tasks/__init__.py`**: Imports all 10 task modules for Celery autodiscovery. New task files MUST be added here or they won't be registered.
-- **Modules**: `data_tasks`, `historical_data`, `historical_writer`, `maintenance_tasks`, `notification_tasks`, `order_tasks`, `ml_tasks`, `simulation_tasks`, `daily_narrative`, `compliance_report`, `backtest_tasks`, `instrument_tasks`, `nse_holidays`, `autopilot_tasks`, `reconciliation_tasks`, `autonomous_tasks`, `fill_persistence`, `bhavcopy_tasks`, `scanner_tasks`, `risk_tasks`, `attribution_tasks`, `sentiment_tasks`.
+- **Modules**: `data_tasks`, `historical_data`, `historical_writer`, `maintenance_tasks`, `notification_tasks`, `order_tasks`, `ml_tasks`, `simulation_tasks`, `daily_narrative`, `compliance_report`, `backtest_tasks`, `instrument_tasks`, `nse_holidays`, `autopilot_tasks`, `reconciliation_tasks`, `autonomous_tasks`, `fill_persistence`, `bhavcopy_tasks`, `scanner_tasks`, `risk_tasks`, `attribution_tasks`, `sentiment_tasks`, `platform_readiness`.
 
 ### AutoPilot (`tasks/autopilot_tasks.py`)
 - **`autopilot_daily`**: Celery task scheduled at 17:30 IST (after auto_backtest at 17:00). Reads backtest results + live performance, computes half-Kelly allocations via `StrategyAllocator` logic, updates strategies table (is_active + risk_budget), publishes `config:strategy_updated` for changed strategies.
@@ -160,6 +161,8 @@ All ML modules are QCLAW Q-Logic (pure Python, no infra imports). ML framework i
 - **Mechanism**: Drains Redis Streams (`fills:persist` DB 5, `trade_log:persist` DB 2) using consumer groups + XACK for at-least-once delivery
 - **Writes to**: `orders`, `fills`, `trade_log` tables with `fill_source` column (PAPER/LIVE/BACKTEST)
 - **Idempotent**: Uses ON CONFLICT DO NOTHING on fills table
+- **Redis Streams two-phase read**: `XREADGROUP` with `>` only returns NEW messages. Pending (delivered but not ACKed) messages require id=`"0"`. `_read_pending_and_new()` does both phases. Without this, a single failed batch permanently stalls the consumer.
+- **`trade_log.net_value` is realized PnL**: Brain sends pre-computed `pnl` field in the Redis stream message. Worker must use it (not recompute as `exit_price * qty - fees`, which is gross exit proceeds). API uses `SUM(net_value) AS total_pnl`.
 
 ### Autonomous Tasks (`tasks/autonomous_tasks.py`)
 
@@ -171,3 +174,4 @@ All ML modules are QCLAW Q-Logic (pure Python, no infra imports). ML framework i
 ### ML Testing
 - Tests use `pytest.importorskip()` for optional ML libs (xgboost, lightgbm, catboost, optuna). 15 tests skip locally but pass in Docker with `requirements-ml.txt`.
 - ML task tests import `_select_best_model` inside test methods (not module-level) to avoid triggering Celery imports.
+- **TrainingPipeline MUST receive `redis` parameter**: `pipeline.run(config, db_url, redis=redis_client)` — without `redis=`, models train but are never published to Redis DB 4 (engine never sees them) and drift references are never seeded. Fixed in `ml_tasks.py:_async_train_model` and `autonomous_tasks.py:_async_train_pipeline`.

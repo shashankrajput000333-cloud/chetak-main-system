@@ -143,7 +143,13 @@ async def _async_train_model(symbol: str, lookback_days: int) -> dict:
     Uses EnhancedFeatureEngineer (42 features), TripleBarrierLabeler,
     PurgedTimeSeriesCV, multi-model registry, and publishes via
     ModelPublisher (compatible with ModelServer champion/challenger).
+
+    CRITICAL: Passes async redis client to pipeline.run() so models are
+    published to Redis DB 4 and drift references are seeded. Without this,
+    models train but the engine never sees them.
     """
+    import redis.asyncio as aioredis
+
     from ..config import WorkerConfig
     from ..ml.training_pipeline import TrainingConfig, TrainingPipeline
 
@@ -156,7 +162,11 @@ async def _async_train_model(symbol: str, lookback_days: int) -> dict:
         symbol=symbol,
         lookback_days=lookback_days,
     )
-    result = await pipeline.run(training_config, db_url=db_url)
+    redis_client = aioredis.from_url(config.redis_url, db=4, decode_responses=False)
+    try:
+        result = await pipeline.run(training_config, db_url=db_url, redis=redis_client)
+    finally:
+        await redis_client.aclose()
 
     return {
         "symbol": result.symbol,

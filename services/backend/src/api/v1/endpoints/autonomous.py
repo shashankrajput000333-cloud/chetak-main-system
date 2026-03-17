@@ -2,6 +2,8 @@
 
 Reads real data from Redis (DB 2/3/4) and TimescaleDB (ml_features schema).
 Worker Celery tasks populate these keys; endpoints degrade gracefully to empty defaults.
+
+Includes seed endpoints for triggering ML cold-start and platform readiness.
 """
 from __future__ import annotations
 
@@ -9,8 +11,10 @@ import json
 import logging
 from datetime import UTC, datetime
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel
+
+from ....core.auth import require_roles
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -497,3 +501,62 @@ async def real_money_toggle(body: RealMoneyToggleRequest, request: Request) -> d
         "status": "updated",
         "config": config,
     }
+
+
+# ── Seed / Cold-Start Endpoints ─────────────────────────────────────
+
+
+@router.post("/seed/ml")
+async def trigger_ml_seed(
+    request: Request,
+    _: dict = Depends(require_roles("admin")),
+) -> dict:
+    """Trigger ML readiness: backfill data + train models.
+
+    Dispatches ``ensure_ml_ready(force=True)`` to guru via Celery.
+    Returns task_id for tracking.
+    """
+    from celery import Celery
+
+    worker_app = Celery("chetak-worker", broker="redis://pulse:6379/0")
+    result = worker_app.send_task(
+        "worker.ensure_ml_ready",
+        kwargs={"force": True},
+        queue="ml_training",
+    )
+    return {"task_id": result.id, "status": "queued"}
+
+
+@router.post("/seed/platform")
+async def trigger_platform_seed(
+    request: Request,
+    _: dict = Depends(require_roles("admin")),
+) -> dict:
+    """Full platform readiness check + training.
+
+    Dispatches ``ensure_platform_ready`` to guru via Celery.
+    Returns task_id for tracking.
+    """
+    from celery import Celery
+
+    worker_app = Celery("chetak-worker", broker="redis://pulse:6379/0")
+    result = worker_app.send_task(
+        "worker.ensure_platform_ready",
+        queue="ml_training",
+    )
+    return {"task_id": result.id, "status": "queued"}
+
+
+@router.get("/readiness-status")
+async def readiness_status(request: Request) -> dict:
+    """Read the latest platform readiness status from Redis DB 3."""
+    redis3 = await _get_redis(request, 3)
+    if redis3 is None:
+        return {"status": "unknown", "detail": "Redis unavailable"}
+    try:
+        raw = await redis3.get("platform:readiness:status")
+        if raw:
+            return json.loads(raw)
+    except Exception:
+        logger.warning("Failed to read readiness status", exc_info=True)
+    return {"status": "not_run", "detail": "No readiness check has completed yet"}

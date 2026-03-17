@@ -326,7 +326,8 @@ services:
       ENGINE_REDIS_ML_DB: 4
       ENGINE_ML_INFERENCE_ENABLED: "true"
       ENGINE_ML_CONFIDENCE_THRESHOLD: 0.6
-      ENGINE_DAILY_LOSS_LIMIT: 50000
+      ENGINE_PAPER_CAPITAL: "10000"
+      ENGINE_DAILY_LOSS_LIMIT: "1000"
       ENGINE_MAX_DRAWDOWN_PCT: 10.0
       ENGINE_PAPER_MODE: "true"
       ENGINE_PAPER_SLIPPAGE_BPS: "5.0"
@@ -421,6 +422,7 @@ services:
       CELERY_BROKER_URL: redis://pulse:6379/0
       CELERY_RESULT_BACKEND: redis://pulse:6379/0
       ML_TRAINING_ENABLED: "true"
+      ML_WORKER: "true"
       WORKER_METRICS_PORT: 9100
       TZ: Asia/Kolkata
     depends_on:

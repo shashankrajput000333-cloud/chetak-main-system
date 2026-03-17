@@ -42,6 +42,8 @@ class TestTrainAutonomousPipeline:
 
         mock_pipeline = AsyncMock(return_value=fake_result)
         mock_redis = MagicMock()
+        mock_redis_ml = AsyncMock()
+        mock_redis_ml.aclose = AsyncMock()
 
         with (
             patch(
@@ -57,6 +59,7 @@ class TestTrainAutonomousPipeline:
                 mock_pipeline,
             ),
             patch("src.config.WorkerConfig"),
+            patch("redis.asyncio.from_url", return_value=mock_redis_ml),
         ):
             self_mock = MagicMock()
             self_mock.request.retries = 0
@@ -93,6 +96,8 @@ class TestTrainAutonomousPipeline:
             return good_result
 
         mock_redis = MagicMock()
+        mock_redis_ml = AsyncMock()
+        mock_redis_ml.aclose = AsyncMock()
 
         with (
             patch(
@@ -108,6 +113,7 @@ class TestTrainAutonomousPipeline:
                 side_effect=_side_effect,
             ),
             patch("src.config.WorkerConfig"),
+            patch("redis.asyncio.from_url", return_value=mock_redis_ml),
         ):
             self_mock = MagicMock()
             self_mock.request.retries = 0

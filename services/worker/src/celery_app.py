@@ -209,7 +209,7 @@ app.conf.update(
         "autopilot-daily": {
             "task": "worker.autopilot_daily",
             "schedule": crontab(hour=17, minute=30),
-            "kwargs": {"risk_budget": 500_000},
+            "kwargs": {"risk_budget": 10_000},
             "options": {"queue": "simulation"},
         },
 
@@ -279,6 +279,14 @@ app.conf.update(
             "options": {"queue": "ml_training"},
         },
 
+        # ── Platform Readiness (Cold Start) ──────────────────────────────
+        # Pre-market ML readiness: 08:00 IST daily (backfill data + train models if missing)
+        "ensure-ml-ready-premarket": {
+            "task": "worker.ensure_ml_ready",
+            "schedule": crontab(hour=8, minute=0),
+            "options": {"queue": "ml_training"},
+        },
+
         # ── Bhavcopy Download ──────────────────────────────────────────────
         # NSE bhavcopy (delivery percentage): daily at 19:00 IST (after market close + data finalization)
         "download-bhavcopy-daily": {
@@ -332,6 +340,22 @@ app.conf.update(
             "schedule": 5.0,
             "options": {"queue": "data"},
         },
+
+        # ── Margin Snapshot ─────────────────────────────────────────────────
+        # Broker funds snapshot: every 5 min during market hours (09-16 IST)
+        "snapshot-margin-5m": {
+            "task": "worker.snapshot_margin",
+            "schedule": crontab(minute="*/5", hour="9-16"),
+            "options": {"queue": "maintenance"},
+        },
+
+        # ── Fundamentals Ingestion ──────────────────────────────────────────
+        # Yahoo Finance fundamentals: weekly Sunday 18:00 IST
+        "ingest-fundamentals-weekly": {
+            "task": "worker.ingest_fundamentals",
+            "schedule": crontab(hour=18, minute=0, day_of_week=0),
+            "options": {"queue": "data"},
+        },
     },
 
     # Task routing
@@ -368,8 +392,12 @@ app.conf.update(
         "worker.daily_learning": {"queue": "ml_training"},
         "worker.walk_forward_validate": {"queue": "ml_training"},
         "worker.train_hmm_regime": {"queue": "ml_training"},
+        "worker.ensure_ml_ready": {"queue": "ml_training"},
+        "worker.ensure_platform_ready": {"queue": "ml_training"},
         "worker.persist_fills": {"queue": "data"},
         "worker.persist_trade_log": {"queue": "data"},
+        "worker.snapshot_margin": {"queue": "maintenance"},
+        "worker.ingest_fundamentals": {"queue": "data"},
         "tasks.bhavcopy_tasks.download_bhavcopy": {"queue": "data"},
         "tasks.risk_tasks.*": {"queue": "compliance"},
         "tasks.scanner_tasks.*": {"queue": "data"},
@@ -472,6 +500,21 @@ def _on_worker_ready(**_kwargs) -> None:
         )
     except Exception:
         pass  # health check is best-effort, don't block worker startup
+
+    # Guru auto-trigger: fire ensure_platform_ready on boot (30s countdown)
+    # Only guru (ML_WORKER=true) triggers this, not rider
+    if os.environ.get("ML_WORKER") == "true":
+        try:
+            from .tasks.platform_readiness import ensure_platform_ready
+
+            ensure_platform_ready.apply_async(queue="ml_training", countdown=30)
+            import logging as _logging
+
+            _logging.getLogger("chetak.platform_readiness").info(
+                "Queued ensure_platform_ready (30s countdown)"
+            )
+        except Exception:
+            pass  # non-fatal: will run on next Beat schedule
 
 
 @worker_process_shutdown.connect

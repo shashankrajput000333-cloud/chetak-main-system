@@ -366,7 +366,13 @@ async def _async_train_pipeline(
     symbols: list[str],
     lookback_days: int,
 ) -> dict:
-    """Run TrainingPipeline for each symbol, tracking progress in Redis."""
+    """Run TrainingPipeline for each symbol, tracking progress in Redis.
+
+    CRITICAL: Passes async redis client to pipeline.run() so models are
+    published to Redis DB 4 and drift references are seeded.
+    """
+    import redis.asyncio as aioredis
+
     from ..config import WorkerConfig
     from ..ml.training_pipeline import TrainingConfig, TrainingPipeline
 
@@ -391,10 +397,12 @@ async def _async_train_pipeline(
     })
 
     for sym in symbols:
+        redis_ml = aioredis.from_url(config.redis_url, db=4, decode_responses=False)
         try:
             result = await pipeline.run(
                 TrainingConfig(symbol=sym, lookback_days=lookback_days),
                 db_url=db_url,
+                redis=redis_ml,
             )
             if result.best_model_type == "none":
                 skipped += 1
@@ -409,6 +417,8 @@ async def _async_train_pipeline(
         except Exception:
             failed += 1
             log.exception("Training failed for %s", sym)
+        finally:
+            await redis_ml.aclose()
 
         redis_client.hset(status_key, mapping={
             "trained": str(trained),

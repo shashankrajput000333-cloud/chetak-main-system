@@ -9,6 +9,8 @@ Python 3.12+ (FastAPI, Celery, pytest, ruff) | TypeScript 5.x (React, Vite, vite
 
 **Agent Setup**: [View Setup Guide](docs/AGENT_SETUP.md) | [View Workflows](docs/AGENT_WORKFLOWS.md)
 
+**VPS Server**: [Server Operations Record](infrastructure/vps/SERVER.md) — READ before ANY server change. IP: `160.250.205.59`
+
 ## Quick Reference
 
 | Pod | Service | Codename | Port | Key Files |
@@ -312,6 +314,15 @@ When using ANY library API not verified in this session: check `node_modules/<pk
 - **redis version pin**: ALL shared packages (`chetak-infra-common`, `chetak-projections`) must pin `redis>=5.0,<6.0`. Celery 5.4's kombu calls `ConnectionPool.get_connection(command_name)` — API removed in redis 7.x. Unbounded `redis>=5.0` pulls 7.3 which crashes.
 - **yfinance API version**: v1.2.0 changed column names `Open/High/Low/Close` → `open/high/low/close`. `yahoo_fetcher.py` uses `row.get("Open", row.get("open"))` for compat.
 
+### VPS Deployment
+- **Docker DNS in containers**: Fresh VPS Docker can't resolve `deb.debian.org`. Add `"dns": ["8.8.8.8", "8.8.4.4"]` to `/etc/docker/daemon.json`. Without this, all `apt-get` inside Dockerfiles hang forever.
+- **Bcrypt hash shell escaping**: `$2b$12$...` hashes get destroyed by bash `$` interpolation. NEVER pass bcrypt through shell variables or `psql -c`. Use Python `asyncpg` inside the container instead.
+- **CSF vs firewalld**: CWP servers have CSF pre-installed. CSF and firewalld CANNOT coexist. Use CSF only. Edit `/etc/csf/csf.conf` TCP_IN, then `csf -r`.
+- **VPS server record**: `infrastructure/vps/SERVER.md` — READ before ANY server change.
+
+### Audit Process
+- **Cross-verify before flagging "missing"**: Search ALL services + packages with MULTIPLE keyword patterns before reporting a feature gap. Position reconciliation, corporate actions, stale order cleanup are ALL already built.
+
 ### Docs & History
 - **Historical docs**: `docs/archive/` and `docs/progress/` are point-in-time records -- never update during renames.
 - **gRPC codegen**: Use `grpcio-tools>=1.68.0,<1.69`. Codegen deps in `scripts/requirements-codegen.txt`, NOT runtime requirements.
@@ -368,7 +379,7 @@ When using ANY library API not verified in this session: check `node_modules/<pk
 | 0 | Celery/Worker |
 | 1 | Feed/Ticks |
 | 2 | Sessions/Engine (incl. `engine:daily_pnl` — 30s TTL, read by OMS DailyLossGuard) |
-| 3 | Cache/Sim/Instruments/AutoPilot/Sentiment (incl. `sentiment:{symbol}` 2h TTL, `attribution:{date}`, `scanner:premarket:{date}`, `bhavcopy:{date}`) |
+| 3 | Cache/Sim/Instruments/AutoPilot/Sentiment (incl. `sentiment:{symbol}` 2h TTL, `attribution:{date}`, `scanner:premarket:{date}`, `bhavcopy:{date}`, `platform:readiness:status` 24h TTL) |
 | 4 | ML |
 | 5 | OMS |
 
@@ -529,6 +540,7 @@ All documentation MUST use cavalry codenames (ADR-008). Quick reference:
 | Add OMS guard | `oms/guards/` (new guard class) + `oms/guards/protocol.py` (add adapter + register in `_build_default_pipeline`) + `tests/test_<guard>.py` |
 | Add durable event | Call `outbox_publisher.write(channel, payload)` from source + add `elif` branch in `main.py:_outbox_event_handler` |
 | Add background task | Follow `_write_oms_heartbeat()` pattern: async function + `asyncio.create_task()` in lifespan + cancel in shutdown |
+| Trigger ML cold-start | `POST /api/v1/autonomous/seed/ml` or guru auto-triggers `ensure_platform_ready` on boot (30s countdown) |
 
 ## Context Loading Priority
 

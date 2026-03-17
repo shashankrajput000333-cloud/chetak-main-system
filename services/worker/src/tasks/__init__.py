@@ -11,13 +11,16 @@ from . import (
     daily_narrative,  # noqa: F401
     data_tasks,  # noqa: F401
     fill_persistence,  # noqa: F401
+    fundamentals_tasks,  # noqa: F401
     historical_data,  # noqa: F401
     historical_writer,  # noqa: F401
     instrument_tasks,  # noqa: F401
     maintenance_tasks,  # noqa: F401
+    margin_snapshot_tasks,  # noqa: F401
     ml_tasks,  # noqa: F401
     notification_tasks,  # noqa: F401
     order_tasks,  # noqa: F401
+    platform_readiness,  # noqa: F401
     reconciliation_tasks,  # noqa: F401
     risk_tasks,  # noqa: F401
     scanner_tasks,  # noqa: F401

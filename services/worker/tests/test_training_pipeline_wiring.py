@@ -435,10 +435,15 @@ async def test_train_model_task_uses_pipeline() -> None:
 
     mock_config_instance = MagicMock()
     mock_config_instance.database_url = "postgresql+asyncpg://chetak:pass@vault:5432/trading_db"
+    mock_config_instance.redis_url = "redis://pulse:6379"
+
+    mock_redis_client = AsyncMock()
+    mock_redis_client.aclose = AsyncMock()
 
     with (
         patch("src.config.WorkerConfig", return_value=mock_config_instance),
         patch("src.ml.training_pipeline.TrainingPipeline", return_value=mock_pipeline_instance),
+        patch("redis.asyncio.from_url", return_value=mock_redis_client),
     ):
         from src.tasks.ml_tasks import _async_train_model
 
@@ -452,5 +457,8 @@ async def test_train_model_task_uses_pipeline() -> None:
     assert result["train_samples"] == 1500
     assert result["version"] == "20260310T120000"
 
-    # Verify pipeline.run() was called
+    # Verify pipeline.run() was called with redis= parameter
     mock_pipeline_instance.run.assert_awaited_once()
+    call_kwargs = mock_pipeline_instance.run.call_args[1]
+    assert "redis" in call_kwargs
+    assert call_kwargs["redis"] is mock_redis_client
