@@ -230,6 +230,46 @@
 
 ---
 
+### 10. Put-Call Ratio Gauge (P1)
+
+**Location**: `src/components/trading/PCRGauge.tsx`
+**Zone**: Zone 1 — MONITOR (widget)
+
+**Data Source**: `GET /market-data/pcr`
+```json
+{
+  "nifty_pcr": 1.15,
+  "change_pct": 3.2,
+  "interpretation": "moderately_bullish",
+  "history_30d": [0.9, 1.0, 1.1, 1.15],
+  "updated_at": "2026-03-18T10:45:00+05:30"
+}
+```
+
+**Visual Design**: Radial gauge — green zone (>1.2 bullish), amber (0.8-1.2 neutral), red (<0.8 bearish). Sparkline of 30-day PCR trend below.
+
+### 11. Backtest-to-Live Reconciliation Dashboard (P2)
+
+**Location**: `src/pages/analytics/ReconciliationPage.tsx`
+**Zone**: Zone 2 — PERFORMANCE
+
+**Data Source**: `GET /analytics/backtest-live-gap`
+```json
+{
+  "daily_gaps": [
+    {"date": "2026-03-17", "backtest_sharpe": 1.45, "live_sharpe": 1.12, "gap": -0.33},
+    {"date": "2026-03-18", "backtest_sharpe": 1.50, "live_sharpe": 1.35, "gap": -0.15}
+  ],
+  "alert_active": false,
+  "avg_gap_7d": -0.18,
+  "primary_cause": "slippage on illiquid symbols"
+}
+```
+
+**Visual Design**: Dual-line chart (backtest Sharpe vs live Sharpe). Gap area shaded red when |gap| > 0.3. Alert badge when alert_active=true. Table of daily breakdown below.
+
+---
+
 ## Integration Notes
 
 - All new endpoints use existing auth: `Depends(require_roles("admin", "trader"))`

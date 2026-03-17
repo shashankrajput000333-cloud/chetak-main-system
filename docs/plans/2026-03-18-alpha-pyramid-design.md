@@ -1,7 +1,7 @@
 # Alpha Generation Pyramid — Full System Design
 
 > **Date**: 2026-03-18
-> **Status**: APPROVED (v2 — post Opus deep review)
+> **Status**: APPROVED (v4 — post 3 Opus deep reviews)
 > **Scope**: 6-phase implementation of multi-timeframe ML, cross-sectional universe model, feature store, alternative data, order flow, and alpha verification — expanding from 10 to 200 symbols
 > **Estimated**: ~125 files, ~8,000 lines of code, ~400 tests
 > **Review**: 12 issues found and resolved via Opus 4.6 deep review (see Section 10)
@@ -131,16 +131,18 @@ The Chetak platform currently operates ML models at the bottom of the alpha gene
 └──────────────────────────────────────────────────────────┘
 ```
 
-### 3.2 Feature Taxonomy (120 features total)
+### 3.2 Feature Taxonomy (126 features total — v4, drop NOTHING)
 
 | Category | Count | Source | Update Freq | New? |
 |----------|-------|--------|-------------|------|
 | **1m Technical** | 42 | `enhanced_features.py` | Every candle | Existing |
 | **Multi-TF Aggregates** | 40 | 5m/15m/1h/daily OHLCV tables | Per-TF candle close | NEW |
 | **Cross-Sectional** | 10 | Universe-wide computation | Every 15 min | NEW |
-| **Alternative Data** | 8 | FinBERT, bhavcopy, FII/DII | 30 min / daily | NEW (wiring) |
-| **Order Flow** | 6 | Tick stream aggregation | Every 1 min | NEW |
-| **Regime** | 14 | HMM + WK-Means + Hurst (see breakdown below) | Daily + intraday | PARTIAL (extend) |
+| **Alternative Data** | 10 | FinBERT, bhavcopy, FII/DII, PCR, OI change (see 3.5b) | 30 min / daily | NEW |
+| **Order Flow** | 6 | Tick stream + Level 1 bid/ask (already flowing in NormalizedTick) | Every 1 min | NEW |
+| **Regime** | 18 | HMM + WK-Means + Hurst + calendar effects (see breakdown below) | Daily + intraday | PARTIAL (extend) |
+
+**Philosophy:** Include ALL 126 features. Drop NOTHING manually. SHAP-based pruning runs EVERY retraining cycle (not once), auto-selects ~60-80 most predictive. Selected feature set saved as part of model artifact so it evolves with the market.
 
 **Regime Feature Breakdown (14 features):**
 1. `hmm_state_id` — HMM state (0-3), one-hot or ordinal
@@ -157,6 +159,10 @@ The Chetak platform currently operates ML models at the bottom of the alpha gene
 12. `india_vix_regime` — VIX bucket: low(<15), normal(15-25), high(>25)
 13. `intraday_range_pct` — today's range as % of ATR (overextended?)
 14. `overnight_gap_pct` — gap open vs previous close (sentiment proxy)
+15. `day_of_week` — ordinal 0-4 (Monday effect, Expiry Thursday)
+16. `days_to_expiry` — distance to next monthly F&O expiry (0-30)
+17. `is_expiry_day` — binary (expiry Thursday dynamics: gamma squeeze, max pain)
+18. `is_event_day` — binary (RBI policy, budget, elections — 3-5x normal volatility)
 
 ### 3.3 Multi-Timeframe Feature Detail
 
@@ -203,16 +209,32 @@ Computed across the full 200-symbol universe:
 | `india_vix` | Yahoo/Fyers | Current India VIX level | 1 min |
 | `india_vix_percentile` | Derived | VIX percentile vs 60-day range | Daily |
 
+**3.5b Additional Alpha Sources (v4 — Review Round 3)**
+
+| Feature | Source | Computation | Update | Alpha Potential |
+|---------|--------|-------------|--------|----------------|
+| `put_call_ratio` | Fyers option chain API / options_chain_cache | Nifty total put OI / total call OI | 15 min | +0.2-0.4 Sharpe — strong contrarian indicator |
+| `oi_change_pct` | Fyers option chain API | (today OI - yesterday OI) / yesterday OI for stock's nearest strike | Daily | +0.2-0.3 Sharpe — new positions = conviction |
+
+**Temporal Alignment Rules (v4 — prevents silent leakage):**
+- `fii_net_buy`, `dii_net_buy`: Use `T-1` (yesterday's data). NSE publishes T+1. NEVER use same-day.
+- `delivery_pct`, `delivery_zscore`: Use `T-1` (post-market data). Available after 19:00 IST.
+- `sentiment_score`: Use with `hours_since_event` weight. Recent articles weighted 2x vs >6h articles.
+- `put_call_ratio`, `oi_change_pct`: Use latest available (intraday for PCR, T-1 for OI change).
+- **Contract test**: Assert ALL alt-data features at time T use only data published before T.
+
 ### 3.6 Order Flow Features
 
 | Feature | Source | Computation | Update |
 |---------|--------|-------------|--------|
-| `vpin` | Tick stream | Volume-sync'd informed trading prob | 5 min |
+| `vpin` | Tick stream | Volume-sync'd informed trading prob (tick-rule classification) | 5 min |
 | `tick_imbalance` | Tick stream | (upticks - downticks) / total | 1 min |
-| `volume_imbalance` | Tick stream | (buy vol - sell vol) / total | 1 min |
+| `volume_imbalance` | Tick stream | (buy vol - sell vol) / total via tick rule | 1 min |
 | `trade_intensity` | Tick stream | Trades per minute / 20-min avg | 1 min |
 | `amihud_illiquidity` | OHLCV | |return| / volume | 1 min |
-| `kyle_lambda` | Tick stream | Price impact per unit volume | 5 min |
+| `book_imbalance` | NormalizedTick bid/ask | (bid_size - ask_size) / (bid_size + ask_size) from Level 1 data already flowing in all 4 broker adapters | Every tick |
+
+**Note:** `kyle_lambda` approximated from OHLCV: `|close-open|/volume`. `book_imbalance` uses Level 1 bid/ask already present in `NormalizedTick.bid`, `.ask`, `.bid_size`, `.ask_size` (verified in `fyers_adapter.py:346-347`, `upstox_adapter.py:322-323`, `zerodha_adapter.py:251-252`). Future upgrade: add Level 2 (5-level depth) via second Fyers WebSocket connection for deeper book imbalance.
 
 ---
 
@@ -538,6 +560,54 @@ Phase 5 (Order Flow) ──────────────→ Phase 6 (Veri
 - Phase 4 depends on 1+2 (needs to know full feature schema)
 - Phase 5 is independent (tick-level computation)
 - Phase 6 requires all previous phases
+
+---
+
+## 11. Alpha Protection (Review Round 3)
+
+> 33 issues found across 6 categories that will silently kill alpha post-implementation.
+> Full details in separate section below. Implementation tasks added to plan.
+
+### 11.1 Data Leakage (5 issues): L-1 to L-5
+- FII/DII T+1 delay: enforce T-1 in training + contract test
+- Delivery% post-market: use T-1 everywhere
+- Yahoo retroactive adjustment: store raw + adjusted, train on raw
+- Sentiment event timing: weight by hours_since_event
+- Intraday relative strength: use session-VWAP returns, not close-to-close
+
+### 11.2 Execution Costs (5 issues): E-1 to E-5
+- Min trade value filter: qty x price > Rs 5000
+- Include 0.04% cost in triple barrier labels
+- Slippage-adjusted sizing for illiquid stocks
+- Sector + cross-sector correlation limits
+- No new positions after 14:45 IST
+
+### 11.3 Missing Alpha Sources (7 identified): A-1 to A-7
+- Put-Call Ratio (+0.2-0.4 Sharpe) — add to Phase 3
+- Max Pain (+0.1-0.2 near expiry) — add to Phase 3
+- Open Interest changes (+0.2-0.3) — add to Phase 3
+- Advance/Decline breadth (+0.1-0.2) — add to Phase 1 regime
+- Sector-relative volume surge — add to Phase 2
+- Pre-open auction data — future phase
+- Block deal data — future phase
+
+### 11.4 Model Degradation (4 issues): D-1 to D-4
+- Regime-conditional training (separate per HMM state)
+- LightGBM native .txt format instead of serialized binary
+- SHAP runs every retraining, feature set evolves
+- Max 30% ranking turnover, keep L2 for open positions
+
+### 11.5 Infrastructure (4 issues): I-1 to I-4
+- Dedicated features Celery queue
+- Redis volatile-lru eviction policy
+- Separate DB pool for feature precompute
+- Pre-subscribe top 30 symbols (10 buffer)
+
+### 11.6 Indian Market (6 issues): M-1 to M-6
+- Filter T2T and ASM/GSM stocks from universe
+- Expiry Thursday regime features + separate model weights
+- Event-day asymmetric sizing (1.5x on correct high-vol predictions)
+- Backtest-to-live reconciliation (alert on Sharpe gap > 0.3)
 
 ---
 

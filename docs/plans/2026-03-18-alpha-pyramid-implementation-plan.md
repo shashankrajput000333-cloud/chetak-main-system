@@ -12,7 +12,7 @@
 
 **Phases:** 6 phases, each independently deployable. Phases 1-3 can partially overlap. Phase 4 depends on 1+2. Phase 6 requires all.
 
-**v2 Review Amendments (12 issues from Opus deep review):**
+**v4 Review Amendments (12 + 33 issues from 3 rounds of Opus deep review):**
 - Task 1.2: Use `pd.merge_asof()` for temporal alignment (NOT np.tile broadcast)
 - Task 1.7 ADDED: SHAP-based feature selection (drop |SHAP| < 0.001)
 - Task 2.0 ADDED: Sector metadata prerequisite (nifty200_symbols.json + instruments table)
@@ -1067,3 +1067,38 @@ ruff check --config pyproject.toml services/ packages/
 | 10 | MEDIUM | 2.0 NEW | Sector metadata prerequisite — cross-sectional features need sector per symbol |
 | 11 | MEDIUM | All tasks | `is_trading_day()` + market hours guard on all feature computation |
 | 12 | MEDIUM | 4.5, 6.4b | Three-tier fallback: Redis → TimescaleDB → on-the-fly computation |
+
+### Alpha Protection Amendments (Review Round 3 — 33 issues)
+
+**Feature count: 126** (42 + 40 + 10 + 10 + 6 + 18). Drop NOTHING. SHAP prunes per-retraining.
+
+| # | Category | Phase | Implementation |
+|---|----------|-------|---------------|
+| L-1 | Leakage | 3 | `fii_flow[T-1]` enforced. Contract test: `assert fii_date < prediction_date` |
+| L-2 | Leakage | 3 | `delivery_pct[T-1]` for intraday. Temporal offset assertion |
+| L-3 | Leakage | 1 | Store raw AND adjusted Yahoo prices. Train on raw |
+| L-4 | Leakage | 3 | `hours_since_event` weight on sentiment. >6h = 0.5x weight |
+| L-5 | Leakage | 2 | Session-VWAP returns for intraday relative strength |
+| E-1 | Cost | 6 | Min trade filter: `qty * price > 5000` |
+| E-2 | Cost | 1 | Triple barrier labels subtract 0.04% transaction cost |
+| E-3 | Cost | 2 | Slippage-adjusted sizing for illiquid stocks |
+| E-4 | Cost | 2 | Cross-sector correlation limit: max 0.7 pairwise in top 20 |
+| E-5 | Cost | 6 | No new positions after 14:45. Adjust for 15:15 squareoff |
+| A-1 | Alpha+ | 3 | `put_call_ratio` from Fyers option chain (15 min) |
+| A-2 | Alpha+ | 3 | `distance_to_max_pain` from OI data |
+| A-5 | Alpha+ | 3 | `oi_change_pct` daily OI change |
+| A-6 | Alpha+ | 1 | `advance_decline_ratio` from Nifty 50 ticks |
+| A-7 | Alpha+ | 2 | `volume_vs_sector_zscore` cross-sectional |
+| D-1 | Decay | 2 | Regime-conditional training (separate per HMM state) |
+| D-2 | Decay | 4 | LightGBM native `.txt` format (version-safe) |
+| D-3 | Decay | 1 | SHAP every retraining. Feature set in model artifact |
+| D-4 | Decay | 2 | Max 30% ranking turnover. L2 active for open positions |
+| I-1 | Infra | 4 | Dedicated `features` Celery queue |
+| I-2 | Infra | 4 | Redis `volatile-lru` eviction policy |
+| I-3 | Infra | 4 | Separate asyncpg pool for features (max 3) |
+| I-4 | Infra | 2 | Pre-subscribe top 30 (10 buffer) |
+| M-1 | India | 2 | Filter T2T stocks from L1 |
+| M-2 | India | 2 | Filter ASM/GSM stocks from L1 |
+| M-3 | India | 1 | `is_expiry_day` + `days_to_expiry` regime features |
+| M-5 | India | 2 | Event-day 1.5x sizing multiplier |
+| M-6 | India | 6 | Backtest-to-live reconciliation (alert on Sharpe gap) |
