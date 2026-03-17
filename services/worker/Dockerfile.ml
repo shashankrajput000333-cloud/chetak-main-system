@@ -17,6 +17,8 @@ RUN --mount=type=cache,target=/root/.cache/pip pip install --prefix=/install \
 # ── Stage 2: Runtime ─────────────────────────────────────────────
 FROM python:3.12-slim
 WORKDIR /app
+# libgomp1: OpenMP runtime required by LightGBM, XGBoost, scikit-learn
+RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 && rm -rf /var/lib/apt/lists/*
 COPY --from=builder /install /usr/local
 COPY services/worker/src/ ./src/
 COPY scripts/nifty200_symbols.json ./scripts/nifty200_symbols.json
