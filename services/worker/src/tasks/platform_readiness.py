@@ -349,7 +349,6 @@ async def _async_ensure_ml_ready(force: bool = False) -> dict[str, Any]:
             training_config = TrainingConfig(
                 symbol=sym,
                 lookback_days=120,
-                use_daily=False,
                 min_samples=1000,
                 model_types=("lightgbm", "xgboost"),
                 n_folds=5,
