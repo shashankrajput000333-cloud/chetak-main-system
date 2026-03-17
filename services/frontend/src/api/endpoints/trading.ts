@@ -10,6 +10,19 @@ import {
 } from "../schemas";
 import { z } from "zod";
 
+export interface OrderDecisionContext {
+  order_id: string;
+  signal_type: string;
+  signal_confidence: number;
+  regime: string;
+  ml_penalty: number;
+  regime_penalty: number;
+  correlation_penalty: number;
+  combined_penalty: number;
+  sizing_method: string;
+  timestamp: string;
+}
+
 export const tradingApi = {
   /**
    * Place a new order
@@ -106,5 +119,15 @@ export const tradingApi = {
       }
     );
     return OrderResponseSchema.parse(response.data);
+  },
+
+  /**
+   * Get decision context for an order (signal, regime, penalties, sizing)
+   */
+  async getOrderDecision(orderId: string) {
+    const response = await api.get<OrderDecisionContext>(
+      `/trading/orders/${orderId}/decision`,
+    );
+    return response.data;
   },
 };

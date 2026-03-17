@@ -35,6 +35,8 @@ import type {
   MlPipelineStatus,
   DriftFeature,
   InferenceRecord,
+  RegimeState,
+  RegimeType,
 } from "@/api/endpoints/ml";
 import type { Strategy } from "@/lib/types";
 
@@ -332,6 +334,57 @@ function InferenceTable({ records, onSelect }: { records: InferenceRecord[]; onS
   );
 }
 
+// ─── Regime State ──────────────────────────────────────────
+
+const REGIME_COLORS: Record<RegimeType, string> = {
+  low_vol: "bg-profit/15 text-profit border-profit/30",
+  trending: "bg-blue-500/15 text-blue-400 border-blue-500/30",
+  high_vol: "bg-amber-500/15 text-amber-400 border-amber-500/30",
+  crisis: "bg-loss/15 text-loss border-loss/30",
+  unknown: "bg-muted text-muted-foreground border-muted-foreground/30",
+};
+
+const REGIME_LABELS: Record<RegimeType, string> = {
+  low_vol: "Low Volatility",
+  trending: "Trending",
+  high_vol: "High Volatility",
+  crisis: "Crisis",
+  unknown: "Unknown",
+};
+
+function RegimeStatePanel({ regimeState }: { regimeState: RegimeState | null }) {
+  if (!regimeState) {
+    return (
+      <p className="py-4 text-center text-sm text-muted-foreground">
+        Regime data unavailable
+      </p>
+    );
+  }
+
+  const regime = regimeState.regime;
+  const colorClass = REGIME_COLORS[regime] ?? REGIME_COLORS.unknown;
+  const label = REGIME_LABELS[regime] ?? regime;
+
+  return (
+    <div className="flex items-center gap-4">
+      <Badge className={cn("px-3 py-1 text-sm font-medium border", colorClass)}>
+        {label}
+      </Badge>
+      <div className="text-sm text-muted-foreground">
+        Confidence:{" "}
+        <span className="font-mono tabular-nums font-medium text-foreground">
+          {(regimeState.confidence * 100).toFixed(0)}%
+        </span>
+      </div>
+      <div className="text-xs text-muted-foreground ml-auto">
+        {new Date(regimeState.timestamp).toLocaleTimeString("en-IN", {
+          hour: "2-digit", minute: "2-digit", second: "2-digit",
+        })}
+      </div>
+    </div>
+  );
+}
+
 // ─── Main Page ──────────────────────────────────────────────
 
 export default function MlDashboardPage() {
@@ -351,6 +404,13 @@ export default function MlDashboardPage() {
     retry: 1,
   });
 
+  const { data: regimeRes } = useQuery({
+    queryKey: ["regime-state"],
+    queryFn: () => mlApi.getRegimeState(),
+    refetchInterval: 30000,
+    retry: 1,
+  });
+
   const { data: driftRes } = useQuery({
     queryKey: ["ml-drift", selectedStrategy],
     queryFn: () => mlApi.getDrift(selectedStrategy),
@@ -366,6 +426,7 @@ export default function MlDashboardPage() {
   });
 
   const status: MlPipelineStatus | null = statusRes?.data ?? null;
+  const regimeState: RegimeState | null = regimeRes?.data ?? null;
   const driftFeatures = driftRes?.data?.features ?? [];
   const inferences = inferenceRes?.data?.records ?? [];
   const overallPenalty = driftRes?.data?.overall_penalty ?? status?.adaptive_sizer?.current_penalty ?? 1.0;
@@ -411,6 +472,18 @@ export default function MlDashboardPage() {
       ) : (
         <PipelineStatusCards status={status} />
       )}
+
+      {/* Regime State */}
+      <CardSpotlight>
+        <CardHeader className="pb-2">
+          <CardTitle className="flex items-center gap-2 text-sm font-medium">
+            <TrendingUp className="h-4 w-4" /> Market Regime
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          <RegimeStatePanel regimeState={regimeState} />
+        </CardContent>
+      </CardSpotlight>
 
       {/* Drift + Penalty Gauge */}
       <div className="grid gap-6 lg:grid-cols-3">

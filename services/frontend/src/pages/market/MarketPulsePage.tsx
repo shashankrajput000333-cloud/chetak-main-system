@@ -16,7 +16,16 @@ import {
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { marketApi, type BhavcopyRow, type PremarketScannerResult, type DataStatus } from "@/api/endpoints/market";
+import { mlApi, type RegimeState, type RegimeType } from "@/api/endpoints/ml";
 import { Search } from "lucide-react";
+
+const REGIME_BADGE: Record<RegimeType, { label: string; className: string }> = {
+  low_vol: { label: "Low Volatility", className: "bg-profit/15 text-profit border-profit/30" },
+  trending: { label: "Trending", className: "bg-blue-500/15 text-blue-400 border-blue-500/30" },
+  high_vol: { label: "High Volatility", className: "bg-amber-500/15 text-amber-400 border-amber-500/30" },
+  crisis: { label: "Crisis", className: "bg-loss/15 text-loss border-loss/30" },
+  unknown: { label: "Unknown", className: "bg-muted text-muted-foreground border-muted-foreground/30" },
+};
 
 export default function MarketPulsePage() {
   const [filter, setFilter] = useState("");
@@ -40,6 +49,15 @@ export default function MarketPulsePage() {
     staleTime: 60_000,
   });
 
+  const { data: regimeRes } = useQuery({
+    queryKey: ["regime-state"],
+    queryFn: () => mlApi.getRegimeState(),
+    refetchInterval: 30_000,
+    retry: 1,
+  });
+
+  const regimeState: RegimeState | null = regimeRes?.data ?? null;
+
   const filteredBhavcopy = (bhavcopy ?? []).filter(
     (r) => !filter || r.symbol.toLowerCase().includes(filter.toLowerCase()),
   );
@@ -57,19 +75,29 @@ export default function MarketPulsePage() {
             Live market data, scanner results, and data quality
           </p>
         </motion.div>
-        {dataStatus && (
-          <motion.div
-            className="flex items-center gap-3 text-xs text-muted-foreground"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            transition={{ delay: 0.2 }}
-          >
-            <span>{dataStatus.symbols_tracked} symbols</span>
-            <Badge variant={dataStatus.health === "GOOD" ? "default" : "secondary"} className="text-[10px]">
-              {dataStatus.health}
-            </Badge>
-          </motion.div>
-        )}
+        <motion.div
+          className="flex items-center gap-3 text-xs text-muted-foreground"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          transition={{ delay: 0.2 }}
+        >
+          {regimeState && (() => {
+            const info = REGIME_BADGE[regimeState.regime] ?? REGIME_BADGE.unknown;
+            return (
+              <Badge className={cn("border text-[10px]", info.className)}>
+                {info.label}
+              </Badge>
+            );
+          })()}
+          {dataStatus && (
+            <>
+              <span>{dataStatus.symbols_tracked} symbols</span>
+              <Badge variant={dataStatus.health === "GOOD" ? "default" : "secondary"} className="text-[10px]">
+                {dataStatus.health}
+              </Badge>
+            </>
+          )}
+        </motion.div>
       </div>
 
       <div className="grid gap-4 lg:grid-cols-2">

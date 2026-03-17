@@ -10,6 +10,7 @@ import {
   AlertTriangle,
   Zap,
   Clock,
+  RefreshCw,
 } from "lucide-react";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Badge } from "@/components/ui/badge";
@@ -23,6 +24,10 @@ const EVENT_ICONS: Record<string, typeof Zap> = {
   order_cancelled: XCircle,
   order_rejected: AlertTriangle,
   signal: Zap,
+  signal_generated: Zap,
+  signal_rejected: XCircle,
+  regime_change: RefreshCw,
+  anomaly_detected: AlertTriangle,
   kill_switch: AlertTriangle,
   default: Clock,
 };
@@ -33,6 +38,10 @@ const EVENT_COLORS: Record<string, string> = {
   order_cancelled: "text-muted-foreground",
   order_rejected: "text-loss",
   signal: "text-primary",
+  signal_generated: "text-profit",
+  signal_rejected: "text-loss",
+  regime_change: "text-primary",
+  anomaly_detected: "text-amber-400",
   kill_switch: "text-loss",
   default: "text-muted-foreground",
 };

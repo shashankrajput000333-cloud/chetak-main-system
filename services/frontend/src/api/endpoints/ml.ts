@@ -52,6 +52,15 @@ export interface InferenceHistory {
   records: InferenceRecord[];
 }
 
+export type RegimeType = "low_vol" | "trending" | "high_vol" | "crisis" | "unknown";
+
+export interface RegimeState {
+  regime: RegimeType;
+  confidence: number;
+  timestamp: string;
+  features?: Record<string, number>;
+}
+
 export const mlApi = {
   getStatus: () =>
     api.get<MlPipelineStatus>("/ml/status"),
@@ -63,4 +72,7 @@ export const mlApi = {
     api.get<InferenceHistory>(`/ml/inference/${strategyId}`, {
       params: { last_n: lastN },
     }),
+
+  getRegimeState: () =>
+    api.get<RegimeState>("/ml/regime-state"),
 };

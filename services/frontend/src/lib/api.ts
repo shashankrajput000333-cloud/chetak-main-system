@@ -159,6 +159,19 @@ export const tradingApi = {
       null,
       pin ? { headers: { "X-Trading-PIN": pin } } : undefined,
     ),
+  getOrderDecision: (orderId: string) =>
+    api.get<{
+      order_id: string;
+      signal_type: string;
+      signal_confidence: number;
+      regime: string;
+      ml_penalty: number;
+      regime_penalty: number;
+      correlation_penalty: number;
+      combined_penalty: number;
+      sizing_method: string;
+      timestamp: string;
+    }>(`/trading/orders/${orderId}/decision`),
 };
 
 export const brokersApi = {
