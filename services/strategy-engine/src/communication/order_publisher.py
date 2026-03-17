@@ -399,9 +399,11 @@ class OrderPublisher:
         if self._redis is None:
             return
         try:
+            from decimal import Decimal as _Decimal
+
             from chetak_analytics_common.fill_math import slippage_bps
 
-            slip = float(slippage_bps(float(fill_price), float(order.price), is_buy=(order.side == OrderSide.BUY)))
+            slip = float(slippage_bps(_Decimal(str(fill_price)), _Decimal(str(order.price)), is_buy=(order.side == OrderSide.BUY)))
             await self._redis.xadd(
                 "fills:persist",
                 {
