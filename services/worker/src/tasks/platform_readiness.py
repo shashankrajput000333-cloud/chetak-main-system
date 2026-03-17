@@ -80,7 +80,13 @@ async def _get_fyers_creds(redis_url: str) -> dict[str, str] | None:
         creds = await r.hgetall("identity:session:fyers")
         if not creds or "access_token" not in creds:
             return None
-        result: dict[str, str] = {"access_token": creds["access_token"]}
+        # IdentityService stores full "CLIENT_ID:TOKEN" for WebSocket.
+        # REST API _fetch_fyers_candles() builds "Authorization: {app_id}:{access_token}"
+        # so access_token must be the RAW token (strip CLIENT_ID: prefix).
+        raw_token = creds["access_token"]
+        if ":" in raw_token:
+            raw_token = raw_token.split(":", 1)[1]
+        result: dict[str, str] = {"access_token": raw_token}
         if creds.get("metadata"):
             meta = orjson.loads(creds["metadata"])
             result["app_id"] = meta.get("app_id", "")
