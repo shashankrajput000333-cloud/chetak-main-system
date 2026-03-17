@@ -46,11 +46,25 @@ DEFAULT_TRAINING_SYMBOLS = [
 # ---------------------------------------------------------------------------
 
 
+def _strip_redis_db(url: str) -> str:
+    """Strip DB number from Redis URL so explicit db= kwarg takes effect.
+
+    redis.from_url("redis://host:6379/0", db=2) silently uses DB 0 (URL wins).
+    Stripping the path ensures the db kwarg is respected.
+    """
+    if not isinstance(url, str):
+        return url  # passthrough for mocks in tests
+    # redis://host:6379/0 -> redis://host:6379
+    import re
+
+    return re.sub(r"/\d+$", "", url)
+
+
 def _get_sync_redis(redis_url: str, db: int):
     """Create a sync Redis client (for one-shot operations)."""
     import redis
 
-    return redis.from_url(redis_url, db=db, decode_responses=True)
+    return redis.from_url(_strip_redis_db(redis_url), db=db, decode_responses=True)
 
 
 async def _get_fyers_creds(redis_url: str) -> dict[str, str] | None:
@@ -61,7 +75,7 @@ async def _get_fyers_creds(redis_url: str) -> dict[str, str] | None:
     """
     import redis.asyncio as aioredis
 
-    r = aioredis.from_url(redis_url, db=2, decode_responses=True)
+    r = aioredis.from_url(_strip_redis_db(redis_url), db=2, decode_responses=True)
     try:
         creds = await r.hgetall("identity:session:fyers")
         if not creds or "access_token" not in creds:
@@ -324,7 +338,7 @@ async def _async_ensure_ml_ready(force: bool = False) -> dict[str, Any]:
 
     for sym in DEFAULT_TRAINING_SYMBOLS:
         # Check if champion already exists in Redis DB 4
-        redis_check = aioredis.from_url(redis_url, db=4, decode_responses=True)
+        redis_check = aioredis.from_url(_strip_redis_db(redis_url), db=4, decode_responses=True)
         try:
             # Model key pattern: ml:model:{type}_signal_{symbol}:champion
             # Check for any champion key matching this symbol
@@ -344,7 +358,7 @@ async def _async_ensure_ml_ready(force: bool = False) -> dict[str, Any]:
             continue
 
         # Train model with redis client for publishing
-        redis_ml = aioredis.from_url(redis_url, db=4, decode_responses=False)
+        redis_ml = aioredis.from_url(_strip_redis_db(redis_url), db=4, decode_responses=False)
         try:
             training_config = TrainingConfig(
                 symbol=sym,
@@ -399,7 +413,7 @@ async def _async_ensure_ml_ready(force: bool = False) -> dict[str, Any]:
 
     # ── Step 5: Drift references (auto-seeded by TrainingPipeline step 8b) ──
     logger.info("Step 5: Verifying drift references...")
-    redis_drift = aioredis.from_url(redis_url, db=4, decode_responses=True)
+    redis_drift = aioredis.from_url(_strip_redis_db(redis_url), db=4, decode_responses=True)
     try:
         drift_count = 0
         async for _ in redis_drift.scan_iter(match="ml:drift_reference:*", count=100):
