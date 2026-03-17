@@ -199,6 +199,34 @@ async def get_brinson_attribution(
 # ---------------------------------------------------------------------------
 
 
+@router.get("/debug-redis")
+async def debug_redis(request: Request):
+    """Temporary diagnostic — check Redis cross-DB access from analytics."""
+    rm = getattr(request.app.state, "redis_manager", None)
+    if rm is None:
+        return {"error": "redis_manager is None", "state_attrs": list(vars(request.app.state).keys())}
+    try:
+        redis = await rm.get(2, decode_responses=True)
+        dbsize = await redis.dbsize()
+        keys = []
+        async for key in redis.scan_iter(match="perf:*:daily_returns", count=200):
+            keys.append(key)
+        sample = {}
+        if keys:
+            sample = await redis.hgetall(keys[0])
+        return {
+            "redis_manager_type": type(rm).__name__,
+            "base_url": getattr(rm, "_base_url", "unknown"),
+            "connections": list(str(k) for k in getattr(rm, "_connections", {}).keys()),
+            "db2_dbsize": dbsize,
+            "daily_returns_keys": len(keys),
+            "sample_key": keys[0] if keys else None,
+            "sample_entries": len(sample),
+        }
+    except Exception as exc:
+        return {"error": f"{type(exc).__name__}: {exc}"}
+
+
 async def _redis_get(request: Request, db: int, key: str) -> dict | None:
     """Read a JSON value from a specific Redis DB."""
     rm = getattr(request.app.state, "redis_manager", None)
@@ -223,16 +251,11 @@ async def _redis_keys_pattern(request: Request, db: int, pattern: str) -> list[s
         return []
     try:
         redis = await rm.get(db, decode_responses=True)
-        dbsize = await redis.dbsize()
         keys: list[str] = []
         async for key in redis.scan_iter(match=pattern, count=200):
             keys.append(key)
-        import logging
-        logging.getLogger(__name__).info("Redis scan db=%d pattern=%s: dbsize=%d found=%d", db, pattern, dbsize, len(keys))
         return keys
-    except Exception as exc:
-        import logging
-        logging.getLogger(__name__).error("Redis keys scan failed (db=%d, pattern=%s): %s", db, pattern, exc)
+    except Exception:
         return []
 
 
@@ -257,19 +280,17 @@ async def get_drawdown(
     __: None = Depends(analytics_limiter),
 ):
     """Compute underwater drawdown curve from daily returns stored in Redis."""
-    keys = await _redis_keys_pattern(request, 2, "perf:*:daily_returns")
-    if not keys:
-        return DrawdownResponse()
-
-    # Aggregate all daily returns across strategies
-    daily_pnl: dict[str, float] = defaultdict(float)
     rm = getattr(request.app.state, "redis_manager", None)
     if rm is None:
         return DrawdownResponse()
+    daily_pnl: dict[str, float] = defaultdict(float)
     try:
-        redis = await rm.get(2, decode_responses=True)
+        redis_conn = await rm.get(2, decode_responses=True)
+        keys: list[str] = []
+        async for key in redis_conn.scan_iter(match="perf:*:daily_returns", count=200):
+            keys.append(key)
         for key in keys:
-            data = await redis.hgetall(key)
+            data = await redis_conn.hgetall(key)
             for date_str, pnl_str in data.items():
                 daily_pnl[date_str] += float(pnl_str)
     except Exception:
@@ -348,18 +369,24 @@ async def get_rolling_metrics(
     __: None = Depends(analytics_limiter),
 ):
     """Compute rolling Sharpe/Sortino/Calmar from daily returns."""
-    keys = await _redis_keys_pattern(request, 2, "perf:*:daily_returns")
-    if not keys:
-        return RollingMetricsResponse()
-
-    daily_pnl: dict[str, float] = defaultdict(float)
+    # Direct Redis access (bypassing _redis_keys_pattern to debug)
     rm = getattr(request.app.state, "redis_manager", None)
     if rm is None:
         return RollingMetricsResponse()
     try:
-        redis = await rm.get(2, decode_responses=True)
+        redis_conn = await rm.get(2, decode_responses=True)
+        keys: list[str] = []
+        async for key in redis_conn.scan_iter(match="perf:*:daily_returns", count=200):
+            keys.append(key)
+    except Exception:
+        keys = []
+    if not keys:
+        return RollingMetricsResponse()
+
+    daily_pnl: dict[str, float] = defaultdict(float)
+    try:
         for key in keys:
-            data = await redis.hgetall(key)
+            data = await redis_conn.hgetall(key)
             for date_str, pnl_str in data.items():
                 daily_pnl[date_str] += float(pnl_str)
     except Exception:
