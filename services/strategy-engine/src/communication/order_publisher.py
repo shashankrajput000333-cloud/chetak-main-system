@@ -401,7 +401,7 @@ class OrderPublisher:
         try:
             from chetak_analytics_common.fill_math import slippage_bps
 
-            slip = float(slippage_bps(fill_price, order.price, is_buy=(order.side == OrderSide.BUY)))
+            slip = float(slippage_bps(float(fill_price), float(order.price), is_buy=(order.side == OrderSide.BUY)))
             await self._redis.xadd(
                 "fills:persist",
                 {
