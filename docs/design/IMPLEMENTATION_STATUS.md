@@ -752,4 +752,46 @@ ruff check services/ packages/
 
 ---
 
+## Combined Audit Tracking (2026-03-17)
+
+Three audits merged: internal 6-agent deep audit, external text audit, Perplexity PDF audit.
+Full report: [`docs/AUDIT_REPORT_2026_03_17.md`](../../docs/AUDIT_REPORT_2026_03_17.md)
+
+### CRITICAL (must fix before production)
+
+| # | Finding | Status | Source |
+|---|---------|--------|--------|
+| C-1 | ML features dead zeros in tick_evaluation.py | Open | Internal |
+| C-2 | OrderRequest drops product_type in signal_service.py | Open | Internal |
+| C-3 | Incorrect from_state audit trail in order_fill.py | Open | Internal |
+| C-4 | Broker webhook no authentication | Open | Internal |
+| C-5 | AlgoId guard fails open when DB down | Open | Internal |
+| C-6 | RedisManager no runtime reconnect | Open | Internal |
+
+### HIGH (combined — 21 unique)
+
+| # | Finding | Status | Source |
+|---|---------|--------|--------|
+| H-1 to H-14 | Internal audit (security + functional) | Open | Internal |
+| H-15 | Redis Stream contract test | **FIXED** | Internal |
+| H-16 | Champion/challenger promotion test | **FIXED** | Internal |
+| H-17 | Split main.py 1,195 lines | Open | Text audit |
+| H-18 | ~460 except Exception severity classification | Open | PDF audit |
+| H-19 | CD pipeline deployment steps commented out | Open | PDF audit |
+| H-20 | ML pipeline not live-validated | Open | PDF audit |
+| H-21 | Kafka consumer group lag alerting | Open | Text audit |
+
+### MEDIUM (combined — 9 unique)
+
+| # | Finding | Status | Source |
+|---|---------|--------|--------|
+| M-1 to M-4 | gRPC health, pool metrics, TSDB caggs, ML comparison | Open | Text audit |
+| M-5 | postgres.py 1,002 lines god file | Open | PDF audit |
+| M-6 | MyPy not in CI | Open | PDF audit |
+| M-7 | Kafka PLAINTEXT | Accepted | PDF audit |
+| M-8 | Mutation testing | Deferred | PDF audit |
+| M-9 | k6 load tests | Deferred | PDF audit |
+
+---
+
 For completed phase details, see [IMPLEMENTATION_STATUS_ARCHIVE.md](IMPLEMENTATION_STATUS_ARCHIVE.md).

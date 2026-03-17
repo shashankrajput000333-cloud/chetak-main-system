@@ -322,6 +322,10 @@ When using ANY library API not verified in this session: check `node_modules/<pk
 
 ### Audit Process
 - **Cross-verify before flagging "missing"**: Search ALL services + packages with MULTIPLE keyword patterns before reporting a feature gap. Position reconciliation, corporate actions, stale order cleanup are ALL already built.
+- **`postgres.py` is 1,002 lines**: God file with 14 repository ABCs in single implementation. Decomposition target (see ADR-012). Use `base.py` ABCs as the stable interface.
+- **~460 `except Exception` blocks in services**: Most are intentional resilience (log properly). Order-path exceptions all use `logger.error/exception`. Zero bare `except:` or `except Exception: pass` in services (verified by contract tests).
+- **CD pipeline incomplete**: `.github/workflows/cd.yml` has real structure (staging/prod jobs, canary, health checks) but docker pull/up steps are commented out. Not production-deployable yet.
+- **MyPy not in CI**: Type checking is manual-only. `ci-local.sh` and GitHub Actions both lack MyPy step.
 
 ### Docs & History
 - **Historical docs**: `docs/archive/` and `docs/progress/` are point-in-time records -- never update during renames.

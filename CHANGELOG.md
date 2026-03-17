@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Combined Audit Integration (2026-03-17)
+
+#### Added
+- **Consolidated audit report**: `docs/AUDIT_REPORT_2026_03_17.md` — 6 CRITICAL + 21 HIGH + 9 MEDIUM from 3 independent audits (internal 6-agent, external text, Perplexity PDF)
+- **3 new contract test files**: `test_redis_stream_contracts.py` (fills:persist/trade_log:persist stream name matching, IdentityService HASH operations), `test_ml_promotion_contracts.py` (accuracy key format, model key format, promotion threshold), `test_exception_severity_contracts.py` (order-path error logging, zero bare except:, zero silent swallow)
+- **4 ADRs**: ADR-010 (consolidate Alembic), ADR-011 (AlertManager → Grafana), ADR-012 (asyncpg over SQLAlchemy), ADR-013 (CPU-only ML)
+- **Section 14 in PLATFORM_DEEP_REVIEW.md**: External audits cross-reference with architecture scorecard, wrong claims, pre-live roadmap
+
+#### Changed
+- **Root `alembic/alembic.ini`**: Added deprecation header pointing to `services/backend/alembic/`
+- **CLAUDE.md**: Added 4 new gotchas (postgres.py god file, ~460 except Exception blocks, CD pipeline incomplete, MyPy not in CI)
+- **IMPLEMENTATION_STATUS.md**: Added combined audit tracking section
+
 ### Frontend v3.0 — Autonomous Mission Control Dashboard (2026-03-14)
 
 Glass Cockpit transformation: 26-page read-only autonomous monitoring dashboard with 17 enhancements (E1-E17). All mutations routed through AI Chat. Institutional navy dark theme (#0a0e17).

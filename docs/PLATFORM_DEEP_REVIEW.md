@@ -21,6 +21,7 @@
 11. [Operational Feasibility](#11-operational-feasibility)
 12. [Functional Feasibility & Known Gaps](#12-functional-feasibility--known-gaps)
 13. [Deep Audit Findings (2026-03-17)](#13-deep-audit-findings-2026-03-17)
+14. [External Audits Cross-Reference (2026-03-17)](#14-external-audits-cross-reference-2026-03-17)
 - [Appendix A: Redis DB Allocation](#appendix-a-redis-db-allocation)
 - [Appendix B: Kafka Topics](#appendix-b-kafka-topics)
 - [Appendix C: TimescaleDB Schema](#appendix-c-timescaledb-schema)
@@ -2240,6 +2241,101 @@ All alerts route to Telegram contact point for critical notifications.
 
 ---
 
+## 14. External Audits Cross-Reference (2026-03-17)
+
+Three independent audits were conducted and cross-verified against source code via 8 deep-dive agents.
+
+### 14.1 Audit Sources
+
+| Source | Scope | Key Output |
+|--------|-------|------------|
+| Internal 6-agent deep audit | Wiring, trading, tests, logging, industry, security | 6 CRITICAL + 16 HIGH (Section 13) |
+| External text audit | Architecture, code quality, 31 enhancement proposals | 5 already fixed, 5 wrong claims, 2 not recommended |
+| Perplexity PDF audit (7 pages) | Scorecard 7.5/10, risk heatmap, feasibility verdict | Production readiness 5/10, ~490 except blocks flagged |
+
+### 14.2 Architecture Scorecard (from PDF)
+
+| Dimension | Score | Assessment |
+|-----------|-------|------------|
+| Architecture Design | 9/10 | QCLAW layering, event sourcing, CQRS — industry-leading for a single-developer platform |
+| Code Quality | 7/10 | ~460 broad `except Exception` blocks (most log properly, none swallow silently) |
+| Test Coverage | 8/10 | ~3,200 tests across 330 test files, 18 suites |
+| Trading Logic | 8/10 | 23 strategies, 10-guard OMS pipeline, 3-layer risk |
+| ML Pipeline | 7/10 | Full pipeline built (PurgedCV, Bayesian hyperopt, scoring rules) but not live-validated |
+| Frontend | 6/10 | *Excluded from this analysis per user instruction* |
+| Infra/DevOps | 7/10 | Docker working, CI present, CD pipeline scaffolded but incomplete |
+| Security | 7/10 | Webhook auth missing, Redis no password, but Semgrep SAST + pip-audit + Trivy present |
+| Documentation | 8/10 | 18 CLAUDE.md files, comprehensive specs, ADRs, data flow docs |
+| Production Readiness | 5/10 | Paper trading verified (103K ticks, 7 fills), real money not tested |
+
+### 14.3 Already Fixed / Implemented (5 items)
+
+| Text Audit Proposal | Evidence |
+|---------------------|----------|
+| E1.1 Decimal precision | `chetak-analytics-common/fill_math.py` uses `Decimal` throughout |
+| E2.4 API rate limiting | `oms/guards/broker_rate_limiter.py` — in guard chain since Phase E1 |
+| E3.5 Celery Beat scheduling | `celery_app.py` has 39 scheduled tasks |
+| E4.4 Redis pipeline batching | `KafkaProducerManager.fire_and_forget()` uses batched producers |
+| E5.1 Hot-reload config | `config:strategy_updated` pub/sub with bounds validation |
+
+### 14.4 Claims Verified WRONG (5 items)
+
+| PDF/Text Claim | Reality | Proof |
+|----------------|---------|-------|
+| "No staging/production Docker Compose" | `docker-compose.prod.yml` EXISTS (67 lines) | `infrastructure/docker/docker-compose.prod.yml` |
+| "Individual service Dockerfiles not found" | 16 Dockerfiles found across services | `services/*/Dockerfile`, `infrastructure/docker/Dockerfile.*` |
+| "No runbook" | Forward-test runbook EXISTS | `docs/plans/forward-test-runbook.md` |
+| "27 strategies (23+4)" | Actually 23 (19 builtin + 4 options) | `grep -r "@register_strategy" packages/ | wc -l` = 23 |
+| "282 test files" | Actually 330 test files | `find . -name 'test_*.py' -o -name '*_test.py' | wc -l` = 330 |
+
+### 14.5 Not Recommended After Code Analysis (2 items)
+
+| Proposal | Rationale for Rejection |
+|----------|------------------------|
+| E2.3 RS256 JWT | Single-service auth (forge only). RS256 adds key management overhead with no benefit. HS256 appropriate. |
+| E3.1 Kafka RF=3 | Requires 3+ Kafka brokers. Adds significant infra cost for single-VPS deployment. Defer to cloud. |
+
+### 14.6 New Enhancement Proposals (validated)
+
+| # | Severity | Finding | Source |
+|---|----------|---------|--------|
+| H-17 | HIGH | Split `main.py` (1,195 lines) into lifespan + listeners + slim main | Text audit |
+| H-18 | HIGH | ~460 `except Exception` blocks need severity classification | PDF audit |
+| H-19 | HIGH | CD pipeline deployment steps commented out — not production-usable | PDF audit |
+| H-20 | HIGH | ML pipeline "BUILT, NOT LIVE" — no real model performance on market data | PDF audit |
+| H-21 | HIGH | Kafka consumer group lag alerting (zero monitoring) | Text audit |
+| M-5 | MEDIUM | `postgres.py` 1,002 lines — god file, needs decomposition | PDF audit |
+| M-6 | MEDIUM | MyPy not enforced in CI | PDF audit |
+| M-7 | MEDIUM | Kafka PLAINTEXT (no TLS/SASL) — accepted for Docker internal network | PDF audit |
+| M-8 | MEDIUM | No mutation testing framework (deferred) | PDF audit |
+| M-9 | MEDIUM | k6 load tests missing; Locust present (deferred) | PDF audit |
+
+### 14.7 Pre-Live Feasibility Roadmap (from PDF Section 6)
+
+| Step | Requirement | Code-Verified Status |
+|------|-------------|---------------------|
+| 1 | Fix all CRITICAL findings | 6 findings identified, fixes designed (Section 13) |
+| 2 | Redis AUTH + TLS internal | Redis no password (H-10), Kafka PLAINTEXT (M-7) |
+| 3 | Webhook authentication | Broker webhook has no HMAC/auth (C-4) |
+| 4 | CD pipeline operational | Structure exists but deployment steps commented out (H-19) |
+| 5 | ML model live validation | Pipeline built, never run on real market data (H-20) |
+| 6 | Staging environment | `docker-compose.prod.yml` exists, needs staging profile |
+| 7 | Load test with realistic tick volume | Locust exists, benchmark shows 31K tps capacity |
+| 8 | Incident response runbook | Forward-test runbook exists, formal failure runbook is a gap |
+
+### 14.8 Architecture Gaps — Missing ADRs (4)
+
+| ADR | Topic | Status |
+|-----|-------|--------|
+| ADR-010 | Consolidate Alembic migration directories | Created (2026-03-17) |
+| ADR-011 | AlertManager → Grafana unified alerting | Created (2026-03-17) |
+| ADR-012 | asyncpg over SQLAlchemy for DB access | Created (2026-03-17) |
+| ADR-013 | CPU-only ML pipeline (no GPU requirement) | Created (2026-03-17) |
+
+See `docs/AUDIT_REPORT_2026_03_17.md` for the full consolidated report with fix prioritization roadmap.
+
+---
+
 ## End of Document
 
 **Total scope covered**:
@@ -2248,7 +2344,8 @@ All alerts route to Telegram contact point for critical notifications.
 - 6-phase daily lifecycle with 13 pre-market steps
 - 13 data pipelines with timing and dependencies
 - Full autonomous ML lifecycle: training -> inference -> outcome recording -> degradation detection -> retraining -> champion/challenger shadow -> promotion (Section 8.5)
-- Deep audit findings: 6 CRITICAL + 16 HIGH + industry practices scorecard (Section 13)
+- Deep audit findings: 6 CRITICAL + 21 HIGH + industry practices scorecard (Section 13)
+- External audits cross-reference: architecture scorecard, wrong claims, pre-live roadmap (Section 14)
 - 45 DB tables across 4 schemas
 - 11 Kafka topics with producers/consumers
 - 15 Redis pub/sub channels
