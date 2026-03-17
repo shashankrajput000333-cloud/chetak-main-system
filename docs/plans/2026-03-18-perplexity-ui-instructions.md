@@ -201,6 +201,35 @@
 
 ---
 
+### 9. Alpha Report Viewer (P1)
+
+**Location**: `src/pages/analytics/AlphaReportPage.tsx`
+**Zone**: Zone 2 — PERFORMANCE
+
+**Data Source**: `GET /analytics/alpha-report`
+```json
+{
+  "report_date": "2026-03-18",
+  "layers": [
+    {"name": "Baseline (42 1m features)", "sharpe": 0.45, "max_drawdown": -3.2, "win_rate": 0.52},
+    {"name": "+ Multi-Timeframe (82)", "sharpe": 0.68, "max_drawdown": -2.8, "win_rate": 0.55, "delta": 0.23},
+    {"name": "+ Cross-Sectional (Universe)", "sharpe": 0.95, "max_drawdown": -2.1, "win_rate": 0.58, "delta": 0.27},
+    {"name": "+ Alt Data + Order Flow", "sharpe": 1.12, "max_drawdown": -1.9, "win_rate": 0.60, "delta": 0.17}
+  ],
+  "total_alpha_added": 0.67,
+  "measurement_method": "walk-forward (3-month train, 1-month test, rolling)"
+}
+```
+
+**Visual Design**:
+- Stacked bar chart: each layer shows its Sharpe delta contribution
+- Cumulative Sharpe line overlay rising from baseline to final
+- Table below with all metrics per layer
+- "Last Updated" badge with report_date
+- NOTE: This is a REPORT, not real-time. Generated weekly by alpha verification task.
+
+---
+
 ## Integration Notes
 
 - All new endpoints use existing auth: `Depends(require_roles("admin", "trader"))`

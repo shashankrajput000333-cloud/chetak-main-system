@@ -12,6 +12,17 @@
 
 **Phases:** 6 phases, each independently deployable. Phases 1-3 can partially overlap. Phase 4 depends on 1+2. Phase 6 requires all.
 
+**v2 Review Amendments (12 issues from Opus deep review):**
+- Task 1.2: Use `pd.merge_asof()` for temporal alignment (NOT np.tile broadcast)
+- Task 1.7 ADDED: SHAP-based feature selection (drop |SHAP| < 0.001)
+- Task 2.0 ADDED: Sector metadata prerequisite (nifty200_symbols.json + instruments table)
+- Task 2.1: Use leave-one-out target encoding (NOT global mean)
+- Task 2.2: Rank-based labels for L1 (top decile, NOT binary >0)
+- Task 4.3: Redis HASH with orjson vector + schema version
+- Task 6.4: Alpha tests produce reports, not hard CI assertions
+- All feature tasks: Add `is_trading_day()` guard
+- All feature reads: Three-tier fallback (Redis → DB → on-the-fly)
+
 ---
 
 ## Phase 1: Multi-Timeframe Feature Engine
@@ -436,18 +447,17 @@ tf_dfs = {
     tf: pd.DataFrame(candles) for tf, candles in tf_candles.items() if candles
 }
 
-# For each row in the 1m feature matrix, compute the latest multi-TF snapshot
-# Multi-TF features are "as-of" the 1m timestamp (last available higher-TF candle)
-multi_tf_vector = multi_tf.compute(
+# CRITICAL: Use merge_asof for temporal alignment (NOT np.tile).
+# For each 1m row at time T, look up the LAST COMPLETED higher-TF candle <= T.
+# np.tile would give ALL rows the same latest snapshot = lookahead bias.
+multi_tf_matrix = multi_tf.compute_aligned(
+    timestamps_1m=df["timestamp"].values,  # (N,) array of 1m timestamps
     ohlcv_5m=tf_dfs.get("5m"),
     ohlcv_15m=tf_dfs.get("15m"),
     ohlcv_1h=tf_dfs.get("1h"),
     ohlcv_daily=tf_dfs.get("daily"),
-)
+)  # Returns (N, 40) — each row aligned to its own point-in-time
 
-# Broadcast multi-TF features to all rows (they change slower than 1m)
-n_rows = len(X)
-multi_tf_matrix = np.tile(multi_tf_vector, (n_rows, 1))
 X = np.hstack([X, multi_tf_matrix])  # (N, 42+40) = (N, 82)
 
 feature_names = engineer.feature_names + multi_tf.feature_names
@@ -569,9 +579,73 @@ Commit: `git commit -m "feat(phase1): multi-timeframe feature engine complete �
 
 ---
 
+### Task 1.7: SHAP-Based Feature Selection (Review Amendment #9)
+
+**Files:**
+- Create: `services/worker/src/ml/feature_selector.py`
+- Test: `services/worker/tests/test_feature_selector.py`
+
+**Rationale:** 82 features on ~23K samples (90 days 1m) is borderline for overfitting. After initial training, compute SHAP importance and drop features with |mean_SHAP| < 0.001.
+
+**Step 1: Failing test**
+
+```python
+def test_feature_selector_drops_low_importance() -> None:
+    """Features with |SHAP| < threshold should be dropped."""
+    from src.ml.feature_selector import select_features_by_importance
+
+    feature_names = ["feat_a", "feat_b", "feat_c", "feat_d"]
+    importances = [0.15, 0.002, 0.0005, 0.08]  # feat_c below threshold
+
+    selected = select_features_by_importance(
+        feature_names, importances, threshold=0.001,
+    )
+    assert "feat_a" in selected
+    assert "feat_b" in selected
+    assert "feat_c" not in selected  # Dropped
+    assert "feat_d" in selected
+
+def test_feature_selector_keeps_minimum() -> None:
+    """Even with aggressive threshold, keep at least 20 features."""
+    from src.ml.feature_selector import select_features_by_importance
+
+    names = [f"f_{i}" for i in range(82)]
+    importances = [0.0001] * 82  # All below threshold
+
+    selected = select_features_by_importance(names, importances, threshold=0.01, min_features=20)
+    assert len(selected) == 20  # Keeps top 20 by importance
+```
+
+**Step 2-5:** Implement, wire into training pipeline as post-training step, commit.
+
+---
+
 ## Phase 2: Cross-Sectional Universe Model
 
 **Goal:** Train a single model on all 200 stocks cross-sectionally, ranking by expected alpha. Add 10 cross-sectional features.
+
+### Task 2.0: Sector Metadata Prerequisite (Review Amendment #10)
+
+**Files:**
+- Modify: `scripts/nifty200_symbols.json` (add `sector` field per equity)
+- Modify: `infrastructure/timescaledb/init.sql` (add `sector` column to instruments)
+- Create: `services/worker/src/tasks/sector_metadata_tasks.py`
+- Test: `services/worker/tests/test_sector_metadata.py`
+
+**Rationale:** Cross-sectional features depend on sector classification. Currently `instruments` table has no sector column.
+
+**Step 1:** Add sector field to nifty200_symbols.json:
+```json
+{"symbol": "NSE:RELIANCE", "sector": "Oil & Gas"},
+{"symbol": "NSE:HDFCBANK", "sector": "Banking"},
+...
+```
+
+**Step 2:** ALTER TABLE instruments ADD COLUMN sector TEXT;
+
+**Step 3:** Celery task to populate sector from Yahoo Finance `info.sector` (fallback to nifty200_symbols.json).
+
+**Step 4:** Test sector coverage: assert ≥190/200 symbols have sector assigned.
 
 ---
 
@@ -582,7 +656,7 @@ Commit: `git commit -m "feat(phase1): multi-timeframe feature engine complete �
 - Test: `services/worker/tests/test_cross_sectional_features.py`
 
 **10 cross-sectional features:**
-1. `sector_encoding` — target-encoded mean 5-day sector return
+1. `sector_encoding` — **leave-one-out** target-encoded mean 5-day sector return (EXCLUDES current stock to prevent label leakage; uses sklearn TargetEncoder or manual LOO during training, global mean during inference)
 2. `relative_strength_5d` — percentile rank of 5-day return
 3. `relative_strength_20d` — percentile rank of 20-day return
 4. `cap_quintile` — market cap quintile (1-5)
@@ -640,9 +714,13 @@ class TestCrossSectionalFeatures:
 **Key design:** Trains ONE LightGBM on stacked cross-sectional data:
 ```
 Input: (N_symbols × N_days, 10_xs_features + 82_symbol_features)
-Label: Forward 30-min return > transaction_cost (binary)
+Label: RANK-BASED — top decile of 30-min forward returns across universe = 1
+       (NOT binary return > 0 which has ~50% base rate and is noise)
+       Alternative: cost-adjusted return > 0.05% round-trip
 Output: alpha_score per symbol (predict_proba[:, 1])
 ```
+
+**Why rank-based labels:** Binary `return > 0` has ~50% positive rate — model predicting 51% is useless after costs. Rank-based top-decile creates 10% positive rate with clear signal. The model learns "which stocks will outperform peers" not "will this stock go up".
 
 ---
 
@@ -839,6 +917,23 @@ Walk-forward backtest that runs 4 configurations:
 
 Computes Sharpe ratio for each, reports delta.
 
+**IMPORTANT (Review Amendment #8):** Alpha tests produce a REPORT, not hard CI assertions.
+Adding features doesn't always improve Sharpe in every walk-forward window.
+CI checks only for REGRESSIONS (delta < -0.2), not improvements. Human reviews report.
+
+```python
+def test_alpha_pyramid_no_regression():
+    """No layer should REGRESS by more than 0.2 Sharpe vs previous."""
+    results = run_walk_forward_all_layers()
+    for i in range(1, len(results)):
+        delta = results[i].sharpe - results[i-1].sharpe
+        # Soft check: warn if negative, fail only if severe regression
+        assert delta > -0.2, f"Layer {i} regressed by {delta:.4f}"
+    # Generate human-readable report
+    report = generate_alpha_report(results)
+    save_report(report, f"alpha_report_{date.today().isoformat()}.md")
+```
+
 ### Task 6.2: Alpha Attribution API Endpoint
 
 **Files:**
@@ -863,6 +958,40 @@ def test_feature_schema_end_to_end():
     inference_names = get_inference_feature_names()
     store_names = get_feature_store_schema()
     assert training_names == inference_names == store_names
+
+def test_cross_sectional_no_lookahead():
+    """Cross-sectional features at T use only data available at T."""
+    features_t0 = compute_cross_sectional(universe, as_of=T)
+    features_t1 = compute_cross_sectional(universe, as_of=T + timedelta(days=1))
+    assert not np.allclose(features_t0, features_t1)
+
+def test_multi_tf_temporal_alignment():
+    """Each 1m row's multi-TF features come from candles BEFORE that row's timestamp."""
+    aligned = multi_tf.compute_aligned(timestamps_1m, ohlcv_5m, ...)
+    for i, ts in enumerate(timestamps_1m):
+        # The 5m candle used for row i should have timestamp <= ts
+        assert aligned[i].source_5m_ts <= ts
+```
+
+### Task 6.4b: Graceful Degradation Tests (Review Amendment #12)
+
+```python
+async def test_feature_store_fallback_to_db():
+    """When Redis is down, feature store falls back to TimescaleDB."""
+    # Simulate Redis failure
+    with patch("redis.asyncio.from_url", side_effect=ConnectionError):
+        features = await feature_store.get_features("NSE:RELIANCE")
+    assert features is not None  # Fell back to DB
+    assert len(features) == 120
+
+async def test_feature_store_fallback_to_onthefly():
+    """When Redis AND DB are down, compute features on-the-fly."""
+    with (
+        patch("redis.asyncio.from_url", side_effect=ConnectionError),
+        patch("asyncpg.connect", side_effect=ConnectionError),
+    ):
+        features = await feature_store.get_features("NSE:RELIANCE")
+    # Falls back to LiveFeatureComputer (if warm) or None
 ```
 
 ### Task 6.5: Full System Integration Test
@@ -917,7 +1046,24 @@ ruff check --config pyproject.toml services/ packages/
 | 1 | 3 | 4 | 3 test files (~80 tests) | 82-feature multi-TF vectors |
 | 2 | 4 | 4 | 3 test files (~60 tests) | L1 universe model, top-20 ranking |
 | 3 | 3 | 3 | 2 test files (~40 tests) | Sentiment + delivery + FII/DII + VIX wired |
-| 4 | 3 | 4 | 2 test files (~50 tests) | Redis online + DB offline feature store |
+| 4 | 3 | 4 | 2 test files (~50 tests) | Redis online + DB offline feature store + 3-tier fallback |
 | 5 | 2 | 3 | 2 test files (~30 tests) | VPIN + tick imbalance features |
-| 6 | 3 | 3 | 3 test files (~40 tests) | Alpha attribution + walk-forward verification |
-| **Total** | **~18** | **~21** | **~15 test files (~300 tests)** | **Full pyramid operational** |
+| 6 | 3 | 3 | 4 test files (~50 tests) | Alpha report + walk-forward + degradation + schema tests |
+| **Total** | **~20** | **~22** | **~18 test files (~330 tests)** | **Full pyramid operational** |
+
+### Review Amendment Summary (v2)
+
+| # | Severity | Task | Change |
+|---|----------|------|--------|
+| 1 | CRITICAL | 1.2 | `pd.merge_asof()` replaces `np.tile()` for temporal alignment — prevents lookahead bias |
+| 2 | CRITICAL | 2.2 | Rank-based top-decile labels replace binary `return > 0` — avoids 50% noise base rate |
+| 3 | CRITICAL | 2.1 | Leave-one-out target encoding — prevents label leakage in sector_encoding |
+| 4 | CRITICAL | Design §3.2 | All 14 regime features defined explicitly — reconciles 120-feature count |
+| 5 | HIGH | 4.1 | `FLOAT8[]` array replaces JSONB — 3x smaller, no parse overhead |
+| 6 | HIGH | 4.3 | Redis HASH with orjson vector + schema version — fast bulk reads |
+| 7 | HIGH | R-08 | Core 50 + Dynamic 50 with 5-min overlap — safe tick subscription rotation |
+| 8 | HIGH | 6.1 | Alpha tests produce reports, not hard CI assertions — prevents false CI failures |
+| 9 | MEDIUM | 1.7 NEW | SHAP-based feature selection after Phase 1 — prevents overfitting with 120 features |
+| 10 | MEDIUM | 2.0 NEW | Sector metadata prerequisite — cross-sectional features need sector per symbol |
+| 11 | MEDIUM | All tasks | `is_trading_day()` + market hours guard on all feature computation |
+| 12 | MEDIUM | 4.5, 6.4b | Three-tier fallback: Redis → TimescaleDB → on-the-fly computation |

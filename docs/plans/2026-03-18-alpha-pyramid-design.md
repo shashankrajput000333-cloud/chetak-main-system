@@ -1,9 +1,10 @@
 # Alpha Generation Pyramid — Full System Design
 
 > **Date**: 2026-03-18
-> **Status**: APPROVED
+> **Status**: APPROVED (v2 — post Opus deep review)
 > **Scope**: 6-phase implementation of multi-timeframe ML, cross-sectional universe model, feature store, alternative data, order flow, and alpha verification — expanding from 10 to 200 symbols
 > **Estimated**: ~125 files, ~8,000 lines of code, ~400 tests
+> **Review**: 12 issues found and resolved via Opus 4.6 deep review (see Section 10)
 
 ---
 
@@ -102,7 +103,8 @@ The Chetak platform currently operates ML models at the bottom of the alpha gene
 │  Output: alpha_score per stock (0.0 to 1.0)             │
 │  Schedule: pre-market (08:30) + every 15 min intraday   │
 │  Model: Single LightGBM trained cross-sectionally       │
-│  Label: Forward 30-min return > 0 (binary)              │
+│  Label: Rank-based — top decile of 30-min returns = 1   │
+│    (avoids 50% base rate; cost-adjusted: return > 0.05%)│
 │                                                           │
 │  Action: Rank 200 → select top 20 → publish to Redis    │
 │    Key: universe:ranked:{date} (Redis DB 3)              │
@@ -138,7 +140,23 @@ The Chetak platform currently operates ML models at the bottom of the alpha gene
 | **Cross-Sectional** | 10 | Universe-wide computation | Every 15 min | NEW |
 | **Alternative Data** | 8 | FinBERT, bhavcopy, FII/DII | 30 min / daily | NEW (wiring) |
 | **Order Flow** | 6 | Tick stream aggregation | Every 1 min | NEW |
-| **Regime** | 14 | HMM + WK-Means + Hurst | Daily + intraday | PARTIAL (extend) |
+| **Regime** | 14 | HMM + WK-Means + Hurst (see breakdown below) | Daily + intraday | PARTIAL (extend) |
+
+**Regime Feature Breakdown (14 features):**
+1. `hmm_state_id` — HMM state (0-3), one-hot or ordinal
+2. `hmm_state_probability` — posterior probability of current state
+3. `hmm_transition_bull` — transition prob to bull state
+4. `hmm_transition_bear` — transition prob to bear state
+5. `hurst_exponent` — mean-reversion vs trending (0.0-1.0)
+6. `wk_means_cluster` — Wasserstein K-Means cluster (0=bull, 1=bear)
+7. `wk_means_distance` — distance to nearest cluster centroid (confidence)
+8. `sector_rotation_phase` — accumulation/uptrend/distribution/downtrend
+9. `rolling_vol_percentile` — 20-day realized vol percentile vs 252-day
+10. `trend_strength_adx` — ADX percentile (0=choppy, 100=strong trend)
+11. `market_breadth_ad` — Nifty 50 advance/decline ratio
+12. `india_vix_regime` — VIX bucket: low(<15), normal(15-25), high(>25)
+13. `intraday_range_pct` — today's range as % of ATR (overextended?)
+14. `overnight_gap_pct` — gap open vs previous close (sentiment proxy)
 
 ### 3.3 Multi-Timeframe Feature Detail
 
@@ -161,7 +179,7 @@ Computed across the full 200-symbol universe:
 
 | Feature | Computation | Update |
 |---------|-------------|--------|
-| `sector_encoding` | Target-encoded: mean 5-day return of sector peers | Daily |
+| `sector_encoding` | Leave-one-out target-encoded: mean 5-day return of sector peers EXCLUDING current stock (prevents label leakage) | Daily |
 | `relative_strength_5d` | Percentile rank of 5-day return in universe | 15 min |
 | `relative_strength_20d` | Percentile rank of 20-day return in universe | 15 min |
 | `cap_quintile` | Market cap quintile (1-5) from instrument metadata | Daily |
@@ -211,7 +229,7 @@ Computed across the full 200-symbol universe:
 | R-05 | **Universe model regime sensitivity** — Model trained in bull market fails in bear market | HIGH | Medium | Large drawdown | Walk-forward retraining weekly. Regime-conditional training: separate models per HMM state. Automatic model retirement after 3 days of <50% accuracy |
 | R-06 | **Sentiment data delay** — FinBERT processes RSS feeds with 15-60 min delay. News already priced in | MEDIUM | High | Sentiment feature has zero alpha | Use sentiment momentum (Δ) not level. Combine with delivery% for confirmation. Accept reduced alpha from this layer |
 | R-07 | **VPIN computation without Level 2 data** — True VPIN needs order book. Fyers only provides Level 1 (LTP) | MEDIUM | High | Approximate VPIN only | Use tick-rule classification: classify each tick as buy/sell based on price movement direction. Academic research shows tick-rule VPIN correlates 0.85+ with true VPIN |
-| R-08 | **200-symbol tick subscription limit** — Fyers WebSocket limit is 100 symbols | HIGH | Certain | Can't subscribe to all 200 | Two-tier subscription: L1 universe model uses daily/15m features (no live ticks needed). Only top 20 symbols from L1 need live tick subscription. Scout subscribes to top 20 dynamically |
+| R-08 | **200-symbol tick subscription limit** — Fyers WebSocket limit is 100 symbols | HIGH | Certain | Can't subscribe to all 200 | **Two-tier subscription with overlap**: Core 50 (top 50 by liquidity, always subscribed, never rotated) + Dynamic 50 (rotated based on L1 rankings every 15 min with 5-min overlap period where old+new both subscribed). L2 models only run on symbols with ≥55 candles warmup. Symbols with open positions NEVER dropped from subscription. |
 | R-09 | **Training time explosion** — 200 symbols × 120 features × 5-fold CV × 2 model types | MEDIUM | Medium | Training exceeds 24h window | Universe model: 1 model, ~15 min. Symbol models: top 20 only, ~50 min. Total: ~65 min (fits in overnight window) |
 | R-10 | **Feature vector schema drift** — Training features don't match inference features after code changes | CRITICAL | Low | Silent prediction corruption | Contract tests: `test_feature_vector_schema.py` validates training and inference produce identical feature names and order. CI-enforced |
 | R-11 | **DB storage growth** — 200 symbols × 120 features × every 5 min = 5.76M rows/day in feature_vectors | MEDIUM | Certain | Disk fills up | TimescaleDB compression after 7 days. Retention policy: 90 days for feature_vectors. Estimated: ~50GB/year |
@@ -331,24 +349,29 @@ async def test_universe_model_full_cycle():
 
 ```python
 # Walk-forward backtest comparing pyramid layers
-def test_alpha_pyramid_layers():
-    """Each layer must add >= 0.1 Sharpe over previous."""
-    results = {}
+# NOTE: Report-based, NOT hard CI assertions (Review Amendment #8).
+# Adding features doesn't ALWAYS improve Sharpe in every window.
+# CI checks for REGRESSIONS only (delta < -0.2).
+def test_alpha_pyramid_no_regression():
+    """No layer should regress by more than 0.2 Sharpe vs previous."""
+    layers = [
+        ("baseline", {"features": "1m_only", "model": "per_symbol"}),
+        ("multi_tf", {"features": "multi_tf", "model": "per_symbol"}),
+        ("cross_sectional", {"features": "multi_tf", "model": "universe+symbol"}),
+        ("alt_data", {"features": "full", "model": "universe+symbol"}),
+    ]
+    results = {name: walk_forward_backtest(**params) for name, params in layers}
 
-    # Layer 0: Baseline (42 single-TF features, per-symbol)
-    results["baseline"] = walk_forward_backtest(features="1m_only", model="per_symbol")
+    # Soft regression check (CI-safe)
+    for i in range(1, len(layers)):
+        prev_name = layers[i - 1][0]
+        curr_name = layers[i][0]
+        delta = results[curr_name].sharpe - results[prev_name].sharpe
+        assert delta > -0.2, f"{curr_name} regressed {delta:.4f} vs {prev_name}"
 
-    # Layer 1: + Multi-TF (80 features)
-    results["multi_tf"] = walk_forward_backtest(features="multi_tf", model="per_symbol")
-    assert results["multi_tf"].sharpe > results["baseline"].sharpe
-
-    # Layer 2: + Cross-sectional (universe model)
-    results["cross_sectional"] = walk_forward_backtest(features="multi_tf", model="universe+symbol")
-    assert results["cross_sectional"].sharpe > results["multi_tf"].sharpe
-
-    # Layer 3: + Alternative data
-    results["alt_data"] = walk_forward_backtest(features="full", model="universe+symbol")
-    assert results["alt_data"].sharpe > results["cross_sectional"].sharpe
+    # Generate report for human review (NOT assertion-based)
+    report = {name: {"sharpe": r.sharpe, "max_dd": r.max_drawdown} for name, r in results.items()}
+    return report  # Saved to file by calling test
 ```
 
 ---
@@ -372,7 +395,7 @@ def test_alpha_pyramid_layers():
 
 | Key Pattern | DB | Written By | Read By | TTL |
 |-------------|-----|-----------|---------|-----|
-| `features:{symbol}` | 4 | Feature precompute task | ModelServer (inference) | 5 min |
+| `features:{symbol}` | 4 | Feature precompute task | ModelServer (inference) | 5 min | Format: HASH with `v` (orjson-serialized float array) + `ts` (epoch) + `ver` (schema version) |
 | `features:xs:{symbol}` | 4 | Cross-sectional task | Universe model | 15 min |
 | `universe:ranked:{date}` | 3 | Universe ranker | Brain (symbol selection) | 24h |
 | `universe:top20:{date}` | 3 | Universe ranker | Scout (tick subscription) | 24h |
@@ -384,14 +407,20 @@ def test_alpha_pyramid_layers():
 
 ```sql
 -- Feature store: precomputed feature vectors
+-- NOTE: Use FLOAT8[] array (NOT JSONB) for performance — 3x smaller, no parse overhead.
+-- Feature names stored separately in a schema registry row (not per-row).
 ALTER TABLE ml_features.feature_vectors ADD COLUMN IF NOT EXISTS
-    tf_features JSONB DEFAULT '{}';  -- Multi-timeframe features
+    feature_vector FLOAT8[];         -- Full feature vector (~120 floats)
 ALTER TABLE ml_features.feature_vectors ADD COLUMN IF NOT EXISTS
-    xs_features JSONB DEFAULT '{}';  -- Cross-sectional features
-ALTER TABLE ml_features.feature_vectors ADD COLUMN IF NOT EXISTS
-    alt_features JSONB DEFAULT '{}'; -- Alternative data features
-ALTER TABLE ml_features.feature_vectors ADD COLUMN IF NOT EXISTS
-    flow_features JSONB DEFAULT '{}'; -- Order flow features
+    feature_version TEXT DEFAULT '';  -- Schema version (e.g. "v2.0_120f")
+
+-- Feature schema registry (one row per version)
+CREATE TABLE IF NOT EXISTS ml_features.feature_schema (
+    version TEXT PRIMARY KEY,
+    feature_names TEXT[] NOT NULL,    -- Ordered list of feature names
+    feature_count INTEGER NOT NULL,
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
 
 -- Universe model rankings
 CREATE TABLE IF NOT EXISTS ml_features.universe_rankings (
@@ -509,3 +538,36 @@ Phase 5 (Order Flow) ──────────────→ Phase 6 (Veri
 - Phase 4 depends on 1+2 (needs to know full feature schema)
 - Phase 5 is independent (tick-level computation)
 - Phase 6 requires all previous phases
+
+---
+
+## 10. Opus Deep Review — Issues Found & Resolved
+
+> 12 issues identified via Opus 4.6 deep analysis. All resolved in this document.
+
+### CRITICAL (4 issues)
+
+| # | Issue | Resolution |
+|---|-------|-----------|
+| 1 | **Multi-TF feature broadcasting creates lookahead bias** — `np.tile()` gives every 1m row the SAME latest higher-TF snapshot. Early morning rows get afternoon features. | **Use `pd.merge_asof()` temporal alignment**: for each 1m timestamp T, look up the LAST COMPLETED higher-TF candle ≤ T. Implementation: `pd.merge_asof(df_1m, df_5m, on="timestamp", direction="backward")`. Updated in Task 1.2. |
+| 2 | **L1 universe label too simple** — `forward_return > 0` has ~50% base rate. Model predicting 51% is useless after costs. | **Rank-based label**: top decile of 30-min returns = 1 (creates 10% positive rate with clear separation). Alternative: cost-adjusted `return > 0.05%`. Updated in Section 3.1. |
+| 3 | **Target encoding leaks future returns** — Sector mean return computed from all rows including current row's own return. | **Leave-one-out encoding**: exclude current row when computing sector mean. Use sklearn `TargetEncoder` or manual LOO. During inference, use training-set global mean. Updated in Section 3.4. |
+| 4 | **Feature count mismatch** — Architecture says 120, implementation adds to 106, regime features (14) undefined. | **Defined all 14 regime features explicitly** in Section 3.2 (HMM state/prob/transitions, Hurst, WK-Means, sector rotation, vol percentile, ADX, breadth, VIX regime, range, gap). Total: 42+40+10+8+6+14 = 120 confirmed. |
+
+### HIGH (4 issues)
+
+| # | Issue | Resolution |
+|---|-------|-----------|
+| 5 | **JSONB storage for features is 3x larger and slow to parse** | **Changed to FLOAT8[] array** column + separate schema registry table. Updated in Section 6.3. |
+| 6 | **Redis feature format unspecified** — JSON string serialization is slow for 120 floats | **Use HASH with orjson**: `HSET features:{symbol} v <orjson_bytes> ts <epoch> ver <schema>`. Single `HGETALL` for bulk reads. Updated in Section 6.2. |
+| 7 | **Dynamic tick subscription risks** — Changing subscriptions drops warm-up state, can strand open positions | **Core 50 + Dynamic 50 with overlap**: Core 50 never rotated, Dynamic 50 rotated with 5-min overlap. Open positions never dropped. L2 requires ≥55 candle warmup. Updated in R-08 mitigation. |
+| 8 | **Alpha test hard assertions will break CI** — Adding features doesn't ALWAYS improve Sharpe in every walk-forward window | **Changed to report-based**: alpha verification produces a report (Sharpe delta per layer), not hard assertions. CI checks for REGRESSIONS (>-0.2 delta) not improvements. Human reviews report. |
+
+### MEDIUM (4 issues)
+
+| # | Issue | Resolution |
+|---|-------|-----------|
+| 9 | **No feature selection step** — 120 features on 23K samples risks overfitting | **Add SHAP-based pruning** as Task 1.7: after Phase 1 training, drop features with |mean_SHAP| < 0.001. Expect 50-60 features retained. |
+| 10 | **Sector metadata source missing** — Cross-sectional features need sector per symbol | **Add sector to nifty200_symbols.json** + `instruments.sector` column. Source: NSE industry classification from bhavcopy or Yahoo Finance `info.sector`. Added as Task 2.0 (prerequisite). |
+| 11 | **No market hours guard on feature computation** | **Add `is_trading_day()` + market hours check** at start of every feature computation Celery task. Same pattern as existing OHLCV aggregation. |
+| 12 | **No graceful degradation when feature store fails** | **Three-tier fallback**: Redis online → TimescaleDB offline → on-the-fly computation. Each tier has latency budget: <1ms → <50ms → <500ms. Fallback triggered by Redis GET returning None or timeout. |
