@@ -37,6 +37,7 @@ class TrainingConfig:
     embargo_bars: int = 5
     optuna_trials: int = 50
     min_samples: int = 1000
+    use_daily: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -94,7 +95,9 @@ class TrainingPipeline:
         version = datetime.now(tz=UTC).strftime("%Y%m%dT%H%M%S")
 
         # 1. Load candles from DB
-        candles = await self._load_candles(db_url, config.symbol, config.lookback_days)
+        candles = await self._load_candles(
+            db_url, config.symbol, config.lookback_days, use_daily=config.use_daily,
+        )
         if len(candles) < config.min_samples:
             logger.warning(
                 "Insufficient candles for %s: %d < %d",
@@ -210,7 +213,10 @@ class TrainingPipeline:
                 X_train, X_test = X[train_idx], X[test_idx]
                 y_train, y_test = y[train_idx], y[test_idx]
 
-                model = trainer.train(X_train, y_train)
+                model = trainer.train(
+                    X_train, y_train,
+                    eval_set=[(X_test, y_test)],
+                )
                 last_model = model
 
                 if hasattr(model, "predict_proba"):
