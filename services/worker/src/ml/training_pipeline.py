@@ -177,10 +177,46 @@ class TrainingPipeline:
         X = features_valid.loc[common_indices].values.astype(np.float64)
         y = np.array([label_map[i] for i in common_indices], dtype=np.int64)
 
+        feature_names = list(engineer.feature_names)
+
+        # 6b. Compute multi-TF features (40 from 5m/15m/1h/daily)
+        try:
+            from .multi_tf_features import MultiTFFeatureComputer
+
+            multi_tf = MultiTFFeatureComputer()
+            tf_candles = await self._load_multi_tf_candles(
+                db_url, config.symbol, config.lookback_days,
+            )
+            tf_dfs = {
+                tf: pd.DataFrame(candles) for tf, candles in tf_candles.items() if candles
+            }
+
+            # Temporal alignment via merge_asof: each 1m row gets
+            # the last completed higher-TF candle <= its timestamp
+            timestamps_1m = df.loc[common_indices, "timestamp"].values
+            multi_tf_matrix = multi_tf.compute_aligned(
+                timestamps_1m=timestamps_1m,
+                ohlcv_5m=tf_dfs.get("5m"),
+                ohlcv_15m=tf_dfs.get("15m"),
+                ohlcv_1h=tf_dfs.get("1h"),
+                ohlcv_daily=tf_dfs.get("daily"),
+            )  # (N, 40) — each row aligned to its own point-in-time
+
+            X = np.hstack([X, multi_tf_matrix])  # (N, 42+40) = (N, 82)
+            feature_names = feature_names + multi_tf.feature_names
+            logger.info(
+                "Multi-TF features added for %s: %d -> %d features",
+                config.symbol, 42, len(feature_names),
+            )
+        except Exception:
+            logger.warning(
+                "Multi-TF feature computation failed for %s, using 42 base features",
+                config.symbol,
+                exc_info=True,
+            )
+
         # Replace any remaining inf/nan with 0
         X = np.nan_to_num(X, nan=0.0, posinf=0.0, neginf=0.0)
-
-        feature_names = engineer.feature_names
 
         # 7. Cross-validate each model type, pick best by log_loss
         cv = PurgedTimeSeriesCV(
@@ -388,6 +424,42 @@ class TrainingPipeline:
             return [dict(r) for r in rows]
         finally:
             await conn.close()
+
+    async def _load_multi_tf_candles(
+        self,
+        db_url: str,
+        symbol: str,
+        lookback_days: int,
+    ) -> dict[str, list[dict[str, Any]]]:
+        """Load OHLCV candles from all 5 timeframes."""
+        import asyncpg
+
+        since = datetime.now(tz=UTC) - timedelta(days=lookback_days)
+        tables = {
+            "1m": "market_data.ohlcv_1m",
+            "5m": "market_data.ohlcv_5m",
+            "15m": "market_data.ohlcv_15m",
+            "1h": "market_data.ohlcv_1h",
+            "daily": "market_data.ohlcv_daily",
+        }
+        result: dict[str, list[dict[str, Any]]] = {}
+        conn = await asyncpg.connect(db_url)
+        try:
+            for tf, table in tables.items():
+                rows = await conn.fetch(
+                    f"""
+                    SELECT ts AS timestamp,
+                           o AS open, h AS high, l AS low, c AS close, v AS volume
+                    FROM {table}
+                    WHERE symbol = $1 AND ts >= $2
+                    ORDER BY ts ASC
+                    """,
+                    symbol, since,
+                )
+                result[tf] = [dict(r) for r in rows]
+        finally:
+            await conn.close()
+        return result
 
     @staticmethod
     def _compute_atr(
