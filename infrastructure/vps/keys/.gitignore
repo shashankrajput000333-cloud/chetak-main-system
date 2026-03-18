@@ -1,0 +1,5 @@
+# NEVER commit private keys
+chetak_deploy_root
+chetak_deploy_user
+*.pem
+*.key
