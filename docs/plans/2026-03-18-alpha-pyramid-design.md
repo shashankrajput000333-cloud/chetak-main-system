@@ -4,7 +4,7 @@
 > **Status**: APPROVED (v4 — post 3 Opus deep reviews)
 > **Scope**: 6-phase implementation of multi-timeframe ML, cross-sectional universe model, feature store, alternative data, order flow, and alpha verification — expanding from 10 to 200 symbols
 > **Estimated**: ~125 files, ~8,000 lines of code, ~400 tests
-> **Review**: 12 issues found and resolved via Opus 4.6 deep review (see Section 10)
+> **Review**: 45 issues found across 3 review rounds (12 architectural + 33 alpha protection). See Sections 10-11.
 
 ---
 
@@ -75,8 +75,8 @@ The Chetak platform currently operates ML models at the bottom of the alpha gene
 │  Offline (TimescaleDB):                                  │
 │    ml_features.feature_vectors                           │
 │    Batch precompute: every 5 min during market hours     │
-│    Schema: (symbol, ts, tf_features, xs_features,        │
-│             alt_features, flow_features) = ~120 cols     │
+│    Schema: (symbol, ts, feature_vector FLOAT8[126],      │
+│             feature_version TEXT) + schema registry       │
 │                                                           │
 │  Online (Redis DB 4):                                    │
 │    Hash per symbol: features:{symbol}                    │
@@ -114,13 +114,13 @@ The Chetak platform currently operates ML models at the bottom of the alpha gene
 │              L2: SYMBOL MODELS                            │
 │              "When to enter/exit"                         │
 │                                                           │
-│  Input: ~120 features per symbol                         │
+│  Input: 126 features per symbol (v4 — drop nothing)      │
 │    - 42 existing (momentum/trend/vol/volume/micro/time)  │
-│    - ~40 multi-TF (5m/15m/1h/daily aggregates)          │
-│    - ~10 cross-sectional (sector rank, relative str)     │
-│    - ~8 alternative data (sentiment, delivery, flow)     │
-│    - ~6 order flow (VPIN, book imbalance, toxicity)      │
-│    - ~14 regime (HMM state probs, WK-Means cluster)     │
+│    - 40 multi-TF (5m/15m/1h/daily aggregates)           │
+│    - 10 cross-sectional (sector rank, relative str)      │
+│    - 10 alternative data (sentiment, delivery, PCR, OI)  │
+│    - 6 order flow (VPIN, book imbalance, kyle lambda)    │
+│    - 18 regime (HMM, WK-Means, calendar effects)        │
 │                                                           │
 │  Output: [buy_prob, sell_prob, hold_prob]                │
 │  Schedule: every tick for top 20 symbols                 │
@@ -264,7 +264,7 @@ Computed across the full 200-symbol universe:
 
 | Risk | Description | Mitigation |
 |------|-------------|------------|
-| **Overfitting** | 120 features on ~23K samples per symbol (90 days 1m) risks overfitting | Feature selection via SHAP importance. Drop features with |SHAP| < 0.001. Max 80 features after selection |
+| **Overfitting** | 126 features on ~23K samples per symbol (90 days 1m). N/p ratio = 183 (borderline) | SHAP-based pruning runs EVERY retraining cycle (not static). Feature set saved as model artifact. Expect ~60-80 features retained per cycle, evolving with market |
 | **Survivorship bias** | Training on current Nifty 200 ignores delisted/demoted stocks | Use point-in-time index composition. Accept this bias for now — Nifty 200 changes ~4 stocks/quarter |
 | **Transaction costs** | Models predict returns but don't account for slippage + brokerage | Include estimated round-trip cost (0.05% for liquid, 0.15% for illiquid) in label: `label = 1 if forward_return > transaction_cost` |
 | **Capacity decay** | Alpha decays as position sizes increase | Half-Kelly sizing (existing). Max position 5% of equity (existing). Monitor market impact: if slippage > 0.1%, reduce position |
@@ -342,7 +342,7 @@ async def test_full_ml_pipeline_e2e():
     await seed_ohlcv("NSE:TEST", candles=1000)
     # 2. Compute features (multi-TF + cross-sectional)
     features = await feature_store.compute("NSE:TEST")
-    assert len(features) == 120  # All feature categories
+    assert len(features) == 126  # All 6 feature categories (v4)
     # 3. Run model prediction
     prediction = model_server.predict(features)
     assert "buy_prob" in prediction
@@ -533,13 +533,13 @@ Save as separate file: `docs/plans/2026-03-18-perplexity-ui-instructions.md`
 
 | Phase | Name | Files | Lines | Tests | Key Deliverable |
 |-------|------|-------|-------|-------|----------------|
-| 1 | Multi-Timeframe Feature Engine | ~40 | ~2,000 | ~80 | 80-feature vectors from 5 TFs |
-| 2 | Cross-Sectional Universe Model | ~25 | ~1,500 | ~60 | L1 model ranks 200 → top 20 |
-| 3 | Alternative Data Integration | ~15 | ~800 | ~40 | Sentiment + delivery% + FII/DII in features |
+| 1 | Multi-Timeframe Feature Engine + Regime | ~40 | ~2,000 | ~90 | 42+40+18 = 100 features (1m + multi-TF + regime with calendar) |
+| 2 | Cross-Sectional Universe Model | ~30 | ~1,800 | ~70 | L1 model ranks 200 → top 20 + sector metadata + 10 XS features |
+| 3 | Alternative Data Integration | ~15 | ~800 | ~40 | +10 alt features (sentiment, delivery, FII/DII, PCR, OI) → 120 total |
 | 4 | Feature Store | ~20 | ~1,200 | ~50 | Redis online + TimescaleDB offline |
-| 5 | Order Flow & Microstructure | ~10 | ~600 | ~30 | VPIN + tick imbalance features |
-| 6 | Alpha Verification | ~15 | ~1,000 | ~40 | Walk-forward Sharpe delta per layer |
-| **Total** | | **~125** | **~7,100** | **~300** | **Full pyramid operational** |
+| 5 | Order Flow & Microstructure | ~10 | ~600 | ~30 | +6 order flow → 126 total features |
+| 6 | Alpha Verification + Wiring | ~15 | ~1,000 | ~50 | Walk-forward report + backtest-live reconciliation + orphan tests |
+| **Total** | | **~130** | **~8,200** | **~350** | **Full 126-feature pyramid, zero orphans** |
 
 ---
 
@@ -563,26 +563,26 @@ Phase 5 (Order Flow) ──────────────→ Phase 6 (Veri
 
 ---
 
-## 11. Alpha Protection (Review Round 3)
+## 10. Alpha Protection (Review Round 3)
 
 > 33 issues found across 6 categories that will silently kill alpha post-implementation.
 > Full details in separate section below. Implementation tasks added to plan.
 
-### 11.1 Data Leakage (5 issues): L-1 to L-5
+### 10.1 Data Leakage (5 issues): L-1 to L-5
 - FII/DII T+1 delay: enforce T-1 in training + contract test
 - Delivery% post-market: use T-1 everywhere
 - Yahoo retroactive adjustment: store raw + adjusted, train on raw
 - Sentiment event timing: weight by hours_since_event
 - Intraday relative strength: use session-VWAP returns, not close-to-close
 
-### 11.2 Execution Costs (5 issues): E-1 to E-5
+### 10.2 Execution Costs (5 issues): E-1 to E-5
 - Min trade value filter: qty x price > Rs 5000
 - Include 0.04% cost in triple barrier labels
 - Slippage-adjusted sizing for illiquid stocks
 - Sector + cross-sector correlation limits
 - No new positions after 14:45 IST
 
-### 11.3 Missing Alpha Sources (7 identified): A-1 to A-7
+### 10.3 Missing Alpha Sources (7 identified): A-1 to A-7
 - Put-Call Ratio (+0.2-0.4 Sharpe) — add to Phase 3
 - Max Pain (+0.1-0.2 near expiry) — add to Phase 3
 - Open Interest changes (+0.2-0.3) — add to Phase 3
@@ -591,19 +591,19 @@ Phase 5 (Order Flow) ──────────────→ Phase 6 (Veri
 - Pre-open auction data — future phase
 - Block deal data — future phase
 
-### 11.4 Model Degradation (4 issues): D-1 to D-4
+### 10.4 Model Degradation (4 issues): D-1 to D-4
 - Regime-conditional training (separate per HMM state)
 - LightGBM native .txt format instead of serialized binary
 - SHAP runs every retraining, feature set evolves
 - Max 30% ranking turnover, keep L2 for open positions
 
-### 11.5 Infrastructure (4 issues): I-1 to I-4
+### 10.5 Infrastructure (4 issues): I-1 to I-4
 - Dedicated features Celery queue
 - Redis volatile-lru eviction policy
 - Separate DB pool for feature precompute
 - Pre-subscribe top 30 symbols (10 buffer)
 
-### 11.6 Wiring Verification — Zero Orphaned Code Policy
+### 10.6 Wiring Verification — Zero Orphaned Code Policy
 
 **Problem found during audit**: 6 of 9 existing ML/data components are ORPHANED (built but not wired). Data gets collected, features get computed, but nothing reads them.
 
@@ -624,7 +624,7 @@ Phase 5 (Order Flow) ──────────────→ Phase 6 (Veri
 - Agent: `code-completeness-verifier` runs post-phase to detect unwired code
 - Rule: Phase NOT complete until wiring tests pass
 
-### 11.7 Indian Market Specifics (6 issues): M-1 to M-6
+### 10.7 Indian Market Specifics (6 issues): M-1 to M-6
 - Filter T2T and ASM/GSM stocks from universe
 - Expiry Thursday regime features + separate model weights
 - Event-day asymmetric sizing (1.5x on correct high-vol predictions)
@@ -632,7 +632,7 @@ Phase 5 (Order Flow) ──────────────→ Phase 6 (Veri
 
 ---
 
-## 10. Opus Deep Review — Issues Found & Resolved
+## 11. Opus Deep Review — Architectural Issues (Review Round 1-2)
 
 > 12 issues identified via Opus 4.6 deep analysis. All resolved in this document.
 

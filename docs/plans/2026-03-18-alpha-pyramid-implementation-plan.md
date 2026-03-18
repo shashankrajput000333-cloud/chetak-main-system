@@ -4,7 +4,7 @@
 
 **Goal:** Implement the full alpha generation pyramid — multi-timeframe features, cross-sectional universe model, feature store, alternative data integration, order flow features, and alpha verification — expanding from 10 to 200 symbols with a hierarchical L1/L2 model architecture.
 
-**Architecture:** Hierarchical model: L1 universe model (200 stocks → rank top 20) runs at pre-market + every 15 min. L2 symbol models (per-symbol timing) run per-tick for top 20. Feature store: Redis online (sub-second) + TimescaleDB offline (batch). All features flow through a unified feature vector (~120 dimensions).
+**Architecture:** Hierarchical model: L1 universe model (200 stocks → rank top 20) runs at pre-market + every 15 min. L2 symbol models (per-symbol timing) run per-tick for top 20. Feature store: Redis online (sub-second) + TimescaleDB offline (batch). All features flow through a unified feature vector (126 dimensions — drop nothing, SHAP prunes per-retraining).
 
 **Tech Stack:** Python 3.12, asyncpg, Redis, Celery, LightGBM/XGBoost, pandas/numpy, FastAPI, TimescaleDB. Frontend additions documented separately in `2026-03-18-perplexity-ui-instructions.md`.
 
