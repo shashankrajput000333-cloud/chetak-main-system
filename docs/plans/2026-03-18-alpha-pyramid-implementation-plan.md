@@ -1102,3 +1102,75 @@ ruff check --config pyproject.toml services/ packages/
 | M-3 | India | 1 | `is_expiry_day` + `days_to_expiry` regime features |
 | M-5 | India | 2 | Event-day 1.5x sizing multiplier |
 | M-6 | India | 6 | Backtest-to-live reconciliation (alert on Sharpe gap) |
+
+### Wiring Verification — Zero Orphaned Code (Added v4)
+
+**Problem**: 6 of 9 existing ML/data components are currently ORPHANED. This pattern must not repeat.
+
+**Orphan cleanup tasks (integrated into phases):**
+
+| Orphaned Component | Phase | Wiring Task |
+|-------------------|-------|-------------|
+| FeatureExpander output | 1 | Replace with MultiTFFeatureComputer. Wire to TrainingPipeline.run() + LiveFeatureComputer |
+| SentimentScorer → `sentiment:{symbol}` | 3 | alt_data_features.py reads Redis DB 3 → feeds feature vector |
+| Bhavcopy delivery% → DB | 3 | alt_data_features.py reads delivery_pct[T-1] → feeds feature vector |
+| Walk-forward results → DB table | 6 | AutoPilot reads results → adjusts allocation. Model retirement if Sharpe < 0 |
+| bid_size/ask_size in NormalizedTick | 5 | Compute `book_imbalance = (bid_size - ask_size) / (bid_size + ask_size)` → order flow feature |
+| Chartink scanner → Redis | 2 | L1 universe model reads `scanner:premarket:{date}` as binary feature |
+
+**Mandatory wiring contract test (added to `tests/contract/`):**
+
+```python
+# tests/contract/test_no_orphaned_features.py
+
+def test_no_orphaned_feature_writers():
+    """Every feature written to Redis/DB must have at least 1 consumer.
+    Fails CI if any data collection has zero downstream readers."""
+    feature_keys_and_consumers = {
+        "sentiment:{symbol}": "alt_data_features",
+        "bhavcopy:{date}": "alt_data_features",
+        "features:{symbol}": "model_server",
+        "features:xs:{symbol}": "universe_model",
+        "universe:ranked:{date}": "universe_subscriber",
+        "universe:top20:{date}": "universe_subscriber",
+        "vpin:{symbol}": "order_flow_features",
+        "institutional:flow:{symbol}": "alt_data_features",
+        "india:vix": "regime_features",
+        "scanner:premarket:{date}": "universe_model",
+        "ml:model:*:champion": "model_server",
+    }
+    for key_pattern, expected_consumer_file in feature_keys_and_consumers.items():
+        # Grep for the key pattern in the consumer file
+        matches = grep_source_files(key_pattern, include_pattern=f"*{expected_consumer_file}*")
+        assert len(matches) > 0, (
+            f"ORPHANED: '{key_pattern}' is written but '{expected_consumer_file}' "
+            f"does not read it. Wire or remove."
+        )
+
+def test_no_orphaned_celery_data_tasks():
+    """Every Celery data-collection task must feed at least 1 ML feature or API."""
+    data_tasks_and_consumers = [
+        ("sentiment_tasks", "sentiment", "alt_data_features"),
+        ("bhavcopy_tasks", "delivery", "alt_data_features"),
+        ("institutional_flow_tasks", "institutional", "alt_data_features"),
+        ("scanner_tasks", "scanner", "universe_model"),
+        ("feature_store_tasks", "features:", "model_server"),
+        ("universe_ranking_tasks", "universe:", "universe_subscriber"),
+        ("platform_readiness", "readiness", "autonomous"),
+    ]
+    for task_module, data_keyword, consumer_module in data_tasks_and_consumers:
+        # Verify consumer module references the data keyword
+        consumer_matches = grep_source_files(
+            data_keyword, include_pattern=f"*{consumer_module}*",
+        )
+        assert len(consumer_matches) > 0, (
+            f"ORPHANED TASK: '{task_module}' collects '{data_keyword}' data "
+            f"but '{consumer_module}' never reads it"
+        )
+```
+
+**Phase completion gate**: No phase is marked complete until:
+1. All new features have consumers (grep verification)
+2. All new data tasks have downstream readers
+3. `code-completeness-verifier` agent reports zero orphans
+4. Wiring contract tests pass in CI

@@ -603,7 +603,28 @@ Phase 5 (Order Flow) ──────────────→ Phase 6 (Veri
 - Separate DB pool for feature precompute
 - Pre-subscribe top 30 symbols (10 buffer)
 
-### 11.6 Indian Market (6 issues): M-1 to M-6
+### 11.6 Wiring Verification — Zero Orphaned Code Policy
+
+**Problem found during audit**: 6 of 9 existing ML/data components are ORPHANED (built but not wired). Data gets collected, features get computed, but nothing reads them.
+
+**Currently orphaned (will be wired during Alpha Pyramid):**
+
+| Component | Orphaned Since | Wired In Phase | How |
+|-----------|---------------|----------------|-----|
+| FeatureExpander (220 features) | Built 2026-03 | Phase 1 | Replace with MultiTFFeatureComputer, wire to training + inference |
+| SentimentScorer → Redis | Built 2026-03 | Phase 3 | alt_data_features.py reads `sentiment:{symbol}` → feeds L1 + L2 |
+| Bhavcopy delivery% → DB | Built 2026-03 | Phase 3 | alt_data_features.py reads delivery_pct[T-1] → feeds L1 + L2 |
+| Walk-forward results → DB | Built 2026-03 | Phase 6 | Feeds AutoPilot allocation + model retirement decisions |
+| bid_size/ask_size in ticks | Built 2026-02 | Phase 5 | book_imbalance = (bid_size - ask_size) / total → order flow feature |
+| Chartink scanner → Redis | Built 2026-03 | Phase 2 | scanner_signal as pre-market L1 feature |
+
+**Mandatory verification after EVERY phase:**
+- Contract test: `test_no_orphaned_feature_writers()` — every Redis/DB write has a consumer
+- Contract test: `test_no_orphaned_data_collectors()` — every Celery data task feeds a model or API
+- Agent: `code-completeness-verifier` runs post-phase to detect unwired code
+- Rule: Phase NOT complete until wiring tests pass
+
+### 11.7 Indian Market Specifics (6 issues): M-1 to M-6
 - Filter T2T and ASM/GSM stocks from universe
 - Expiry Thursday regime features + separate model weights
 - Event-day asymmetric sizing (1.5x on correct high-vol predictions)
