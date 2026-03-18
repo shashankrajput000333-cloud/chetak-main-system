@@ -14,6 +14,7 @@ from . import (
     fundamentals_tasks,  # noqa: F401
     historical_data,  # noqa: F401
     historical_writer,  # noqa: F401
+    institutional_flow_tasks,  # noqa: F401
     instrument_tasks,  # noqa: F401
     maintenance_tasks,  # noqa: F401
     margin_snapshot_tasks,  # noqa: F401

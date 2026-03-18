@@ -308,6 +308,14 @@ app.conf.update(
             "options": {"queue": "ml_training"},
         },
 
+        # ── FII/DII Institutional Flow ─────────────────────────────────────
+        # Daily FII/DII cash market data: 19:30 IST (after NSE publishes ~18:00)
+        "collect-fii-dii-daily": {
+            "task": "worker.collect_fii_dii",
+            "schedule": crontab(hour=19, minute=30),
+            "options": {"queue": "data"},
+        },
+
         # ── Bhavcopy Download ──────────────────────────────────────────────
         # NSE bhavcopy (delivery percentage): daily at 19:00 IST (after market close + data finalization)
         "download-bhavcopy-daily": {
