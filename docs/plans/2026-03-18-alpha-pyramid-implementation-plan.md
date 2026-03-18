@@ -1184,6 +1184,100 @@ Update:
 - `services/strategy-engine/CLAUDE.md` — multi-TF inference, universe subscriber
 - `services/backend/CLAUDE.md` — new alpha attribution endpoint
 
+### Task 6.7: Rollback Feature Flag (ALPHA_PYRAMID_MODE)
+
+**Files:**
+- Modify: `services/strategy-engine/src/services/tick_evaluation.py` (3-mode switch)
+- Modify: `services/strategy-engine/src/services/signal_service.py` (L1 gate conditional on mode)
+- Create: `services/strategy-engine/src/ml/shadow_logger.py` (log shadow predictions)
+- Modify: `infrastructure/docker/docker-compose.yml` (add `ALPHA_PYRAMID_MODE` env var)
+- Test: `services/strategy-engine/tests/test_pyramid_mode.py`
+
+**3 modes:** `off` (baseline 42-feature), `shadow` (126-feature runs but no orders, logs predictions), `full` (126-feature L1/L2 operational).
+
+**Deployment sequence:**
+1. Deploy with `ALPHA_PYRAMID_MODE=shadow` for 2 weeks
+2. Compare shadow Sharpe vs baseline Sharpe + DSR
+3. If shadow > baseline + 0.1 AND DSR > 0.7 → promote to `full`
+4. If shadow < baseline - 0.2 → keep `off`, investigate
+
+**Tests:**
+```python
+def test_off_mode_uses_baseline():
+    """off mode uses 42-feature per-symbol path, no L1."""
+    with patch.dict(os.environ, {"ALPHA_PYRAMID_MODE": "off"}):
+        features = tick_eval.get_features(symbol)
+        assert len(features) == 42
+
+def test_shadow_mode_logs_no_orders():
+    """shadow mode computes 126 features, logs prediction, but generates no order."""
+    with patch.dict(os.environ, {"ALPHA_PYRAMID_MODE": "shadow"}):
+        signal = tick_eval.evaluate(tick)
+        # Shadow prediction logged
+        assert shadow_logger.call_count == 1
+        # Actual signal uses baseline 42-feature path
+        assert signal.source == "baseline"
+
+def test_full_mode_uses_pyramid():
+    """full mode uses 126 features + L1 gate."""
+    with patch.dict(os.environ, {"ALPHA_PYRAMID_MODE": "full"}):
+        features = tick_eval.get_features(symbol)
+        assert len(features) == 126
+```
+
+### Task 6.8: Scout Subscription Manager (Wiring L1 → Scout)
+
+**Files:**
+- Create: `services/feed-processor/src/subscription_manager.py`
+- Modify: `services/feed-processor/src/main.py` (add polling task)
+- Test: `services/feed-processor/tests/test_subscription_manager.py`
+
+Scout polls `universe:top20:{date}` (Redis DB 3) every 15 min. On change, subscribes new symbols, never unsubscribes symbols with open positions.
+
+```python
+def test_never_drops_open_positions():
+    """Symbols with open positions stay subscribed even if removed from top 20."""
+    manager = SubscriptionManager(current={"SYM_A", "SYM_B", "SYM_C"})
+    new_top20 = {"SYM_B", "SYM_D"}  # SYM_A dropped
+    open_positions = {"SYM_A"}  # But SYM_A has open position
+
+    to_subscribe, to_unsubscribe = manager.compute_diff(new_top20, open_positions)
+    assert "SYM_D" in to_subscribe
+    assert "SYM_A" not in to_unsubscribe  # Protected by open position
+    assert "SYM_C" in to_unsubscribe  # No position, not in top 20
+```
+
+### Task 6.9: Bootstrap Expansion to 200 Instruments
+
+**Files:**
+- Modify: `scripts/bootstrap.sh` (read nifty200_symbols.json for instrument seeding)
+- Modify: `scripts/nifty200_symbols.json` (add `sector` field per equity)
+- Test: After bootstrap, `SELECT COUNT(*) FROM instruments WHERE exchange='NSE'` ≥ 200
+
+### Task 6.10: L1 × L2 Position Sizing Wiring
+
+**Files:**
+- Modify: `services/strategy-engine/src/services/signal_service.py` (add L1 gate + sizing)
+- Test: `services/strategy-engine/tests/test_l1_l2_sizing.py`
+
+Formula: `combined_confidence = signal.confidence * (0.5 + 0.5 * l1_alpha_score)`
+- l1_alpha=1.0 → multiplier=1.0 (full size)
+- l1_alpha=0.5 → multiplier=0.75 (reduced)
+- Floor at 0.5 so even lowest-ranked top-20 stock gets half position size
+
+```python
+def test_l1_gate_blocks_non_top20():
+    signal = make_signal("NSE:UNKNOWN", confidence=0.9)
+    result = signal_service.handle_signal(signal, universe_top20={"NSE:RELIANCE"})
+    assert result is None  # Blocked — not in top 20
+
+def test_l1_scales_confidence():
+    signal = make_signal("NSE:RELIANCE", confidence=0.8)
+    result = signal_service.handle_signal(signal, universe_top20={"NSE:RELIANCE": 0.9})
+    expected = 0.8 * (0.5 + 0.5 * 0.9)  # 0.8 * 0.95 = 0.76
+    assert abs(result.confidence - expected) < 0.01
+```
+
 ---
 
 ## Verification Commands (End of All Phases)

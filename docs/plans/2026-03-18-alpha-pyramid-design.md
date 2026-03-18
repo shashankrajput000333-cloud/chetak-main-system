@@ -795,7 +795,165 @@ def classify_trade_quote_rule(trade_price: float, bid: float, ask: float) -> str
 
 ---
 
-## 12. Opus Deep Review — Architectural Issues (Review Round 1-2)
+## 12. Final Review — 5 Implementation Details (Review Round 5)
+
+### 12.1 Scout Tick Subscription Wiring (L1 → Scout)
+
+**Problem:** Brain reads `universe:top20:{date}` to know which symbols L1 selected, but scout needs to know which symbols to subscribe to for live ticks. No wiring path defined between brain's ranking decision and scout's tick subscription.
+
+**Solution:** Scout polls `universe:top20:{date}` (Redis DB 3) every 15 minutes during market hours. On change:
+1. Compute diff: `new_symbols = top20_new - top20_old`
+2. Never unsubscribe symbols with open positions (query `orders` table or `positions` Redis)
+3. Subscribe new symbols, keep existing (Core 50 never changes)
+4. New symbols need 55-candle warmup before L2 can run → mark as `warming_up`
+
+**Wiring path:**
+```
+Worker: rank_universe_intraday → Redis DB 3 `universe:top20:{date}`
+Scout: _poll_universe_rankings() every 15 min → subscribe/unsubscribe
+Brain: _poll_universe_rankings() every 15 min → enable/disable L2 per symbol
+```
+
+**Files:** Create `services/feed-processor/src/subscription_manager.py`. Modify `services/feed-processor/src/main.py` (add polling task). Phase 2 Task 2.4.
+
+**Test:** `test_subscription_manager_never_drops_open_positions` — mock open position on symbol X, verify X stays subscribed even if removed from top 20.
+
+### 12.2 Universe Model Redis Key Pattern
+
+**Problem:** Per-symbol models use `ml:model:{type}_signal_{symbol}:champion`. Universe model needs a distinct key.
+
+**Solution:** `ml:model:universe_ranker:champion` (Redis DB 4, 7-day TTL). Champion/challenger pattern same as per-symbol models.
+
+**Add to design Section 6.2 Redis Key Allocation:**
+
+| Key Pattern | DB | Written By | Read By | TTL |
+|-------------|-----|-----------|---------|-----|
+| `ml:model:universe_ranker:champion` | 4 | `train_universe_model` task | `rank_universe_intraday` task | 7 days |
+| `ml:model:universe_ranker:challenger` | 4 | `train_universe_model` task | Shadow scoring | 7 days |
+
+### 12.3 Position Sizing L1 × L2 Formula
+
+**Problem:** Plan says "L1 as binary gate + sizing modifier" but doesn't specify exact formula or code location.
+
+**Solution:** In `services/strategy-engine/src/services/signal_service.py:handle_signal()`:
+
+```python
+# After L2 generates signal with confidence:
+universe_scores = await self._get_universe_scores()  # Read from Redis DB 3
+
+if symbol not in universe_scores:
+    logger.info("Signal dropped: %s not in universe top 20", symbol)
+    return  # Binary gate: not selected by L1
+
+l1_alpha = universe_scores[symbol]  # 0.0 to 1.0
+# Scale L2 confidence by L1 conviction
+combined_confidence = signal.confidence * (0.5 + 0.5 * l1_alpha)
+# Range: if l1_alpha=1.0 → multiplier=1.0 (full size)
+#        if l1_alpha=0.5 → multiplier=0.75 (reduced)
+# Floor at 0.5 so even lowest-ranked top-20 stock gets half size
+
+signal = signal._replace(confidence=combined_confidence)
+# Pass to AdaptiveSizer with combined confidence
+```
+
+**Why `0.5 + 0.5 * l1_alpha` not just `l1_alpha`:** Pure multiplication `confidence × l1_alpha` would make the 20th-ranked stock (low l1_alpha) nearly untradeable. The floor of 0.5 ensures even the weakest top-20 stock gets at least half position size — it was selected for a reason.
+
+**Files:** Modify `signal_service.py`. Phase 2 Task 2.4.
+
+**Test:** `test_l1_gate_blocks_non_top20` — signal for symbol NOT in top 20 → dropped. `test_l1_scales_confidence` — symbol with l1_alpha=0.8 → confidence multiplied by 0.9.
+
+### 12.4 Bootstrap Expansion to 200 Instruments
+
+**Problem:** `scripts/bootstrap.sh` seeds 11 instruments. Need 200 for the universe model.
+
+**Solution:** Expand bootstrap to read `scripts/nifty200_symbols.json` for instrument seeding (same file that `bulk_historical_download` already uses). Add sector field to each entry.
+
+**Files:** Modify `scripts/bootstrap.sh` (replace hardcoded 11 symbols with nifty200 JSON loop). Phase 2 Task 2.0 (sector metadata prerequisite).
+
+**Test:** After bootstrap, `SELECT COUNT(*) FROM instruments WHERE exchange='NSE'` should return ≥200.
+
+### 12.5 Rollback Plan — Feature Flag for Full Pyramid
+
+**Problem:** If the full 126-feature L1/L2 pyramid performs WORSE than the current 42-feature per-symbol baseline, how do we instantly rollback without rebuilding Docker images?
+
+**Why alpha might DECREASE after implementation:**
+
+| Scenario | How It Happens | Probability |
+|----------|---------------|-------------|
+| **Overfitting despite regularization** | 126 features on 23K samples. Even with min_leaf=30 and SHAP pruning, the model finds patterns that don't generalize. Walk-forward looks good on history but fails on live data with different volatility regime. | Medium |
+| **Execution gap destroys edge** | Backtest assumes zero slippage. Live: Nifty 200 mid-caps have 0.1-0.3% spreads. Model predicts 0.15% return → net -0.15% after costs. DSR catches this but only after weeks of live data. | Medium |
+| **L1 ranking churn** | Universe model retrained weekly → top 20 changes 30-50%. Brain unsubscribes old symbols, subscribes new. But new symbols need 55-candle warmup → 55 minutes of no L2 signals. Meanwhile old positions have no exit signals. | Low-Medium |
+| **Feature store staleness cascade** | Redis expires feature vectors (5-min TTL). Feature precompute task delayed by 60s (queue congestion). Model reads stale features for 3 symbols → wrong predictions → losses. Fallback to on-the-fly computation adds 500ms latency → misses entry price. | Low |
+| **Regime mismatch** | Trained in trending market (Jan-Mar 2026). Deployed in choppy market (Apr 2026). Regime features detect "choppy" but the model has never SEEN choppy regime in cross-sectional context. L1 rankings are random. | Medium |
+| **Data source failure** | FinBERT sentiment feed stops (RSS changes format). FII/DII data delayed 2 days (NSE system issue). PCR data returns stale values. Model treats missing features as 0.0 → biased predictions. | Low-Medium |
+| **Correlation concentration** | L1 selects 5 banking + 5 IT + 5 auto + 5 pharma. All 20 move together because macro event (global selloff). Diversification cap was 5 per sector but 4 sectors moving in sync = effectively undiversified. | Low |
+
+**Solution:** Environment variable `ALPHA_PYRAMID_MODE` with 3 values:
+
+```yaml
+# docker-compose.yml
+environment:
+  ALPHA_PYRAMID_MODE: "full"  # Options: "off", "shadow", "full"
+```
+
+| Mode | Behavior | When to Use |
+|------|----------|-------------|
+| `off` | Existing 42-feature per-symbol models. No L1. No multi-TF. Baseline behavior. | Rollback — pyramid performing worse |
+| `shadow` | L1/L2 run but DON'T generate orders. Predictions logged to `ml_features.shadow_predictions`. Compare shadow Sharpe vs baseline Sharpe. | First 2 weeks after deployment — validation period |
+| `full` | L1 ranks → L2 predicts → orders generated. Full pyramid operational. | After shadow period confirms alpha > baseline |
+
+**Implementation in brain:**
+```python
+# services/strategy-engine/src/services/tick_evaluation.py
+mode = os.getenv("ALPHA_PYRAMID_MODE", "off")
+
+if mode == "off":
+    # Use existing 42-feature per-symbol path
+    features = self._feature_computer.get_features(symbol)  # 42 features
+    prediction = self._model_server.predict(features)
+elif mode == "shadow":
+    # Compute full 126 features + L1/L2 but DON'T generate signals
+    full_features = self._full_feature_computer.get_features(symbol)  # 126
+    shadow_prediction = self._model_server.predict(full_features)
+    await self._log_shadow_prediction(symbol, shadow_prediction)
+    # Fall through to baseline path for actual signals
+    features = self._feature_computer.get_features(symbol)  # 42
+    prediction = self._model_server.predict(features)
+elif mode == "full":
+    # Full pyramid
+    if symbol not in self._universe_top20:
+        return
+    full_features = self._full_feature_computer.get_features(symbol)
+    prediction = self._model_server.predict(full_features)
+```
+
+**Shadow period verification:**
+```python
+# After 2 weeks of shadow mode, compare:
+def verify_shadow_performance():
+    shadow_sharpe = compute_sharpe(shadow_predictions)
+    baseline_sharpe = compute_sharpe(actual_predictions)
+    dsr_shadow = deflated_sharpe_ratio(shadow_returns, n_trials=50)
+
+    if shadow_sharpe > baseline_sharpe + 0.1 and dsr_shadow > 0.7:
+        recommend("PROMOTE to full mode")
+    elif shadow_sharpe < baseline_sharpe - 0.2:
+        recommend("KEEP off mode — pyramid underperforms")
+    else:
+        recommend("EXTEND shadow period by 1 week")
+```
+
+**Files:** Modify `tick_evaluation.py`, `signal_service.py`. Create `services/strategy-engine/src/ml/shadow_logger.py`. Phase 6 Task 6.7.
+
+**Tests:**
+- `test_off_mode_uses_42_features` — verify baseline path
+- `test_shadow_mode_logs_but_no_orders` — verify shadow predictions logged, no actual orders
+- `test_full_mode_uses_126_features_and_l1_gate` — verify full pyramid path
+- `test_mode_switch_no_restart` — env var change + config hot-reload → mode switches without container restart
+
+---
+
+## 13. Opus Deep Review — Architectural Issues (Review Round 1-2)
 
 > 12 issues identified via Opus 4.6 deep analysis. All resolved in this document.
 
