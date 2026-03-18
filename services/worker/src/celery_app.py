@@ -279,6 +279,27 @@ app.conf.update(
             "options": {"queue": "ml_training"},
         },
 
+        # ── Universe Model (L1 Cross-Sectional) ────────────────────────────
+        # Train universe model: 16:30 IST daily (after market close)
+        "train-universe-model": {
+            "task": "worker.train_universe_model",
+            "schedule": crontab(hour=16, minute=30),
+            "kwargs": {"lookback_days": 180},
+            "options": {"queue": "ml_training"},
+        },
+        # Pre-market ranking: 08:30 IST (after ML readiness)
+        "rank-universe-premarket": {
+            "task": "worker.rank_universe_premarket",
+            "schedule": crontab(hour=8, minute=30),
+            "options": {"queue": "ml_training"},
+        },
+        # Intraday re-ranking: every 15 min during market hours
+        "rank-universe-intraday": {
+            "task": "worker.rank_universe_intraday",
+            "schedule": 900.0,
+            "options": {"queue": "ml_training"},
+        },
+
         # ── Platform Readiness (Cold Start) ──────────────────────────────
         # Pre-market ML readiness: 08:00 IST daily (backfill data + train models if missing)
         "ensure-ml-ready-premarket": {
