@@ -29,6 +29,109 @@
 
 **Goal:** Extend the 42-feature single-timeframe (1m) system to compute ~80 features by adding aggregates from 5m, 15m, 1h, and daily timeframes. Wire for both training and live inference.
 
+### Task 1.0: Model Regularization Defaults (PREREQUISITE — Perplexity Audit Gap P-7/P-16)
+
+**Files:**
+- Modify: `services/worker/src/ml/model_registry.py` (update default_params for XGBoost + LightGBM)
+- Modify: `services/worker/src/ml/training_pipeline.py` (wire early_stopping + eval_set in CV loop)
+- Test: `services/worker/tests/test_regularization_defaults.py`
+
+**Why this is a prerequisite:** Without regularization, every model trained in subsequent phases will overfit. All 126 features mean nothing if the model memorizes noise. This MUST be task 1.0.
+
+**Step 1: Write failing tests**
+
+```python
+def test_lightgbm_has_regularization_defaults() -> None:
+    from src.ml.model_registry import LightGBMTrainer
+    params = LightGBMTrainer().default_params()
+    assert params.get("min_data_in_leaf", 0) >= 20, "min_data_in_leaf too low"
+    assert params.get("feature_fraction", 1.0) <= 0.8, "feature_fraction not set"
+    assert params.get("lambda_l1", 0) > 0, "L1 regularization not set"
+    assert params.get("lambda_l2", 0) > 0, "L2 regularization not set"
+    assert params.get("bagging_fraction", 1.0) < 1.0, "bagging not enabled"
+
+def test_xgboost_has_regularization_defaults() -> None:
+    from src.ml.model_registry import XGBoostTrainer
+    params = XGBoostTrainer().default_params()
+    assert params.get("min_child_weight", 0) >= 20, "min_child_weight too low"
+    assert params.get("colsample_bytree", 1.0) <= 0.8, "feature subsampling not set"
+    assert params.get("reg_alpha", 0) > 0, "L1 not set"
+    assert params.get("reg_lambda", 0) > 0, "L2 not set"
+    assert params.get("subsample", 1.0) < 1.0, "row subsampling not set"
+
+def test_early_stopping_reduces_iterations() -> None:
+    """With noise data, early stopping should halt before max iterations."""
+    import numpy as np
+    from src.ml.model_registry import LightGBMTrainer
+    X = np.random.randn(1000, 20)
+    y = np.random.randint(0, 3, 1000)  # Pure noise labels
+    trainer = LightGBMTrainer()
+    model = trainer.train(X, y)
+    # With pure noise, early stopping should halt well before 500 iterations
+    assert model.n_estimators_ < 400, "Model didn't early-stop on noise data"
+```
+
+**Step 2: Update model_registry.py default_params**
+
+LightGBM:
+```python
+def default_params(self) -> dict[str, Any]:
+    return {
+        "n_estimators": 500,
+        "max_depth": 4,
+        "num_leaves": 15,
+        "min_data_in_leaf": 30,
+        "learning_rate": 0.05,
+        "feature_fraction": 0.7,
+        "bagging_fraction": 0.8,
+        "bagging_freq": 1,
+        "lambda_l1": 0.5,
+        "lambda_l2": 0.5,
+        "verbose": -1,
+    }
+```
+
+XGBoost:
+```python
+def default_params(self) -> dict[str, Any]:
+    return {
+        "n_estimators": 500,
+        "max_depth": 4,
+        "min_child_weight": 30,
+        "learning_rate": 0.05,
+        "colsample_bytree": 0.7,
+        "subsample": 0.8,
+        "reg_alpha": 0.5,
+        "reg_lambda": 0.5,
+        "objective": "multi:softmax",
+        "eval_metric": "mlogloss",
+        "verbosity": 0,
+        "use_label_encoder": False,
+    }
+```
+
+**Step 3: Wire early_stopping in training_pipeline.py CV loop**
+
+Replace `model = trainer.train(X_train, y_train)` with:
+```python
+model = trainer.train(
+    X_train, y_train,
+    eval_set=[(X_test, y_test)],
+    early_stopping_rounds=50,
+)
+```
+
+This requires updating `ModelTrainerProtocol.train()` to accept optional `eval_set` and `early_stopping_rounds` kwargs.
+
+**Step 4: Run tests, verify pass, commit**
+
+```bash
+cd services/worker && python -m pytest tests/test_regularization_defaults.py -v
+git commit -m "feat: add financial regularization defaults (min_leaf=30, feature_fraction=0.7, L1/L2=0.5, early_stopping=50)"
+```
+
+---
+
 **Key Files to Read First:**
 - `services/worker/src/ml/enhanced_features.py` — existing 42-feature engineer
 - `services/worker/src/ml/feature_expander.py` — existing multi-TF expander (NOT wired)
@@ -876,7 +979,18 @@ Modify LiveFeatureComputer to read from Redis `features:{symbol}` instead of mai
 - Create: `services/worker/src/ml/vpin.py`
 - Test: `services/worker/tests/test_vpin.py`
 
-Volume-Synchronized Probability of Informed Trading using tick-rule classification.
+Volume-Synchronized Probability of Informed Trading.
+
+**IMPORTANT (Perplexity Audit P-2):** Use **quote-rule** classification (compare trade price to bid-ask midpoint), NOT Lee-Ready tick-rule. We have bid/ask in NormalizedTick — quote-rule achieves 85%+ accuracy vs 70-75% for tick-rule.
+
+```python
+def classify_trade(price: float, bid: float, ask: float) -> str:
+    """Quote-rule: trade above midpoint = buy, below = sell. 85%+ accuracy."""
+    if bid <= 0 or ask <= 0:
+        return "unknown"
+    midpoint = (bid + ask) / 2
+    return "buy" if price > midpoint else "sell" if price < midpoint else "unknown"
+```
 
 ### Task 5.2: Tick Imbalance Aggregator
 
@@ -915,7 +1029,61 @@ Walk-forward backtest that runs 4 configurations:
 3. + Cross-sectional (universe model)
 4. + Alt data + order flow (full pyramid)
 
-Computes Sharpe ratio for each, reports delta.
+Computes both **raw Sharpe** and **Deflated Sharpe Ratio** (DSR) for each. DSR corrects for:
+- Non-normality (skewness + kurtosis of returns)
+- Multiple testing bias (n_trials = number of layer configurations tested)
+
+**Files also include:**
+- `services/worker/src/ml/deflated_sharpe.py` — DSR computation
+- `services/worker/src/ml/feature_stability.py` — SHAP rank stability tracking
+- `services/worker/tests/test_deflated_sharpe.py`
+- `services/worker/tests/test_feature_stability.py`
+
+**DSR Tests:**
+```python
+def test_dsr_penalizes_multiple_trials():
+    returns = np.random.randn(252) * 0.01 + 0.0003  # Moderate Sharpe
+    dsr_1 = deflated_sharpe_ratio(returns, n_trials=1)
+    dsr_100 = deflated_sharpe_ratio(returns, n_trials=100)
+    assert dsr_100 < dsr_1, "DSR should decrease with more trials"
+
+def test_dsr_penalizes_fat_tails():
+    normal_returns = np.random.randn(252) * 0.01
+    fat_tail_returns = np.random.standard_t(df=3, size=252) * 0.01
+    # Normalize to same mean/std
+    fat_tail_returns = fat_tail_returns / fat_tail_returns.std() * normal_returns.std()
+    fat_tail_returns += normal_returns.mean() - fat_tail_returns.mean()
+    dsr_normal = deflated_sharpe_ratio(normal_returns, n_trials=10)
+    dsr_fat = deflated_sharpe_ratio(fat_tail_returns, n_trials=10)
+    assert dsr_fat < dsr_normal, "Fat tails should reduce DSR"
+```
+
+**Feature Stability Tests:**
+```python
+def test_stability_detects_feature_churn():
+    # Random SHAP values each cycle = unstable
+    shap_history = [
+        {f"f_{i}": np.random.rand() for i in range(50)}
+        for _ in range(5)
+    ]
+    stability = compute_feature_stability(shap_history)
+    assert stability < 0.5, "Random features should show low stability"
+
+def test_stability_high_for_consistent_model():
+    # Same order, slight noise = stable
+    base = {f"f_{i}": float(50 - i) for i in range(50)}
+    shap_history = [
+        {k: v + np.random.randn() * 0.1 for k, v in base.items()}
+        for _ in range(5)
+    ]
+    stability = compute_feature_stability(shap_history)
+    assert stability > 0.8, "Consistent features should show high stability"
+```
+
+**Wiring:**
+- Alpha report includes: raw Sharpe, DSR (with n_trials), feature stability score
+- Grafana alert: if stability < 0.6 for 3+ retraining cycles → `ml:stability:alert` Redis key
+- DB persistence: `ml_features.shap_history` table (symbol, retraining_date, feature_name, shap_value)
 
 **IMPORTANT (Review Amendment #8):** Alpha tests produce a REPORT, not hard CI assertions.
 Adding features doesn't always improve Sharpe in every walk-forward window.
