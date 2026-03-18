@@ -53,7 +53,7 @@ def _make_fake_trainer(name: str = "fake") -> MagicMock:
     trainer.name = name
     trainer.default_params.return_value = {"param1": 1}
 
-    def _train(X: np.ndarray, y: np.ndarray, params: dict | None = None) -> MagicMock:
+    def _train(X: np.ndarray, y: np.ndarray, params: dict | None = None, *, eval_set=None) -> MagicMock:
         model = MagicMock()
         n_classes = len(np.unique(y))
         rng = np.random.RandomState(0)
@@ -354,8 +354,9 @@ async def test_pipeline_sql_uses_correct_columns(
         pipeline = TrainingPipeline()
         await pipeline.run(config, db_url="postgresql://fake/db")
 
-    # Verify the SQL passed to conn.fetch
-    fetch_call = mock_conn.fetch.call_args
+    # Verify the SQL passed to conn.fetch (first call is the 1m candle query;
+    # subsequent calls are multi-TF queries from _load_multi_tf_candles)
+    fetch_call = mock_conn.fetch.call_args_list[0]
     sql = fetch_call[0][0]
 
     # Must reference actual DB columns
