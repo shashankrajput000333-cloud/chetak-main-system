@@ -652,9 +652,10 @@ CREATE SCHEMA IF NOT EXISTS ml_features;
 CREATE TABLE IF NOT EXISTS ml_features.feature_vectors (
     ts TIMESTAMPTZ NOT NULL,
     symbol VARCHAR(50) NOT NULL,
-    features DOUBLE PRECISION[] NOT NULL, -- 18-element feature vector
+    features DOUBLE PRECISION[] NOT NULL, -- feature vector (variable length per version)
     label DOUBLE PRECISION,               -- forward return (training target)
-    model_version VARCHAR(50)
+    model_version VARCHAR(50),
+    feature_version TEXT DEFAULT ''        -- schema version for this feature vector
 );
 
 SELECT create_hypertable(

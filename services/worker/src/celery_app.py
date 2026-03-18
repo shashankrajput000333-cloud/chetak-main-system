@@ -279,6 +279,20 @@ app.conf.update(
             "options": {"queue": "ml_training"},
         },
 
+        # ── Feature Store Precomputation ──────────────────────────────────
+        # Offline: every 5 min, compute features for all symbols → TimescaleDB
+        "precompute-features-offline": {
+            "task": "worker.precompute_features_offline",
+            "schedule": 300.0,
+            "options": {"queue": "data"},
+        },
+        # Online: every 1 min, refresh Redis DB 4 feature cache
+        "refresh-online-features": {
+            "task": "worker.refresh_online_features",
+            "schedule": 60.0,
+            "options": {"queue": "data"},
+        },
+
         # ── Universe Model (L1 Cross-Sectional) ────────────────────────────
         # Train universe model: 16:30 IST daily (after market close)
         "train-universe-model": {
