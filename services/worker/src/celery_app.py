@@ -279,12 +279,63 @@ app.conf.update(
             "options": {"queue": "ml_training"},
         },
 
+        # ── Alpha Verification (Weekly) ───────────────────────────────────
+        # Walk-forward backtest: Sunday 23:00 IST
+        "alpha-verification-weekly": {
+            "task": "worker.alpha_verification",
+            "schedule": crontab(hour=23, minute=0, day_of_week=0),
+            "options": {"queue": "ml_training"},
+        },
+
+        # ── Feature Store Precomputation ──────────────────────────────────
+        # Offline: every 5 min, compute features for all symbols → TimescaleDB
+        "precompute-features-offline": {
+            "task": "worker.precompute_features_offline",
+            "schedule": 300.0,
+            "options": {"queue": "data"},
+        },
+        # Online: every 1 min, refresh Redis DB 4 feature cache
+        "refresh-online-features": {
+            "task": "worker.refresh_online_features",
+            "schedule": 60.0,
+            "options": {"queue": "data"},
+        },
+
+        # ── Universe Model (L1 Cross-Sectional) ────────────────────────────
+        # Train universe model: 16:30 IST daily (after market close)
+        "train-universe-model": {
+            "task": "worker.train_universe_model",
+            "schedule": crontab(hour=16, minute=30),
+            "kwargs": {"lookback_days": 180},
+            "options": {"queue": "ml_training"},
+        },
+        # Pre-market ranking: 08:30 IST (after ML readiness)
+        "rank-universe-premarket": {
+            "task": "worker.rank_universe_premarket",
+            "schedule": crontab(hour=8, minute=30),
+            "options": {"queue": "ml_training"},
+        },
+        # Intraday re-ranking: every 15 min during market hours
+        "rank-universe-intraday": {
+            "task": "worker.rank_universe_intraday",
+            "schedule": 900.0,
+            "options": {"queue": "ml_training"},
+        },
+
         # ── Platform Readiness (Cold Start) ──────────────────────────────
         # Pre-market ML readiness: 08:00 IST daily (backfill data + train models if missing)
         "ensure-ml-ready-premarket": {
             "task": "worker.ensure_ml_ready",
             "schedule": crontab(hour=8, minute=0),
             "options": {"queue": "ml_training"},
+        },
+
+        # ── FII/DII Institutional Flow ─────────────────────────────────────
+        # Daily FII/DII cash market data: 19:30 IST (after NSE publishes ~18:00)
+        "collect-fii-dii-daily": {
+            "task": "worker.collect_fii_dii",
+            "schedule": crontab(hour=19, minute=30),
+            "options": {"queue": "data"},
         },
 
         # ── Bhavcopy Download ──────────────────────────────────────────────

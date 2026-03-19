@@ -172,10 +172,15 @@ class StrategyExecutionEngine:
         self._fill_task: asyncio.Task | None = None
         self._strategy_tasks: dict[str, list[asyncio.Task]] = {}
 
+        # Live multi-TF feature computer (shared across ML strategies)
+        from .ml.live_multi_tf_computer import LiveMultiTFComputer
+        self._live_multi_tf_computer = LiveMultiTFComputer()
+
         # DI registry
         self._dep_registry: dict[str, object] = {
             "model_server": self._model_server,
             "fundamental_provider": self._fundamental_provider,
+            "live_multi_tf_computer": self._live_multi_tf_computer,
         }
 
         # IV Surface for options strategies (C7 — dormant activation)

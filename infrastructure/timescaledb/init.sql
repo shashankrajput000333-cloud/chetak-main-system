@@ -80,6 +80,7 @@ CREATE TABLE IF NOT EXISTS orders (
     avg_fill_price_paisa BIGINT DEFAULT 0,
     fees_paisa BIGINT DEFAULT 0,
     fill_source VARCHAR(10) DEFAULT 'LIVE',  -- PAPER, LIVE, or BACKTEST
+    metadata JSONB DEFAULT '{}',             -- Decision context: signal confidence, regime, penalties
     created_at TIMESTAMPTZ DEFAULT NOW(),
     updated_at TIMESTAMPTZ DEFAULT NOW()
 );
@@ -651,9 +652,10 @@ CREATE SCHEMA IF NOT EXISTS ml_features;
 CREATE TABLE IF NOT EXISTS ml_features.feature_vectors (
     ts TIMESTAMPTZ NOT NULL,
     symbol VARCHAR(50) NOT NULL,
-    features DOUBLE PRECISION[] NOT NULL, -- 18-element feature vector
+    features DOUBLE PRECISION[] NOT NULL, -- feature vector (variable length per version)
     label DOUBLE PRECISION,               -- forward return (training target)
-    model_version VARCHAR(50)
+    model_version VARCHAR(50),
+    feature_version TEXT DEFAULT ''        -- schema version for this feature vector
 );
 
 SELECT create_hypertable(
@@ -670,6 +672,60 @@ SELECT add_retention_policy(
     drop_after => INTERVAL '180 days',
     if_not_exists => TRUE
 );
+
+-- Feature schema registry (tracks feature vector versions)
+CREATE TABLE IF NOT EXISTS ml_features.feature_schema (
+    version TEXT PRIMARY KEY,
+    feature_names TEXT[] NOT NULL,
+    feature_count INTEGER NOT NULL,
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- Universe model rankings (L1 cross-sectional model output)
+CREATE TABLE IF NOT EXISTS ml_features.universe_rankings (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    date DATE NOT NULL,
+    timestamp TIMESTAMPTZ NOT NULL,
+    symbol TEXT NOT NULL,
+    alpha_score DOUBLE PRECISION NOT NULL,
+    rank INTEGER NOT NULL,
+    sector TEXT,
+    features_snapshot JSONB,
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    UNIQUE(date, timestamp, symbol)
+);
+
+-- SHAP history for feature stability tracking
+CREATE TABLE IF NOT EXISTS ml_features.shap_history (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    symbol TEXT NOT NULL,
+    retraining_date DATE NOT NULL,
+    feature_name TEXT NOT NULL,
+    shap_value DOUBLE PRECISION NOT NULL,
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_shap_history_symbol_date
+    ON ml_features.shap_history(symbol, retraining_date);
+
+-- FII/DII institutional flow (Phase 3 alt data)
+CREATE TABLE IF NOT EXISTS market_data.institutional_flow (
+    date DATE NOT NULL,
+    category TEXT NOT NULL,
+    buy_value NUMERIC(15,2),
+    sell_value NUMERIC(15,2),
+    net_value NUMERIC(15,2),
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    PRIMARY KEY (date, category)
+);
+
+-- India VIX history (Phase 3 alt data)
+CREATE TABLE IF NOT EXISTS market_data.india_vix (
+    ts TIMESTAMPTZ NOT NULL,
+    value DOUBLE PRECISION NOT NULL,
+    PRIMARY KEY (ts)
+);
+SELECT create_hypertable('market_data.india_vix', 'ts',
+    chunk_time_interval => INTERVAL '1 month', if_not_exists => TRUE);
 
 -- =============================================================================
 -- Schema: analytics (strategy performance)

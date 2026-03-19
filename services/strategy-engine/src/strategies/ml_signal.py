@@ -5,8 +5,8 @@ ML confidence exceeds the threshold.  No rule-based conditions -- the
 model output is the sole decision driver.
 
 Feature computation uses ``LiveFeatureComputer`` (42 pandas-ta features)
-to match the training pipeline's ``EnhancedFeatureEngineer``.  This
-ensures training-serving parity: same features, same order, same count.
++ ``LiveMultiTFComputer`` (40 multi-timeframe features) to produce an
+82-feature vector matching the training pipeline.
 
 Parameters:
   * ``confidence_threshold``: Minimum ML confidence to act (default 0.6)
@@ -15,28 +15,40 @@ Parameters:
 
 from __future__ import annotations
 
+import logging
+
+import numpy as np
+
 from ..ml.enhanced_feature_computer import LiveFeatureComputer
+from ..ml.live_multi_tf_computer import LiveMultiTFComputer
 from ..ml.model_server import ModelServer
 from ..ml.signal_scorer import SignalScorer
 from ..models import NormalizedTick, Signal, SignalType, StrategyConfig
 from .base import BaseStrategy
 
+logger = logging.getLogger(__name__)
+
 
 class MLSignalStrategy(BaseStrategy):
     """Pure ML-based strategy using trained models.
 
-    Uses ``LiveFeatureComputer`` for 42-feature vectors that match
-    the training pipeline (EnhancedFeatureEngineer).
+    Uses ``LiveFeatureComputer`` (42) + ``LiveMultiTFComputer`` (40) = 82
+    features to match the training pipeline.
     """
 
     name = "ml_signal"
-    version = "2.0.0"
+    version = "3.0.0"
     # Declares dependency keys that engine.deploy_strategy() will inject
-    required_deps: tuple[str, ...] = ("model_server",)
+    required_deps: tuple[str, ...] = ("model_server", "live_multi_tf_computer")
 
-    def __init__(self, model_server: ModelServer | None = None) -> None:
+    def __init__(
+        self,
+        model_server: ModelServer | None = None,
+        live_multi_tf_computer: LiveMultiTFComputer | None = None,
+    ) -> None:
         super().__init__()
         self._feature_computer = LiveFeatureComputer()
+        self._multi_tf_computer = live_multi_tf_computer or LiveMultiTFComputer()
         self._model_server = model_server or ModelServer()
         self._signal_scorer = SignalScorer()
         self._confidence_threshold: float = 0.6
@@ -58,9 +70,22 @@ class MLSignalStrategy(BaseStrategy):
         self._feature_computer.update(tick)
 
         # Get cached 42-feature vector (recomputed only on candle close)
-        features = self._feature_computer.get_features(tick.symbol)
-        if features is None:
+        base_features = self._feature_computer.get_features(tick.symbol)
+        if base_features is None:
             return None
+
+        # Get 40 multi-TF features (may be None if not warmed up)
+        multi_tf = self._multi_tf_computer.get_features(tick.symbol)
+        if multi_tf is not None:
+            features = np.concatenate([base_features, multi_tf])  # (82,)
+        else:
+            # Pad with NaN so model input dimension is consistent
+            features = np.concatenate([
+                base_features, np.full(40, np.nan),
+            ])  # (82,) with NaN tail
+
+        # Replace NaN/inf for model safety
+        features = np.nan_to_num(features, nan=0.0, posinf=0.0, neginf=0.0)
 
         # Run ML inference
         model_scores = self._model_server.predict(features)
@@ -95,3 +120,4 @@ class MLSignalStrategy(BaseStrategy):
 
     def on_stop(self) -> None:
         self._feature_computer.reset()
+        self._multi_tf_computer.reset()

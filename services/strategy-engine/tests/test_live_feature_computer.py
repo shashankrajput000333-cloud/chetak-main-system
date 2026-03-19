@@ -251,10 +251,10 @@ def test_ml_signal_uses_live_feature_computer() -> None:
 
 
 def test_ml_signal_version_bumped() -> None:
-    """MLSignalStrategy version is 2.0.0 (reflects feature change)."""
+    """MLSignalStrategy version is 3.0.0 (reflects 82-feature multi-TF change)."""
     from src.strategies.ml_signal import MLSignalStrategy
 
-    assert MLSignalStrategy.version == "2.0.0"
+    assert MLSignalStrategy.version == "3.0.0"
 
 
 def test_ml_signal_on_tick_feeds_feature_computer() -> None:

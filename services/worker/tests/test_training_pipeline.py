@@ -101,7 +101,7 @@ def _make_fake_trainer(name: str = "fake") -> MagicMock:
     trainer.name = name
     trainer.default_params.return_value = {"param1": 1}
 
-    def _train(X: np.ndarray, y: np.ndarray, params: dict | None = None) -> MagicMock:
+    def _train(X: np.ndarray, y: np.ndarray, params: dict | None = None, *, eval_set=None) -> MagicMock:
         model = MagicMock()
         n_classes = len(np.unique(y))
         # Simple: return random probabilities
