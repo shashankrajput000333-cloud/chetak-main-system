@@ -190,6 +190,20 @@ class SignalService:
 
                 if qty <= 0:
                     return
+
+                # Build decision context for audit trail + UI visibility
+                decision_context = {
+                    "signal_confidence": round(getattr(signal, "confidence", 0.0), 4),
+                    "signal_type": signal.signal_type.value,
+                    "regime": signal_regime.value if hasattr(signal_regime, "value") else str(signal_regime),
+                    "ml_penalty": round(ml_penalty, 4),
+                    "regime_penalty": round(_regime_penalty, 4),
+                    "correlation_penalty": round(_corr_penalty, 4),
+                    "combined_penalty": round(combined_penalty, 4),
+                    "raw_quantity": qty,
+                    "sizing_method": "half_kelly",
+                }
+
                 order = OrderRequest(
                     strategy_id=order.strategy_id,
                     symbol=order.symbol,
@@ -204,6 +218,7 @@ class SignalService:
                     broker_id=order.broker_id,
                     idempotency_key=order.idempotency_key,
                     tag=order.tag,
+                    metadata=decision_context,
                 )
 
             current_pos = pm.get_position(signal.symbol) if pm else None
@@ -309,6 +324,8 @@ class SignalService:
                     idempotency_key=order.idempotency_key,
                     tag=order.tag,
                     algo_id="LEGACY_MANUAL",
+                    product_type=order.product_type,
+                    metadata=order.metadata,
                 )
             return order
         return OrderRequest(
@@ -325,4 +342,6 @@ class SignalService:
             idempotency_key=order.idempotency_key,
             tag=order.tag,
             algo_id=config.algo_id,
+            product_type=order.product_type,
+            metadata=order.metadata,
         )

@@ -48,11 +48,17 @@ class MeanReversionStrategy(BaseStrategy):
 
         sid = self.config.strategy_id if self.config else ""
         price = tick.price
-        bb_pos = indicators.get("bb_position")
+
+        # Compute Bollinger position: (price - lower) / (upper - lower) → 0..1
+        bb_upper = indicators.get("bb_upper")
+        bb_lower = indicators.get("bb_lower")
         rsi = indicators.get("rsi_14")
 
-        if bb_pos is None or rsi is None:
+        if bb_upper is None or bb_lower is None or rsi is None:
             return None
+
+        bb_width = bb_upper - bb_lower
+        bb_pos = (price - bb_lower) / bb_width if bb_width > 0 else 0.5
 
         if bb_pos <= 0.0 and rsi < self._rsi_oversold:
             return Signal(

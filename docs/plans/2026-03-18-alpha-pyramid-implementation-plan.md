@@ -25,6 +25,102 @@
 
 ---
 
+## Pre-Implementation Checklist (MANDATORY — Read Before Task 1.0)
+
+### Codebase Files to Read First
+
+| File | Why | Key Info |
+|------|-----|----------|
+| `services/worker/src/ml/model_registry.py` | Current ModelTrainerProtocol signature | `train(X, y, params=None)` at line 33. NO `eval_set`/`callbacks` kwargs yet |
+| `services/worker/src/ml/training_pipeline.py` | Current `run()` structure | Lines 67-344. Features at line 117-124 via `EnhancedFeatureEngineer().compute(df)`. `trainer.train(X_train, y_train)` at line 216 |
+| `services/worker/src/ml/enhanced_features.py` | 42-feature engineer | `EnhancedFeatureEngineer.feature_names` property |
+| `services/worker/src/ml/feature_expander.py` | Existing unused 220-feature expander | `FeatureExpander.expand(ohlcv: dict[str, np.ndarray])` at line 407. NOT compatible with new design — replace, don't extend |
+| `services/strategy-engine/src/services/tick_evaluation.py` | ML eval path | `_extract_features()` at line 260, `ml_penalty` at lines 257-269 |
+| `services/strategy-engine/src/services/signal_service.py` | Signal handling | `handle_signal(signal, strategy_id, *, ml_penalty=1.0)` at line 75 |
+| `infrastructure/timescaledb/init.sql` | Current schema | `instruments` table at line 249 (sector column EXISTS at line 260). `ml_features.feature_vectors` at line 652 (only `features DOUBLE PRECISION[]` — needs `feature_version` column) |
+
+### Library API Verification (CLAUDE.md Rule 8 — No API Guessing)
+
+**CRITICAL — LightGBM 4.5 early stopping API changed:**
+
+The plan's Task 1.0 Step 3 says:
+```python
+# WRONG (deprecated in LightGBM ≥4.0):
+model = trainer.train(X_train, y_train, eval_set=[(X_test, y_test)], early_stopping_rounds=50)
+```
+
+**Correct API (verified via Context7, lightgbm==4.5.0):**
+```python
+# CORRECT:
+clf.fit(
+    X_train, y_train,
+    eval_set=[(X_test, y_test)],
+    callbacks=[lgb.early_stopping(stopping_rounds=50)]
+)
+```
+
+LightGBM 4.x uses `callbacks=[lgb.early_stopping(stopping_rounds=N)]` NOT `early_stopping_rounds=N`.
+XGBoost 2.x still accepts `early_stopping_rounds` as a `fit()` kwarg (compatible).
+
+**ModelTrainerProtocol change needed:**
+```python
+# CURRENT (model_registry.py line 33):
+def train(self, X: np.ndarray, y: np.ndarray, params: dict[str, Any] | None = None) -> Any: ...
+
+# CHANGE TO:
+def train(
+    self, X: np.ndarray, y: np.ndarray, params: dict[str, Any] | None = None,
+    *, eval_set: list[tuple[np.ndarray, np.ndarray]] | None = None,
+) -> Any: ...
+```
+
+**LightGBMTrainer.train() implementation must use callbacks pattern:**
+```python
+def train(self, X, y, params=None, *, eval_set=None):
+    import lightgbm as lgb
+    merged = {**self.default_params(), **(params or {})}
+    model = lgb.LGBMClassifier(**merged)
+    fit_kwargs: dict[str, Any] = {}
+    if eval_set is not None:
+        fit_kwargs["eval_set"] = eval_set
+        fit_kwargs["callbacks"] = [lgb.early_stopping(stopping_rounds=50)]
+    model.fit(X, y, **fit_kwargs)
+    return model
+```
+
+**XGBoostTrainer.train() uses XGBoost native kwarg:**
+```python
+def train(self, X, y, params=None, *, eval_set=None):
+    merged = {**self.default_params(), **(params or {})}
+    if eval_set is not None:
+        merged["early_stopping_rounds"] = 50
+    model = xgb.XGBClassifier(**merged)
+    model.fit(X, y, eval_set=eval_set or None)
+    return model
+```
+
+### Dependency Addition Required
+
+`shap` is NOT in any worker requirements file. Add to `services/worker/requirements-ml.txt`:
+```
+shap>=0.44.0
+```
+`scipy` is a transitive dep of scikit-learn (already installed) but used directly in Phase 6 — already available, no action needed.
+
+### Progressive Feature Count (Verification Table)
+
+| After Phase | Count | Breakdown | Contract Test Assert |
+|-------------|-------|-----------|---------------------|
+| Baseline (current) | 42 | 1m technical only | `len(EnhancedFeatureEngineer().feature_names) == 42` |
+| Phase 1 | 100 | + 40 multi-TF + 18 regime | `42 + 40 + 18 == 100` |
+| Phase 2 | 110 | + 10 cross-sectional | `100 + 10 == 110` |
+| Phase 3 | 120 | + 10 alt data (sentiment, delivery, FII/DII, VIX, PCR, OI) | `110 + 10 == 120` |
+| Phase 5 | 126 | + 6 order flow (VPIN, tick imbalance, volume imbalance, trade intensity, amihud, book imbalance) | `120 + 6 == 126` |
+
+**Note:** The design doc uses "120" in some risk sections (written before regime features were finalized at 18 instead of 14). The canonical count is **126**. Replace all "120" references with "126" or context-specific phase count.
+
+---
+
 ## Phase 1: Multi-Timeframe Feature Engine
 
 **Goal:** Extend the 42-feature single-timeframe (1m) system to compute ~80 features by adding aggregates from 5m, 15m, 1h, and daily timeframes. Wire for both training and live inference.
@@ -117,11 +213,49 @@ Replace `model = trainer.train(X_train, y_train)` with:
 model = trainer.train(
     X_train, y_train,
     eval_set=[(X_test, y_test)],
-    early_stopping_rounds=50,
 )
+# NOTE: Early stopping is handled INSIDE each trainer's train() method:
+# - LightGBMTrainer: uses callbacks=[lgb.early_stopping(stopping_rounds=50)]
+# - XGBoostTrainer: uses early_stopping_rounds=50 in XGBClassifier constructor
+# - CatBoostTrainer: uses early_stopping_rounds in CatBoostClassifier constructor
+# - LinearTrainer: ignores eval_set (no early stopping for linear models)
 ```
 
-This requires updating `ModelTrainerProtocol.train()` to accept optional `eval_set` and `early_stopping_rounds` kwargs.
+This requires updating `ModelTrainerProtocol.train()` to accept optional `eval_set` kwarg:
+```python
+# ModelTrainerProtocol — add eval_set as optional kwarg:
+def train(
+    self, X: np.ndarray, y: np.ndarray,
+    params: dict[str, Any] | None = None,
+    *, eval_set: list[tuple[np.ndarray, np.ndarray]] | None = None,
+) -> Any: ...
+
+# CALLERS that need updating:
+# 1. training_pipeline.py:run() line 216: trainer.train(X_train, y_train)
+#    → trainer.train(X_train, y_train, eval_set=[(X_test, y_test)])
+# 2. autonomous_tasks.py — if it calls trainer.train() directly
+```
+
+**Update the early stopping test to use correct assertion:**
+```python
+def test_early_stopping_reduces_iterations() -> None:
+    """With noise data, early stopping should halt before max iterations."""
+    import lightgbm as lgb
+    import numpy as np
+    from src.ml.model_registry import LightGBMTrainer
+
+    X = np.random.randn(1000, 20)
+    y = np.random.randint(0, 3, 1000)
+    X_train, X_val = X[:800], X[800:]
+    y_train, y_val = y[:800], y[800:]
+
+    trainer = LightGBMTrainer()
+    model = trainer.train(X_train, y_train, eval_set=[(X_val, y_val)])
+    # With pure noise + early stopping callback, should stop well before 500
+    assert model.n_estimators_ < 400, "Model didn't early-stop on noise data"
+    # Verify best_iteration_ is set (proves early stopping was active)
+    assert hasattr(model, "best_iteration_"), "early_stopping callback not active"
+```
 
 **Step 4: Run tests, verify pass, commit**
 
@@ -407,6 +541,96 @@ class MultiTFFeatureComputer:
         return float((high[-1] - low[-1]) / close[-1] * 100) if close[-1] > 0 else np.nan
 ```
 
+**Step 3b: Add `compute_aligned()` for training temporal alignment**
+
+The `compute()` method returns a single 40-dim snapshot. Training needs `(N, 40)` — one row per 1m timestamp, each aligned to the last completed higher-TF candle at that point in time.
+
+```python
+def compute_aligned(
+    self,
+    timestamps_1m: np.ndarray,
+    ohlcv_5m: pd.DataFrame | None = None,
+    ohlcv_15m: pd.DataFrame | None = None,
+    ohlcv_1h: pd.DataFrame | None = None,
+    ohlcv_daily: pd.DataFrame | None = None,
+) -> np.ndarray:
+    """Compute (N, 40) matrix — each row aligned to its own point-in-time.
+
+    Uses pd.merge_asof(direction="backward") to find the last completed
+    higher-TF candle <= each 1m timestamp. This prevents lookahead bias
+    (unlike np.tile which gives every row the same latest snapshot).
+    """
+    n = len(timestamps_1m)
+    tf_data = {"5m": ohlcv_5m, "15m": ohlcv_15m, "1h": ohlcv_1h, "daily": ohlcv_daily}
+
+    # Build a 1m reference DataFrame
+    ref = pd.DataFrame({"timestamp": timestamps_1m})
+    ref["timestamp"] = pd.to_datetime(ref["timestamp"])
+
+    all_features = np.full((n, 40), np.nan, dtype=np.float64)
+    col_offset = 0
+
+    for tf in _TIMEFRAMES:
+        df = tf_data.get(tf)
+        if df is None or len(df) < _MIN_CANDLES.get(tf, 5):
+            col_offset += len(_INDICATORS)
+            continue
+
+        # Ensure timestamp column is datetime
+        df = df.copy()
+        df["timestamp"] = pd.to_datetime(df["timestamp"])
+        df = df.sort_values("timestamp")
+
+        # Compute 10 features for every row of the higher-TF DataFrame
+        tf_features = np.array([
+            self._compute_tf_features(df.iloc[:i+1])
+            for i in range(len(df))
+        ])  # (M, 10)
+
+        # Add feature columns to the higher-TF DataFrame
+        feat_cols = [f"feat_{j}" for j in range(len(_INDICATORS))]
+        tf_with_feats = df[["timestamp"]].copy()
+        for j, col_name in enumerate(feat_cols):
+            tf_with_feats[col_name] = tf_features[:, j]
+
+        # merge_asof: for each 1m timestamp, find last higher-TF candle <= it
+        merged = pd.merge_asof(
+            ref, tf_with_feats,
+            on="timestamp", direction="backward",
+        )
+
+        for j, col_name in enumerate(feat_cols):
+            all_features[:, col_offset + j] = merged[col_name].values
+
+        col_offset += len(_INDICATORS)
+
+    return all_features
+```
+
+**Test for compute_aligned:**
+```python
+def test_compute_aligned_no_lookahead(self) -> None:
+    """Earlier 1m rows should NOT see later higher-TF candle features."""
+    from src.ml.multi_tf_features import MultiTFFeatureComputer
+    computer = MultiTFFeatureComputer()
+
+    timestamps_1m = pd.date_range("2026-01-01 09:15", periods=60, freq="1min")
+    ohlcv_5m = self._make_ohlcv(12)  # 12 five-minute candles
+    ohlcv_5m["timestamp"] = pd.date_range("2026-01-01 09:15", periods=12, freq="5min")
+
+    result = computer.compute_aligned(
+        timestamps_1m.values, ohlcv_5m=ohlcv_5m,
+    )
+    # Row at 09:16 should use the 09:15 5m candle (only 1 candle available)
+    # Row at 09:21 should use the 09:20 5m candle (2 candles available)
+    # Features should differ because different amounts of history available
+    assert result.shape == (60, 40)
+    # First 5 rows all see only the 09:15 candle → same features
+    assert np.allclose(result[0, :10], result[4, :10], equal_nan=True)
+    # Row 5 (09:20) sees 2 candles → different features
+    # (may still be NaN if insufficient candles for indicator, but that's OK)
+```
+
 **Step 4: Run test to verify it passes**
 
 Run: `cd services/worker && python -m pytest tests/test_multi_tf_features.py -v`
@@ -680,6 +904,36 @@ Run: `cd services/strategy-engine && python -m pytest tests/ -v` (expect ~550+)
 
 Commit: `git commit -m "feat(phase1): multi-timeframe feature engine complete — 82 features from 5 TFs"`
 
+### Phase 1 Verification Gate (MUST PASS before starting Phase 2)
+
+```bash
+# 1. Unit tests — worker
+cd services/worker && python -m pytest tests/ -v
+# Expected: 330+ passed (was 319, added ~11 new tests)
+
+# 2. Unit tests — strategy engine
+cd services/strategy-engine && python -m pytest tests/ -v
+# Expected: 535+ passed (was 524, added ~11 new tests)
+
+# 3. Lint
+ruff check --config pyproject.toml services/worker/ services/strategy-engine/
+
+# 4. Wiring verification
+# MultiTFFeatureComputer must appear in ≥3 files:
+grep -r "MultiTFFeatureComputer" services/worker/src/ services/strategy-engine/src/ --include="*.py" -l
+# Expected: multi_tf_features.py (definition) + training_pipeline.py (training) + live_multi_tf_computer.py (inference)
+
+# 5. Feature count contract
+python -c "
+from pathlib import Path
+import sys
+sys.path.insert(0, 'services/worker/src')
+from ml.multi_tf_features import MultiTFFeatureComputer
+assert len(MultiTFFeatureComputer().feature_names) == 40, 'Multi-TF should produce 40 features'
+print('Phase 1 feature count: PASS')
+"
+```
+
 ---
 
 ### Task 1.7: SHAP-Based Feature Selection (Review Amendment #9)
@@ -749,6 +1003,72 @@ def test_feature_selector_keeps_minimum() -> None:
 **Step 3:** Celery task to populate sector from Yahoo Finance `info.sector` (fallback to nifty200_symbols.json).
 
 **Step 4:** Test sector coverage: assert ≥190/200 symbols have sector assigned.
+
+**init.sql Updates (MANDATORY — CLAUDE.md gotcha: "New Alembic migrations MUST also update init.sql"):**
+
+The following DDL must be added to `infrastructure/timescaledb/init.sql` (NOT just run as migrations):
+
+**Phase 2 additions (Task 2.0):**
+```sql
+-- instruments.sector already exists at line 260 ✓ (verified)
+
+-- Feature schema registry (one row per version)
+CREATE TABLE IF NOT EXISTS ml_features.feature_schema (
+    version TEXT PRIMARY KEY,
+    feature_names TEXT[] NOT NULL,
+    feature_count INTEGER NOT NULL,
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- Universe model rankings
+CREATE TABLE IF NOT EXISTS ml_features.universe_rankings (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    date DATE NOT NULL,
+    timestamp TIMESTAMPTZ NOT NULL,
+    symbol TEXT NOT NULL,
+    alpha_score DOUBLE PRECISION NOT NULL,
+    rank INTEGER NOT NULL,
+    sector TEXT,
+    features_snapshot JSONB,
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    UNIQUE(date, timestamp, symbol)
+);
+```
+
+**Phase 3 additions (Task 3.2-3.3):**
+```sql
+-- FII/DII institutional flow
+CREATE TABLE IF NOT EXISTS market_data.institutional_flow (
+    date DATE NOT NULL,
+    category TEXT NOT NULL,  -- 'FII' or 'DII'
+    buy_value NUMERIC(15,2),
+    sell_value NUMERIC(15,2),
+    net_value NUMERIC(15,2),
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    PRIMARY KEY (date, category)
+);
+
+-- India VIX history
+CREATE TABLE IF NOT EXISTS market_data.india_vix (
+    ts TIMESTAMPTZ NOT NULL,
+    value DOUBLE PRECISION NOT NULL,
+    PRIMARY KEY (ts)
+);
+SELECT create_hypertable('market_data.india_vix', 'ts',
+    chunk_time_interval => INTERVAL '1 month', if_not_exists => TRUE);
+```
+
+**Verification:** After adding to init.sql:
+```bash
+# Fresh Docker boot test
+docker compose -f infrastructure/docker/docker-compose.yml down -v
+docker compose -f infrastructure/docker/docker-compose.yml up -d vault
+sleep 5
+docker exec chetak-vault psql -U chetak -d trading_db -c "\dt ml_features.*"
+# Expected: feature_vectors, feature_schema, universe_rankings, shap_history
+docker exec chetak-vault psql -U chetak -d trading_db -c "\dt market_data.*"
+# Expected: includes institutional_flow, india_vix
+```
 
 ---
 
@@ -876,6 +1196,31 @@ async def test_universe_model_full_cycle():
 
 Commit: `git commit -m "feat(phase2): cross-sectional universe model — 200 symbols ranked to top 20"`
 
+### Phase 2 Verification Gate (MUST PASS before starting Phase 3)
+
+```bash
+# 1. Worker tests (should include cross-sectional + universe model tests)
+cd services/worker && python -m pytest tests/ -v
+# Expected: 390+ passed
+
+# 2. Sector data populated
+# After running sector metadata task or bootstrap:
+python -c "
+import json
+data = json.load(open('scripts/nifty200_symbols.json'))
+equities = data.get('equities', [])
+with_sector = [e for e in equities if e.get('sector')]
+assert len(with_sector) >= 190, f'Only {len(with_sector)}/200 have sector'
+print(f'Sector coverage: {len(with_sector)}/{len(equities)} — PASS')
+"
+
+# 3. init.sql has new tables
+grep -c "universe_rankings" infrastructure/timescaledb/init.sql
+# Expected: ≥1 (CREATE TABLE ml_features.universe_rankings)
+grep -c "institutional_flow" infrastructure/timescaledb/init.sql
+# Expected: ≥1
+```
+
 ---
 
 ## Phase 3: Alternative Data Integration
@@ -922,6 +1267,16 @@ Concatenate alt_data features (8) with existing 82 = 90 features.
 Contract test: Verify all 8 alt-data features are available at training and inference time.
 Integration test: Full pipeline with sentiment + delivery% + VIX features.
 
+### Phase 3 Verification Gate
+
+```bash
+cd services/worker && python -m pytest tests/ -v
+# Expected: 430+ passed
+# Verify alt data features read from existing Redis/DB sources:
+grep -r "sentiment:" services/worker/src/ml/alt_data_features.py
+# Expected: reads sentiment:{symbol} from Redis DB 3
+```
+
 ---
 
 ## Phase 4: Feature Store
@@ -937,12 +1292,94 @@ Integration test: Full pipeline with sentiment + delivery% + VIX features.
 
 Add columns to `ml_features.feature_vectors` + create `ml_features.universe_rankings` + `market_data.institutional_flow` + `market_data.india_vix`.
 
+**Phase 4 init.sql additions (Task 4.1):**
+```sql
+-- Add feature_version column to existing feature_vectors table
+ALTER TABLE ml_features.feature_vectors ADD COLUMN IF NOT EXISTS
+    feature_version TEXT DEFAULT '';
+
+-- SHAP history for feature stability tracking (Phase 6)
+CREATE TABLE IF NOT EXISTS ml_features.shap_history (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    symbol TEXT NOT NULL,
+    retraining_date DATE NOT NULL,
+    feature_name TEXT NOT NULL,
+    shap_value DOUBLE PRECISION NOT NULL,
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_shap_history_symbol_date
+    ON ml_features.shap_history(symbol, retraining_date);
+```
+
 ### Task 4.2: Offline Feature Store Writer
 
 **Files:**
 - Create: `services/worker/src/tasks/feature_store_tasks.py`
 
 Celery task: every 5 min, compute features for all 200 symbols, upsert into `ml_features.feature_vectors`.
+
+**asyncpg Pool Separation (Risk R-12 / Issue I-3):**
+
+Live trading queries MUST NOT compete with feature precomputation for DB connections.
+
+**Create: `services/worker/src/data/feature_pool.py`**
+```python
+"""Dedicated asyncpg pool for feature store precomputation.
+
+Separate from Celery task DB connections to prevent connection starvation.
+Max 3 connections — feature queries are batch reads, not latency-sensitive.
+
+QCLAW: Q-Adapter layer (DB access).
+"""
+from __future__ import annotations
+
+import asyncpg
+
+_pool: asyncpg.Pool | None = None
+
+
+async def get_feature_pool(db_url: str, max_size: int = 3) -> asyncpg.Pool:
+    """Get or create the feature-dedicated connection pool.
+
+    Lazy singleton — created on first call, reused thereafter.
+    """
+    global _pool
+    if _pool is None or _pool._closed:
+        _pool = await asyncpg.create_pool(
+            db_url,
+            min_size=1,
+            max_size=max_size,
+            command_timeout=30,
+            statement_cache_size=0,  # Avoid stale plans
+        )
+    return _pool
+
+
+async def close_feature_pool() -> None:
+    """Shutdown hook — call from Celery worker_shutdown signal."""
+    global _pool
+    if _pool is not None and not _pool._closed:
+        await _pool.close()
+        _pool = None
+```
+
+**Wire cleanup in `celery_app.py`:**
+```python
+from celery.signals import worker_shutdown
+
+@worker_shutdown.connect
+def _close_feature_pool(**kwargs):
+    import asyncio
+    from src.data.feature_pool import close_feature_pool
+    asyncio.run(close_feature_pool())
+```
+
+**Usage in `feature_store_tasks.py`:**
+```python
+pool = await get_feature_pool(db_url)
+async with pool.acquire() as conn:
+    rows = await conn.fetch("SELECT ... FROM ml_features.feature_vectors ...")
+```
 
 ### Task 4.3: Online Feature Store (Redis)
 
@@ -964,6 +1401,16 @@ Modify LiveFeatureComputer to read from Redis `features:{symbol}` instead of mai
 - Contract: offline and online store produce identical features
 - Integration: precompute → store → read → predict
 - Staleness: TTL expiry triggers fallback to on-the-fly computation
+
+### Phase 4 Verification Gate
+
+```bash
+cd services/worker && python -m pytest tests/ -v
+# Expected: 480+ passed
+# Verify feature store uses separate pool:
+grep -r "get_feature_pool\|feature_pool" services/worker/src/ --include="*.py" -l
+# Expected: feature_pool.py (definition) + feature_store_tasks.py (consumer)
+```
 
 ---
 
@@ -1008,6 +1455,16 @@ Add tick-level aggregation: uptick/downtick ratio, volume imbalance, trade inten
 Compute VPIN every 5 min, store in Redis DB 3 `vpin:{symbol}`.
 
 ### Task 5.5: Phase 5 Tests
+
+### Phase 5 Verification Gate
+
+```bash
+cd services/worker && python -m pytest tests/ -v
+# Expected: 510+ passed
+# Verify quote-rule (NOT tick-rule) is used:
+grep -r "quote.rule\|midpoint" services/worker/src/ml/vpin.py
+# Expected: trade classification uses bid-ask midpoint
+```
 
 ---
 
@@ -1150,7 +1607,7 @@ async def test_feature_store_fallback_to_db():
     with patch("redis.asyncio.from_url", side_effect=ConnectionError):
         features = await feature_store.get_features("NSE:RELIANCE")
     assert features is not None  # Fell back to DB
-    assert len(features) == 120
+    assert len(features) == 126
 
 async def test_feature_store_fallback_to_onthefly():
     """When Redis AND DB are down, compute features on-the-fly."""
@@ -1278,6 +1735,26 @@ def test_l1_scales_confidence():
     assert abs(result.confidence - expected) < 0.01
 ```
 
+### Phase 6 Final Verification Gate
+
+```bash
+# Full CI
+bash scripts/ci-local.sh
+
+# Feature schema contract (training == inference)
+pytest tests/contract/ -v -k "feature_schema or alpha or orphan"
+
+# Total test count
+bash scripts/sync-doc-values.sh --counts-only
+# Expected: ~3,500+ total (was ~3,200, added ~330 new tests)
+
+# Docker verification (if stack running)
+bash scripts/docker-verify.sh --skip-build
+
+# Lint
+ruff check --config pyproject.toml services/ packages/
+```
+
 ---
 
 ## Verification Commands (End of All Phases)
@@ -1320,12 +1797,12 @@ ruff check --config pyproject.toml services/ packages/
 | 1 | CRITICAL | 1.2 | `pd.merge_asof()` replaces `np.tile()` for temporal alignment — prevents lookahead bias |
 | 2 | CRITICAL | 2.2 | Rank-based top-decile labels replace binary `return > 0` — avoids 50% noise base rate |
 | 3 | CRITICAL | 2.1 | Leave-one-out target encoding — prevents label leakage in sector_encoding |
-| 4 | CRITICAL | Design §3.2 | All 14 regime features defined explicitly — reconciles 120-feature count |
+| 4 | CRITICAL | Design §3.2 | All 14 regime features defined explicitly — reconciles 126-feature count |
 | 5 | HIGH | 4.1 | `FLOAT8[]` array replaces JSONB — 3x smaller, no parse overhead |
 | 6 | HIGH | 4.3 | Redis HASH with orjson vector + schema version — fast bulk reads |
 | 7 | HIGH | R-08 | Core 50 + Dynamic 50 with 5-min overlap — safe tick subscription rotation |
 | 8 | HIGH | 6.1 | Alpha tests produce reports, not hard CI assertions — prevents false CI failures |
-| 9 | MEDIUM | 1.7 NEW | SHAP-based feature selection after Phase 1 — prevents overfitting with 120 features |
+| 9 | MEDIUM | 1.7 NEW | SHAP-based feature selection after Phase 1 — prevents overfitting with 126 features |
 | 10 | MEDIUM | 2.0 NEW | Sector metadata prerequisite — cross-sectional features need sector per symbol |
 | 11 | MEDIUM | All tasks | `is_trading_day()` + market hours guard on all feature computation |
 | 12 | MEDIUM | 4.5, 6.4b | Three-tier fallback: Redis → TimescaleDB → on-the-fly computation |
@@ -1436,3 +1913,68 @@ def test_no_orphaned_celery_data_tasks():
 2. All new data tasks have downstream readers
 3. `code-completeness-verifier` agent reports zero orphans
 4. Wiring contract tests pass in CI
+
+---
+
+### Consolidated Celery Beat Additions (All Phases)
+
+Add to `services/worker/src/celery_app.py` Beat schedule:
+
+| Task Name | Schedule | Queue | Phase | kwargs |
+|-----------|----------|-------|-------|--------|
+| `data.precompute-multi-tf` | `300.0` (every 5m, 09:15-15:30 guard) | `data` | 4 | `{}` |
+| `data.precompute-cross-sectional` | `900.0` (every 15m, 09:15-15:30 guard) | `data` | 4 | `{}` |
+| `data.refresh-online-features` | `60.0` (every 1m, 09:15-15:30 guard) | `data` | 4 | `{}` |
+| `ml.train-universe-model` | `crontab(hour=16, minute=30)` | `ml_training` | 2 | `{}` |
+| `ml.rank-universe-premarket` | `crontab(hour=8, minute=30)` | `ml_training` | 2 | `{}` |
+| `ml.rank-universe-intraday` | `900.0` (every 15m, 09:15-15:30 guard) | `ml_training` | 2 | `{}` |
+| `data.collect-fii-dii` | `crontab(hour=19, minute=30)` | `data` | 3 | `{}` |
+| `data.compute-vpin` | `300.0` (every 5m, 09:15-15:30 guard) | `data` | 5 | `{}` |
+| `ml.alpha-verification` | `crontab(hour=23, minute=0, day_of_week=0)` | `ml_training` | 6 | `{}` |
+
+**Task module imports to add to `services/worker/src/tasks/__init__.py`:**
+```python
+from . import universe_ranking_tasks  # noqa: F401  (Phase 2)
+from . import institutional_flow_tasks  # noqa: F401  (Phase 3)
+from . import feature_store_tasks  # noqa: F401  (Phase 4)
+from . import alpha_verification_tasks  # noqa: F401  (Phase 6)
+```
+
+### Consolidated Docker Environment Variable Additions
+
+Add to `infrastructure/docker/docker-compose.yml` brain service:
+
+| Variable | Value | Phase | Purpose |
+|----------|-------|-------|---------|
+| `ALPHA_PYRAMID_MODE` | `"off"` | 6 | Feature flag: off/shadow/full |
+| `ENGINE_UNIVERSE_POLL_INTERVAL` | `900` | 2 | Seconds between universe ranking polls |
+
+Add to guru service:
+
+| Variable | Value | Phase | Purpose |
+|----------|-------|-------|---------|
+| `FEATURE_POOL_MAX_SIZE` | `3` | 4 | Max asyncpg connections for feature precompute |
+
+### CHANGELOG.md Update (Phase 6 — Final Step)
+
+Add to `CHANGELOG.md` under `## [Unreleased]`:
+
+```markdown
+### Alpha Generation Pyramid v7 (2026-03-XX)
+
+#### Added
+- **Multi-timeframe features**: 40 features from 5m/15m/1h/daily OHLCV (Phase 1)
+- **SHAP-based feature selection**: Auto-prunes features with |SHAP| < 0.001 per retraining (Phase 1)
+- **Cross-sectional universe model**: L1 model ranks 200 → top 20 symbols (Phase 2)
+- **10 cross-sectional features**: sector encoding, relative strength, cap quintile, beta (Phase 2)
+- **Alternative data integration**: Sentiment, delivery%, FII/DII, VIX, PCR, OI wired to feature vector (Phase 3)
+- **Feature store**: Redis online (5m TTL) + TimescaleDB offline (Phase 4)
+- **Order flow features**: VPIN (quote-rule), tick/volume imbalance, trade intensity, Amihud, book imbalance (Phase 5)
+- **Alpha verification**: Walk-forward per layer, Deflated Sharpe Ratio, feature stability tracking (Phase 6)
+- **Rollback feature flag**: ALPHA_PYRAMID_MODE (off/shadow/full) (Phase 6)
+- **~330 new tests** across worker + strategy-engine + contract suites
+
+#### Changed
+- **Model regularization defaults**: min_leaf=30, feature_fraction=0.7, L1/L2=0.5, early_stopping=50 (Phase 1)
+- **Feature vector**: 42 → 126 dimensions (progressive expansion across phases)
+```

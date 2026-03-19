@@ -158,8 +158,14 @@ class WarmupManager:
         strategies: dict[str, Any],
         configs: dict[str, Any],
         candle_count: int = DEFAULT_WARMUP_CANDLES,
+        indicator_engine: IndicatorEngine | None = None,
     ) -> dict[str, dict[str, int]]:
         """Warm up all deployed strategies.
+
+        Args:
+            indicator_engine: Shared IndicatorEngine — if provided, warmup
+                candles are also fed through this engine so indicators are
+                pre-populated at startup (no 20-minute cold start).
 
         Returns {strategy_id: {symbol: candles_replayed}}.
         """
@@ -171,6 +177,7 @@ class WarmupManager:
             result = await self.warmup_strategy(
                 strategy=strategy,
                 symbols=config.symbols,
+                indicator_engine=indicator_engine,
                 candle_count=candle_count,
             )
             results[sid] = result

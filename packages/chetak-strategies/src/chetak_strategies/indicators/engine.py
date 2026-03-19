@@ -531,7 +531,12 @@ class IndicatorEngine:
         closes: np.ndarray,
         period: int = 14,
     ) -> float:
-        """Average True Range (last value)."""
+        """Average True Range using Wilder's smoothing (last value).
+
+        Uses SMA for the initial period, then exponential smoothing:
+        ATR[i] = (ATR[i-1] * (period-1) + TR[i]) / period
+        This matches TradingView/Bloomberg ATR and is less noisy than SMA.
+        """
         tr = np.maximum(
             highs[1:] - lows[1:],
             np.maximum(
@@ -539,7 +544,13 @@ class IndicatorEngine:
                 np.abs(lows[1:] - closes[:-1]),
             ),
         )
-        return float(np.mean(tr[-period:]))
+        if len(tr) < period:
+            return float(np.mean(tr))
+        # Wilder's smoothing: SMA seed, then exponential
+        atr = float(np.mean(tr[:period]))
+        for i in range(period, len(tr)):
+            atr = (atr * (period - 1) + float(tr[i])) / period
+        return atr
 
     @staticmethod
     def _adx(

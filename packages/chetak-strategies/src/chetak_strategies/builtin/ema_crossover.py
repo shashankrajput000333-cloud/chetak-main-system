@@ -54,8 +54,8 @@ class EMACrossoverStrategy(BaseStrategy):
         if not indicators:
             return None
 
-        fast_key = f"ema_{self._fast_period}_ratio"
-        slow_key = f"ema_{self._slow_period}_ratio"
+        fast_key = f"ema_{self._fast_period}"
+        slow_key = f"ema_{self._slow_period}"
         fast_val = indicators.get(fast_key)
         slow_val = indicators.get(slow_key)
 

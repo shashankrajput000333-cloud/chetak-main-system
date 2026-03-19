@@ -209,11 +209,18 @@ def fetch_daily_ohlcv(
                         if ts_dt.tzinfo is None:
                             ts_dt = ts_dt.replace(tzinfo=IST)
 
-                        o = round(float(row["Open"]), 2)
-                        h = round(float(row["High"]), 2)
-                        low = round(float(row["Low"]), 2)
-                        c = round(float(row["Close"]), 2)
-                        v = int(row["Volume"]) if not math.isnan(row["Volume"]) else 0
+                        # yfinance 0.2.x uses uppercase, 1.x uses lowercase
+                        _o = row.get("Open", row.get("open"))
+                        _h = row.get("High", row.get("high"))
+                        _l = row.get("Low", row.get("low"))
+                        _c = row.get("Close", row.get("close"))
+                        _v = row.get("Volume", row.get("volume"))
+
+                        o = round(float(_o), 2) if _o is not None else 0.0
+                        h = round(float(_h), 2) if _h is not None else 0.0
+                        low = round(float(_l), 2) if _l is not None else 0.0
+                        c = round(float(_c), 2) if _c is not None else 0.0
+                        v = int(_v) if _v is not None and not math.isnan(_v) else 0
 
                         # Skip rows with zero/NaN prices
                         if o <= 0 or h <= 0 or low <= 0 or c <= 0:

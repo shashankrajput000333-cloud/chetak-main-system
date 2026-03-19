@@ -216,6 +216,7 @@ async def _run(config: EngineConfig) -> None:
             warmup_mgr = WarmupManager(db_url=config.database_url)
             warmup_results = await warmup_mgr.warmup_all(
                 engine._strategies, engine._strategy_configs,
+                indicator_engine=engine._shared_indicators,
             )
             for sid, syms in warmup_results.items():
                 total = sum(syms.values())

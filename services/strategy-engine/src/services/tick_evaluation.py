@@ -335,9 +335,9 @@ class TickEvaluationService:
                             signal=signal,
                             features=self._extract_features(tick, shared_indicators),
                             regime=(
-                                getattr(self, '_current_regime', 'low_vol')
-                                if hasattr(self, '_current_regime')
-                                else 'low_vol'
+                                current_regime.value
+                                if hasattr(current_regime, "value")
+                                else str(current_regime)
                             ),
                             strategy_win_rate=0.5,
                             volatility=0.0,

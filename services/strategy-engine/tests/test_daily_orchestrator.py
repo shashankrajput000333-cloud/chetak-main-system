@@ -259,6 +259,7 @@ class TestPreOpen:
 
         mock_wm.warmup_all.assert_called_once_with(
             engine._strategies, engine._strategy_configs,
+            indicator_engine=engine._shared_indicators,
         )
 
     @pytest.mark.asyncio

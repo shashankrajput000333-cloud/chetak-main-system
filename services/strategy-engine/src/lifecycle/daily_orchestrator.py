@@ -394,7 +394,10 @@ class DailyOrchestrator:
         # 1. Warm up all deployed strategies with historical candles
         try:
             warmup = WarmupManager(db_url=engine._config.database_url)
-            results = await warmup.warmup_all(engine._strategies, engine._strategy_configs)
+            results = await warmup.warmup_all(
+                engine._strategies, engine._strategy_configs,
+                indicator_engine=engine._shared_indicators,
+            )
             for sid, syms in results.items():
                 total = sum(syms.values())
                 if total > 0:

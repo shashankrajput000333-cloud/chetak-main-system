@@ -117,6 +117,12 @@ class AdaptiveSizer:
         capital = current_equity if current_equity is not None else self._base_capital
         risk_capital = capital * combined * self._target_risk_pct
         qty = int(risk_capital / price)
+
+        # Floor-of-1: for small accounts (< Rs 50K), ensure at least 1 share
+        # if the combined scale is positive and price is affordable
+        if qty == 0 and combined > 0 and capital >= price:
+            qty = 1
+
         qty = max(0, min(qty, max_position_size))
 
         # Subtract existing position — don't exceed max

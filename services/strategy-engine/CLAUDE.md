@@ -6,7 +6,7 @@
 
 ```bash
 python -m src.main                  # Start engine
-pytest tests/ -v                    # 523 tests expected
+pytest tests/ -v                    # 544 tests expected
 ruff check src/ tests/
 ```
 
@@ -146,7 +146,7 @@ Available DI deps: `model_server` (ML inference), `fundamental_provider` (compan
 - **ModelServer** (`ml/model_server.py`): Champion/challenger model serving. In-memory accuracy tracking (not persisted — resets on restart). `record_outcome(model_type, predicted_score, actual_direction)` called by `MLSignalStrategy.on_tick()` with deferred 1-tick evaluation.
 - **MLSignalStrategy** (`strategies/ml_signal.py`): Stores `_last_predictions[symbol] = (model_type, score, price)`. On next tick for same symbol, computes `actual_direction = price - prev_price` and calls `record_outcome()`. First tick per symbol has no outcome evaluation.
 - **OrderPublisher** (`communication/order_publisher.py`): Pluggable transport via `set_transport()`. Default: `PubSubTransport` (Redis pub/sub to `orders:new`). Opt-in: `ENGINE_ORDER_TRANSPORT=stream` uses `StreamTransport` (Redis Streams with XADD to `orders:stream`). Paper mode simulates fills locally. `publish_order()` returns `bool` — ALL callers must check return value.
-- **Paper fill persistence** (`order_publisher.py`): `_persist_paper_fill()` publishes every simulated paper fill to Redis Stream `fills:persist` (DB 5) as fire-and-forget. Non-blocking — fill processing continues even if Redis write fails.
+- **Paper fill persistence** (`order_publisher.py`): `_persist_paper_fill()` publishes every simulated paper fill to Redis Stream `fills:persist` (DB 5) as fire-and-forget. Non-blocking — fill processing continues even if Redis write fails. Paper mode uses `connect_redis()` (not `connect()`) — connects Redis without starting OMS pub/sub listeners or heartbeat. Required for `self._redis` to be non-None.
 - **Trade log persistence** (`fill_processing.py`): `_persist_trade_log()` publishes trade completions (position close/partial/flip) to Redis Stream `trade_log:persist` (DB 2). Includes realized PnL, regime, strategy metadata.
 - **`_publish_daily_pnl()`** (`services/tick_evaluation.py`): Publishes aggregate `daily_realized_pnl + total_unrealized_pnl` across all position managers to `engine:daily_pnl` Redis key (DB 2). Throttled to every 5s. 30s TTL. Called in tick loop after `check_portfolio()`. Errors are swallowed (warning logged).
 
@@ -155,6 +155,7 @@ Available DI deps: `model_server` (ML inference), `fundamental_provider` (compan
 ### CRITICAL — Signal Pipeline
 - **`on_signal()` default returns OrderRequest(quantity=0)**: Per bf2e03b fix, `BaseStrategy.on_signal()` returns `OrderRequest(quantity=0)` by default (adaptive sizer picks qty). Previously returned `None` which silently dropped ALL signals for 9 days. No builtin strategy overrides `on_signal()` — they all rely on the default.
 - **Signal sizing combined penalty**: `signal_service.py:handle_signal()` multiplies ML, regime, and correlation penalties into `combined_penalty`, then applies a single `max(1, int(qty * combined_penalty))`. Never apply sequential `int()` truncation per penalty — it cascades to zero.
+- **Frozen dataclass field propagation**: When reconstructing `OrderRequest` (frozen=True), MUST copy ALL fields including `metadata` and `product_type`. Missing `product_type` defaults to MIS (forced squareoff for CNC). Missing `metadata` loses SEBI audit trail. Affected: `_stamp_algo_id()`, `handle_signal()` OrderRequest construction. Test: `test_order_pipeline_integrity.py`.
 
 ### Engine & Fill Processing
 - **Decimal/float at position boundaries**: `Position.avg_entry_price` is `Decimal` but tick prices and config percentages are `float`. Three crash sites fixed (2026-03-06): `order_publisher.py:_simulate_fill` (`Decimal(str(float(price)))`), `exit_manager.py:_check_target` (`float(entry)`), `trailing_stop.py:initialize_stop` (`float(entry)`). Grep for `avg_entry_price *` to find new instances.
