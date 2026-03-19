@@ -3,6 +3,8 @@ from fastapi import APIRouter
 
 from .endpoints import (
     advanced_orders,
+    algo_management,
+    alpha_attribution,
     analytics,
     audit,
     auth,
@@ -45,6 +47,7 @@ api_router.include_router(walk_forward.router, prefix="/walk-forward", tags=["wa
 api_router.include_router(options.router, prefix="/options", tags=["options"])
 api_router.include_router(risk.router, prefix="/risk", tags=["risk"])
 api_router.include_router(analytics.router, prefix="/analytics", tags=["analytics"])
+api_router.include_router(alpha_attribution.router)
 api_router.include_router(monte_carlo.router, prefix="/monte-carlo", tags=["monte-carlo"])
 api_router.include_router(scanner.router, prefix="/scanner", tags=["scanner"])
 api_router.include_router(reporting.router, prefix="/reports", tags=["reports"])
@@ -60,3 +63,14 @@ api_router.include_router(intelligence.router, prefix="/intelligence", tags=["in
 api_router.include_router(autonomous.router, prefix="/autonomous", tags=["autonomous"])
 api_router.include_router(system_health.router, prefix="/system", tags=["system"])
 api_router.include_router(risk.admin_router, prefix="/admin", tags=["admin"])
+
+# --- SEBI Compliance: Algo Registry ---
+api_router.include_router(algo_management.router, prefix="/algos", tags=["algos"])
+
+# --- CQRS Read Models (optional: requires chetak-projections) ---
+try:
+    from .endpoints import queries
+
+    api_router.include_router(queries.router, prefix="/queries", tags=["queries"])
+except ImportError:
+    pass

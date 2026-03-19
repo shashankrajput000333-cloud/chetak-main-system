@@ -279,6 +279,14 @@ app.conf.update(
             "options": {"queue": "ml_training"},
         },
 
+        # ── Alpha Verification (Weekly) ───────────────────────────────────
+        # Walk-forward backtest: Sunday 23:00 IST
+        "alpha-verification-weekly": {
+            "task": "worker.alpha_verification",
+            "schedule": crontab(hour=23, minute=0, day_of_week=0),
+            "options": {"queue": "ml_training"},
+        },
+
         # ── Feature Store Precomputation ──────────────────────────────────
         # Offline: every 5 min, compute features for all symbols → TimescaleDB
         "precompute-features-offline": {
