@@ -51,8 +51,10 @@ class OrderReconciliationService:
         self._kill_switch: Any = None
         self._reconciliation: Any = None
 
-        # Kill switch fence flag -- shared with OrderFillService
+        # Kill switch fence flag
         self._kill_switch_cancelling: bool = False
+        # Reference to fill service — set by gateway to share the fence flag
+        self._fill_service: Any = None
 
         # Serialization locks
         self._kill_switch_lock = asyncio.Lock()
@@ -167,6 +169,8 @@ class OrderReconciliationService:
             )
             # H-05: Set fill fence -- rejects fills during cancel window
             self._kill_switch_cancelling = True
+            if self._fill_service is not None:
+                self._fill_service._kill_switch_cancelling = True
 
             cancelled = 0
             # First pass: cancel all open orders
@@ -208,6 +212,8 @@ class OrderReconciliationService:
 
             # H-05: Clear fill fence after cancel complete
             self._kill_switch_cancelling = False
+            if self._fill_service is not None:
+                self._fill_service._kill_switch_cancelling = False
             logger.info(
                 "Kill switch activated: %d orders cancelled", cancelled,
             )

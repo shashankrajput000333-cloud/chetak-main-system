@@ -264,6 +264,8 @@ class LocalOMSGateway(OMSGateway):
             reconciliation=self._reconciliation_engine,
             broker_map=self._broker_map,
         )
+        # Share fill fence flag between reconciliation and fill services (H-05)
+        self._reconciliation_service._fill_service = self._fill_service
 
         logger.info(
             "LocalOMSGateway configured (facade mode) with router"

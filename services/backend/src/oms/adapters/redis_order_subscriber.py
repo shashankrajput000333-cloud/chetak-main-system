@@ -64,6 +64,7 @@ class RedisOrderSubscriber(OrderSubscriber):
                     target=Decimal(str(_raw_tgt)) if _raw_tgt is not None else None,
                     trailing_stop_pct=data.get("trailing_stop_pct"),
                     product_type=ProductType(data.get("product_type", "MIS")),
+                    metadata=data.get("metadata"),
                 )
                 await callback(order)
             except Exception:

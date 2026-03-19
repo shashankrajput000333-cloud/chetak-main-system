@@ -57,6 +57,7 @@ class GuardContext:
     symbol_orders: dict[str, list[str]] = field(default_factory=dict)
     idempotency_map: OrderedDict[str, tuple[str, float]] = field(default_factory=OrderedDict)
     margin_simulator: Any = None
+    guard_results: list[dict[str, Any]] = field(default_factory=list)  # Per-guard pass/reject audit trail
 
 
 # ---------------------------------------------------------------------------
@@ -98,6 +99,12 @@ class GuardPipeline:
                     status="rejected",
                     reason=f"Guard '{guard.name}' internal error",
                 )
+            # Record guard result for decision transparency
+            ctx.guard_results.append({
+                "guard": guard.name,
+                "result": "rejected" if ack else "passed",
+                "reason": getattr(ack, "reason", None) if ack else None,
+            })
             if ack is not None:
                 return ack
         return None
