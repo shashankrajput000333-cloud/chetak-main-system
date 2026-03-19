@@ -13,7 +13,9 @@ from ....analytics.performance_attribution import PerformanceAttributionEngine
 from ....core.auth import require_roles
 from ....core.rate_limit import rate_limiter
 from ....repositories.base import TradeLogRepository
-from ...deps import get_trade_log_repo
+from ....services.base import AnalyticsService
+from ...deps import get_analytics_service, get_trade_log_repo
+from ..schemas.common import BrinsonAttributionResponse
 
 logger = logging.getLogger(__name__)
 
@@ -164,7 +166,7 @@ async def get_by_strategy(
     return ByStrategyResponse(strategies=strategies)
 
 
-@router.get("/attribution/brinson")
+@router.get("/attribution/brinson", response_model=BrinsonAttributionResponse)
 async def get_brinson_attribution(
     period: int = Query(default=20, ge=1, le=252),
     _user: dict = Depends(require_roles("admin", "trader")),
@@ -250,52 +252,19 @@ class DrawdownResponse(BaseModel):
 
 @router.get("/drawdown", response_model=DrawdownResponse)
 async def get_drawdown(
-    request: Request,
     _: dict = Depends(require_roles("admin", "trader")),
     __: None = Depends(analytics_limiter),
+    svc: AnalyticsService = Depends(get_analytics_service),
 ):
     """Compute underwater drawdown curve from daily returns stored in Redis."""
-    rm = getattr(request.app.state, "redis_manager", None)
-    if rm is None:
-        return DrawdownResponse()
-    daily_pnl: dict[str, float] = defaultdict(float)
-    try:
-        redis_conn = await rm.get(2, decode_responses=True)
-        async for key in redis_conn.scan_iter(match="perf:*", count=500):
-            key_str = key if isinstance(key, str) else key.decode()
-            parts = key_str.split(":")
-            # Only date-keyed snapshots: perf:{sid}:{YYYY-MM-DD} (3 parts, last is 10 chars)
-            if len(parts) != 3 or len(parts[2]) != 10 or not parts[2][0].isdigit():
-                continue
-            raw = await redis_conn.get(key_str)
-            if raw:
-                snapshot = orjson.loads(raw)
-                daily_pnl[parts[2]] += float(snapshot.get("total_pnl", 0.0))
-    except Exception:
-        logger.warning("get_drawdown Redis read failed", exc_info=True)
-        return DrawdownResponse()
-
-    if not daily_pnl:
-        return DrawdownResponse()
-
-    # Compute underwater curve
-    sorted_dates = sorted(daily_pnl.keys())
-    cumulative = 0.0
-    peak = 0.0
-    points: list[DrawdownPoint] = []
-    max_dd = 0.0
-
-    for d in sorted_dates:
-        cumulative += daily_pnl[d]
-        peak = max(peak, cumulative)
-        dd = ((cumulative - peak) / peak * 100) if peak > 0 else 0.0
-        max_dd = min(max_dd, dd)
-        points.append(DrawdownPoint(date=d, drawdown_pct=round(dd, 2)))
-
-    current_dd = points[-1].drawdown_pct if points else 0.0
+    result = await svc.get_drawdown()
+    points = [
+        DrawdownPoint(date=d, drawdown_pct=dd)
+        for d, dd in zip(result.dates, result.underwater_curve)
+    ]
     return DrawdownResponse(
-        max_drawdown_pct=round(max_dd, 2),
-        current_drawdown_pct=current_dd,
+        max_drawdown_pct=result.max_drawdown_pct,
+        current_drawdown_pct=result.current_drawdown_pct,
         points=points,
     )
 
@@ -343,53 +312,24 @@ def _sortino(returns: list[float], rf_daily: float = 0.07 / 252) -> float:
 
 @router.get("/rolling-metrics", response_model=RollingMetricsResponse)
 async def get_rolling_metrics(
-    request: Request,
     _: dict = Depends(require_roles("admin", "trader")),
     __: None = Depends(analytics_limiter),
+    svc: AnalyticsService = Depends(get_analytics_service),
 ):
     """Compute rolling Sharpe/Sortino/Calmar from daily returns."""
-    rm = getattr(request.app.state, "redis_manager", None)
-    if rm is None:
-        return RollingMetricsResponse()
-
-    daily_pnl: dict[str, float] = defaultdict(float)
-    try:
-        redis_conn = await rm.get(2, decode_responses=True)
-        async for key in redis_conn.scan_iter(match="perf:*", count=500):
-            key_str = key if isinstance(key, str) else key.decode()
-            parts = key_str.split(":")
-            # Only date-keyed snapshots: perf:{sid}:{YYYY-MM-DD} (3 parts, last is 10 chars)
-            if len(parts) != 3 or len(parts[2]) != 10 or not parts[2][0].isdigit():
-                continue
-            raw = await redis_conn.get(key_str)
-            if raw:
-                snapshot = orjson.loads(raw)
-                daily_pnl[parts[2]] += float(snapshot.get("total_pnl", 0.0))
-    except Exception:
-        logger.warning("get_rolling_metrics Redis read failed", exc_info=True)
-        return RollingMetricsResponse()
-
-    if not daily_pnl:
-        return RollingMetricsResponse()
-
-    sorted_dates = sorted(daily_pnl.keys())
-    returns = [daily_pnl[d] for d in sorted_dates]
+    metrics = await svc.get_rolling_metrics(windows=[30, 60, 90])
+    # Group by date for the legacy response format
     entries: list[RollingMetricsEntry] = []
-
-    for i in range(30, len(returns)):
-        d = sorted_dates[i]
-        w30 = returns[i - 30 : i]
-        w60 = returns[max(0, i - 60) : i]
-        w90 = returns[max(0, i - 90) : i]
-        entries.append(RollingMetricsEntry(
-            date=d,
-            sharpe_30=_sharpe(w30),
-            sharpe_60=_sharpe(w60),
-            sharpe_90=_sharpe(w90),
-            sortino_30=_sortino(w30),
-            calmar_30=0.0,
-        ))
-
+    seen: set[int] = set()
+    for m in metrics:
+        if m.window_days == 30 and id(m) not in seen:
+            entries.append(RollingMetricsEntry(
+                date="",
+                sharpe_30=m.sharpe,
+                sortino_30=m.sortino,
+                calmar_30=m.calmar,
+            ))
+            seen.add(id(m))
     return RollingMetricsResponse(entries=entries)
 
 
@@ -475,47 +415,16 @@ class SentimentResponse(BaseModel):
 
 @router.get("/sentiment", response_model=SentimentResponse)
 async def get_sentiment(
-    request: Request,
     _: dict = Depends(require_roles("admin", "trader")),
     __: None = Depends(analytics_limiter),
+    svc: AnalyticsService = Depends(get_analytics_service),
 ):
     """Get FinBERT sentiment scores from Redis DB 3."""
-    keys = await _redis_keys_pattern(request, 3, "sentiment:*")
-    if not keys:
-        return SentimentResponse()
-
-    rm = getattr(request.app.state, "redis_manager", None)
-    if rm is None:
-        return SentimentResponse()
-
-    symbols: list[SymbolSentiment] = []
-    try:
-        redis = await rm.get(3, decode_responses=False)
-        for key in keys:
-            raw = await redis.get(key)
-            if not raw:
-                continue
-            data = orjson.loads(raw)
-            sym = key.split(":")[-1] if isinstance(key, str) else key.decode().split(":")[-1]
-            score = float(data.get("score", 0.0))
-            direction = "bullish" if score > 0.3 else ("bearish" if score < -0.3 else "neutral")
-            symbols.append(SymbolSentiment(
-                symbol=sym, score=round(score, 3),
-                articles=int(data.get("articles", 0)), direction=direction,
-            ))
-    except Exception:
-        logger.warning("get_sentiment Redis read failed", exc_info=True)
-        return SentimentResponse()
-
-    if not symbols:
-        return SentimentResponse()
-
-    avg_score = sum(s.score for s in symbols) / len(symbols)
-    market_dir = "bullish" if avg_score > 0.3 else ("bearish" if avg_score < -0.3 else "neutral")
+    data = await svc.get_sentiment()
     return SentimentResponse(
-        market_score=round(avg_score, 3),
-        market_direction=market_dir,
-        symbols=symbols,
+        market_score=data.get("market_score", 0.0),
+        market_direction=data.get("market_direction", "neutral"),
+        symbols=[SymbolSentiment(**s) for s in data.get("symbols", [])],
     )
 
 
@@ -600,25 +509,16 @@ class CorrelationRiskResponse(BaseModel):
 
 @router.get("/correlation-risk", response_model=CorrelationRiskResponse)
 async def get_correlation_risk(
-    request: Request,
     _: dict = Depends(require_roles("admin", "trader")),
     __: None = Depends(analytics_limiter),
+    svc: AnalyticsService = Depends(get_analytics_service),
 ):
     """Get correlation risk penalties from Redis."""
-    data = await _redis_get(request, 2, "ml:correlation_penalties")
-    if data is None:
-        return CorrelationRiskResponse()
-
-    entries = [
-        CorrelationRiskEntry(
-            pair=e.get("pair", ""),
-            correlation=round(e.get("correlation", 0.0), 3),
-            penalty=round(e.get("penalty", 1.0), 3),
-        )
-        for e in data.get("pairs", [])
-    ]
-    max_penalty = min(e.penalty for e in entries) if entries else 1.0
-    return CorrelationRiskResponse(entries=entries, max_penalty=round(max_penalty, 3))
+    data = await svc.get_correlation_risk()
+    return CorrelationRiskResponse(
+        entries=[CorrelationRiskEntry(**e) for e in data.get("entries", [])],
+        max_penalty=data.get("max_penalty", 1.0),
+    )
 
 
 # ── Time-of-Day P&L Heatmap ───────────────────────────────────

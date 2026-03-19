@@ -6,9 +6,40 @@
 
 ```bash
 uvicorn src.main:app --reload --port 8000
-pytest tests/ -v                    # 452 tests expected
+pytest tests/ -v                    # 682 tests expected
 ruff check src/ tests/
 ```
+
+## 9-Layer Architecture (2026-03-20)
+
+```
+1. RESOURCE (Q-Command) — api/v1/endpoints/*.py — Thin HTTP handlers, max 15 lines
+2. DTO MAPPER — api/v1/mappers/*.py — dataclass ↔ Pydantic conversion
+3. SERVICE (Q-Logic) — services/base.py (11 ABCs), services/impl/*.py (11 impls)
+4. REPOSITORY (Q-Adapter) — repositories/base.py (14 ABCs), repositories/postgres.py
+5. GATEWAY (Q-Adapter) — oms/gateway.py — OMS facade, 4 broker adapters
+6. MESSAGING — chetak-events, Kafka + Redis pub/sub
+7. DOMAIN — chetak-models, frozen dataclasses, enums
+8. INFRASTRUCTURE — core/ (auth, redis_keys, error_handling, rbac, rate_limit, cache, request_cache)
+9. GUARD PIPELINE — oms/guards/ — 10-guard chain (institutional-grade)
+```
+
+### Service Layer Pattern
+- **ABCs** in `services/base.py` — zero infra imports (QCLAW Q-Logic)
+- **Implementations** in `services/impl/*.py` — accept repos + RedisReader/RedisWriter protocols
+- **DI factories** in `api/deps.py` — `get_*_service()` functions, request-scoped
+- **Redis adapter** in `services/impl/redis_adapter.py` — bridges RedisManager to service protocols
+- **Domain errors** in `core/error_handling.py` — ChetakError hierarchy (NotFoundError, ValidationError, etc.)
+- **Redis keys** in `core/redis_keys.py` — ALL 44 Redis keys centralized (`RedisKeys` / `K` alias)
+- **RBAC** in `core/rbac.py` — 28 permissions, 4 roles (admin/trader/viewer/system)
+- **Anti-corruption** in `oms/execution/anti_corruption.py` — 4 broker translators
+
+### Adding a New Service
+1. Define ABC in `services/base.py`
+2. Create `services/impl/<name>_service.py` implementing the ABC
+3. Add DI factory `get_<name>_service()` in `api/deps.py`
+4. Use `Depends(get_<name>_service)` in endpoints
+5. Create mapper in `api/v1/mappers/` if needed
 
 ## OMS Code Patterns (Established)
 

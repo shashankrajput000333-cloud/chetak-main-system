@@ -12,12 +12,14 @@ from typing import Any
 
 from fastapi import APIRouter
 
+from ..schemas.common import AlphaAttributionResponse
+
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/analytics", tags=["analytics"])
 
 
-@router.get("/alpha-attribution")
+@router.get("/alpha-attribution", response_model=AlphaAttributionResponse)
 async def get_alpha_attribution() -> dict[str, Any]:
     """Return the latest alpha pyramid attribution report.
 

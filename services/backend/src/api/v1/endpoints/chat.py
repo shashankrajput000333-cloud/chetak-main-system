@@ -26,6 +26,7 @@ from ....core.chat_tools import (
 from ....core.rate_limit import rate_limiter
 from ....repositories.base import FillRepository, OrderRepository, StrategyRepository
 from ...deps import get_fill_repo, get_order_repo, get_strategy_repo
+from ..schemas.chat import ChatHistoryResponse, ToolConfirmResponse, ToolRejectResponse
 
 logger = logging.getLogger(__name__)
 
@@ -192,7 +193,7 @@ async def send_message(
     return ChatResponse(conversation_id=conv_id, message=assistant_msg)
 
 
-@router.get("/history/{conversation_id}")
+@router.get("/history/{conversation_id}", response_model=ChatHistoryResponse)
 async def get_history(
     conversation_id: str,
     _: dict = Depends(require_roles("admin", "trader")),
@@ -203,7 +204,7 @@ async def get_history(
     return {"messages": _conversations[conversation_id]["messages"]}
 
 
-@router.post("/confirm/{conversation_id}")
+@router.post("/confirm/{conversation_id}", response_model=ToolConfirmResponse)
 async def confirm_tool(
     request: Request,
     conversation_id: str,
@@ -264,7 +265,7 @@ async def confirm_tool(
     return {"success": "error" not in result, "result": result}
 
 
-@router.post("/reject/{conversation_id}")
+@router.post("/reject/{conversation_id}", response_model=ToolRejectResponse)
 async def reject_tool(
     conversation_id: str,
     req: RejectRequest,

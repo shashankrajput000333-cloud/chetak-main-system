@@ -1,21 +1,41 @@
-"""Tests for Intelligence Center API endpoints."""
+"""Tests for Intelligence Center API endpoints.
+
+Uses mock RedisManager + RedisAdapter so the IntelligenceService
+flows through the same code paths as production.
+"""
 from __future__ import annotations
 
 import json
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from httpx import ASGITransport, AsyncClient
 
 
+def _make_scan_iter(keys_list: list[str]):
+    """Create an async generator that yields keys, compatible with scan_iter()."""
+    async def _scan_iter(*, match: str = "*", count: int = 100):
+        for k in keys_list:
+            yield k
+    return _scan_iter
+
+
+def _make_redis_mock(*, keys: list[str] | None = None) -> AsyncMock:
+    """Create a Redis connection mock that supports scan_iter + get/set/setex."""
+    mock = AsyncMock()
+    mock.scan_iter = _make_scan_iter(keys or [])
+    return mock
+
+
 @pytest.fixture
 def mock_redis_manager():
     """Create mock RedisManager that returns mock Redis connections."""
-    redis3 = AsyncMock()  # DB 3 - autopilot
-    redis4 = AsyncMock()  # DB 4 - ML
-    redis2 = AsyncMock()  # DB 2 - config publish
+    redis3 = _make_redis_mock()
+    redis4 = _make_redis_mock()
+    redis2 = _make_redis_mock()
 
-    async def get_db(db: int):
+    async def get_db(db: int, **kwargs):
         if db == 2:
             return redis2
         if db == 3:
@@ -45,6 +65,16 @@ def app_with_mocks(mock_redis_manager):
         "username": "admin",
         "role": "admin",
     }
+
+    # Override intelligence service with one backed by mock Redis
+    from src.api.deps import get_intelligence_service
+    from src.services.impl.intelligence_service import IntelligenceServiceImpl
+    from src.services.impl.redis_adapter import RedisReaderAdapter, RedisWriterAdapter
+
+    reader = RedisReaderAdapter(manager)
+    writer = RedisWriterAdapter(manager)
+    svc = IntelligenceServiceImpl(redis_reader=reader, redis_writer=writer)
+    app.dependency_overrides[get_intelligence_service] = lambda: svc
 
     yield app, redis2, redis3, redis4
 
@@ -156,7 +186,7 @@ class TestMlComparison:
     @pytest.mark.asyncio
     async def test_returns_model_entries(self, app_with_mocks) -> None:
         app, _, _, redis4 = app_with_mocks
-        redis4.keys = AsyncMock(return_value=["ml:model:RELIANCE:meta"])
+        redis4.scan_iter = _make_scan_iter(["ml:model:RELIANCE:meta"])
         redis4.get = AsyncMock(
             return_value=json.dumps(
                 {
@@ -181,7 +211,7 @@ class TestMlComparison:
     @pytest.mark.asyncio
     async def test_returns_empty_when_no_models(self, app_with_mocks) -> None:
         app, _, _, redis4 = app_with_mocks
-        redis4.keys = AsyncMock(return_value=[])
+        redis4.scan_iter = _make_scan_iter([])
 
         async with AsyncClient(
             transport=ASGITransport(app=app), base_url="http://test"
@@ -206,7 +236,7 @@ class TestAutoPilotLog:
                 "reason": "promoted",
             },
         ]
-        redis3.scan = AsyncMock(return_value=(b"0", ["autopilot:log:2026-03-08"]))
+        redis3.scan_iter = _make_scan_iter(["autopilot:log:2026-03-08"])
         redis3.get = AsyncMock(return_value=json.dumps(log_data))
 
         async with AsyncClient(
@@ -232,7 +262,7 @@ class TestAutoPilotLog:
             }
             for i in range(10)
         ]
-        redis3.scan = AsyncMock(return_value=(b"0", ["autopilot:log:2026-03-08"]))
+        redis3.scan_iter = _make_scan_iter(["autopilot:log:2026-03-08"])
         redis3.get = AsyncMock(return_value=json.dumps(entries))
 
         async with AsyncClient(
@@ -247,7 +277,7 @@ class TestOverride:
     @pytest.mark.asyncio
     async def test_creates_override(self, app_with_mocks) -> None:
         app, redis2, redis3, _ = app_with_mocks
-        redis3.set = AsyncMock()
+        redis3.setex = AsyncMock()
         redis2.publish = AsyncMock()
 
         async with AsyncClient(
@@ -262,14 +292,15 @@ class TestOverride:
                 },
             )
         assert resp.status_code == 200
-        redis3.set.assert_called_once()
+        # Writer adapter calls setex (with TTL) not set
+        redis3.setex.assert_called_once()
         redis2.publish.assert_called_once()
 
 
     @pytest.mark.asyncio
     async def test_publishes_config_update_on_override(self, app_with_mocks) -> None:
         app, redis2, redis3, _ = app_with_mocks
-        redis3.set = AsyncMock()
+        redis3.setex = AsyncMock()
         redis2.publish = AsyncMock()
 
         async with AsyncClient(
@@ -307,6 +338,7 @@ class TestConfig:
     @pytest.mark.asyncio
     async def test_update_config(self, app_with_mocks) -> None:
         app, _, redis3, _ = app_with_mocks
+        redis3.get = AsyncMock(return_value=None)
         redis3.set = AsyncMock()
 
         async with AsyncClient(

@@ -20,6 +20,7 @@ __all__ = [
     "TradeLogRepository", "MarginSnapshotRepository", "FillRepository",
     "InstrumentRecord", "InstrumentRepository",
     "FundamentalDataRecord", "FundamentalDataRepository",
+    "BulkRepository",
 ]
 
 
@@ -532,3 +533,43 @@ class FundamentalDataRepository(ABC):
 
     @abstractmethod
     async def list_all(self, limit: int = 500) -> list[FundamentalDataRecord]: ...
+
+
+# ---------------------------------------------------------------------------
+# Bulk Operations
+# ---------------------------------------------------------------------------
+
+
+class BulkRepository(ABC):
+    """Interface for high-throughput bulk operations.
+
+    Implementations should use the most efficient path available
+    (e.g. asyncpg ``copy_records_to_table`` for PostgreSQL).
+    """
+
+    @abstractmethod
+    async def bulk_insert(
+        self,
+        table: str,
+        columns: list[str],
+        records: list[tuple[Any, ...]],
+    ) -> int:
+        """Insert multiple rows in a single round-trip.
+
+        Returns the number of rows inserted.
+        """
+        ...
+
+    @abstractmethod
+    async def bulk_upsert(
+        self,
+        table: str,
+        columns: list[str],
+        records: list[tuple[Any, ...]],
+        conflict_columns: list[str],
+    ) -> int:
+        """Upsert multiple rows (INSERT ... ON CONFLICT DO UPDATE).
+
+        Returns the number of rows affected.
+        """
+        ...

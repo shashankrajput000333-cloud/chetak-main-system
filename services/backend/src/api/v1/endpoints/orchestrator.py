@@ -14,6 +14,7 @@ from ....core.auth import require_roles, verify_trading_pin
 from ....core.rate_limit import rate_limiter
 from ....notifications.in_app_notifier import in_app_notifier
 from ....orchestrator.strategy_manager import StrategyManager
+from ..schemas.orchestrator import OrchestratorStatusResponse, StrategyActionResponse
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -117,7 +118,7 @@ async def deploy_strategy(
     )
 
 
-@router.post("/undeploy")
+@router.post("/undeploy", response_model=StrategyActionResponse)
 async def undeploy_strategy(
     request: Request,
     strategy_id: str,
@@ -156,7 +157,7 @@ async def undeploy_strategy(
     return {"status": session.state.value, "strategy_id": strategy_id}
 
 
-@router.post("/pause")
+@router.post("/pause", response_model=StrategyActionResponse)
 async def pause_strategy(
     request: Request,
     strategy_id: str,
@@ -183,7 +184,7 @@ async def pause_strategy(
     return {"status": session.state.value, "strategy_id": strategy_id}
 
 
-@router.post("/resume")
+@router.post("/resume", response_model=StrategyActionResponse)
 async def resume_strategy(
     request: Request,
     strategy_id: str,
@@ -210,7 +211,7 @@ async def resume_strategy(
     return {"status": session.state.value, "strategy_id": strategy_id}
 
 
-@router.get("/status")
+@router.get("/status", response_model=OrchestratorStatusResponse)
 async def orchestrator_status(_: dict = Depends(require_roles("admin", "trader", "viewer"))):
     """Get overall orchestrator status."""
     mgr = get_strategy_manager()

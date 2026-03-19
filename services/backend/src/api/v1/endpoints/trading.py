@@ -12,7 +12,9 @@ from ....core.auth import require_roles, verify_trading_pin
 from ....core.rate_limit import rate_limiter
 from ....notifications.in_app_notifier import in_app_notifier
 from ....repositories.base import FillRepository, OrderRepository
-from ...deps import get_fill_repo, get_order_repo
+from ....services.base import TradingService
+from ...deps import get_fill_repo, get_order_repo, get_trading_service
+from ..schemas.trading import WebhookAckResponse
 
 logger = logging.getLogger(__name__)
 
@@ -145,7 +147,7 @@ async def list_orders(
     ]
 
 
-@router.get("/orders/{order_id}")
+@router.get("/orders/{order_id}", response_model=OrderListItem)
 async def get_order(
     order_id: str,
     _: dict = Depends(require_roles("admin", "trader", "viewer")),
@@ -165,7 +167,7 @@ async def get_order(
     )
 
 
-@router.delete("/orders/{order_id}")
+@router.delete("/orders/{order_id}", response_model=OrderResponse)
 async def cancel_order(
     request: Request,
     order_id: str,
@@ -230,48 +232,19 @@ class LivePnLResponse(BaseModel):
 
 @router.get("/positions", response_model=list[PositionItem])
 async def list_positions(
-    request: Request,
     _: dict = Depends(require_roles("admin", "trader", "viewer")),
-    fill_repo: FillRepository = Depends(get_fill_repo),
+    svc: TradingService = Depends(get_trading_service),
 ):
     """List current positions aggregated from fills."""
-    try:
-        fills = await fill_repo.list_recent(limit=10000)
-    except Exception:
-        logger.warning("list_positions fill_repo read failed", exc_info=True)
-        return []
-
-    # Aggregate fills into net positions per symbol
-    positions: dict[str, dict] = {}
-    for f in fills:
-        key = f"{f.symbol}:{f.side}"
-        if key not in positions:
-            positions[key] = {
-                "symbol": f.symbol,
-                "side": f.side,
-                "total_qty": 0,
-                "total_cost": 0,
-                "strategy_id": getattr(f, "strategy_id", ""),
-            }
-        positions[key]["total_qty"] += f.quantity
-        positions[key]["total_cost"] += f.price_paisa * f.quantity
-
-    result = []
-    for p in positions.values():
-        if p["total_qty"] <= 0:
-            continue
-        avg_paisa = p["total_cost"] // p["total_qty"] if p["total_qty"] else 0
-        avg_price = avg_paisa / 100.0 if avg_paisa else None
-        result.append(PositionItem(
-            symbol=p["symbol"],
-            side=p["side"],
-            quantity=p["total_qty"],
-            avg_price=avg_price,
-            avg_entry=avg_price,
-            avg_price_paisa=avg_paisa,
-            strategy_id=p["strategy_id"],
-        ))
-    return result
+    summaries = await svc.list_positions()
+    return [
+        PositionItem(
+            symbol=p.symbol, side=p.side, quantity=p.quantity,
+            avg_price=p.avg_price, avg_entry=p.avg_price,
+            avg_price_paisa=int(p.avg_price * 100) if p.avg_price else 0,
+        )
+        for p in summaries
+    ]
 
 
 class ClosePositionRequest(BaseModel):
@@ -471,7 +444,7 @@ async def run_reconciliation(
 # Tier 2: Broker Webhooks (Postbacks)
 # ---------------------------------------------------------------------------
 
-@router.post("/webhooks/{broker}/orders", status_code=202)
+@router.post("/webhooks/{broker}/orders", status_code=202, response_model=WebhookAckResponse)
 async def broker_order_webhook(
     request: Request,
     broker: str,

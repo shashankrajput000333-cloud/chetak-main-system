@@ -15,6 +15,17 @@ from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel
 
 from ....core.auth import require_roles
+from ..schemas.autonomous import (
+    BattlePlanResponse,
+    DataStatusResponse,
+    LearningLogResponse,
+    ModelListResponse,
+    ReadinessStatusResponse,
+    RealMoneyToggleResponse,
+    ReportCardResponse,
+    SeedResponse,
+    TrainingStatusResponse,
+)
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -56,7 +67,7 @@ def _get_pool(request: Request):
 # ── Endpoints ───────────────────────────────────────────────────────
 
 
-@router.get("/training-status")
+@router.get("/training-status", response_model=TrainingStatusResponse)
 async def training_status(request: Request) -> dict:
     """Current status of the autonomous training pipeline stages."""
     redis3 = await _get_redis(request, 3)
@@ -131,7 +142,7 @@ async def training_status(request: Request) -> dict:
     }
 
 
-@router.get("/battle-plan")
+@router.get("/battle-plan", response_model=BattlePlanResponse)
 async def battle_plan(request: Request) -> dict:
     """Today's battle plan — regime, allocations, meta-labeler, sizing."""
     # -- Regime from Redis DB 4 --
@@ -185,7 +196,7 @@ async def battle_plan(request: Request) -> dict:
     }
 
 
-@router.get("/report-card")
+@router.get("/report-card", response_model=ReportCardResponse)
 async def report_card(request: Request) -> dict:
     """Performance report card — PnL, accuracy, strategy performance, regime heatmap."""
     accuracy_timeline: list[dict] = []
@@ -250,7 +261,7 @@ async def report_card(request: Request) -> dict:
     }
 
 
-@router.get("/learning-log")
+@router.get("/learning-log", response_model=LearningLogResponse)
 async def learning_log(request: Request) -> dict:
     """Learning log — entries, insights, model history, corrections."""
     entries: list[dict] = []
@@ -333,7 +344,7 @@ async def learning_log(request: Request) -> dict:
     }
 
 
-@router.get("/models")
+@router.get("/models", response_model=ModelListResponse)
 async def models_list(request: Request) -> dict:
     """List all trained models."""
     models: list[dict] = []
@@ -400,7 +411,7 @@ async def models_list(request: Request) -> dict:
     return {"models": models}
 
 
-@router.get("/data-status")
+@router.get("/data-status", response_model=DataStatusResponse)
 async def data_status(request: Request) -> dict:
     """Data pipeline health: completeness, latest dates, download progress."""
     # Download progress from Redis DB 3
@@ -470,7 +481,7 @@ async def data_status(request: Request) -> dict:
     }
 
 
-@router.post("/real-money/toggle")
+@router.post("/real-money/toggle", response_model=RealMoneyToggleResponse)
 async def real_money_toggle(body: RealMoneyToggleRequest, request: Request) -> dict:
     """Toggle real money mode on/off."""
     redis3 = await _get_redis(request, 3)
@@ -506,7 +517,7 @@ async def real_money_toggle(body: RealMoneyToggleRequest, request: Request) -> d
 # ── Seed / Cold-Start Endpoints ─────────────────────────────────────
 
 
-@router.post("/seed/ml")
+@router.post("/seed/ml", response_model=SeedResponse)
 async def trigger_ml_seed(
     request: Request,
     _: dict = Depends(require_roles("admin")),
@@ -527,7 +538,7 @@ async def trigger_ml_seed(
     return {"task_id": result.id, "status": "queued"}
 
 
-@router.post("/seed/platform")
+@router.post("/seed/platform", response_model=SeedResponse)
 async def trigger_platform_seed(
     request: Request,
     _: dict = Depends(require_roles("admin")),
@@ -547,7 +558,7 @@ async def trigger_platform_seed(
     return {"task_id": result.id, "status": "queued"}
 
 
-@router.get("/readiness-status")
+@router.get("/readiness-status", response_model=ReadinessStatusResponse)
 async def readiness_status(request: Request) -> dict:
     """Read the latest platform readiness status from Redis DB 3."""
     redis3 = await _get_redis(request, 3)

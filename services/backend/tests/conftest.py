@@ -13,15 +13,27 @@ from httpx import ASGITransport, AsyncClient
 
 # ── Import all real DI factory functions ──────────────────────────────
 from src.api.deps import (
+    get_analytics_service,
     get_backtest_repo,
     get_fill_repo,
+    get_intelligence_service,
+    get_journal_service,
     get_margin_snapshot_repo,
+    get_ml_service,
     get_monte_carlo_repo,
     get_order_repo,
     get_paper_trading_repo,
     get_performance_report_repo,
+    get_alpha_read_service,
+    get_feature_store_service,
+    get_market_data_service,
+    get_reconciliation_service,
+    get_risk_service,
     get_risk_snapshot_repo,
+    get_trading_service,
     get_strategy_repo,
+    get_strategy_service,
+    get_system_service,
     get_trade_log_repo,
     get_user_repo,
     get_walk_forward_repo,
@@ -168,6 +180,59 @@ def client(
     # that returns the *same* mock instance (shared with the test).
     app.dependency_overrides[get_order_repo] = lambda: order_repo
     app.dependency_overrides[get_strategy_repo] = lambda: strategy_repo
+    # Strategy service override — backed by the same mock repos
+    from src.services.impl.strategy_service import StrategyServiceImpl
+    _strategy_svc = StrategyServiceImpl(
+        strategy_repo=strategy_repo,
+        trade_log_repo=trade_log_repo,
+    )
+    app.dependency_overrides[get_strategy_service] = lambda: _strategy_svc
+    # Intelligence service override — no Redis in tests, returns empty defaults
+    from src.services.impl.intelligence_service import IntelligenceServiceImpl
+    _intel_svc = IntelligenceServiceImpl()
+    app.dependency_overrides[get_intelligence_service] = lambda: _intel_svc
+    # ML service override — no Redis in tests, returns empty defaults
+    from src.services.impl.ml_service import MLServiceImpl
+    _ml_svc = MLServiceImpl(redis_reader=None)
+    app.dependency_overrides[get_ml_service] = lambda: _ml_svc
+    # Analytics service override
+    from src.services.impl.analytics_service import AnalyticsServiceImpl
+    _analytics_svc = AnalyticsServiceImpl(trade_log_repo=trade_log_repo)
+    app.dependency_overrides[get_analytics_service] = lambda: _analytics_svc
+    # System/dashboard service override
+    from src.services.impl.system_service import SystemServiceImpl
+    _system_svc = SystemServiceImpl(
+        strategy_repo=strategy_repo, order_repo=order_repo, fill_repo=fill_repo,
+    )
+    app.dependency_overrides[get_system_service] = lambda: _system_svc
+    # Journal service override — needs a mock pool (journal uses raw SQL)
+    from unittest.mock import AsyncMock, MagicMock
+    _mock_journal_pool = MagicMock()
+    _mock_journal_pool.fetch = AsyncMock(return_value=[])
+    _mock_journal_pool.fetchrow = AsyncMock(return_value=None)
+    _mock_journal_pool.execute = AsyncMock(return_value="DELETE 0")
+    from src.services.impl.journal_service import JournalServiceImpl
+    _journal_svc = JournalServiceImpl(db_pool=_mock_journal_pool)
+    app.dependency_overrides[get_journal_service] = lambda: _journal_svc
+    # Risk service override
+    from src.services.impl.risk_service import RiskServiceImpl
+    _risk_svc = RiskServiceImpl()
+    app.dependency_overrides[get_risk_service] = lambda: _risk_svc
+    # Trading service override
+    from src.services.impl.trading_service import TradingServiceImpl
+    _trading_svc = TradingServiceImpl(order_repo=order_repo, fill_repo=fill_repo)
+    app.dependency_overrides[get_trading_service] = lambda: _trading_svc
+    # MarketData service override — needs mock pool
+    from src.services.impl.market_data_service import MarketDataServiceImpl
+    _market_data_svc = MarketDataServiceImpl(db_pool=_mock_journal_pool)
+    app.dependency_overrides[get_market_data_service] = lambda: _market_data_svc
+    # Alpha Pyramid service overrides
+    from src.services.impl.alpha_read_service import AlphaReadServiceImpl
+    from src.services.impl.feature_store_service import FeatureStoreReadServiceImpl
+    from src.services.impl.reconciliation_service import ReconciliationReadServiceImpl
+    app.dependency_overrides[get_alpha_read_service] = lambda: AlphaReadServiceImpl()
+    app.dependency_overrides[get_feature_store_service] = lambda: FeatureStoreReadServiceImpl()
+    app.dependency_overrides[get_reconciliation_service] = lambda: ReconciliationReadServiceImpl()
     app.dependency_overrides[get_user_repo] = lambda: user_repo
     app.dependency_overrides[get_backtest_repo] = lambda: backtest_repo
     app.dependency_overrides[get_walk_forward_repo] = lambda: walk_forward_repo

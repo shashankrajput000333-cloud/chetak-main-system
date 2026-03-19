@@ -5,6 +5,7 @@ from .endpoints import (
     advanced_orders,
     algo_management,
     alpha_attribution,
+    alpha_pyramid,
     analytics,
     audit,
     auth,
@@ -63,6 +64,9 @@ api_router.include_router(intelligence.router, prefix="/intelligence", tags=["in
 api_router.include_router(autonomous.router, prefix="/autonomous", tags=["autonomous"])
 api_router.include_router(system_health.router, prefix="/system", tags=["system"])
 api_router.include_router(risk.admin_router, prefix="/admin", tags=["admin"])
+
+# --- Alpha Pyramid (ML alpha generation monitoring) ---
+api_router.include_router(alpha_pyramid.router, prefix="/alpha-pyramid", tags=["alpha-pyramid"])
 
 # --- SEBI Compliance: Algo Registry ---
 api_router.include_router(algo_management.router, prefix="/algos", tags=["algos"])

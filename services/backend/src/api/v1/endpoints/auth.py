@@ -21,6 +21,7 @@ from ....core.security import verify_password
 from ....core.session_revocation import revoke_session
 from ....repositories.base import UserRepository
 from ...deps import get_user_repo
+from ..schemas.auth import PinVerifyResponse, RegisterResponse, UserInfoResponse
 
 router = APIRouter()
 
@@ -176,7 +177,7 @@ async def logout(
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-@router.post("/register", status_code=status.HTTP_201_CREATED)
+@router.post("/register", status_code=status.HTTP_201_CREATED, response_model=RegisterResponse)
 async def register(
     req: RegisterRequest,
     request: Request,
@@ -207,12 +208,12 @@ async def register(
     return {"message": "User registered", "username": req.username}
 
 
-@router.get("/me")
+@router.get("/me", response_model=UserInfoResponse)
 async def get_current_user_info(user: dict = Depends(get_current_user)):
     return {"username": user.get("sub"), "role": user.get("role", "viewer")}
 
 
-@router.post("/pin-verify")
+@router.post("/pin-verify", response_model=PinVerifyResponse)
 async def pin_verify(
     _: None = Depends(pin_limiter),
     __: None = Depends(verify_trading_pin),

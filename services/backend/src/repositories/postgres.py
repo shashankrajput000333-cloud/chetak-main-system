@@ -17,6 +17,7 @@ import asyncpg
 from .base import (
     BacktestResultRecord,
     BacktestResultRepository,
+    BulkRepository,
     FillRecord,
     FillRepository,
     FundamentalDataRecord,
@@ -55,6 +56,7 @@ __all__ = [
     "PgRiskSnapshotRepository", "PgPerformanceReportRepository",
     "PgTradeLogRepository", "PgMarginSnapshotRepository", "PgFillRepository",
     "PgInstrumentRepository", "PgFundamentalDataRepository",
+    "PgBulkRepository",
 ]
 
 
@@ -1000,3 +1002,111 @@ class PgFundamentalDataRepository(FundamentalDataRepository):
             low_52w=float(r["low_52w"]) if r.get("low_52w") else None,
             updated_at=r.get("updated_at"),
         )
+
+
+# ---------------------------------------------------------------------------
+# Bulk Operations
+# ---------------------------------------------------------------------------
+
+
+# Allowlisted tables for bulk operations (prevents injection via table name).
+_BULK_ALLOWED_TABLES: frozenset[str] = frozenset({
+    "orders", "fills", "strategies", "instruments", "historical_ticks",
+    "ohlcv_1m", "ohlcv_5m", "ohlcv_15m", "ohlcv_1h", "ohlcv_daily",
+    "fundamental_data", "backtest_results", "trade_journal",
+    "risk_snapshots", "margin_snapshots", "performance_reports",
+})
+
+# Allowlisted columns per table (subset — extend as needed).
+_BULK_ALLOWED_COLUMNS: dict[str, frozenset[str]] = {
+    "orders": frozenset({
+        "order_id", "symbol", "side", "quantity", "price_paisa",
+        "order_type", "status", "user_id", "strategy_id",
+        "broker_order_id", "created_at",
+    }),
+    "fills": frozenset({
+        "fill_id", "order_id", "strategy_id", "symbol", "side",
+        "quantity", "price_paisa", "timestamp", "broker_fill_id",
+    }),
+    "instruments": frozenset({
+        "symbol", "exchange", "segment", "lot_size", "tick_size",
+        "circuit_limit_pct", "expiry_date", "strike_price",
+        "option_type", "sector", "isin", "is_active",
+    }),
+}
+
+
+class PgBulkRepository(BulkRepository):
+    """asyncpg-backed bulk operations using COPY protocol."""
+
+    def __init__(self, pool: asyncpg.Pool) -> None:
+        self._pool = pool
+
+    async def bulk_insert(
+        self,
+        table: str,
+        columns: list[str],
+        records: list[tuple[Any, ...]],
+    ) -> int:
+        """Insert rows via asyncpg copy_records_to_table (COPY protocol)."""
+        if not records:
+            return 0
+        self._validate(table, columns)
+        async with self._pool.acquire() as conn:
+            result = await conn.copy_records_to_table(
+                table,
+                columns=columns,
+                records=records,
+            )
+            # copy_records_to_table returns "COPY <N>"
+            return int(result.split()[-1]) if result else len(records)
+
+    async def bulk_upsert(
+        self,
+        table: str,
+        columns: list[str],
+        records: list[tuple[Any, ...]],
+        conflict_columns: list[str],
+    ) -> int:
+        """Upsert via INSERT ... ON CONFLICT DO UPDATE in batches."""
+        if not records:
+            return 0
+        self._validate(table, columns)
+        for c in conflict_columns:
+            if c not in (allowed := _BULK_ALLOWED_COLUMNS.get(table, frozenset())):
+                msg = f"Conflict column '{c}' not allowed for table '{table}' (allowed: {allowed})"
+                raise ValueError(msg)
+
+        update_cols = [c for c in columns if c not in conflict_columns]
+        placeholders = ", ".join(f"${i + 1}" for i in range(len(columns)))
+        conflict_str = ", ".join(conflict_columns)
+        update_str = ", ".join(f"{c} = EXCLUDED.{c}" for c in update_cols)
+        sql = (
+            f"INSERT INTO {table} ({', '.join(columns)}) "  # noqa: S608
+            f"VALUES ({placeholders}) "
+            f"ON CONFLICT ({conflict_str}) DO UPDATE SET {update_str}"
+        )
+
+        count = 0
+        batch_size = 500
+        async with self._pool.acquire() as conn:
+            async with conn.transaction():
+                for i in range(0, len(records), batch_size):
+                    batch = records[i : i + batch_size]
+                    for rec in batch:
+                        await conn.execute(sql, *rec)
+                        count += 1
+        return count
+
+    @staticmethod
+    def _validate(table: str, columns: list[str]) -> None:
+        """Guard against SQL injection in table/column names."""
+        if table not in _BULK_ALLOWED_TABLES:
+            msg = f"Table '{table}' not in bulk allowlist"
+            raise ValueError(msg)
+        allowed = _BULK_ALLOWED_COLUMNS.get(table)
+        if allowed:
+            for c in columns:
+                if c not in allowed:
+                    msg = f"Column '{c}' not allowed for table '{table}'"
+                    raise ValueError(msg)

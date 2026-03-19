@@ -37,6 +37,7 @@ from .core.middleware import (
     ServiceAuthMiddleware,
 )
 from .core.redis_client import RedisManager
+from .core.redis_keys import K
 from .core.tracing import TracingMiddleware, configure_tracing, shutdown_tracing
 from .notifications.in_app_notifier import in_app_notifier
 from .oms import metrics as _oms_metrics  # noqa: F401 - register Prometheus collectors
@@ -518,7 +519,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
             while True:
                 try:
                     await oms_redis.setex(
-                        "oms:heartbeat", 8, str(int(time.time() * 1000)),
+                        K.OMS.HEARTBEAT, 8, str(int(time.time() * 1000)),
                     )
                 except Exception:
                     logger.warning("OMS heartbeat write failed", exc_info=True)
@@ -545,7 +546,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
             # Redis channel: re-publish to orders:fill for engine fill processing
             async def _outbox_redis_handler(payload: str) -> None:
                 assert oms_redis is not None
-                await oms_redis.publish("orders:fill", payload.encode())
+                await oms_redis.publish(K.OMS.ORDERS_FILL_CHANNEL, payload.encode())
 
             outbox_publisher.register_channel("redis", _outbox_redis_handler)
 
@@ -616,7 +617,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
             order_subscriber = StreamOrderSubscriber(oms_redis, stream_key="orders:stream")
             logger.info("Order subscriber: Redis Streams (at-least-once)")
         else:
-            order_subscriber = RedisOrderSubscriber(oms_redis, channel="orders:new")
+            order_subscriber = RedisOrderSubscriber(oms_redis, channel=K.OMS.ORDERS_NEW_CHANNEL)
             logger.info("Order subscriber: Redis pub/sub (default)")
 
         async def _order_callback(order_request) -> None:
@@ -630,7 +631,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
                     "status": ack.status,
                     "reason": ack.reason or "",
                 })
-                await oms_redis.publish("orders:ack", ack_payload)
+                await oms_redis.publish(K.OMS.ORDERS_ACK_CHANNEL, ack_payload)
             except Exception:
                 logger.warning("Failed to publish order ack for %s", ack.order_id)
 
@@ -649,7 +650,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
                     return
                 r = await rm.get(2)
                 pubsub = r.pubsub()
-                await pubsub.subscribe("identity:token_refreshed")
+                await pubsub.subscribe(K.Session.TOKEN_REFRESHED_CHANNEL)
                 logger.info("Subscribed to identity:token_refreshed channel")
                 try:
                     while True:
@@ -694,7 +695,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
                 except asyncio.CancelledError:
                     pass
                 finally:
-                    await pubsub.unsubscribe("identity:token_refreshed")
+                    await pubsub.unsubscribe(K.Session.TOKEN_REFRESHED_CHANNEL)
                     await pubsub.aclose()
 
             token_listener_task = asyncio.create_task(
@@ -759,7 +760,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         async def _relay_fills_to_positions() -> None:
             assert oms_redis is not None
             pubsub = oms_redis.pubsub()
-            await pubsub.subscribe("orders:fill")
+            await pubsub.subscribe(K.OMS.ORDERS_FILL_CHANNEL)
             logger.info("Fill relay: subscribed to orders:fill for position broadcast")
             try:
                 while True:
@@ -790,12 +791,54 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
             except asyncio.CancelledError:
                 pass
             finally:
-                await pubsub.unsubscribe("orders:fill")
+                await pubsub.unsubscribe(K.OMS.ORDERS_FILL_CHANNEL)
                 await pubsub.aclose()
                 logger.info("Fill relay stopped")
 
         fill_relay_task = asyncio.create_task(
             _relay_fills_to_positions(), name="fill-relay-to-positions",
+        )
+
+    # 10b. Decisions feed → WebSocket: relay signal/regime events to frontend
+    decisions_relay_task: asyncio.Task[None] | None = None
+    if redis is not None:
+        async def _relay_decisions_to_ws() -> None:
+            assert redis is not None
+            engine_redis = await redis.get(2, decode_responses=False)
+            pubsub = engine_redis.pubsub()
+            await pubsub.subscribe("decisions:feed")
+            logger.info("Decisions relay: subscribed to decisions:feed (Redis DB 2)")
+            _last_broadcast = 0.0
+            _MIN_INTERVAL = 0.2  # 5 events/sec rate limit
+            try:
+                while True:
+                    msg = await pubsub.get_message(
+                        ignore_subscribe_messages=True, timeout=1.0,
+                    )
+                    if msg is None:
+                        await asyncio.sleep(0.1)
+                        continue
+                    data_raw = msg.get("data")
+                    if not isinstance(data_raw, (str, bytes)):
+                        continue
+                    now = time.monotonic()
+                    if now - _last_broadcast < _MIN_INTERVAL:
+                        continue
+                    _last_broadcast = now
+                    try:
+                        event = json.loads(data_raw)
+                    except (json.JSONDecodeError, TypeError):
+                        continue
+                    await in_app_notifier.broadcast_channel("decisions", event)
+            except asyncio.CancelledError:
+                pass
+            finally:
+                await pubsub.unsubscribe("decisions:feed")
+                await pubsub.aclose()
+                logger.info("Decisions relay stopped")
+
+        decisions_relay_task = asyncio.create_task(
+            _relay_decisions_to_ws(), name="decisions-relay",
         )
 
     # 11. Arena HTTP client for paper trading proxy (forge → arena:8003)
@@ -877,6 +920,10 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         fill_relay_task.cancel()
         with suppress(asyncio.CancelledError):
             await fill_relay_task
+    if decisions_relay_task is not None:
+        decisions_relay_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await decisions_relay_task
 
     # 5. Disconnect all WebSocket clients
     await in_app_notifier.disconnect_all()
@@ -905,19 +952,25 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     logger.info("Backend API stopped")
 
 
+# Disable OpenAPI docs in production (OWASP FASTAPI-OPENAPI-001)
+_is_dev = os.environ.get("ENVIRONMENT", "development").lower() in ("development", "dev", "local", "test")
 app = FastAPI(
     title="Chetak Trading Platform",
     version="2.0.0",
     lifespan=lifespan,
-    docs_url="/api/docs",
-    redoc_url="/api/redoc",
+    docs_url="/api/docs" if _is_dev else None,
+    redoc_url="/api/redoc" if _is_dev else None,
+    openapi_url="/api/openapi.json" if _is_dev else None,
 )
 app.mount("/metrics", make_asgi_app())
 
-# CORS
+# CORS — origins configurable via BACKEND_CORS_ORIGINS env var (comma-separated)
+_cors_raw = os.environ.get("BACKEND_CORS_ORIGINS", "http://localhost:3000,http://localhost:5173")
+_cors_origins = [o.strip() for o in _cors_raw.split(",") if o.strip()]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000", "http://localhost:5173"],
+    allow_origins=_cors_origins,
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
     allow_headers=["Authorization", "Content-Type", "X-Trading-PIN", "X-CSRF-Token", "traceparent", "X-Request-ID"],
@@ -960,6 +1013,12 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
             "path": request.url.path,
         },
     )
+
+
+# Register domain-specific exception handlers (ChetakError hierarchy)
+from .core.error_handling import register_exception_handlers
+
+register_exception_handlers(app)
 
 
 @app.exception_handler(Exception)
@@ -1026,7 +1085,14 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
             await websocket.close(code=1008)
             return
 
-        payload = auth_module.verify_token(str(init_message["token"]))
+        try:
+            payload = auth_module.verify_token(str(init_message["token"]))
+        except Exception:
+            await websocket.send_json(
+                ws_envelope("error", {"message": "invalid_or_expired_token"}, request_id=init_request_id),
+            )
+            await websocket.close(code=1008)
+            return
         authed_username = str(payload.get("sub", ""))
         protocol_version = str(init_message.get("protocol_version", "1.1"))
         try:

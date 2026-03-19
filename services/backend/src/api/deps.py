@@ -1,8 +1,12 @@
-"""FastAPI dependency injection for repository instances.
+"""FastAPI dependency injection for repository and service instances.
 
-Endpoints use ``Depends(get_order_repo)`` etc. to obtain repository
-objects backed by the application's asyncpg pool.  When the pool is
-unavailable (tests, degraded mode) the dependencies raise HTTP 503.
+Endpoints use ``Depends(get_strategy_service)`` etc. to obtain service
+objects with all dependencies pre-wired.  When the pool is unavailable
+(tests, degraded mode) the dependencies raise HTTP 503.
+
+Architecture:
+    Endpoint → Depends(get_*_service) → ServiceImpl(repos, redis_adapter)
+    Endpoint → Depends(get_*_repo) → PgRepository(pool)   [legacy, OMS internals]
 """
 from __future__ import annotations
 
@@ -10,6 +14,7 @@ from fastapi import HTTPException, Request, status
 
 from ..repositories.base import (
     BacktestResultRepository,
+    BulkRepository,
     FillRepository,
     MarginSnapshotRepository,
     MonteCarloResultRepository,
@@ -21,6 +26,22 @@ from ..repositories.base import (
     TradeLogRepository,
     UserRepository,
     WalkForwardResultRepository,
+)
+from ..services.base import (
+    AlphaReadService,
+    AnalyticsService,
+    BacktestService,
+    FeatureStoreReadService,
+    InstrumentService,
+    IntelligenceService,
+    JournalService,
+    MarketDataService,
+    MLService,
+    ReconciliationReadService,
+    RiskService,
+    StrategyService,
+    SystemService,
+    TradingService,
 )
 
 _SERVICE_UNAVAILABLE = HTTPException(
@@ -37,6 +58,15 @@ def _pool(request: Request):
     if pool_db is None or pool_db._pool is None:
         raise _SERVICE_UNAVAILABLE
     return pool_db.pool
+
+
+def _redis_adapters(request: Request):
+    """Create RedisReader/RedisWriter adapters from app.state.redis_manager."""
+    from ..services.impl.redis_adapter import RedisReaderAdapter, RedisWriterAdapter
+    rm = getattr(request.app.state, "redis_manager", None)
+    if rm is None:
+        return None, None
+    return RedisReaderAdapter(rm), RedisWriterAdapter(rm)
 
 
 # ── Repository factories (one per domain) ────────────────────────────
@@ -101,6 +131,11 @@ def get_fill_repo(request: Request) -> FillRepository:
     return PgFillRepository(_pool(request))
 
 
+def get_bulk_repo(request: Request) -> BulkRepository:
+    from ..repositories.postgres import PgBulkRepository
+    return PgBulkRepository(_pool(request))
+
+
 def get_db_pool(request: Request):
     """Return the raw asyncpg pool for direct queries (e.g. journal)."""
     return _pool(request)
@@ -120,3 +155,139 @@ def get_db_engine(request: Request):
     if engine is None:
         raise _SERVICE_UNAVAILABLE
     return engine
+
+
+# ── Service factories (Tier 2 — service DI) ─────────────────────────
+
+
+def get_strategy_service(request: Request) -> StrategyService:
+    from ..repositories.postgres import PgStrategyRepository, PgTradeLogRepository
+    from ..services.impl.strategy_service import StrategyServiceImpl
+
+    pool = _pool(request)
+    reader, writer = _redis_adapters(request)
+    return StrategyServiceImpl(
+        strategy_repo=PgStrategyRepository(pool),
+        trade_log_repo=PgTradeLogRepository(pool),
+        redis_reader=reader,
+        redis_writer=writer,
+    )
+
+
+def get_trading_service(request: Request) -> TradingService:
+    from ..repositories.postgres import PgFillRepository, PgOrderRepository
+    from ..services.impl.trading_service import TradingServiceImpl
+
+    pool = _pool(request)
+    reader, _ = _redis_adapters(request)
+    gateway = getattr(request.app.state, "oms_gateway", None)
+    return TradingServiceImpl(
+        order_repo=PgOrderRepository(pool),
+        fill_repo=PgFillRepository(pool),
+        oms_gateway=gateway,
+        redis_reader=reader,
+    )
+
+
+def get_risk_service(request: Request) -> RiskService:
+    from ..services.impl.risk_service import RiskServiceImpl
+
+    reader, _ = _redis_adapters(request)
+    gateway = getattr(request.app.state, "oms_gateway", None)
+    return RiskServiceImpl(oms_gateway=gateway, redis_reader=reader)
+
+
+def get_analytics_service(request: Request) -> AnalyticsService:
+    from ..repositories.postgres import PgTradeLogRepository
+    from ..services.impl.analytics_service import AnalyticsServiceImpl
+
+    pool = _pool(request)
+    reader, _ = _redis_adapters(request)
+    return AnalyticsServiceImpl(
+        trade_log_repo=PgTradeLogRepository(pool),
+        redis_reader=reader,
+    )
+
+
+def get_market_data_service(request: Request) -> MarketDataService:
+    from ..services.impl.market_data_service import MarketDataServiceImpl
+
+    pool = _pool(request)
+    reader, _ = _redis_adapters(request)
+    return MarketDataServiceImpl(db_pool=pool, redis_reader=reader)
+
+
+def get_instrument_service(request: Request) -> InstrumentService:
+    from ..services.impl.instrument_service import InstrumentServiceImpl
+
+    return InstrumentServiceImpl(db_pool=_pool(request))
+
+
+def get_journal_service(request: Request) -> JournalService:
+    from ..services.impl.journal_service import JournalServiceImpl
+
+    return JournalServiceImpl(db_pool=_pool(request))
+
+
+def get_ml_service(request: Request) -> MLService:
+    from ..services.impl.ml_service import MLServiceImpl
+
+    reader, _ = _redis_adapters(request)
+    return MLServiceImpl(redis_reader=reader)
+
+
+def get_intelligence_service(request: Request) -> IntelligenceService:
+    from ..services.impl.intelligence_service import IntelligenceServiceImpl
+
+    reader, writer = _redis_adapters(request)
+    return IntelligenceServiceImpl(redis_reader=reader, redis_writer=writer)
+
+
+def get_system_service(request: Request) -> SystemService:
+    from ..repositories.postgres import PgFillRepository, PgOrderRepository, PgStrategyRepository
+    from ..services.impl.system_service import SystemServiceImpl
+
+    pool = _pool(request)
+    reader, _ = _redis_adapters(request)
+    gateway = getattr(request.app.state, "oms_gateway", None)
+    return SystemServiceImpl(
+        db_pool=pool,
+        redis_reader=reader,
+        oms_gateway=gateway,
+        strategy_repo=PgStrategyRepository(pool),
+        order_repo=PgOrderRepository(pool),
+        fill_repo=PgFillRepository(pool),
+    )
+
+
+def get_backtest_service(request: Request) -> BacktestService:
+    from ..services.impl.backtest_service import BacktestServiceImpl
+
+    return BacktestServiceImpl()
+
+
+# ── Alpha Pyramid service factories ──────────────────────────────
+
+
+def get_alpha_read_service(request: Request) -> AlphaReadService:
+    from ..services.impl.alpha_read_service import AlphaReadServiceImpl
+
+    pool = _pool(request)
+    reader, _ = _redis_adapters(request)
+    return AlphaReadServiceImpl(db_pool=pool, redis_reader=reader)
+
+
+def get_feature_store_service(request: Request) -> FeatureStoreReadService:
+    from ..services.impl.feature_store_service import FeatureStoreReadServiceImpl
+
+    pool = _pool(request)
+    reader, _ = _redis_adapters(request)
+    return FeatureStoreReadServiceImpl(db_pool=pool, redis_reader=reader)
+
+
+def get_reconciliation_service(request: Request) -> ReconciliationReadService:
+    from ..services.impl.reconciliation_service import ReconciliationReadServiceImpl
+
+    pool = _pool(request)
+    reader, _ = _redis_adapters(request)
+    return ReconciliationReadServiceImpl(db_pool=pool, redis_reader=reader)

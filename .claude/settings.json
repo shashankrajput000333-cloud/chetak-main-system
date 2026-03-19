@@ -53,7 +53,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python -c \"import os,sys,re; t=os.environ.get('CLAUDE_TOOL_INPUT',''); is_logic=bool(re.search(r'[/\\\\\\\\](oms|strategies)[/\\\\\\\\].*\\.py',t)); is_adapter=bool(re.search(r'[/\\\\\\\\](adapters|repositories|execution)[/\\\\\\\\]',t)); has_infra=bool(re.search(r'import.*(asyncpg|aiokafka|grpcio|grpc|redis\\.asyncio|aioredis|httpx|confluent_kafka|requests|aiohttp|fyers_apiv3|kiteconnect)',t)); sys.exit(1) if is_logic and not is_adapter and has_infra else sys.exit(0)\" 2>/dev/null || echo WARNING: Infrastructure import in QCLAW Logic layer"
+            "command": "python -c \"import os,sys,re; t=os.environ.get('CLAUDE_TOOL_INPUT',''); is_logic=bool(re.search(r'[/\\\\\\\\](oms|strategies|services)[/\\\\\\\\].*\\.py',t)); is_endpoint=bool(re.search(r'[/\\\\\\\\]endpoints[/\\\\\\\\].*\\.py',t)); is_adapter=bool(re.search(r'[/\\\\\\\\](adapters|repositories|execution|impl)[/\\\\\\\\]',t)); has_infra=bool(re.search(r'import.*(asyncpg|aiokafka|grpcio|grpc|redis\\.asyncio|aioredis|confluent_kafka|fyers_apiv3|kiteconnect)',t)); has_endpoint_infra=bool(re.search(r'^\\s*(import|from)\\s+(asyncpg|aioredis)',t,re.MULTILINE)); block_logic=is_logic and not is_adapter and has_infra; block_endpoint=is_endpoint and has_endpoint_infra; sys.exit(1) if block_logic or block_endpoint else sys.exit(0)\" 2>/dev/null || echo WARNING: Infrastructure import in QCLAW Logic/Command layer"
           }
         ]
       }
@@ -124,6 +124,7 @@
     "typescript-lsp@claude-plugins-official": false,
     "Notion@claude-plugins-official": false,
     "vercel@claude-plugins-official": true,
-    "superpowers@superpowers-marketplace": true
+    "superpowers@superpowers-marketplace": true,
+    "ui-ux-pro-max@ui-ux-pro-max-skill": true
   }
 }

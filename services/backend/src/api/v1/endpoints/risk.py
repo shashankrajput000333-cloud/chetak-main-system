@@ -3,13 +3,14 @@ from __future__ import annotations
 
 from decimal import Decimal
 
-import orjson
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel
 
 from ....core.auth import require_roles, verify_trading_pin
 from ....core.rate_limit import rate_limiter
-from ....risk.portfolio_risk import PortfolioPosition, PortfolioRiskEngine
+from ....risk.portfolio_risk import PortfolioPosition
+from ....services.base import RiskService
+from ...deps import get_risk_service
 
 router = APIRouter()
 risk_limiter = rate_limiter.dependency("risk_query", max_requests=20, window_seconds=60)
@@ -106,81 +107,80 @@ def _load_positions_from_oms(request: Request) -> list[PortfolioPosition]:
 
 @router.get("/var", response_model=VaRResponse)
 async def get_var(
-    request: Request,
     lookback_days: int = 252,
     _: dict = Depends(require_roles("admin", "trader")),
     __: None = Depends(risk_limiter),
+    svc: RiskService = Depends(get_risk_service),
 ):
     """Compute Value-at-Risk for the current portfolio."""
-    engine = PortfolioRiskEngine()
-    engine.update_positions(_load_positions_from_oms(request))
-    result = engine.compute_var(lookback_days=lookback_days)
+    result = await svc.compute_var(lookback_days=lookback_days)
     return VaRResponse(
-        var_95=result.var_95_1d, var_99=result.var_99_1d,
-        cvar_95=result.expected_shortfall_95, cvar_99=result.expected_shortfall_95,
-        portfolio_value=engine.portfolio_value, method=result.method,
+        var_95=result.get("var_95", 0.0),
+        var_99=result.get("var_99", 0.0),
+        portfolio_value=result.get("portfolio_value", 0.0),
+        method=result.get("method", "historical"),
     )
 
 
 @router.post("/stress-test", response_model=StressTestResponse)
 async def run_stress_test(
-    request: Request,
     req: StressTestRequest,
     _: dict = Depends(require_roles("admin", "trader")),
     __: None = Depends(risk_limiter),
+    svc: RiskService = Depends(get_risk_service),
 ):
     """Run stress test scenarios against the portfolio."""
-    engine = PortfolioRiskEngine()
-    engine.update_positions(_load_positions_from_oms(request))
-    raw_results = engine.run_stress_tests()
-    results = [
-        StressTestResult(
-            scenario_name=r.scenario_name,
-            impact=r.portfolio_pnl, impact_pct=r.portfolio_pnl_pct,
-            stressed_value=engine.portfolio_value + r.portfolio_pnl,
-        )
-        for r in raw_results
-    ]
-    return StressTestResponse(results=results, portfolio_value=engine.portfolio_value)
+    scenarios = [s.model_dump() for s in (req.scenarios or [])]
+    result = await svc.run_stress_test(scenarios)
+    return StressTestResponse(
+        results=[
+            StressTestResult(
+                scenario_name=s.get("name", ""),
+                impact=s.get("pnl_change", 0.0),
+                impact_pct=s.get("impact", 0.0),
+            )
+            for s in result.get("scenarios", [])
+        ],
+        portfolio_value=0.0,
+    )
 
 
 @router.get("/concentration", response_model=ConcentrationResponse)
 async def get_concentration(
-    request: Request,
     _: dict = Depends(require_roles("admin", "trader")),
     __: None = Depends(risk_limiter),
+    svc: RiskService = Depends(get_risk_service),
 ):
     """Check portfolio concentration (HHI index)."""
-    engine = PortfolioRiskEngine()
-    engine.update_positions(_load_positions_from_oms(request))
-    report = engine.check_concentration()
-    entries = [
-        ConcentrationEntry(symbol=sym, weight_pct=wt)
-        for sym, wt in report.top_positions
-    ]
+    result = await svc.get_concentration()
     return ConcentrationResponse(
-        hhi=report.hhi_index,
-        is_concentrated=report.max_single_position_pct > engine._max_single_pct,
-        entries=entries,
+        hhi=result.get("hhi", 0.0),
+        is_concentrated=result.get("hhi", 0.0) > 0.25,
+        entries=[
+            ConcentrationEntry(symbol=e.get("symbol", ""), weight_pct=e.get("weight", 0.0))
+            for e in result.get("top_positions", [])
+        ],
     )
 
 
 @router.get("/correlations", response_model=CorrelationResponse)
 async def get_correlations(
-    request: Request,
     _: dict = Depends(require_roles("admin", "trader")),
     __: None = Depends(risk_limiter),
+    svc: RiskService = Depends(get_risk_service),
 ):
     """Compute pairwise correlations for portfolio symbols."""
-    engine = PortfolioRiskEngine()
-    engine.update_positions(_load_positions_from_oms(request))
-    result = engine.compute_correlations()
-    pairs = [
-        CorrelationPair(symbol_a=p.symbol_a, symbol_b=p.symbol_b, correlation=p.correlation)
-        for p in getattr(result, "pairs", [])
-    ]
+    result = await svc.get_correlations()
     return CorrelationResponse(
-        pairs=pairs, high_correlation_count=getattr(result, "high_correlation_count", 0),
+        pairs=[
+            CorrelationPair(
+                symbol_a=p.get("symbol_a", ""),
+                symbol_b=p.get("symbol_b", ""),
+                correlation=p.get("correlation", 0.0),
+            )
+            for p in result.get("pairs", [])
+        ],
+        high_correlation_count=len([p for p in result.get("pairs", []) if abs(p.get("correlation", 0)) > 0.8]),
     )
 
 
@@ -199,29 +199,18 @@ class RegimeResponse(BaseModel):
 
 @router.get("/regime", response_model=RegimeResponse)
 async def get_regime(
-    request: Request,
     _: dict = Depends(require_roles("admin", "trader")),
     __: None = Depends(risk_limiter),
+    svc: RiskService = Depends(get_risk_service),
 ):
     """Get current market regime from brain engine via Redis DB 2."""
-    rm = getattr(request.app.state, "redis_manager", None)
-    if rm is None:
-        return RegimeResponse()
-    try:
-        redis = await rm.get(2, decode_responses=False)
-        raw = await redis.get("engine:regime")
-        if raw:
-            data = orjson.loads(raw)
-            return RegimeResponse(
-                regime=data.get("regime", "unknown"),
-                confidence=round(float(data.get("confidence", 0.0)), 3),
-                hurst=round(float(data.get("hurst", 0.5)), 3),
-                volatility_regime=data.get("volatility_regime", "normal"),
-                updated_at=str(data.get("updated_at", "")),
-            )
-    except Exception:
-        pass
-    return RegimeResponse()
+    info = await svc.get_regime()
+    return RegimeResponse(
+        regime=info.regime,
+        confidence=info.confidence,
+        hurst=info.hurst,
+        updated_at=info.updated_at,
+    )
 
 
 class OTRResponse(BaseModel):
@@ -234,32 +223,18 @@ class OTRResponse(BaseModel):
 
 @router.get("/otr", response_model=OTRResponse)
 async def get_otr(
-    request: Request,
     _: dict = Depends(require_roles("admin", "trader")),
     __: None = Depends(risk_limiter),
+    svc: RiskService = Depends(get_risk_service),
 ):
     """Get Order-to-Trade Ratio from sentinel worker via Redis."""
-    rm = getattr(request.app.state, "redis_manager", None)
-    if rm is None:
-        return OTRResponse()
-    try:
-        redis = await rm.get(2, decode_responses=False)
-        raw = await redis.get("sentinel:otr")
-        if raw:
-            data = orjson.loads(raw)
-            otr = float(data.get("otr", 0.0))
-            threshold = float(data.get("threshold", 50.0))
-            status = "critical" if otr >= threshold else ("warning" if otr >= threshold * 0.8 else "ok")
-            return OTRResponse(
-                current_otr=round(otr, 2),
-                threshold=threshold,
-                status=status,
-                orders_sent=int(data.get("orders_sent", 0)),
-                orders_filled=int(data.get("orders_filled", 0)),
-            )
-    except Exception:
-        pass
-    return OTRResponse()
+    otr = await svc.get_otr()
+    return OTRResponse(
+        current_otr=otr.ratio,
+        status=otr.status,
+        orders_sent=otr.orders,
+        orders_filled=otr.trades,
+    )
 
 
 # ---------------------------------------------------------------------------
