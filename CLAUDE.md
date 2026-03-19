@@ -322,7 +322,7 @@ When using ANY library API not verified in this session: check `node_modules/<pk
 - **gRPC codegen**: Use `grpcio-tools>=1.68.0,<1.69`. Codegen deps in `scripts/requirements-codegen.txt`, NOT runtime requirements.
 - **Service file counts drift**: Service READMEs have file counts that silently become stale. Always verify with `Glob`.
 
-## Test Count Baseline (2026-03-16)
+## Test Count Baseline (2026-03-20)
 
 | Suite | Expected | Command |
 |-------|----------|---------|
@@ -344,7 +344,7 @@ When using ANY library API not verified in this session: check `node_modules/<pk
 | Frontend (visor) | 673 | `cd services/frontend && npm test` |
 | Contract Tests | 95 | `pytest tests/contract/ -v` |
 | Monitor (hawkeye) | 46 | `cd services/monitor && pytest tests/ -v` |
-| **Total** | **~3,200** | |
+| **Total** | **~3,400** | |
 
 > **Note**: Worker has 1 pre-existing failure (`test_model_registry.py::TestLinearTrainer` — scikit-learn version compat, `multi_class` param removed). 17 tests skip without ML libs (tsfresh, xgboost, etc.). Analytics-common has 6 skips without pypfopt/QuantLib.
 
