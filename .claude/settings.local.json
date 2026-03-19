@@ -163,7 +163,9 @@
       "Bash(grep -c \"Depends\\(get_.*_repo\\)\" services/backend/src/api/v1/endpoints/*.py)",
       "Bash(__NEW_LINE_dd94ca87af2c4117__ ls:*)",
       "Bash(for file:*)",
-      "Bash(\"C:/Users/shash/Documents/Algo/shashank-active-algo-24feb/shashank-algo-3-cursor/chetak-main-system/services/backend/tests/test_service_impls.py\":*)"
+      "Bash(\"C:/Users/shash/Documents/Algo/shashank-active-algo-24feb/shashank-algo-3-cursor/chetak-main-system/services/backend/tests/test_service_impls.py\":*)",
+      "Bash(mkdir -p \"C:/Users/shash/Documents/Algo/shashank-active-algo-24feb/shashank-algo-3-cursor/chetak-main-system/.claude/skills/enterprise-api-pattern\")",
+      "Bash(mkdir -p \"C:/Users/shash/Documents/Algo/shashank-active-algo-24feb/shashank-algo-3-cursor/chetak-main-system/.claude/skills/service-layer-pattern\")"
     ]
   },
   "enableAllProjectMcpServers": true,
