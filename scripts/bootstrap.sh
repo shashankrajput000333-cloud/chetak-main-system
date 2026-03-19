@@ -36,7 +36,9 @@ step()  { echo -e "\n${BOLD}── Step $1: $2${NC}"; }
 # ── Argument parsing ─────────────────────────────────────────────
 PASSWORD=""
 SKIP_MARKET_DATA=false
+REAL_DATA=false
 DAYS=30
+HIST_DAYS=730
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -46,6 +48,10 @@ while [[ $# -gt 0 ]]; do
       SKIP_MARKET_DATA=true; shift ;;
     --days)
       DAYS="$2"; shift 2 ;;
+    --real-data)
+      REAL_DATA=true; shift ;;
+    --hist-days)
+      HIST_DAYS="$2"; shift 2 ;;
     -h|--help)
       echo "Usage: bash scripts/bootstrap.sh [OPTIONS]"
       echo ""
@@ -55,7 +61,9 @@ while [[ $# -gt 0 ]]; do
       echo "Options:"
       echo "  --password <pw>      Admin password (or set CHETAK_ADMIN_PASSWORD env var)"
       echo "  --skip-market-data   Skip synthetic OHLCV data generation"
-      echo "  --days N             Trading days of market data to generate (default: 30)"
+      echo "  --real-data          Download real OHLCV data from Yahoo Finance"
+      echo "  --hist-days N        Days of real historical data to download (default: 730)"
+      echo "  --days N             Trading days of synthetic market data to generate (default: 30)"
       echo "  -h, --help           Show this help"
       exit 0
       ;;
@@ -145,61 +153,61 @@ step 3 "Seeding strategies (19 types)"
 psql_batch "
 INSERT INTO strategies (strategy_id, strategy_type, name, parameters, is_active) VALUES
   ('ema-crossover-1',       'ema_crossover',      'EMA Crossover',
-    '{\"symbols\":[\"NSE:RELIANCE\",\"NSE:HDFCBANK\"],\"fast\":9,\"slow\":21,\"risk_budget\":50000,\"max_position_size\":5}',
+    '{\"symbols\":[\"NSE:RELIANCE\",\"NSE:HDFCBANK\"],\"fast\":9,\"slow\":21,\"risk_budget\":5000,\"max_position_size\":5}',
     TRUE),
   ('momentum-intraday-1',   'momentum_intraday',  'Momentum Intraday',
-    '{\"symbols\":[\"NSE:NIFTY50\",\"NSE:NIFTYBANK\"],\"lookback\":20,\"risk_budget\":50000,\"max_position_size\":5}',
+    '{\"symbols\":[\"NSE:NIFTY50\",\"NSE:NIFTYBANK\"],\"lookback\":20,\"risk_budget\":5000,\"max_position_size\":5}',
     TRUE),
   ('mean-reversion-1',      'mean_reversion',     'Mean Reversion',
-    '{\"symbols\":[\"NSE:TCS\",\"NSE:INFY\"],\"window\":20,\"z_threshold\":2.0,\"risk_budget\":50000,\"max_position_size\":5}',
+    '{\"symbols\":[\"NSE:TCS\",\"NSE:INFY\"],\"window\":20,\"z_threshold\":2.0,\"risk_budget\":5000,\"max_position_size\":5}',
     TRUE),
   ('ml-signal-1',           'ml_signal',          'ML Signal',
-    '{\"symbols\":[\"NSE:RELIANCE\"],\"model_name\":\"default\",\"risk_budget\":50000,\"max_position_size\":5}',
+    '{\"symbols\":[\"NSE:RELIANCE\"],\"model_name\":\"default\",\"risk_budget\":5000,\"max_position_size\":5}',
     FALSE),
   ('vwap-reversion-1',      'vwap_reversion',     'VWAP Reversion',
-    '{\"symbols\":[\"NSE:SBIN\",\"NSE:ICICIBANK\"],\"deviation_pct\":1.5,\"risk_budget\":50000,\"max_position_size\":5}',
+    '{\"symbols\":[\"NSE:SBIN\",\"NSE:ICICIBANK\"],\"deviation_pct\":1.5,\"risk_budget\":5000,\"max_position_size\":5}',
     TRUE),
   ('macd-momentum-1',       'macd_momentum',      'MACD Momentum',
-    '{\"symbols\":[\"NSE:HDFCBANK\",\"NSE:TCS\"],\"fast\":12,\"slow\":26,\"signal\":9,\"risk_budget\":50000,\"max_position_size\":5}',
+    '{\"symbols\":[\"NSE:HDFCBANK\",\"NSE:TCS\"],\"fast\":12,\"slow\":26,\"signal\":9,\"risk_budget\":5000,\"max_position_size\":5}',
     TRUE),
   ('supertrend-follow-1',   'supertrend_follow',  'Supertrend Follow',
-    '{\"symbols\":[\"NSE:NIFTY50\"],\"period\":10,\"multiplier\":3.0,\"risk_budget\":50000,\"max_position_size\":5}',
+    '{\"symbols\":[\"NSE:NIFTY50\"],\"period\":10,\"multiplier\":3.0,\"risk_budget\":5000,\"max_position_size\":5}',
     TRUE),
   ('stochastic-scalper-1',  'stochastic_scalper', 'Stochastic Scalper',
-    '{\"symbols\":[\"NSE:NIFTYBANK\"],\"k_period\":14,\"d_period\":3,\"risk_budget\":50000,\"max_position_size\":5}',
+    '{\"symbols\":[\"NSE:NIFTYBANK\"],\"k_period\":14,\"d_period\":3,\"risk_budget\":5000,\"max_position_size\":5}',
     TRUE),
   ('bollinger-breakout-1',  'bollinger_breakout', 'Bollinger Breakout',
-    '{\"symbols\":[\"NSE:RELIANCE\",\"NSE:TCS\"],\"period\":20,\"std_dev\":2.0,\"risk_budget\":50000,\"max_position_size\":5}',
+    '{\"symbols\":[\"NSE:RELIANCE\",\"NSE:TCS\"],\"period\":20,\"std_dev\":2.0,\"risk_budget\":5000,\"max_position_size\":5}',
     TRUE),
   ('rsi-adx-trend-1',      'rsi_adx_trend',      'RSI ADX Trend',
-    '{\"symbols\":[\"NSE:HDFCBANK\",\"NSE:INFY\"],\"rsi_period\":14,\"adx_period\":14,\"risk_budget\":50000,\"max_position_size\":5}',
+    '{\"symbols\":[\"NSE:HDFCBANK\",\"NSE:INFY\"],\"rsi_period\":14,\"adx_period\":14,\"risk_budget\":5000,\"max_position_size\":5}',
     TRUE),
   ('vwap-momentum-1',      'vwap_momentum',       'VWAP Momentum',
-    '{\"symbols\":[\"NSE:SBIN\",\"NSE:RELIANCE\"],\"risk_budget\":50000,\"max_position_size\":5}',
+    '{\"symbols\":[\"NSE:SBIN\",\"NSE:RELIANCE\"],\"risk_budget\":5000,\"max_position_size\":5}',
     TRUE),
   ('orb-1',                 'opening_range_breakout', 'Opening Range Breakout',
-    '{\"symbols\":[\"NSE:RELIANCE\",\"NSE:HDFCBANK\",\"NSE:TCS\"],\"range_minutes\":15,\"risk_budget\":50000,\"max_position_size\":5}',
+    '{\"symbols\":[\"NSE:RELIANCE\",\"NSE:HDFCBANK\",\"NSE:TCS\"],\"range_minutes\":15,\"risk_budget\":5000,\"max_position_size\":5}',
     TRUE),
   ('volume-breakout-1',    'volume_breakout',     'Volume Breakout',
-    '{\"symbols\":[\"NSE:RELIANCE\",\"NSE:TCS\"],\"lookback\":20,\"volume_ratio\":2.0,\"risk_budget\":50000,\"max_position_size\":5}',
+    '{\"symbols\":[\"NSE:RELIANCE\",\"NSE:TCS\"],\"lookback\":20,\"volume_ratio\":2.0,\"risk_budget\":5000,\"max_position_size\":5}',
     TRUE),
   ('gap-and-go-1',         'gap_and_go',          'Gap and Go',
-    '{\"symbols\":[\"NSE:RELIANCE\",\"NSE:HDFCBANK\"],\"min_gap_pct\":1.0,\"risk_budget\":50000,\"max_position_size\":5}',
+    '{\"symbols\":[\"NSE:RELIANCE\",\"NSE:HDFCBANK\"],\"min_gap_pct\":1.0,\"risk_budget\":5000,\"max_position_size\":5}',
     TRUE),
   ('pivot-bounce-1',       'pivot_bounce',        'Pivot Bounce',
-    '{\"symbols\":[\"NSE:SBIN\",\"NSE:ICICIBANK\"],\"proximity_pct\":0.3,\"risk_budget\":50000,\"max_position_size\":5}',
+    '{\"symbols\":[\"NSE:SBIN\",\"NSE:ICICIBANK\"],\"proximity_pct\":0.3,\"risk_budget\":5000,\"max_position_size\":5}',
     TRUE),
   ('mtf-confluence-1',     'mtf_confluence',      'MTF Confluence',
-    '{\"symbols\":[\"NSE:RELIANCE\",\"NSE:TCS\"],\"risk_budget\":50000,\"max_position_size\":5}',
+    '{\"symbols\":[\"NSE:RELIANCE\",\"NSE:TCS\"],\"risk_budget\":5000,\"max_position_size\":5}',
     TRUE),
   ('obv-divergence-1',     'obv_divergence',      'OBV Divergence',
-    '{\"symbols\":[\"NSE:HDFCBANK\",\"NSE:INFY\"],\"lookback\":20,\"risk_budget\":50000,\"max_position_size\":5}',
+    '{\"symbols\":[\"NSE:HDFCBANK\",\"NSE:INFY\"],\"lookback\":20,\"risk_budget\":5000,\"max_position_size\":5}',
     TRUE),
   ('chartink-momentum-1',  'chartink_momentum',   'Chartink Momentum',
-    '{\"symbols\":[\"NSE:RELIANCE\",\"NSE:TCS\",\"NSE:HDFCBANK\"],\"volume_threshold\":1.5,\"risk_budget\":50000,\"max_position_size\":5}',
+    '{\"symbols\":[\"NSE:RELIANCE\",\"NSE:TCS\",\"NSE:HDFCBANK\"],\"volume_threshold\":1.5,\"risk_budget\":5000,\"max_position_size\":5}',
     TRUE),
   ('pair-trading-1',       'pair_trading',        'Pair Trading',
-    '{\"symbols\":[\"NSE:HDFCBANK\",\"NSE:ICICIBANK\",\"NSE:TCS\",\"NSE:INFY\",\"NSE:SBIN\",\"NSE:KOTAKBANK\",\"NSE:WIPRO\",\"NSE:HCLTECH\"],\"pairs\":[[\"NSE:HDFCBANK\",\"NSE:ICICIBANK\"],[\"NSE:SBIN\",\"NSE:KOTAKBANK\"],[\"NSE:TCS\",\"NSE:INFY\"],[\"NSE:WIPRO\",\"NSE:HCLTECH\"]],\"z_entry\":2.0,\"z_stop\":3.0,\"lookback\":20,\"risk_budget\":50000,\"max_position_size\":5}',
+    '{\"symbols\":[\"NSE:HDFCBANK\",\"NSE:ICICIBANK\",\"NSE:TCS\",\"NSE:INFY\",\"NSE:SBIN\",\"NSE:KOTAKBANK\",\"NSE:WIPRO\",\"NSE:HCLTECH\"],\"pairs\":[[\"NSE:HDFCBANK\",\"NSE:ICICIBANK\"],[\"NSE:SBIN\",\"NSE:KOTAKBANK\"],[\"NSE:TCS\",\"NSE:INFY\"],[\"NSE:WIPRO\",\"NSE:HCLTECH\"]],\"z_entry\":2.0,\"z_stop\":3.0,\"lookback\":20,\"risk_budget\":5000,\"max_position_size\":5}',
     FALSE)
 ON CONFLICT (strategy_id) DO NOTHING;
 "
@@ -273,6 +281,50 @@ else
     warn "Install it and re-run, or run manually:"
     warn "  pip install psycopg2-binary"
     warn "  python3 scripts/seed_market_data.py --days $DAYS"
+  fi
+fi
+
+# =================================================================
+# Step 5b: Real historical data (optional)
+# =================================================================
+if [[ "$SKIP_MARKET_DATA" != "true" && "$REAL_DATA" == "true" ]]; then
+  step "5b" "Downloading ${HIST_DAYS} days real OHLCV data from Yahoo Finance..."
+
+  if python3 -c "import psycopg2; import yfinance" 2>/dev/null; then
+    python3 "$SCRIPT_DIR/seed_real_ohlcv.py" \
+      --days "$HIST_DAYS" \
+      --host "${POSTGRES_HOST:-localhost}" \
+      --port "${POSTGRES_PORT:-5432}" \
+      --db "${POSTGRES_DB:-trading_db}" \
+      --user "${POSTGRES_USER:-chetak}" \
+      --password "${POSTGRES_PASSWORD:-$PASSWORD}" \
+      && ok "Real OHLCV data loaded" \
+      || warn "Some symbols failed (check output above)"
+  else
+    warn "psycopg2-binary and/or yfinance not installed on host"
+    warn "Install them and re-run, or run manually:"
+    warn "  pip install psycopg2-binary yfinance"
+    warn "  python3 scripts/seed_real_ohlcv.py --days $HIST_DAYS"
+  fi
+fi
+
+# =================================================================
+# Step 5c: ML cold-start training (optional, after real data)
+# =================================================================
+if [[ "$SKIP_MARKET_DATA" != "true" && "$REAL_DATA" == "true" ]]; then
+  step "5c" "Training ML models on historical data (~30-60 min)..."
+
+  if python3 -c "import asyncpg; import redis; import numpy; import pandas" 2>/dev/null; then
+    python3 "$SCRIPT_DIR/seed_ml_models.py" \
+      --db-url "postgresql://${POSTGRES_USER:-chetak}:${POSTGRES_PASSWORD:-$PASSWORD}@${POSTGRES_HOST:-localhost}:${POSTGRES_PORT:-5432}/${POSTGRES_DB:-trading_db}" \
+      --redis-url "redis://${REDIS_HOST:-localhost}:${REDIS_PORT:-6379}" \
+      && ok "ML models trained" \
+      || warn "ML training had issues (check output above)"
+  else
+    warn "ML dependencies not installed on host (asyncpg, redis, numpy, pandas)"
+    warn "Install them and run manually:"
+    warn "  pip install asyncpg redis numpy pandas hmmlearn lightgbm xgboost orjson"
+    warn "  python3 scripts/seed_ml_models.py --db-url postgresql://chetak:pw@localhost:5432/trading_db --redis-url redis://localhost:6379"
   fi
 fi
 

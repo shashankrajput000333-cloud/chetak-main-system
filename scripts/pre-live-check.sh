@@ -177,6 +177,68 @@ else
 fi
 echo ""
 
+# ── 8. Data Readiness ─────────────────────────────────────────
+echo "8. Data Readiness"
+
+ohlcv_symbols=$(docker exec chetak-vault psql -U chetak -d trading_db -t -c "SELECT COUNT(DISTINCT symbol) FROM market_data.ohlcv_daily;" 2>/dev/null | tr -d ' \n\r')
+if [[ -n "$ohlcv_symbols" && "$ohlcv_symbols" -ge 200 ]] 2>/dev/null; then
+  pass "OHLCV daily symbols: $ohlcv_symbols (>= 200)"
+elif [[ -n "$ohlcv_symbols" && "$ohlcv_symbols" -gt 0 ]] 2>/dev/null; then
+  warn "OHLCV daily symbols: $ohlcv_symbols (< 200 — run bootstrap.sh --real-data)"
+else
+  warn "No OHLCV daily data (run bootstrap.sh --real-data)"
+fi
+
+ohlcv_min_bars=$(docker exec chetak-vault psql -U chetak -d trading_db -t -c "SELECT MIN(cnt) FROM (SELECT COUNT(*) cnt FROM market_data.ohlcv_daily GROUP BY symbol) sub;" 2>/dev/null | tr -d ' \n\r')
+if [[ -n "$ohlcv_min_bars" && "$ohlcv_min_bars" -ge 400 ]] 2>/dev/null; then
+  pass "Min bars per symbol: $ohlcv_min_bars (>= 400)"
+elif [[ -n "$ohlcv_min_bars" && "$ohlcv_min_bars" -gt 0 ]] 2>/dev/null; then
+  warn "Min bars per symbol: $ohlcv_min_bars (< 400 — strategies need 200-500)"
+else
+  warn "Cannot determine min bars"
+fi
+echo ""
+
+# ── 9. ML Readiness ───────────────────────────────────────────
+echo "9. ML Readiness"
+
+ml_champion_count=$(docker exec chetak-pulse redis-cli -n 4 KEYS "ml:model:*:champion" 2>/dev/null | wc -l | tr -d ' ')
+if [[ "$ml_champion_count" -ge 1 ]]; then
+  pass "ML champion models in Redis DB 4: $ml_champion_count"
+else
+  warn "No ML champion models (run seed_ml_models.py or wait for daily training at 16:00)"
+fi
+
+hmm_state=$(docker exec chetak-pulse redis-cli -n 4 EXISTS "ml:hmm:regime:model" 2>/dev/null | tr -d ' \n\r')
+if [[ "$hmm_state" == "1" ]]; then
+  pass "HMM regime model present"
+else
+  warn "HMM regime model missing (cold-start: run seed_ml_models.py)"
+fi
+echo ""
+
+# ── 10. Strategy Calibration ─────────────────────────────────
+echo "10. Strategy Calibration"
+
+paper_capital=$(docker exec chetak-brain printenv ENGINE_PAPER_CAPITAL 2>/dev/null || echo "unknown")
+if [[ "$paper_capital" != "unknown" ]]; then
+  pass "Paper capital: Rs.$paper_capital"
+else
+  warn "ENGINE_PAPER_CAPITAL not set (using default)"
+fi
+
+max_budget=$(docker exec chetak-vault psql -U chetak -d trading_db -t -c "SELECT MAX((parameters->>'risk_budget')::numeric) FROM strategies WHERE is_active = TRUE;" 2>/dev/null | tr -d ' \n\r')
+if [[ -n "$max_budget" && "$max_budget" != "" ]]; then
+  if (( $(echo "$max_budget <= 10000" | bc -l 2>/dev/null || echo 0) )); then
+    pass "Max strategy risk_budget: Rs.$max_budget (<= 10K)"
+  else
+    warn "Max strategy risk_budget: Rs.$max_budget (may be too high for Rs.10K account)"
+  fi
+else
+  warn "Cannot determine max risk_budget from strategies"
+fi
+echo ""
+
 # ── Summary ─────────────────────────────────────────────────────────
 echo "=== Summary ==="
 echo "  Passed:   $PASS"
