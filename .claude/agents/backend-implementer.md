@@ -43,11 +43,23 @@ Output: "RECENT CONTEXT: [summary]"
 
 ### Step 2: Map Existing Infrastructure
 
+**CRITICAL — 9-Layer Architecture (2026-03-20):**
+New endpoints MUST use service-layer DI, NOT direct repo/Redis:
+- Define/extend ABC in `services/base.py` (14 service ABCs exist)
+- Implement in `services/impl/<name>_service.py` (zero infra at module level)
+- Add DI factory `get_<name>_service()` in `api/deps.py`
+- Use `Depends(get_<name>_service)` in endpoint — NOT `Depends(get_*_repo)`
+- Redis access via `RedisReader`/`RedisWriter` protocols, NOT direct `redis_manager`
+- Raise `ChetakError` subclasses (NotFoundError, ValidationError), NOT raw `HTTPException`
+- See `/enterprise-api-pattern` skill for full checklist
+
 Run ALL of these and record results:
 
 ```
 Glob: services/backend/src/api/v1/endpoints/*.py
 Read: services/backend/src/api/v1/router.py
+Read: services/backend/src/services/base.py
+Glob: services/backend/src/services/impl/*.py
 Glob: services/backend/src/oms/**/*.py
 Read: services/backend/src/oms/guards/protocol.py
 Glob: services/backend/src/repositories/*.py

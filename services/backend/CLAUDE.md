@@ -41,6 +41,13 @@ ruff check src/ tests/
 4. Use `Depends(get_<name>_service)` in endpoints
 5. Create mapper in `api/v1/mappers/` if needed
 
+### Refactoring Endpoints to Service DI (Established Pattern)
+1. Replace `Depends(get_*_repo)` with `Depends(get_*_service)` in endpoint signature
+2. Delete inline business logic — call `await svc.method()` instead
+3. In `tests/conftest.py`: add `app.dependency_overrides[get_*_service] = lambda: ServiceImpl(mock_repos...)`
+4. Mock Redis in tests: `scan_iter` must be async generator, use `setex` not `set` when TTL, `get()` needs `**kwargs`
+5. For dynamic response shapes (ML pipeline): use `model_config = ConfigDict(extra="allow")` on Pydantic models
+
 ## OMS Code Patterns (Established)
 
 - **DI factories** (`deps.py`): Return ABC types, lazy-import Pg* inside function body

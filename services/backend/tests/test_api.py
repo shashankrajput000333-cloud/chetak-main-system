@@ -40,6 +40,8 @@ class TestAuthEndpoints:
             },
         )
         assert resp.status_code == 201
+        data = resp.json()
+        assert data.get("username") == "newuser" or "message" in data
 
 
 class TestStrategyEndpoints:
@@ -47,6 +49,7 @@ class TestStrategyEndpoints:
     async def test_list_strategies(self, auth_client):
         resp = await auth_client.get("/api/v1/strategies/")
         assert resp.status_code == 200
+        assert isinstance(resp.json(), list)
 
     @pytest.mark.asyncio
     async def test_create_strategy(self, auth_client):
@@ -77,6 +80,8 @@ class TestTradingEndpoints:
             headers={"X-Trading-PIN": "1234"},
         )
         assert resp.status_code == 200
+        data = resp.json()
+        assert "order_id" in data or "status" in data
 
 
 class TestBrokerEndpoints:

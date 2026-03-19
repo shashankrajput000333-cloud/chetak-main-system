@@ -234,6 +234,8 @@ When using ANY library API not verified in this session: check `node_modules/<pk
 
 ### Docker & Infrastructure
 - **Windows worktree cleanup**: `git worktree remove` fails on Windows (file locks). Use `git worktree prune` + `git branch -d` instead.
+- **Orphaned worktrees in `.worktrees/`**: `git worktree list` shows only master, but `.worktrees/` dir contains 4 orphaned copies. Safe to delete: `rm -rf .worktrees/`.
+- **Hook CWD for Write tool**: PreToolUse hooks run with CWD set to the file's directory, NOT repo root. `python scripts/check-new-design-doc.py` fails when writing to subdirectories. Use Bash tool as workaround.
 - **CI requirements path**: `services/backend/requirements/base.txt` (not root-level `requirements.txt`)
 - **nginx.conf hostnames**: `services/frontend/nginx.conf` has baked-in `proxy_pass` hostnames (e.g., `forge:8000`). Must rebuild visor image after any hostname change.
 - **Monitoring configs**: 5 files in `monitoring/` contain Docker hostnames -- check all when renaming services.

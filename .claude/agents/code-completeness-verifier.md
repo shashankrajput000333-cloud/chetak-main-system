@@ -91,6 +91,18 @@ REPORT any page not in any route as CRITICAL
 
 ## Phase 2: Backend Wiring Audit
 
+### 2a-pre. Service Layer Compliance (9-Layer Architecture)
+```
+For each endpoint file in services/backend/src/api/v1/endpoints/:
+  - Check if it imports from services/base.py (uses service DI)
+  - Check if it imports redis/asyncpg/aioredis directly (QCLAW violation)
+  - Check if it uses request.app.state.redis_manager directly (DI bypass)
+  - Check if @router decorators have response_model= (Pydantic contract)
+  REPORT missing service DI as HIGH (service exists but endpoint bypasses it)
+  REPORT direct infra imports as CRITICAL (QCLAW Q-Command violation)
+  REPORT missing response_model as MEDIUM (untyped API response)
+```
+
 ### 2a. Endpoint Mounting
 ```
 Glob: services/backend/src/api/v1/endpoints/*.py
@@ -193,7 +205,7 @@ Structure your report EXACTLY like this:
 
 ### INFO
 - Frontend tests: 673 passed (baseline: 673) ✓
-- Backend tests: 458 passed (baseline: 458) ✓
+- Backend tests: 682 passed (baseline: 682) ✓
 - Type check: clean ✓
 - Lint: clean ✓
 ```

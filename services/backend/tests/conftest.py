@@ -26,6 +26,7 @@ from src.api.deps import (
     get_performance_report_repo,
     get_alpha_read_service,
     get_feature_store_service,
+    get_instrument_service,
     get_market_data_service,
     get_reconciliation_service,
     get_risk_service,
@@ -233,6 +234,9 @@ def client(
     app.dependency_overrides[get_alpha_read_service] = lambda: AlphaReadServiceImpl()
     app.dependency_overrides[get_feature_store_service] = lambda: FeatureStoreReadServiceImpl()
     app.dependency_overrides[get_reconciliation_service] = lambda: ReconciliationReadServiceImpl()
+    # Instrument service override
+    from src.services.impl.instrument_service import InstrumentServiceImpl
+    app.dependency_overrides[get_instrument_service] = lambda: InstrumentServiceImpl(db_pool=_mock_journal_pool)
     app.dependency_overrides[get_user_repo] = lambda: user_repo
     app.dependency_overrides[get_backtest_repo] = lambda: backtest_repo
     app.dependency_overrides[get_walk_forward_repo] = lambda: walk_forward_repo
