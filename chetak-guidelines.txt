@@ -1,0 +1,53 @@
+Hello Claude i am Shashank Rajput and my expectations from u and what i want (make below requirements more professional for AI to understand better, add requirements based on research and what successfull running systems have to achieve successfull run of quant system)
+
+do not take shortcuts
+take full read write permission of all directories in the project
+always write full detailed plan, deep research, multiple search research, ultra think and cross checking plan and proposals
+never keep stale plans always update after implementing and updating implementation, planning and design progress.
+
+i want system to be ready for day one everything loaded, historical data, machine learning, strategies backtested and ready and everything wired end to end and running, 
+what generally rus periodically as per design should run once on fresh 
+system start like it will be born on day 1 for production with everything working and loaded and data flowing end to end and ui showing status of everything, 
+what will be next steps and decision of system when it will start processing on market open. production readiness data backup, 
+data loaded, nothing is left stubbed with fake data, no partial implementation left, code working properly, contract tests for each components, 
+system working operationally, functionally correct, runtime issue resolved by runing specific test phases where u debug issues by checking runtime issues which may arise, 
+do deep forensic audit, finance audit and then make t ready. how will u do this, do deep research using opus latest and perplexity deep research. cross check workflows, 
+skills to achieve this, what dead code is there, clarify why it is left dead never remove dead code, as it may be usefull features which is left open and unwired by previous implementations, 
+find gaps and rearrange if required make it polished, optimized for performance, complete code specs, use context7 for upto date documentation. 
+do security audit of apis and system for security risk and vulnerabilities, make system secure, always try to use existing prebuilt components, 
+libraries, tools, over writing from scratch, keep track of everything in propoer documentations, and make sure docs, designs, hld, lld are not left abandones, every doc is linked, 
+agents claude, configuration, memory updated, no context bloating, agents should efficietly utilize it for propoer development and nothing is blind to him, 
+what is already there should be checked first before goig for fresh implementation, 
+update your learning for this project which will be beneficial for ai agent for understading on this project. philosophy of this system should be respected, 
+the goal i want to achieve with this should be kept in mind about 
+more self autonomous and less user input, and system is designed to be artifficial intelligence algo trading system, which run, learns, adapts, improve and make money, 
+make strategies more profitable, continuous  improving with new quant learnings, 
+
+if required review our existing rules, frameworks designs to make it more enhanced system and keepimproving, review our current design philosophy and if required propose new design changes
+if required create and divide architecture layers by different functionality and lifecycle.
+always update sync documentations, designs, documentation drift, so that any agent session do not forget to update, try utilizing claude and other researchers workflows in the system for better efficiency, tracking,
+of tasks, development progress etc. claude keeps developing new features, try utilizing those in the project. try to add propoer debugging, problem solving mechanisms, keeping programming language, development environment, 
+platform in mind. what commands to use how to use. keeping system secure from prompt injections, data leakage, keep system protected. try to do test driven development as much possible.
+
+add meaningfull tests coverage which are realistics, not just to  increase number of tests, tests should be important for the system design, which check operational, functional, mathematics, indian market specifics,
+quant specifics, real scenario based etc. est driven development. try to use skills tools in claude.
+
+nothing should be left blind from the system.
+system decision activities should be visible to me on the ui about how system is making decisions and making money 
+
+make existing implementation of system layered, use quant system design research from your deep research networks and qantbackman research it has very good info.
+
+try to do more quant researches on research papers, what can we take and make money
+
+add quant backman (very important researches and designs) - https://x.com/quantbeckman - https://www.quantbeckman.com/
+make a list of resources to look for so that u don't have to deep research again and again to find sources
+
+try utilizing below also if u find something usefull these are examples of resources
+https://x.com/quantscience_
+https://x.com/QuiverQuant
+
+
+if required create some pipeline for systematic feedback for agents to research quant from open internet from quant algo industries which audits review our current system and keep comparing and checking what is lacking missing to generate more alpha.
+
+
+take system towards generating real money and maximum profit and generate more alpha. everything should be seamless when we start. Thank u.
