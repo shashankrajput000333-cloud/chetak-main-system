@@ -75,9 +75,9 @@ class MultiTFFeatureComputer:
         n = len(timestamps_1m)
         tf_data = {"5m": ohlcv_5m, "15m": ohlcv_15m, "1h": ohlcv_1h, "daily": ohlcv_daily}
 
-        # Build a 1m reference DataFrame
+        # Build a 1m reference DataFrame — strip timezone for merge_asof compat
         ref = pd.DataFrame({"timestamp": timestamps_1m})
-        ref["timestamp"] = pd.to_datetime(ref["timestamp"])
+        ref["timestamp"] = pd.to_datetime(ref["timestamp"], utc=True).dt.tz_localize(None)
 
         all_features = np.full((n, 40), np.nan, dtype=np.float64)
         col_offset = 0
@@ -88,9 +88,9 @@ class MultiTFFeatureComputer:
                 col_offset += len(_INDICATORS)
                 continue
 
-            # Ensure timestamp column is datetime
+            # Ensure timestamp column is datetime — strip tz for merge_asof compat
             df = df.copy()
-            df["timestamp"] = pd.to_datetime(df["timestamp"])
+            df["timestamp"] = pd.to_datetime(df["timestamp"], utc=True).dt.tz_localize(None)
             df = df.sort_values("timestamp")
 
             # Compute 10 features for every row of the higher-TF DataFrame
