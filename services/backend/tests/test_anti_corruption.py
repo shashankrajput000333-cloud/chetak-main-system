@@ -1,8 +1,6 @@
 """Tests for Anti-Corruption Layer — broker-specific translation."""
 from __future__ import annotations
 
-import pytest
-
 from src.oms.execution.anti_corruption import (
     FyersTranslator,
     ShoonyaTranslator,

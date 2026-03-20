@@ -1,16 +1,12 @@
 """Tests for service layer ABCs and implementations."""
 from __future__ import annotations
 
-from dataclasses import dataclass, field
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
 from src.repositories.base import StrategyRecord, TradeLogRecord
-from src.services.base import StrategyService
 from src.services.impl.strategy_service import StrategyServiceImpl
-
 
 # ---------------------------------------------------------------------------
 # Mock infrastructure

@@ -1,8 +1,6 @@
 """Tests for RBAC — role-permission matrix and guards."""
 from __future__ import annotations
 
-import pytest
-
 from src.core.rbac import Permission, get_permissions, has_permission
 
 

@@ -1,8 +1,6 @@
 """Tests for domain exception hierarchy and error response format."""
 from __future__ import annotations
 
-import pytest
-
 from src.core.error_handling import (
     AuthenticationError,
     AuthorizationError,

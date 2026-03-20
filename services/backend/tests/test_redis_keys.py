@@ -1,8 +1,6 @@
 """Tests for centralized Redis key constants."""
 from __future__ import annotations
 
-import pytest
-
 from src.core.redis_keys import K, RedisKeys
 
 

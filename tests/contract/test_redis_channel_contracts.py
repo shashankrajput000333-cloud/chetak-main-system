@@ -115,7 +115,11 @@ class TestRedisChannelConsistency:
             src_dir = REPO_ROOT / "services" / service / "src"
             if not src_dir.exists():
                 continue
+            # Exclude RBAC permission strings and Redis key constants
+            _excluded = {"rbac.py", "redis_keys.py"}
             for py_file in src_dir.rglob("*.py"):
+                if py_file.name in _excluded:
+                    continue
                 try:
                     text = py_file.read_text(errors="ignore")
                 except OSError:

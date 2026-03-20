@@ -1,8 +1,6 @@
 """Tests for analytics math helpers — Sharpe, Sortino, drawdown, histogram."""
 from __future__ import annotations
 
-import pytest
-
 from src.services.impl.analytics_service import (
     compute_drawdown,
     compute_histogram,

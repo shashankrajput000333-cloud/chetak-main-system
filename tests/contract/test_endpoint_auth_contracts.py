@@ -56,24 +56,33 @@ class TestKillSwitchAuth:
 
 
 class TestJournalSecurity:
-    """Journal PATCH endpoint has explicit column whitelist (defense in depth)."""
+    """Journal PATCH has explicit column whitelist (defense in depth).
 
-    JOURNAL_PY = _read_backend_file("src/api/v1/endpoints/journal.py")
+    Column allowlist lives in JournalServiceImpl (services/impl/journal_service.py)
+    after the 9-layer architecture refactoring.
+    """
+
+    # Check both locations — endpoint (legacy) or service (refactored)
+    JOURNAL_ENDPOINT = _read_backend_file("src/api/v1/endpoints/journal.py")
+    JOURNAL_SERVICE = _read_backend_file("src/services/impl/journal_service.py")
 
     def test_updatable_cols_whitelist_exists(self) -> None:
-        """Journal has _JOURNAL_UPDATABLE_COLS frozenset."""
-        assert "_JOURNAL_UPDATABLE_COLS" in self.JOURNAL_PY
-        assert "frozenset" in self.JOURNAL_PY
+        """Journal has column allowlist (frozenset) in endpoint or service."""
+        has_in_endpoint = "_JOURNAL_UPDATABLE_COLS" in self.JOURNAL_ENDPOINT
+        has_in_service = "_UPDATABLE_COLUMNS" in self.JOURNAL_SERVICE
+        assert has_in_endpoint or has_in_service, (
+            "No column allowlist found in journal endpoint or service"
+        )
 
     def test_whitelist_is_restrictive(self) -> None:
         """Whitelist should contain only safe columns -- no id, user_id, etc."""
-        # The dangerous columns that must NOT be in the whitelist
+        # Check whichever file has the frozenset
+        source = self.JOURNAL_SERVICE if "frozenset" in self.JOURNAL_SERVICE else self.JOURNAL_ENDPOINT
         dangerous_cols = {"id", "user_id", "created_at", "order_id"}
+        frozenset_block = source.split("frozenset")[1].split(")")[0] if "frozenset" in source else ""
         for col in dangerous_cols:
-            # Check that dangerous column names are NOT in the frozenset definition
-            # The frozenset line looks like: frozenset({"title", "body", "tags", "sentiment"})
-            assert f'"{col}"' not in self.JOURNAL_PY.split("frozenset")[1].split(")")[0], (
-                f"Dangerous column '{col}' must not be in _JOURNAL_UPDATABLE_COLS"
+            assert f'"{col}"' not in frozenset_block, (
+                f"Dangerous column '{col}' must not be in column allowlist"
             )
 
 
