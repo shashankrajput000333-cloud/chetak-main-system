@@ -1,8 +1,7 @@
 """Tests for messaging layer — typed event schemas and channel routing."""
 from __future__ import annotations
 
-import pytest
-
+from src.messaging.channels import CHANNEL_EVENT_MAP, TOPIC_EVENT_MAP, resolve_event
 from src.messaging.events import (
     ConfigOverrideEvent,
     DomainEvent,
@@ -13,10 +12,8 @@ from src.messaging.events import (
     OrderStateEvent,
     StrategyHaltedEvent,
     StrategyUpdatedEvent,
-    TokenRefreshedEvent,
     deserialize_event,
 )
-from src.messaging.channels import CHANNEL_EVENT_MAP, TOPIC_EVENT_MAP, resolve_event
 
 
 class TestDomainEvent:

@@ -1,8 +1,6 @@
 """Tests for request-level caching."""
 from __future__ import annotations
 
-import pytest
-
 from src.core.request_cache import CacheControl
 
 

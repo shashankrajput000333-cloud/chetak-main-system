@@ -1,20 +1,14 @@
 """Tests for service layer implementations — AnalyticsService, MLService, etc."""
 from __future__ import annotations
 
-from typing import Any
-from unittest.mock import AsyncMock
-
 import pytest
 
 from src.services.impl.analytics_service import (
     AnalyticsServiceImpl,
-    sharpe,
-    sortino,
 )
 from src.services.impl.intelligence_service import IntelligenceServiceImpl
 from src.services.impl.risk_service import RiskServiceImpl
 from src.services.impl.trading_service import TradingServiceImpl
-
 
 # ── Mock infrastructure ──────────────────────────────────────────
 
