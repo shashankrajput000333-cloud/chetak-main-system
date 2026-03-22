@@ -10,11 +10,15 @@ import pytest
 
 
 @pytest.mark.asyncio()
-async def test_collect_returns_no_data_for_placeholder() -> None:
-    """Placeholder fetch returns None → task reports no_data."""
+async def test_collect_returns_no_data_when_nse_unavailable() -> None:
+    """When NSE API is unreachable, task reports no_data."""
     from src.tasks.institutional_flow_tasks import _async_collect_fii_dii
 
-    result = await _async_collect_fii_dii()
+    # Mock httpx to simulate NSE being unreachable (no network in test env)
+    with patch("httpx.AsyncClient") as mock_client:
+        mock_client.return_value.__aenter__ = AsyncMock(side_effect=Exception("network"))
+        mock_client.return_value.__aexit__ = AsyncMock(return_value=False)
+        result = await _async_collect_fii_dii()
     assert result["status"] == "no_data"
 
 

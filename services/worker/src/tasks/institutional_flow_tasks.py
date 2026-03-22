@@ -73,16 +73,67 @@ async def _async_collect_fii_dii() -> dict:
 
 
 async def _fetch_institutional_data(target_date: date) -> dict | None:
-    """Fetch FII/DII data from data source.
+    """Fetch FII/DII data from NSE API.
 
-    Currently returns placeholder — wire to NSE archives or
-    data provider API when available.
+    NSE publishes participant-wise trading data at:
+    https://www.nseindia.com/api/fiidiiTradeReact
+
+    Uses httpx with NSE session cookie (same pattern as bhavcopy_tasks.py
+    direct download fallback).
     """
-    # TODO: Wire to actual NSE data source (similar to bhavcopy pattern)
-    # NSE publishes FII/DII data at https://www.nseindia.com/reports/fii-dii
-    # Alternative: jugaad-data or nsetools library
-    logger.info("FII/DII fetch: placeholder for %s (wire NSE source)", target_date)
-    return None
+    import httpx
+
+    nse_url = "https://www.nseindia.com/api/fiidiiTradeReact"
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+        "Accept": "application/json",
+        "Accept-Language": "en-US,en;q=0.9",
+        "Referer": "https://www.nseindia.com/reports-indices/fii-dii",
+    }
+
+    try:
+        async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client:
+            # First hit the main page to get session cookies
+            await client.get("https://www.nseindia.com", headers=headers)
+            # Then fetch FII/DII data
+            resp = await client.get(nse_url, headers=headers)
+            resp.raise_for_status()
+            data = resp.json()
+
+        if not data:
+            logger.warning("NSE FII/DII API returned empty response")
+            return None
+
+        result: dict = {}
+        for entry in data:
+            category = entry.get("category", "")
+            buy_val = float(entry.get("buyValue", 0))
+            sell_val = float(entry.get("sellValue", 0))
+            net_val = float(entry.get("netValue", 0))
+
+            if "FII" in category.upper() or "FPI" in category.upper():
+                result["fii_buy"] = buy_val
+                result["fii_sell"] = sell_val
+                result["fii_net"] = net_val
+            elif "DII" in category.upper():
+                result["dii_buy"] = buy_val
+                result["dii_sell"] = sell_val
+                result["dii_net"] = net_val
+
+        if not result:
+            logger.warning("NSE FII/DII response parsed but no FII/DII entries found")
+            return None
+
+        logger.info("FII/DII fetched: FII net=%.0f, DII net=%.0f",
+                     result.get("fii_net", 0), result.get("dii_net", 0))
+        return result
+
+    except httpx.HTTPStatusError as e:
+        logger.warning("NSE FII/DII API returned %d: %s", e.response.status_code, e)
+        return None
+    except Exception:
+        logger.warning("FII/DII fetch failed for %s", target_date, exc_info=True)
+        return None
 
 
 async def _persist_flow(
