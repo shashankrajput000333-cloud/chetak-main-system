@@ -30,11 +30,11 @@ export function ModelsTab() {
             <table className="w-full text-sm">
               <thead className="sticky top-0 bg-[var(--color-surface-1)] border-b border-[var(--color-border)]">
                 <tr>
-                  <th className="px-3 py-2 text-xs font-medium text-[var(--color-text-secondary)] text-left">Symbol</th>
-                  <th className="px-3 py-2 text-xs font-medium text-[var(--color-text-secondary)] text-left">Model</th>
-                  <th className="px-3 py-2 text-xs font-medium text-[var(--color-text-secondary)] text-left">Version</th>
-                  <th className="px-3 py-2 text-xs font-medium text-[var(--color-text-secondary)] text-left w-48">CV Log Loss</th>
-                  <th className="px-3 py-2 text-xs font-medium text-[var(--color-text-secondary)] text-left">Created</th>
+                  <th scope="col" className="px-3 py-2 text-xs font-medium text-[var(--color-text-secondary)] text-left">Symbol</th>
+                  <th scope="col" className="px-3 py-2 text-xs font-medium text-[var(--color-text-secondary)] text-left">Model</th>
+                  <th scope="col" className="px-3 py-2 text-xs font-medium text-[var(--color-text-secondary)] text-left">Version</th>
+                  <th scope="col" className="px-3 py-2 text-xs font-medium text-[var(--color-text-secondary)] text-left w-48">CV Log Loss</th>
+                  <th scope="col" className="px-3 py-2 text-xs font-medium text-[var(--color-text-secondary)] text-left">Created</th>
                 </tr>
               </thead>
               <tbody>

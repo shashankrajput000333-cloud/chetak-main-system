@@ -70,10 +70,10 @@ function AccuracyChart() {
           <table className="w-full text-xs">
             <thead className="sticky top-0 bg-[var(--color-surface-1)]">
               <tr className="border-b border-[var(--color-border)]">
-                <th className="px-2 py-1.5 text-left text-[var(--color-text-secondary)]">Date</th>
-                <th className="px-2 py-1.5 text-right text-[var(--color-text-secondary)]">Accuracy</th>
-                <th className="px-2 py-1.5 text-right text-[var(--color-text-secondary)]">Profit Factor</th>
-                <th className="px-2 py-1.5 text-right text-[var(--color-text-secondary)]">Sharpe Est.</th>
+                <th scope="col" className="px-2 py-1.5 text-left text-[var(--color-text-secondary)]">Date</th>
+                <th scope="col" className="px-2 py-1.5 text-right text-[var(--color-text-secondary)]">Accuracy</th>
+                <th scope="col" className="px-2 py-1.5 text-right text-[var(--color-text-secondary)]">Profit Factor</th>
+                <th scope="col" className="px-2 py-1.5 text-right text-[var(--color-text-secondary)]">Sharpe Est.</th>
               </tr>
             </thead>
             <tbody>
@@ -127,7 +127,10 @@ function BacktestGap() {
             </p>
           </div>
         </div>
-        <div className={cn(
+        <div
+          role="status"
+          aria-label={`Backtest gap: ${data.gap > 0 ? "+" : ""}${data.gap.toFixed(2)}${gapDanger ? " — significant divergence" : ""}`}
+          className={cn(
           "mt-4 rounded-lg p-3 text-center text-sm font-mono",
           gapDanger
             ? "bg-red-500/15 text-red-400 border border-red-500/30"

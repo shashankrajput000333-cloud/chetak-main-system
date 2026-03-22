@@ -29,8 +29,10 @@ export function DecayTab() {
     <div className="space-y-4 pt-4">
       {/* Strategy Selector */}
       <div className="flex items-center gap-3">
-        <label className="text-sm text-[var(--color-text-secondary)]">Strategy:</label>
+        <label htmlFor="decay-strategy-select" className="text-sm text-[var(--color-text-secondary)]">Strategy:</label>
         <select
+          id="decay-strategy-select"
+          aria-label="Select strategy for alpha decay analysis"
           value={strategyId}
           onChange={(e) => setStrategyId(e.target.value)}
           className="bg-[var(--color-surface-1)] border border-[var(--color-border)] rounded-md px-3 py-1.5 text-sm text-[var(--color-text-primary)] focus:outline-none focus:ring-1 focus:ring-[var(--color-primary)]"

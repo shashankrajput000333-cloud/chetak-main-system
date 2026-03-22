@@ -25,12 +25,12 @@ export function PipelineTab() {
 
   return (
     <div className="pt-4">
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4" role="status" aria-live="polite">
         {/* Active Symbols */}
         <Card>
           <CardContent className="p-4 space-y-2">
             <div className="flex items-center gap-2 text-[var(--color-text-secondary)]">
-              <Radio size={16} className="text-[var(--color-primary)]" />
+              <Radio size={16} className="text-[var(--color-primary)]" aria-hidden="true" />
               <p className="text-xs">Active Symbols</p>
             </div>
             <p className="text-3xl font-semibold font-mono tabular-nums text-[var(--color-text-primary)]">
@@ -52,7 +52,7 @@ export function PipelineTab() {
         <Card>
           <CardContent className="p-4 space-y-2">
             <div className="flex items-center gap-2 text-[var(--color-text-secondary)]">
-              <Activity size={16} className="text-[var(--color-primary)]" />
+              <Activity size={16} className="text-[var(--color-primary)]" aria-hidden="true" />
               <p className="text-xs">Signals Today</p>
             </div>
             <p className="text-3xl font-semibold font-mono tabular-nums text-[var(--color-text-primary)]">
@@ -65,7 +65,7 @@ export function PipelineTab() {
         <Card className={cn("border", latencyBg(data.avg_latency_ms))}>
           <CardContent className="p-4 space-y-2">
             <div className="flex items-center gap-2 text-[var(--color-text-secondary)]">
-              <Timer size={16} className={latencyColor(data.avg_latency_ms)} />
+              <Timer size={16} className={latencyColor(data.avg_latency_ms)} aria-hidden="true" />
               <p className="text-xs">Avg Latency</p>
             </div>
             <p className={cn("text-3xl font-semibold font-mono tabular-nums", latencyColor(data.avg_latency_ms))}>

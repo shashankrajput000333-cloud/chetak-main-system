@@ -1,4 +1,5 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useRef } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import { ArrowUpDown } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -25,10 +26,14 @@ function getSectorColor(sector: string) {
   return SECTOR_COLORS[sector] ?? "bg-[var(--color-primary)]/15 text-[var(--color-primary)] border-[var(--color-primary)]/30";
 }
 
+const ROW_HEIGHT = 40;
+const COL_GRID = "grid-cols-[4rem_1fr_12rem_6rem_1fr]";
+
 export function UniverseTab() {
   const { data, isLoading, isError } = useUniverse();
   const [sortKey, setSortKey] = useState<SortKey>("rank");
   const [sortDir, setSortDir] = useState<SortDir>("asc");
+  const parentRef = useRef<HTMLDivElement>(null);
 
   const sorted = useMemo(() => {
     if (!data?.rankings) return [];
@@ -40,6 +45,13 @@ export function UniverseTab() {
     });
   }, [data?.rankings, sortKey, sortDir]);
 
+  const virtualizer = useVirtualizer({
+    count: sorted.length,
+    getScrollElement: () => parentRef.current,
+    estimateSize: () => ROW_HEIGHT,
+    overscan: 10,
+  });
+
   function toggleSort(key: SortKey) {
     if (sortKey === key) {
       setSortDir((d) => (d === "asc" ? "desc" : "asc"));
@@ -47,6 +59,11 @@ export function UniverseTab() {
       setSortKey(key);
       setSortDir("asc");
     }
+  }
+
+  function ariaSort(key: SortKey): "ascending" | "descending" | "none" {
+    if (sortKey !== key) return "none";
+    return sortDir === "asc" ? "ascending" : "descending";
   }
 
   if (isLoading) return <LoadingSkeleton rows={8} />;
@@ -70,45 +87,68 @@ export function UniverseTab() {
 
       <Card>
         <CardContent className="p-0">
-          <div className="overflow-auto max-h-[calc(100vh-280px)]">
-            <table className="w-full text-sm">
-              <thead className="sticky top-0 bg-[var(--color-surface-1)] border-b border-[var(--color-border)]">
-                <tr>
-                  {headers.map((h) => (
-                    <th
-                      key={h.key}
-                      className={cn(
-                        "px-3 py-2 text-xs font-medium text-[var(--color-text-secondary)] cursor-pointer hover:text-[var(--color-text-primary)] select-none",
-                        h.className,
-                      )}
-                      onClick={() => toggleSort(h.key)}
-                    >
-                      <span className="inline-flex items-center gap-1">
-                        {h.label}
-                        {sortKey === h.key && (
-                          <ArrowUpDown size={12} className="text-[var(--color-primary)]" />
-                        )}
-                      </span>
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {sorted.map((row) => (
-                  <tr
+          {/* Sticky header — div-based grid matching virtualized rows */}
+          <div
+            className={cn("grid border-b border-[var(--color-border)] bg-[var(--color-surface-1)]", COL_GRID)}
+            role="row"
+          >
+            {headers.map((h) => (
+              <div
+                key={h.key}
+                role="columnheader"
+                aria-sort={ariaSort(h.key)}
+                className={cn(
+                  "px-3 py-2 text-xs font-medium text-[var(--color-text-secondary)] cursor-pointer hover:text-[var(--color-text-primary)] select-none",
+                  h.className,
+                )}
+                onClick={() => toggleSort(h.key)}
+              >
+                <span className="inline-flex items-center gap-1">
+                  {h.label}
+                  {sortKey === h.key && (
+                    <ArrowUpDown size={12} className="text-[var(--color-primary)]" />
+                  )}
+                </span>
+              </div>
+            ))}
+          </div>
+
+          {/* Virtualized scrollable body */}
+          <div
+            ref={parentRef}
+            className="overflow-auto max-h-[calc(100vh-280px)]"
+            role="table"
+            aria-label="Universe rankings"
+          >
+            <div style={{ height: virtualizer.getTotalSize(), position: "relative" }}>
+              {virtualizer.getVirtualItems().map((virtualRow) => {
+                const row = sorted[virtualRow.index];
+                return (
+                  <div
                     key={row.symbol}
+                    role="row"
+                    aria-selected={row.selected}
                     className={cn(
-                      "border-b border-[var(--color-border)]/50 hover:bg-[var(--color-surface-2)]",
+                      "grid items-center border-b border-[var(--color-border)]/50 hover:bg-[var(--color-surface-2)]",
+                      COL_GRID,
                       row.selected && "border-l-2 border-l-[var(--color-primary)]",
                     )}
+                    style={{
+                      position: "absolute",
+                      top: 0,
+                      left: 0,
+                      width: "100%",
+                      height: `${virtualRow.size}px`,
+                      transform: `translateY(${virtualRow.start}px)`,
+                    }}
                   >
-                    <td className="px-3 py-2 text-right font-mono tabular-nums text-[var(--color-text-muted)]">
+                    <div className="px-3 py-2 text-right font-mono tabular-nums text-[var(--color-text-muted)] text-sm">
                       {row.rank}
-                    </td>
-                    <td className="px-3 py-2 font-mono text-[var(--color-text-primary)]">
+                    </div>
+                    <div className="px-3 py-2 font-mono text-[var(--color-text-primary)] text-sm">
                       {row.symbol}
-                    </td>
-                    <td className="px-3 py-2">
+                    </div>
+                    <div className="px-3 py-2">
                       <div className="flex items-center gap-2">
                         <div className="flex-1 h-2 rounded-full bg-[var(--color-surface-2)] overflow-hidden">
                           <div
@@ -120,19 +160,19 @@ export function UniverseTab() {
                           {formatPercent(row.predicted_return * 100)}
                         </span>
                       </div>
-                    </td>
-                    <td className="px-3 py-2 text-right font-mono tabular-nums text-[var(--color-text-secondary)]">
+                    </div>
+                    <div className="px-3 py-2 text-right font-mono tabular-nums text-[var(--color-text-secondary)] text-sm">
                       {formatPercent(row.confidence * 100)}
-                    </td>
-                    <td className="px-3 py-2">
+                    </div>
+                    <div className="px-3 py-2">
                       <Badge variant="outline" className={getSectorColor(row.sector)}>
                         {row.sector}
                       </Badge>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           </div>
         </CardContent>
       </Card>

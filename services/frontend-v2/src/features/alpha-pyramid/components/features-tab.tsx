@@ -137,7 +137,7 @@ function FreshnessPanel() {
 
   return (
     <div className="space-y-3 pt-4">
-      <p className="text-sm text-[var(--color-text-secondary)]">
+      <p className="text-sm text-[var(--color-text-secondary)]" aria-live="polite">
         {data.stale_count} stale symbols of {data.symbols.length} total
       </p>
       <Card>
@@ -147,6 +147,9 @@ function FreshnessPanel() {
               <thead className="sticky top-0 bg-[var(--color-surface-1)] border-b border-[var(--color-border)]">
                 <tr>
                   <th
+                    role="columnheader"
+                    scope="col"
+                    aria-sort={sortKey === "symbol" ? (sortDir === "asc" ? "ascending" : "descending") : "none"}
                     className="px-3 py-2 text-xs font-medium text-[var(--color-text-secondary)] text-left cursor-pointer"
                     onClick={() => toggleSort("symbol")}
                   >
@@ -155,10 +158,13 @@ function FreshnessPanel() {
                       {sortKey === "symbol" && <ArrowUpDown size={12} className="text-[var(--color-primary)]" />}
                     </span>
                   </th>
-                  <th className="px-3 py-2 text-xs font-medium text-[var(--color-text-secondary)] text-left">
+                  <th role="columnheader" scope="col" className="px-3 py-2 text-xs font-medium text-[var(--color-text-secondary)] text-left">
                     Latest
                   </th>
                   <th
+                    role="columnheader"
+                    scope="col"
+                    aria-sort={sortKey === "age_minutes" ? (sortDir === "asc" ? "ascending" : "descending") : "none"}
                     className="px-3 py-2 text-xs font-medium text-[var(--color-text-secondary)] text-right cursor-pointer"
                     onClick={() => toggleSort("age_minutes")}
                   >
@@ -167,7 +173,7 @@ function FreshnessPanel() {
                       {sortKey === "age_minutes" && <ArrowUpDown size={12} className="text-[var(--color-primary)]" />}
                     </span>
                   </th>
-                  <th className="px-3 py-2 text-xs font-medium text-[var(--color-text-secondary)] text-center">
+                  <th role="columnheader" scope="col" className="px-3 py-2 text-xs font-medium text-[var(--color-text-secondary)] text-center">
                     Status
                   </th>
                 </tr>
