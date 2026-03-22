@@ -14,8 +14,27 @@ from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
-# Relative to project root
-_SYMBOLS_PATH = Path(__file__).resolve().parents[4] / "scripts" / "nifty200_symbols.json"
+# Find nifty200_symbols.json — works both locally and in Docker
+def _find_symbols_path() -> Path:
+    """Search upward from this file for scripts/nifty200_symbols.json."""
+    current = Path(__file__).resolve().parent
+    for _ in range(8):  # max 8 levels up
+        candidate = current / "scripts" / "nifty200_symbols.json"
+        if candidate.exists():
+            return candidate
+        # Also check if copied into Docker /app/data/
+        candidate2 = current / "data" / "nifty200_symbols.json"
+        if candidate2.exists():
+            return candidate2
+        current = current.parent
+    # Fallback: Docker COPY target
+    docker_path = Path("/app/data/nifty200_symbols.json")
+    if docker_path.exists():
+        return docker_path
+    return Path("scripts/nifty200_symbols.json")  # last resort
+
+
+_SYMBOLS_PATH = _find_symbols_path()
 
 
 def sync_sector_metadata() -> dict[str, str]:

@@ -71,7 +71,9 @@ async def _collect_and_score() -> dict[str, Any]:
 
 async def _cache_sentiment(result: dict[str, Any]) -> None:
     """Cache sentiment scores to Redis DB 3 with 2h TTL."""
-    redis_url = os.environ.get("REDIS_URL", "redis://localhost:6379")
+    redis_url = os.environ.get("WORKER_REDIS_URL", os.environ.get("REDIS_URL", "redis://localhost:6379"))
+    # Strip DB suffix — we always use /3 for sentiment cache
+    redis_url = redis_url.rsplit("/", 1)[0] if "/" in redis_url.split("//", 1)[-1] else redis_url
     r = aioredis.from_url(f"{redis_url}/3")
     try:
         scores = result.get("scores", {})
