@@ -717,6 +717,8 @@ CREATE TABLE IF NOT EXISTS market_data.institutional_flow (
     created_at TIMESTAMPTZ DEFAULT NOW(),
     PRIMARY KEY (date, category)
 );
+CREATE INDEX IF NOT EXISTS idx_institutional_flow_date
+    ON market_data.institutional_flow(date);
 
 -- India VIX history (Phase 3 alt data)
 CREATE TABLE IF NOT EXISTS market_data.india_vix (

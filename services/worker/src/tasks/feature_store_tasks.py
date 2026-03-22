@@ -13,18 +13,18 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import UTC, datetime
 
 import numpy as np
+
+from chetak_config_common.clock import IST
 
 from ..celery_app import app
 
 logger = logging.getLogger(__name__)
 
-IST = timezone(offset=timedelta(hours=5, minutes=30))
-
 # Feature schema version — increment when feature set changes
-FEATURE_VERSION = "v3.0"  # Phase 4: 102 features (42+40+10+10)
+FEATURE_VERSION = "v4.0"  # L2=82 (base 42 + multi_tf 40), L1=108 (all features)
 
 
 @app.task(name="worker.precompute_features_offline", bind=True, max_retries=2)
@@ -70,9 +70,10 @@ async def _async_precompute_offline() -> dict:
         async with pool.acquire() as conn:
             for symbol in symbols:
                 try:
-                    # Compute placeholder feature vector
-                    # In production: loads from existing feature computers
-                    features = np.zeros(102, dtype=np.float64)
+                    # Compute L2 feature vector (82-dim: 42 base + 40 multi-TF)
+                    features = await _compute_l2_features(conn, symbol)
+                    if features is None:
+                        continue
 
                     await conn.execute(
                         """
@@ -94,6 +95,84 @@ async def _async_precompute_offline() -> dict:
 
     logger.info("Precomputed %d/%d symbol features (v=%s)", written, len(symbols), FEATURE_VERSION)
     return {"status": "ok", "written": written, "version": FEATURE_VERSION}
+
+
+async def _compute_l2_features(conn: object, symbol: str) -> np.ndarray | None:
+    """Compute L2 feature vector (82-dim) for one symbol from DB data.
+
+    Loads recent 1m OHLCV + higher-TF candles, computes base (42) +
+    multi-TF (40) features. Returns None if insufficient data.
+    """
+    import pandas as pd
+
+    # Load last 200 1m candles
+    rows = await conn.fetch(
+        """
+        SELECT ts AS timestamp, o AS open, h AS high, l AS low, c AS close, v AS volume
+        FROM market_data.ohlcv_1m
+        WHERE symbol = $1 AND ts >= NOW() - INTERVAL '4 hours'
+        ORDER BY ts ASC
+        LIMIT 200
+        """,
+        symbol,
+    )
+    if len(rows) < 60:  # Need at least 60 candles for meaningful indicators
+        return None
+
+    df = pd.DataFrame([dict(r) for r in rows])
+    for col in ("open", "high", "low", "close", "volume"):
+        df[col] = pd.to_numeric(df[col], errors="coerce")
+
+    # Base 42 features
+    try:
+        from ..ml.enhanced_features import EnhancedFeatureEngineer
+        engineer = EnhancedFeatureEngineer()
+        features_df = engineer.compute(df)
+        if features_df.empty:
+            return None
+        base_features = features_df.iloc[-1].values.astype(np.float64)
+    except Exception:
+        logger.debug("Base feature computation failed for %s", symbol)
+        return None
+
+    # Multi-TF 40 features (use compute() snapshot, not compute_aligned)
+    try:
+        from ..ml.multi_tf_features import MultiTFFeatureComputer
+        multi_tf = MultiTFFeatureComputer()
+
+        # Load higher-TF data
+        tf_tables = {"5m": "ohlcv_5m", "15m": "ohlcv_15m", "1h": "ohlcv_1h", "daily": "ohlcv_daily"}
+        tf_dfs = {}
+        for tf, table in tf_tables.items():
+            tf_rows = await conn.fetch(
+                f"""
+                SELECT ts AS timestamp, o AS open, h AS high, l AS low, c AS close, v AS volume
+                FROM market_data.{table}
+                WHERE symbol = $1 AND ts >= NOW() - INTERVAL '30 days'
+                ORDER BY ts DESC LIMIT 50
+                """,
+                symbol,
+            )
+            if tf_rows:
+                tf_df = pd.DataFrame([dict(r) for r in reversed(tf_rows)])
+                for col in ("open", "high", "low", "close", "volume"):
+                    tf_df[col] = pd.to_numeric(tf_df[col], errors="coerce")
+                tf_dfs[tf] = tf_df
+
+        multi_tf_features = multi_tf.compute(
+            ohlcv_5m=tf_dfs.get("5m"),
+            ohlcv_15m=tf_dfs.get("15m"),
+            ohlcv_1h=tf_dfs.get("1h"),
+            ohlcv_daily=tf_dfs.get("daily"),
+        )
+    except Exception:
+        logger.debug("Multi-TF feature computation failed for %s", symbol)
+        multi_tf_features = np.full(40, np.nan, dtype=np.float64)
+
+    # Concatenate: base(42) + multi_tf(40) = 82
+    features = np.concatenate([base_features, multi_tf_features])
+    features = np.nan_to_num(features, nan=0.0, posinf=0.0, neginf=0.0)
+    return features
 
 
 async def _async_refresh_online() -> dict:

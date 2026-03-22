@@ -49,6 +49,9 @@ class SignalService:
         correlation_monitor: CorrelationRiskMonitor,
         trade_journal: TradeJournal,
         indicator_cache: dict[str, dict[str, float]],
+        universe_subscriber: object | None = None,
+        alpha_pyramid_mode: str = "disabled",
+        l1_alpha_threshold: float = 0.3,
     ) -> None:
         self._strategies = strategies
         self._strategy_configs = strategy_configs
@@ -61,6 +64,9 @@ class SignalService:
         self._correlation_monitor = correlation_monitor
         self._trade_journal = trade_journal
         self._indicator_cache = indicator_cache
+        self._universe_subscriber = universe_subscriber
+        self._alpha_pyramid_mode = alpha_pyramid_mode
+        self._l1_alpha_threshold = l1_alpha_threshold
         self._order_publisher: OrderPublisher | None = None
         self._ml_publisher: MlStatePublisher | None = None
 
@@ -87,6 +93,30 @@ class SignalService:
                     reason="ml_safety",
                 ).inc()
                 return
+
+            # L1 Universe Gate: alpha_score scales final confidence
+            _l1_alpha = 1.0
+            if (
+                self._alpha_pyramid_mode != "disabled"
+                and self._universe_subscriber is not None
+                and hasattr(self._universe_subscriber, "has_rankings")
+                and self._universe_subscriber.has_rankings
+            ):
+                raw_alpha = self._universe_subscriber.get_alpha_score(signal.symbol)
+                if raw_alpha is not None:
+                    _l1_alpha = raw_alpha
+                    if self._alpha_pyramid_mode == "active" and _l1_alpha < self._l1_alpha_threshold:
+                        SIGNALS_REJECTED.labels(
+                            strategy_id=strategy_id,
+                            reason="l1_alpha_gate",
+                        ).inc()
+                        logger.debug(
+                            "Signal rejected by L1 gate: %s alpha=%.4f < %.4f",
+                            signal.symbol, _l1_alpha, self._l1_alpha_threshold,
+                        )
+                        return
+                elif self._alpha_pyramid_mode == "active":
+                    _l1_alpha = 0.5  # halve confidence for unranked symbols
 
             SIGNALS_GENERATED.labels(
                 strategy_id=strategy_id,
@@ -176,12 +206,9 @@ class SignalService:
                 if corr_penalty < 1.0:
                     combined_penalty *= corr_penalty
 
-                # TODO(sentiment): Read sentiment:{symbol} from Redis DB 3.
-                # If score > 0.3: combined_penalty *= 1.1 (10% boost).
-                # If score < -0.3: combined_penalty *= 0.9 (10% penalty).
-                # Must be injected via Q-Adapter (tick_evaluation.py) to
-                # preserve QCLAW layering — signal_service is Q-Logic.
-                # Data populated by worker sentiment_tasks every 30 min.
+                # L1 alpha scaling (universe model output)
+                if _l1_alpha < 1.0:
+                    combined_penalty *= _l1_alpha
 
                 _combined_penalty = combined_penalty
 
@@ -199,6 +226,7 @@ class SignalService:
                     "ml_penalty": round(ml_penalty, 4),
                     "regime_penalty": round(_regime_penalty, 4),
                     "correlation_penalty": round(_corr_penalty, 4),
+                    "l1_alpha": round(_l1_alpha, 4),
                     "combined_penalty": round(combined_penalty, 4),
                     "raw_quantity": qty,
                     "sizing_method": "half_kelly",

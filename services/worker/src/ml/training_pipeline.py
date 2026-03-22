@@ -215,29 +215,10 @@ class TrainingPipeline:
                 exc_info=True,
             )
 
-        # 6c. Alt data features (10 from sentiment, FII/DII, VIX, PCR, OI)
-        try:
-            from .alt_data_features import AltDataFeatureComputer
-
-            alt_computer = AltDataFeatureComputer()
-            # Load alt data for this symbol (placeholder: empty dict → NaN features)
-            # In production, caller passes alt_data via config or loads from Redis/DB
-            alt_data = {}  # TODO: Wire actual data loading in Phase 4 feature store
-            alt_features = alt_computer.compute(alt_data)  # (10,)
-            # Broadcast to all rows (alt data is daily-granularity)
-            alt_matrix = np.tile(alt_features, (len(X), 1))  # (N, 10)
-            X = np.hstack([X, alt_matrix])
-            feature_names = feature_names + alt_computer.feature_names
-            logger.info(
-                "Alt data features added for %s: %d total features",
-                config.symbol, len(feature_names),
-            )
-        except Exception:
-            logger.warning(
-                "Alt data feature computation failed for %s",
-                config.symbol,
-                exc_info=True,
-            )
+        # NOTE: Alt data (10), cross-sectional (10), and order flow (6) features
+        # belong to the L1 universe model (108 features), NOT the L2 per-symbol
+        # model (82 features). L2 trains on base(42) + multi_tf(40) = 82 only.
+        # L1 training is handled by universe_ranking_tasks.py, not this pipeline.
 
         # Replace any remaining inf/nan with 0
         X = np.nan_to_num(X, nan=0.0, posinf=0.0, neginf=0.0)

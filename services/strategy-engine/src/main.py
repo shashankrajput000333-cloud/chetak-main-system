@@ -245,6 +245,44 @@ async def _run(config: EngineConfig) -> None:
 
         await engine.start_tick_consumer(all_symbols)
 
+        # ── Start MultiTF candle subscriber (feeds LiveMultiTFComputer) ──
+        _mtf_task: asyncio.Task | None = None
+        try:
+            import asyncpg as _apg_mtf
+            _mtf_pool = await _apg_mtf.create_pool(
+                config.database_url, min_size=1, max_size=2, command_timeout=15,
+            )
+            from .data.multi_tf_candle_subscriber import MultiTFCandleSubscriber
+            _mtf_subscriber = MultiTFCandleSubscriber(
+                pool=_mtf_pool, computer=engine._live_multi_tf_computer,
+                symbols=all_symbols, poll_interval=60,
+            )
+            _mtf_task = asyncio.create_task(_mtf_subscriber.run(), name="multi-tf-sub")
+            logger.info("MultiTF candle subscriber started: %d symbols", len(all_symbols))
+        except Exception:
+            logger.warning("MultiTF candle subscriber failed to start -- multi-TF features degraded")
+
+        # ── Periodic universe refresh (L1 alpha rankings) ──
+        _universe_task: asyncio.Task | None = None
+        if config.alpha_pyramid_mode != "disabled":
+            async def _periodic_universe_refresh() -> None:
+                while True:
+                    try:
+                        await asyncio.sleep(config.universe_poll_interval)
+                        await engine._universe_subscriber.refresh(
+                            engine._redis_manager, redis_db=3,
+                        )
+                    except asyncio.CancelledError:
+                        break
+                    except Exception:
+                        logger.debug("Periodic universe refresh failed", exc_info=True)
+
+            _universe_task = asyncio.create_task(
+                _periodic_universe_refresh(), name="universe-poll",
+            )
+            logger.info("Universe poll started (mode=%s, interval=%ds)",
+                        config.alpha_pyramid_mode, config.universe_poll_interval)
+
         # ── Config Hot Reload Listener ─────────────────────────────────
         try:
             await engine.start_config_listener()

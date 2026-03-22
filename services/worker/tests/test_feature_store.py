@@ -14,7 +14,7 @@ def test_feature_version_constant() -> None:
     """Feature version should match current phase."""
     from src.tasks.feature_store_tasks import FEATURE_VERSION
 
-    assert FEATURE_VERSION == "v3.0"
+    assert FEATURE_VERSION == "v4.0"
 
 
 @pytest.mark.asyncio()

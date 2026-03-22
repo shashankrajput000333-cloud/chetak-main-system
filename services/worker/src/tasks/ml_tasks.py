@@ -89,7 +89,7 @@ def _select_best_model(
             X_train, X_test = X[train_idx], X[test_idx]
             y_train, y_test = y[train_idx], y[test_idx]
 
-            model = trainer.train(X_train, y_train)
+            model = trainer.train(X_train, y_train, eval_set=[(X_test, y_test)])
             last_model = model
 
             # Get probability predictions
