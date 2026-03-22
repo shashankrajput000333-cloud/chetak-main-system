@@ -1,0 +1,232 @@
+import { useState, useMemo } from "react";
+import { ArrowUpDown } from "lucide-react";
+import {
+  BarChart,
+  Bar,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  ResponsiveContainer,
+  Cell,
+} from "recharts";
+import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
+import { Card, CardContent } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import { LoadingSkeleton } from "@/components/feedback/loading-skeleton";
+import { EmptyState } from "@/components/feedback/empty-state";
+import { useFeatureStatus, useFeatureImportance, useFeatureFreshness } from "../hooks";
+import { formatIndianNumber, formatIST } from "@/lib/formatters";
+
+function StatusPanel() {
+  const { data, isLoading, isError } = useFeatureStatus();
+
+  if (isLoading) return <LoadingSkeleton rows={2} />;
+  if (isError || !data) return <EmptyState title="Feature status unavailable" />;
+
+  const kpis = [
+    { label: "Total Vectors", value: formatIndianNumber(data.total_vectors) },
+    { label: "Symbols Covered", value: String(data.symbols_covered) },
+    { label: "Latest Update", value: formatIST(data.latest, { dateStyle: "medium", timeStyle: "short" }) },
+    { label: "Version", value: data.version },
+  ];
+
+  return (
+    <div className="grid grid-cols-2 md:grid-cols-4 gap-4 pt-4">
+      {kpis.map((k) => (
+        <Card key={k.label}>
+          <CardContent className="p-4">
+            <p className="text-xs text-[var(--color-text-secondary)] mb-1">{k.label}</p>
+            <p className="text-lg font-semibold font-mono tabular-nums text-[var(--color-text-primary)]">
+              {k.value}
+            </p>
+          </CardContent>
+        </Card>
+      ))}
+    </div>
+  );
+}
+
+function ImportancePanel() {
+  const { data, isLoading, isError } = useFeatureImportance();
+
+  const sorted = useMemo(() => {
+    if (!data) return [];
+    return [...data].sort((a, b) => Math.abs(b.importance) - Math.abs(a.importance));
+  }, [data]);
+
+  if (isLoading) return <LoadingSkeleton rows={6} />;
+  if (isError || !data) return <EmptyState title="Feature importance unavailable" />;
+
+  return (
+    <div className="pt-4">
+      <Card>
+        <CardContent className="pt-4">
+          <ResponsiveContainer width="100%" height={Math.max(300, sorted.length * 28)}>
+            <BarChart
+              data={sorted}
+              layout="vertical"
+              margin={{ top: 5, right: 30, left: 140, bottom: 5 }}
+            >
+              <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" />
+              <XAxis
+                type="number"
+                tick={{ fill: "var(--color-text-secondary)", fontSize: 12 }}
+                axisLine={{ stroke: "var(--color-border)" }}
+              />
+              <YAxis
+                dataKey="feature"
+                type="category"
+                tick={{ fill: "var(--color-text-secondary)", fontSize: 11 }}
+                axisLine={{ stroke: "var(--color-border)" }}
+                width={130}
+              />
+              <Tooltip
+                contentStyle={{
+                  backgroundColor: "var(--color-surface-1)",
+                  border: "1px solid var(--color-border)",
+                  borderRadius: 8,
+                  color: "var(--color-text-primary)",
+                }}
+                formatter={(value: number) => [value.toFixed(4), "Importance"]}
+              />
+              <Bar dataKey="importance" radius={[0, 4, 4, 0]}>
+                {sorted.map((entry, idx) => (
+                  <Cell
+                    key={idx}
+                    fill={entry.importance >= 0 ? "#20808D" : "#ef4444"}
+                  />
+                ))}
+              </Bar>
+            </BarChart>
+          </ResponsiveContainer>
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
+
+type FreshnessSort = "symbol" | "age_minutes";
+
+function FreshnessPanel() {
+  const { data, isLoading, isError } = useFeatureFreshness();
+  const [sortKey, setSortKey] = useState<FreshnessSort>("age_minutes");
+  const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
+
+  const sorted = useMemo(() => {
+    if (!data?.symbols) return [];
+    return [...data.symbols].sort((a, b) => {
+      const cmp = sortKey === "symbol"
+        ? a.symbol.localeCompare(b.symbol)
+        : a.age_minutes - b.age_minutes;
+      return sortDir === "asc" ? cmp : -cmp;
+    });
+  }, [data?.symbols, sortKey, sortDir]);
+
+  function toggleSort(key: FreshnessSort) {
+    if (sortKey === key) {
+      setSortDir((d) => (d === "asc" ? "desc" : "asc"));
+    } else {
+      setSortKey(key);
+      setSortDir("desc");
+    }
+  }
+
+  if (isLoading) return <LoadingSkeleton rows={6} />;
+  if (isError || !data) return <EmptyState title="Freshness data unavailable" />;
+
+  return (
+    <div className="space-y-3 pt-4">
+      <p className="text-sm text-[var(--color-text-secondary)]">
+        {data.stale_count} stale symbols of {data.symbols.length} total
+      </p>
+      <Card>
+        <CardContent className="p-0">
+          <div className="overflow-auto max-h-[calc(100vh-360px)]">
+            <table className="w-full text-sm">
+              <thead className="sticky top-0 bg-[var(--color-surface-1)] border-b border-[var(--color-border)]">
+                <tr>
+                  <th
+                    className="px-3 py-2 text-xs font-medium text-[var(--color-text-secondary)] text-left cursor-pointer"
+                    onClick={() => toggleSort("symbol")}
+                  >
+                    <span className="inline-flex items-center gap-1">
+                      Symbol
+                      {sortKey === "symbol" && <ArrowUpDown size={12} className="text-[var(--color-primary)]" />}
+                    </span>
+                  </th>
+                  <th className="px-3 py-2 text-xs font-medium text-[var(--color-text-secondary)] text-left">
+                    Latest
+                  </th>
+                  <th
+                    className="px-3 py-2 text-xs font-medium text-[var(--color-text-secondary)] text-right cursor-pointer"
+                    onClick={() => toggleSort("age_minutes")}
+                  >
+                    <span className="inline-flex items-center gap-1 justify-end">
+                      Age (min)
+                      {sortKey === "age_minutes" && <ArrowUpDown size={12} className="text-[var(--color-primary)]" />}
+                    </span>
+                  </th>
+                  <th className="px-3 py-2 text-xs font-medium text-[var(--color-text-secondary)] text-center">
+                    Status
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {sorted.map((row) => (
+                  <tr
+                    key={row.symbol}
+                    className="border-b border-[var(--color-border)]/50 hover:bg-[var(--color-surface-2)]"
+                  >
+                    <td className="px-3 py-2 font-mono text-[var(--color-text-primary)]">
+                      {row.symbol}
+                    </td>
+                    <td className="px-3 py-2 text-[var(--color-text-secondary)]">
+                      {row.latest ? formatIST(row.latest, { timeStyle: "medium" }) : "—"}
+                    </td>
+                    <td className="px-3 py-2 text-right font-mono tabular-nums text-[var(--color-text-secondary)]">
+                      {row.age_minutes.toFixed(1)}
+                    </td>
+                    <td className="px-3 py-2 text-center">
+                      {row.stale ? (
+                        <Badge className="bg-red-500/15 text-red-400 border-red-500/30">Stale</Badge>
+                      ) : (
+                        <Badge className="bg-[var(--color-profit)]/15 text-[var(--color-profit)] border-[var(--color-profit)]/30">
+                          Fresh
+                        </Badge>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
+
+export function FeaturesTab() {
+  return (
+    <div className="pt-4">
+      <Tabs defaultValue="status">
+        <TabsList>
+          <TabsTrigger value="status">Status</TabsTrigger>
+          <TabsTrigger value="importance">Importance</TabsTrigger>
+          <TabsTrigger value="freshness">Freshness</TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="status">
+          <StatusPanel />
+        </TabsContent>
+        <TabsContent value="importance">
+          <ImportancePanel />
+        </TabsContent>
+        <TabsContent value="freshness">
+          <FreshnessPanel />
+        </TabsContent>
+      </Tabs>
+    </div>
+  );
+}
