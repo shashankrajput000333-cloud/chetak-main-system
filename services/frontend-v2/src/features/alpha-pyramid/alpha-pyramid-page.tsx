@@ -12,11 +12,16 @@ import { PipelineTab } from "./components/pipeline-tab";
 export default function AlphaPyramidPage() {
   return (
     <div className="p-4 space-y-4">
-      <div className="flex items-center gap-2">
-        <Pyramid size={20} className="text-[var(--color-primary)]" />
-        <h1 className="text-lg font-semibold text-[var(--color-text-primary)]">
-          Alpha Pyramid
-        </h1>
+      <div className="animate-fade-in">
+        <div className="flex items-center gap-2">
+          <Pyramid size={22} className="text-[var(--color-primary)]" style={{ filter: "drop-shadow(0 0 6px var(--color-primary))" }} />
+          <h1 className="text-lg font-semibold text-[var(--color-text-primary)]">
+            Alpha Pyramid
+          </h1>
+        </div>
+        <p className="text-xs text-[var(--color-text-muted)] mt-1 ml-[30px]">
+          L1/L2 hierarchical ML pipeline monitoring — 200-symbol universe
+        </p>
       </div>
 
       <Tabs defaultValue="universe">

@@ -78,18 +78,21 @@ export function UniverseTab() {
   ];
 
   return (
-    <div className="space-y-4 pt-4">
+    <div className="space-y-4 pt-4 animate-fade-in">
       <div className="flex items-center justify-between">
         <p className="text-sm text-[var(--color-text-secondary)]">
           {data.selected_count} selected of {data.rankings.length} stocks
         </p>
       </div>
 
-      <Card>
+      <Card className="border border-[var(--color-border)]">
         <CardContent className="p-0">
-          {/* Sticky header — div-based grid matching virtualized rows */}
+          {/* Sticky header */}
           <div
-            className={cn("grid border-b border-[var(--color-border)] bg-[var(--color-surface-1)]", COL_GRID)}
+            className={cn(
+              "grid border-b-2 border-[var(--color-border)] bg-[var(--color-surface-1)] shadow-[0_1px_0_var(--color-primary)/10]",
+              COL_GRID,
+            )}
             role="row"
           >
             {headers.map((h) => (
@@ -98,7 +101,7 @@ export function UniverseTab() {
                 role="columnheader"
                 aria-sort={ariaSort(h.key)}
                 className={cn(
-                  "px-3 py-2 text-xs font-medium text-[var(--color-text-secondary)] cursor-pointer hover:text-[var(--color-text-primary)] select-none",
+                  "px-3 py-2 text-xs font-medium text-[var(--color-text-secondary)] cursor-pointer hover:text-[var(--color-text-primary)] select-none transition-colors duration-150",
                   h.className,
                 )}
                 onClick={() => toggleSort(h.key)}
@@ -123,15 +126,17 @@ export function UniverseTab() {
             <div style={{ height: virtualizer.getTotalSize(), position: "relative" }}>
               {virtualizer.getVirtualItems().map((virtualRow) => {
                 const row = sorted[virtualRow.index];
+                const isOdd = virtualRow.index % 2 === 1;
                 return (
                   <div
                     key={row.symbol}
                     role="row"
                     aria-selected={row.selected}
                     className={cn(
-                      "grid items-center border-b border-[var(--color-border)]/50 hover:bg-[var(--color-surface-2)]",
+                      "grid items-center border-b border-[var(--color-border)]/50 hover:bg-[var(--color-surface-2)] transition-colors duration-150",
                       COL_GRID,
-                      row.selected && "border-l-2 border-l-[var(--color-primary)]",
+                      isOdd && "bg-[var(--color-surface-1)]/50",
+                      row.selected && "border-l-2 border-l-[var(--color-primary)] bg-[var(--color-primary-muted)]",
                     )}
                     style={{
                       position: "absolute",
@@ -152,8 +157,11 @@ export function UniverseTab() {
                       <div className="flex items-center gap-2">
                         <div className="flex-1 h-2 rounded-full bg-[var(--color-surface-2)] overflow-hidden">
                           <div
-                            className="h-full rounded-full bg-[var(--color-primary)] transition-all"
-                            style={{ width: `${Math.min(100, row.predicted_return * 100)}%` }}
+                            className="h-full rounded-full transition-all"
+                            style={{
+                              width: `${Math.min(100, row.predicted_return * 100)}%`,
+                              background: "linear-gradient(90deg, var(--color-primary), var(--color-primary-hover))",
+                            }}
                           />
                         </div>
                         <span className="text-xs font-mono tabular-nums text-[var(--color-text-secondary)] w-12 text-right">

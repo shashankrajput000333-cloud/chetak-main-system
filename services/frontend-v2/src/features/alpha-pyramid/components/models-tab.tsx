@@ -4,6 +4,7 @@ import { LoadingSkeleton } from "@/components/feedback/loading-skeleton";
 import { EmptyState } from "@/components/feedback/empty-state";
 import { useModels } from "../hooks";
 import { formatIST } from "@/lib/formatters";
+import { cn } from "@/lib/utils";
 
 const MODEL_TYPE_COLORS: Record<string, string> = {
   lightgbm: "bg-green-500/15 text-green-400 border-green-500/30",
@@ -23,12 +24,12 @@ export function ModelsTab() {
   if (isError || !data) return <EmptyState title="Model data unavailable" description="Could not load model comparison data" />;
 
   return (
-    <div className="pt-4">
-      <Card>
+    <div className="pt-4 animate-fade-in">
+      <Card className="border border-[var(--color-border)]">
         <CardContent className="p-0">
           <div className="overflow-auto max-h-[calc(100vh-280px)]">
             <table className="w-full text-sm">
-              <thead className="sticky top-0 bg-[var(--color-surface-1)] border-b border-[var(--color-border)]">
+              <thead className="sticky top-0 bg-[var(--color-surface-1)] border-b-2 border-[var(--color-border)] shadow-[0_1px_0_var(--color-primary)/10]">
                 <tr>
                   <th scope="col" className="px-3 py-2 text-xs font-medium text-[var(--color-text-secondary)] text-left">Symbol</th>
                   <th scope="col" className="px-3 py-2 text-xs font-medium text-[var(--color-text-secondary)] text-left">Model</th>
@@ -38,10 +39,13 @@ export function ModelsTab() {
                 </tr>
               </thead>
               <tbody>
-                {data.map((model) => (
+                {data.map((model, idx) => (
                   <tr
                     key={`${model.symbol}-${model.version}`}
-                    className="border-b border-[var(--color-border)]/50 hover:bg-[var(--color-surface-2)]"
+                    className={cn(
+                      "border-b border-[var(--color-border)]/50 hover:bg-[var(--color-surface-2)] transition-colors duration-150",
+                      idx % 2 === 0 && "bg-[var(--color-surface-1)]/50",
+                    )}
                   >
                     <td className="px-3 py-2 font-mono text-[var(--color-text-primary)]">
                       {model.symbol}
@@ -58,8 +62,11 @@ export function ModelsTab() {
                       <div className="flex items-center gap-2">
                         <div className="flex-1 h-2 rounded-full bg-[var(--color-surface-2)] overflow-hidden">
                           <div
-                            className="h-full rounded-full bg-[var(--color-primary)] transition-all"
-                            style={{ width: `${Math.min(100, model.cv_log_loss * 100)}%` }}
+                            className="h-full rounded-full transition-all"
+                            style={{
+                              width: `${Math.min(100, model.cv_log_loss * 100)}%`,
+                              background: "linear-gradient(90deg, var(--color-primary), var(--color-primary-hover))",
+                            }}
                           />
                         </div>
                         <span className="text-xs font-mono tabular-nums text-[var(--color-text-secondary)] w-12 text-right">
