@@ -369,6 +369,19 @@ class DailyOrchestrator:
         except Exception:
             logger.warning("PRE-MARKET: Universe ranking refresh failed — L1 gate uses defaults")
 
+        # 14b. Auto-promote disabled→shadow if L1 model now has rankings
+        try:
+            if (
+                engine._pyramid_mode_manager.mode == "disabled"
+                and engine._universe_subscriber.has_rankings
+            ):
+                new_mode = engine._pyramid_mode_manager.on_model_trained()
+                if new_mode:
+                    engine._signal_service._alpha_pyramid_mode = new_mode
+                    logger.info("PRE-MARKET: Pyramid auto-promoted to '%s'", new_mode)
+        except Exception:
+            logger.warning("PRE-MARKET: Pyramid auto-promotion check failed")
+
         # 15. Reset multi-TF candle buffers for new trading day
         try:
             engine._live_multi_tf_computer.reset()
@@ -588,6 +601,26 @@ class DailyOrchestrator:
         if not engine._eod_handler._squared_off_today:
             await engine._eod_handler.execute_squareoff(engine)
             engine._eod_handler._squared_off_today = True
+
+        # 3. Autonomous pyramid mode evaluation
+        try:
+            pmm = engine._pyramid_mode_manager
+            # Record today's total PnL for mode regression detection
+            total_pnl = sum(
+                pm.total_realized_pnl for pm in engine._position_managers.values()
+            )
+            pmm.record_daily_pnl(total_pnl)
+
+            # Evaluate transition (shadow→active, active→shadow)
+            new_mode = pmm.evaluate_transition()
+            if new_mode != engine._signal_service._alpha_pyramid_mode:
+                engine._signal_service._alpha_pyramid_mode = new_mode
+                logger.info(
+                    "EOD: Pyramid mode auto-transitioned to '%s' (reason: %s)",
+                    new_mode, pmm.state.transition_reason,
+                )
+        except Exception:
+            logger.warning("EOD: Pyramid mode evaluation failed")
 
     async def _post_market(self) -> None:
         """15:30 IST: Deactivate strategies, stop ticks, publish daily report."""

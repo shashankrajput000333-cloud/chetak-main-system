@@ -40,7 +40,7 @@ class EngineConfig(ChetakBaseSettings):
     anomaly_threshold: float = 0.0
 
     # Alpha Pyramid (L1 universe gating)
-    alpha_pyramid_mode: str = "disabled"  # "disabled" | "shadow" | "active"
+    alpha_pyramid_mode: str = "disabled"  # "disabled" | "shadow" | "active" | starts disabled, auto-promotes via PyramidModeManager
     universe_poll_interval: int = 900     # seconds between universe refresh (15 min)
     l1_alpha_threshold: float = 0.3       # minimum alpha_score to pass L1 gate
 

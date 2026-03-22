@@ -180,6 +180,13 @@ class StrategyExecutionEngine:
         from .data.universe_subscriber import UniverseSubscriber
         self._universe_subscriber = UniverseSubscriber()
 
+        # Autonomous pyramid mode manager (self-promoting disabled→shadow→active)
+        from .ml.pyramid_mode_manager import PyramidModeManager
+        self._pyramid_mode_manager = PyramidModeManager(
+            initial_mode=self._config.alpha_pyramid_mode
+            if hasattr(self._config, "alpha_pyramid_mode") else "disabled",
+        )
+
         # DI registry
         self._dep_registry: dict[str, object] = {
             "model_server": self._model_server,
