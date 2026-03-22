@@ -657,6 +657,13 @@ class DailyOrchestrator:
         except Exception:
             logger.warning("EOD: Autonomous risk recording failed")
 
+        # 6. Autonomous model lifecycle — evaluate daily
+        try:
+            for model_type, mlm in engine._model_lifecycle_managers.items():
+                mlm.evaluate_daily()
+        except Exception:
+            logger.warning("EOD: Autonomous model lifecycle evaluation failed")
+
     async def _post_market(self) -> None:
         """15:30 IST: Deactivate strategies, stop ticks, publish daily report."""
         logger.info("POST-MARKET: Winding down")

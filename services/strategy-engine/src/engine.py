@@ -200,6 +200,23 @@ class StrategyExecutionEngine:
         from .autonomous.strategy_health_manager import StrategyHealthManager
         self._strategy_health_managers: dict[str, StrategyHealthManager] = {}
 
+        # P1: Model lifecycle managers (per model_type)
+        from .autonomous.model_lifecycle_manager import ModelLifecycleManager
+        self._model_lifecycle_managers: dict[str, ModelLifecycleManager] = {}
+
+        # P1: Kill switch recovery manager (global, wraps existing kill switch)
+        from .autonomous.kill_switch_recovery_manager import KillSwitchRecoveryManager
+        self._kill_switch_recovery = KillSwitchRecoveryManager(
+            event_bus=self._lifecycle_bus,
+        )
+
+        # Cross-manager event subscriptions:
+        # KS recovery trigger -> adaptive risk goes DEFENSIVE
+        self._lifecycle_bus.subscribe(
+            "kill_switch_recovery_trigger",
+            self._adaptive_risk_manager.on_kill_switch,
+        )
+
         # DI registry
         self._dep_registry: dict[str, object] = {
             "model_server": self._model_server,
