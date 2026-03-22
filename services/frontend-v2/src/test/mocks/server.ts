@@ -5,6 +5,7 @@ import { strategiesHandlers } from "./handlers/strategies";
 import { riskHandlers } from "./handlers/risk";
 import { analyticsHandlers } from "./handlers/analytics";
 import { journalHandlers } from "./handlers/journal";
+import { alphaPyramidHandlers } from "./handlers/alpha-pyramid";
 
 export const server = setupServer(
   ...authHandlers,
@@ -13,4 +14,5 @@ export const server = setupServer(
   ...riskHandlers,
   ...analyticsHandlers,
   ...journalHandlers,
+  ...alphaPyramidHandlers,
 );

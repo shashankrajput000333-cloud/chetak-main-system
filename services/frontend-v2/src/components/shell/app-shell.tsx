@@ -30,6 +30,7 @@ const WalkForwardPage = lazy(() => import("@/features/walk-forward/walk-forward-
 const MLPage = lazy(() => import("@/features/ml/ml-page"));
 const IntelligencePage = lazy(() => import("@/features/intelligence/intelligence-page"));
 const ChatPage = lazy(() => import("@/features/chat/chat-page"));
+const AlphaPyramidPage = lazy(() => import("@/features/alpha-pyramid/alpha-pyramid-page"));
 
 const PAGE_MAP: Record<string, React.LazyExoticComponent<React.ComponentType<{ params?: Record<string, unknown> }>>> = {
   [TabType.Dashboard]: DashboardPage,
@@ -51,6 +52,7 @@ const PAGE_MAP: Record<string, React.LazyExoticComponent<React.ComponentType<{ p
   [TabType.ML]: MLPage,
   [TabType.Intelligence]: IntelligencePage,
   [TabType.Chat]: ChatPage,
+  [TabType.AlphaPyramid]: AlphaPyramidPage,
 };
 
 function getPageComponent(type: TabType) {
