@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from chetak_config_common.clock import now_ms
+from chetak_config_common.clock import IST, now_ms
 from src.broker_adapters.base import BrokerAdapterBase
 from src.models import ConnectionState, NormalizedTick
 
@@ -76,7 +76,7 @@ class TestInMarketHours:
 
     def test_weekday_during_market(self) -> None:
         # Monday 10:30 IST
-        mock_dt = datetime(2026, 3, 9, 10, 30, tzinfo=BrokerAdapterBase._IST)
+        mock_dt = datetime(2026, 3, 9, 10, 30, tzinfo=IST)
         with patch("src.broker_adapters.base.datetime") as dt_mock:
             dt_mock.now.return_value = mock_dt
             dt_mock.side_effect = lambda *a, **kw: datetime(*a, **kw)
@@ -84,7 +84,7 @@ class TestInMarketHours:
 
     def test_weekday_before_market(self) -> None:
         # Monday 09:00 IST (before 09:15)
-        mock_dt = datetime(2026, 3, 9, 9, 0, tzinfo=BrokerAdapterBase._IST)
+        mock_dt = datetime(2026, 3, 9, 9, 0, tzinfo=IST)
         with patch("src.broker_adapters.base.datetime") as dt_mock:
             dt_mock.now.return_value = mock_dt
             dt_mock.side_effect = lambda *a, **kw: datetime(*a, **kw)
@@ -92,7 +92,7 @@ class TestInMarketHours:
 
     def test_weekday_after_market(self) -> None:
         # Monday 16:00 IST (after 15:30)
-        mock_dt = datetime(2026, 3, 9, 16, 0, tzinfo=BrokerAdapterBase._IST)
+        mock_dt = datetime(2026, 3, 9, 16, 0, tzinfo=IST)
         with patch("src.broker_adapters.base.datetime") as dt_mock:
             dt_mock.now.return_value = mock_dt
             dt_mock.side_effect = lambda *a, **kw: datetime(*a, **kw)
@@ -100,7 +100,7 @@ class TestInMarketHours:
 
     def test_weekend_returns_false(self) -> None:
         # Saturday 10:30 IST
-        mock_dt = datetime(2026, 3, 7, 10, 30, tzinfo=BrokerAdapterBase._IST)
+        mock_dt = datetime(2026, 3, 7, 10, 30, tzinfo=IST)
         with patch("src.broker_adapters.base.datetime") as dt_mock:
             dt_mock.now.return_value = mock_dt
             dt_mock.side_effect = lambda *a, **kw: datetime(*a, **kw)
@@ -108,7 +108,7 @@ class TestInMarketHours:
 
     def test_market_open_boundary(self) -> None:
         # Exactly 09:15 IST
-        mock_dt = datetime(2026, 3, 9, 9, 15, tzinfo=BrokerAdapterBase._IST)
+        mock_dt = datetime(2026, 3, 9, 9, 15, tzinfo=IST)
         with patch("src.broker_adapters.base.datetime") as dt_mock:
             dt_mock.now.return_value = mock_dt
             dt_mock.side_effect = lambda *a, **kw: datetime(*a, **kw)
@@ -116,7 +116,7 @@ class TestInMarketHours:
 
     def test_market_close_boundary(self) -> None:
         # Exactly 15:30 IST
-        mock_dt = datetime(2026, 3, 9, 15, 30, tzinfo=BrokerAdapterBase._IST)
+        mock_dt = datetime(2026, 3, 9, 15, 30, tzinfo=IST)
         with patch("src.broker_adapters.base.datetime") as dt_mock:
             dt_mock.now.return_value = mock_dt
             dt_mock.side_effect = lambda *a, **kw: datetime(*a, **kw)

@@ -5,7 +5,6 @@ missing from ``ohlcv_1m`` if scout/rider weren't running.  This module
 detects the gap and fills it by calling forge's ``/api/v1/market-data/candles``
 endpoint (which reads from DB) and, if candles are missing, fetches them
 from the broker historical API via forge's ``/api/v1/market-data/download``
-from chetak_config_common.clock import IST
 endpoint via a direct broker HTTP call.
 
 QCLAW layer: Q-Adapter (uses httpx to call forge REST API).
@@ -13,7 +12,9 @@ QCLAW layer: Q-Adapter (uses httpx to call forge REST API).
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
+
+from chetak_config_common.clock import IST
 
 logger = logging.getLogger(__name__)
 
@@ -138,7 +139,7 @@ async def _fetch_and_insert(
 ) -> int:
     """Fetch candles from broker via forge proxy and insert into ohlcv_1m."""
     try:
-        import httpx
+        import httpx  # noqa: F401 — availability check; used below
     except ImportError:
         logger.warning("CatchupBackfill: httpx not available — cannot fetch from broker")
         return 0
