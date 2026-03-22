@@ -165,7 +165,10 @@
       "Bash(for file:*)",
       "Bash(\"C:/Users/shash/Documents/Algo/shashank-active-algo-24feb/shashank-algo-3-cursor/chetak-main-system/services/backend/tests/test_service_impls.py\":*)",
       "Bash(mkdir -p \"C:/Users/shash/Documents/Algo/shashank-active-algo-24feb/shashank-algo-3-cursor/chetak-main-system/.claude/skills/enterprise-api-pattern\")",
-      "Bash(mkdir -p \"C:/Users/shash/Documents/Algo/shashank-active-algo-24feb/shashank-algo-3-cursor/chetak-main-system/.claude/skills/service-layer-pattern\")"
+      "Bash(mkdir -p \"C:/Users/shash/Documents/Algo/shashank-active-algo-24feb/shashank-algo-3-cursor/chetak-main-system/.claude/skills/service-layer-pattern\")",
+      "Bash(for c:*)",
+      "Bash(python -c \"print\\(''hello''\\)\")",
+      "Bash(PYTHONPATH=src python -c \":*)"
     ]
   },
   "enableAllProjectMcpServers": true,

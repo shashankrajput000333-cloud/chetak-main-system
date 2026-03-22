@@ -321,26 +321,28 @@ class TestOHLCVColumnNames:
     variable names.
     """
 
-    # Regex to find triple-quoted or single-quoted string literals that
-    # look like SQL (contain SELECT, INSERT, or FROM keywords).
-    _SQL_STRING_PAT = re.compile(
-        r'"""(.*?)"""|\'\'\'(.*?)\'\'\'|"([^"]*(?:SELECT|INSERT|FROM|WHERE)[^"]*)"',
-        re.DOTALL | re.IGNORECASE,
-    )
-
     @staticmethod
     def _extract_sql_blocks(source: str) -> list[str]:
-        """Extract string literals that look like SQL from Python source."""
-        sql_kw = re.compile(r"\b(?:SELECT|INSERT|FROM|WHERE)\b", re.IGNORECASE)
+        """Extract string literals that look like SQL from Python source.
+
+        Requires at least one SQL statement keyword (SELECT/INSERT/UPDATE/
+        DELETE/WITH) at the start of a line (after optional whitespace) to
+        distinguish real SQL queries from docstrings that merely mention
+        SQL terms.
+        """
+        # A SQL block must have a statement-level keyword at the start of a line
+        sql_stmt = re.compile(
+            r"^\s*(?:SELECT|INSERT|UPDATE|DELETE|WITH)\b",
+            re.IGNORECASE | re.MULTILINE,
+        )
         blocks: list[str] = []
-        # Find triple-quoted strings
         for match in re.finditer(
             r'(?:"""(.*?)"""|\'\'\'(.*?)\'\'\')',
             source,
             re.DOTALL,
         ):
             text = match.group(1) or match.group(2) or ""
-            if sql_kw.search(text):
+            if sql_stmt.search(text):
                 blocks.append(text)
         return blocks
 
