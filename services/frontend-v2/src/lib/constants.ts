@@ -30,6 +30,7 @@ export enum TabType {
   Orchestrator = "orchestrator",
   Reports = "reports",
   Audit = "audit",
+  AlphaPyramid = "alpha-pyramid",
   Settings = "settings",
 }
 
@@ -53,6 +54,7 @@ export const TAB_REGISTRY: Record<TabType, { label: string; icon: string; closea
   [TabType.Orchestrator]: { label: "Orchestrator", icon: "Play", closeable: true },
   [TabType.Reports]: { label: "Reports", icon: "FileText", closeable: true },
   [TabType.Audit]: { label: "Audit Log", icon: "ScrollText", closeable: true },
+  [TabType.AlphaPyramid]: { label: "Alpha Pyramid", icon: "Pyramid", closeable: true },
   [TabType.Settings]: { label: "Settings", icon: "Settings", closeable: true },
 };
 
