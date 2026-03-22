@@ -1,5 +1,5 @@
 # Task queue
-celery[redis]==5.4.0
+celery[redis]==5.6.2
 
 # Data stores
 redis[hiredis]==5.2.0
