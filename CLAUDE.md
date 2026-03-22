@@ -221,6 +221,7 @@ When using ANY library API not verified in this session: check `node_modules/<pk
 
 ## Shared Infrastructure Patterns
 
+- **`chetak_clock`** (`chetak-config-common/clock.py`): `now_ms()`, `IST`, `parse_iso_utc()`, `iso_to_epoch_ms()`, `epoch_ms_to_utc()`, `floor_to_interval()`, `trading_day_start_ms()`. Never hand-roll epoch-ms or IST definitions.
 - **`RedisManager`** (`chetak-infra-common`): Multi-DB lazy connections. Use `await manager.get(db)` not raw `aioredis.from_url()`
 - **`KafkaProducerManager`** (`chetak-infra-common`): `publish()` (durable) or `fire_and_forget()` (low-latency ticks)
 - **`@async_retry()`** (`chetak-config-common`): Decorator for retryable async ops. Never hand-roll retry loops.
@@ -235,6 +236,9 @@ When using ANY library API not verified in this session: check `node_modules/<pk
 ### Docker & Infrastructure
 - **Windows worktree cleanup**: `git worktree remove` fails on Windows (file locks). Use `git worktree prune` + `git branch -d` instead.
 - **Orphaned worktrees in `.worktrees/`**: `git worktree list` shows only master, but `.worktrees/` dir contains 4 orphaned copies. Safe to delete: `rm -rf .worktrees/`.
+- **Timestamp convention**: ALL internal timestamps are UTC epoch-milliseconds (`int`). Use `chetak_config_common.clock.now_ms()` instead of `int(time.time() * 1000)`. Use `parse_iso_utc()` instead of `datetime.fromisoformat()`. IST is display-only — never store IST timestamps in DB/Redis/Kafka.
+- **IST singleton**: Import `from chetak_config_common.clock import IST`. NEVER define `IST = timezone(timedelta(hours=5, minutes=30))` locally. NEVER use `datetime.utcnow()` (deprecated Python 3.12).
+- **OHLCV column names**: OHLCV tables use `ts` (short). Other tables (`fills`, `orders`, `historical_ticks`) use `timestamp`. Do NOT confuse — querying `ohlcv_daily` with `timestamp` column will crash at runtime.
 - **Hook CWD for Write tool**: PreToolUse hooks run with CWD set to the file's directory, NOT repo root. `python scripts/check-new-design-doc.py` fails when writing to subdirectories. Use Bash tool as workaround.
 - **CI requirements path**: `services/backend/requirements/base.txt` (not root-level `requirements.txt`)
 - **nginx.conf hostnames**: `services/frontend/nginx.conf` has baked-in `proxy_pass` hostnames (e.g., `forge:8000`). Must rebuild visor image after any hostname change.

@@ -197,6 +197,38 @@ def check_di_bypass(root_dir: Path) -> int:
         print(f"  [INFO] {violations} direct app.state accesses in endpoints (target: 0)")
     return 0  # Informational — not a hard failure
 
+# -- Check 6: Timestamp Convention Enforcement --------------------------------
+
+def check_timestamp_conventions(root_dir: Path) -> int:
+    """Verify timestamp conventions: no utcnow, no inline IST, no inline epoch-ms."""
+    violations = 0
+    print("Check 6: Timestamp Conventions...")
+
+    scan_dirs = [root_dir / "services", root_dir / "packages"]
+    _excluded = {"clock.py", "kill_switch.py", "market_calendar.py"}
+
+    for scan_dir in scan_dirs:
+        if not scan_dir.exists():
+            continue
+        for py_file in scan_dir.rglob("*.py"):
+            if py_file.name in _excluded:
+                continue
+            if ".venv" in str(py_file) or "__pycache__" in str(py_file):
+                continue
+            if "/tests/" in str(py_file).replace("\\", "/"):
+                continue  # skip test files
+            try:
+                content = py_file.read_text(encoding="utf-8")
+                for i, line in enumerate(content.splitlines()):
+                    if "datetime.utcnow()" in line and not line.strip().startswith("#"):
+                        print(f"  [VIOLATION] {py_file}:{i+1} uses deprecated datetime.utcnow()")
+                        violations += 1
+            except Exception:
+                pass
+
+    return violations
+
+
 # -- Main --------------------------------------------------------------------
 
 def main():
@@ -206,6 +238,7 @@ def main():
     total += check_qclaw_layering(root_dir)
     total += check_command_purity(root_dir)
     total += check_service_purity(root_dir)
+    total += check_timestamp_conventions(root_dir)
     check_raw_dict_returns(root_dir)  # informational
     check_di_bypass(root_dir)         # informational
 

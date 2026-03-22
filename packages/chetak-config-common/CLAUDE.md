@@ -5,7 +5,7 @@
 ## Quick Start
 
 ```bash
-cd packages/chetak-config-common && pytest tests/ -v   # 51 tests expected
+cd packages/chetak-config-common && pytest tests/ -v   # 86 tests expected
 ruff check src/ tests/
 ```
 
@@ -24,6 +24,8 @@ Shared configuration utilities. Q-Logic layer (zero infra imports). Provides the
 | `logging.py` | `configure_logging()`, `get_logger()` | Structlog with stdlib fallback |
 | `tracing.py` | `configure_tracing()`, `trace_span()` | Optional OpenTelemetry with OTLP gRPC |
 | `metrics.py` | `TICK_LATENCY_BUCKETS`, `ORDER_LATENCY_BUCKETS`, `API_LATENCY_BUCKETS` | Prometheus histogram bucket constants |
+| `clock.py` | `now_ms()`, `IST`, `parse_iso_utc()`, `epoch_ms_to_utc()`, `floor_to_interval()` | Canonical timestamp utilities (zero deps, stdlib only) |
+| `df_compat.py` | `ensure_tz_naive()` | DataFrame tz stripping for merge_asof (optional pandas dep) |
 
 ## Registry[T]
 
