@@ -176,11 +176,16 @@ class StrategyExecutionEngine:
         from .ml.live_multi_tf_computer import LiveMultiTFComputer
         self._live_multi_tf_computer = LiveMultiTFComputer()
 
+        # L1 universe subscriber (reads alpha rankings from Redis DB 3)
+        from .data.universe_subscriber import UniverseSubscriber
+        self._universe_subscriber = UniverseSubscriber()
+
         # DI registry
         self._dep_registry: dict[str, object] = {
             "model_server": self._model_server,
             "fundamental_provider": self._fundamental_provider,
             "live_multi_tf_computer": self._live_multi_tf_computer,
+            "universe_subscriber": self._universe_subscriber,
         }
 
         # IV Surface for options strategies (C7 — dormant activation)
@@ -276,6 +281,9 @@ class StrategyExecutionEngine:
             correlation_monitor=self._correlation_monitor,
             trade_journal=self._trade_journal,
             indicator_cache=self._indicator_cache,
+            universe_subscriber=self._universe_subscriber,
+            alpha_pyramid_mode=self._config.alpha_pyramid_mode if hasattr(self._config, "alpha_pyramid_mode") else "disabled",
+            l1_alpha_threshold=self._config.l1_alpha_threshold if hasattr(self._config, "l1_alpha_threshold") else 0.3,
         )
 
         self._tick_eval = TickEvaluationService(

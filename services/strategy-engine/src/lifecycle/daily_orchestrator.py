@@ -358,6 +358,23 @@ class DailyOrchestrator:
         except Exception:
             logger.warning("PRE-MARKET: ML accuracy restore failed — starting fresh")
 
+        # 14. Refresh L1 universe rankings from Redis DB 3
+        try:
+            updated = await engine._universe_subscriber.refresh(
+                engine._redis_manager, redis_db=3,
+            )
+            if updated:
+                logger.info("PRE-MARKET: Universe rankings loaded (%d symbols)",
+                            len(engine._universe_subscriber.top_symbols))
+        except Exception:
+            logger.warning("PRE-MARKET: Universe ranking refresh failed — L1 gate uses defaults")
+
+        # 15. Reset multi-TF candle buffers for new trading day
+        try:
+            engine._live_multi_tf_computer.reset()
+        except Exception:
+            logger.warning("PRE-MARKET: Multi-TF computer reset failed")
+
         logger.info(
             "PRE-MARKET complete: %d strategies, kill_switch=%s",
             engine.active_strategy_count,
