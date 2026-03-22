@@ -17,7 +17,7 @@ import json
 import os
 import sys
 import time
-from datetime import date, timedelta, timezone
+from datetime import date, timedelta
 from pathlib import Path
 
 try:
@@ -33,8 +33,6 @@ REPO_ROOT = SCRIPT_DIR.parent
 sys.path.insert(0, str(REPO_ROOT / "services" / "worker" / "src"))
 
 from data.yahoo_fetcher import fetch_daily_ohlcv  # noqa: E402
-
-IST = timezone(timedelta(hours=5, minutes=30))
 
 
 def load_symbols(symbols_file: Path) -> list[str]:

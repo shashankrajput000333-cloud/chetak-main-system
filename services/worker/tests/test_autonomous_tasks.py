@@ -2,10 +2,8 @@
 from __future__ import annotations
 
 import json
-from datetime import date, timedelta, timezone
+from datetime import date
 from unittest.mock import AsyncMock, MagicMock, patch
-
-IST = timezone(timedelta(hours=5, minutes=30))
 
 
 def _make_async_cm(return_value: object) -> object:

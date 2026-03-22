@@ -82,7 +82,7 @@ def generate() -> None:
             proto,
         ]
         print(f"  {proto}")
-        result = subprocess.run(cmd, capture_output=True, text=True)
+        result = subprocess.run(cmd, capture_output=True, text=True, check=False)
 
         if result.returncode != 0:
             print(f"    ERROR: {result.stderr.strip()}")

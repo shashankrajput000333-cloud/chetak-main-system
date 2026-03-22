@@ -4,11 +4,11 @@ Extends chetak-models order types with OMS-specific lifecycle state.
 """
 from __future__ import annotations
 
-import time
 from dataclasses import dataclass, field
 from decimal import Decimal
 from enum import Enum
 
+from chetak_config_common.clock import now_ms
 from chetak_models.order import OrderAck, OrderFill, OrderRequest
 
 __all__ = ["OrderStatus", "ManagedOrder", "FillRecord", "OrderBook", "OrderAckFactory"]
@@ -37,7 +37,7 @@ class ManagedOrder:
     avg_fill_price: Decimal = Decimal("0")
     fills: list[OrderFill] = field(default_factory=list)
     rejection_reason: str = ""
-    created_at: int = field(default_factory=lambda: int(time.time() * 1000))
+    created_at: int = field(default_factory=now_ms)
     # Latency waterfall: timestamps (epoch ms) at each stage
     latency_waterfall: dict[str, int] = field(default_factory=dict)
 

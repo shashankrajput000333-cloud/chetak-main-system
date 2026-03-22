@@ -543,14 +543,13 @@ async def get_time_of_day(
     trade_repo: TradeLogRepository = Depends(get_trade_log_repo),
 ):
     """Get P&L distribution by hour of trading day (IST)."""
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timezone
+
+    from chetak_config_common.clock import IST
 
     trades = await trade_repo.list_trades(limit=10_000)
     if not trades:
         return TimeOfDayResponse()
-
-    # Group by hour of day (IST = UTC+5:30)
-    ist = timezone(timedelta(hours=5, minutes=30))
     hourly: dict[int, list[float]] = defaultdict(list)
     for t in trades:
         ts = t.get("timestamp") or t.get("created_at")
@@ -564,7 +563,7 @@ async def get_time_of_day(
                 )
             else:
                 dt = ts
-            hour = dt.astimezone(ist).hour
+            hour = dt.astimezone(IST).hour
             if 9 <= hour <= 15:  # NSE market hours only
                 hourly[hour].append(pnl)
 

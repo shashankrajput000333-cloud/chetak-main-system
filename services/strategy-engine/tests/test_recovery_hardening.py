@@ -11,6 +11,7 @@ import time
 from decimal import Decimal
 from unittest.mock import AsyncMock
 
+from chetak_config_common.clock import now_ms
 from src.positions.position_manager import PositionManager
 from src.services.position_recovery import PositionRecoveryService
 
@@ -42,7 +43,7 @@ def _v2_snapshot(
     import orjson
 
     if timestamp_ms is None:
-        timestamp_ms = int(time.time() * 1000)
+        timestamp_ms = now_ms()
 
     strategy_data: dict = {
         "strategy_id": strategy_id,

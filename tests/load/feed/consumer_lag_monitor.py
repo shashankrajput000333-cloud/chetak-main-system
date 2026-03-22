@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import json
 import time
 from dataclasses import dataclass
 from datetime import datetime
@@ -40,7 +39,7 @@ class LagStats:
 
 
 async def get_consumer_lag(
-    admin_client: "AIOKafkaAdminClient",
+    admin_client: AIOKafkaAdminClient,
     consumer_group: str,
     topic: str,
 ) -> list[LagStats]:
@@ -99,7 +98,7 @@ async def monitor_lag(
         print("aiokafka not installed. Install with: pip install aiokafka")
         return
 
-    print(f"Monitoring consumer lag:")
+    print("Monitoring consumer lag:")
     print(f"  Bootstrap: {bootstrap_servers}")
     print(f"  Group: {consumer_group}")
     print(f"  Topic: {topic}")

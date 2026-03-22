@@ -322,9 +322,10 @@ class FyersAdapter(BrokerAdapterBase):
         try:
             epoch = int(value)
             if epoch > 1_000_000_000:  # looks like epoch seconds
-                from datetime import datetime, timedelta, timezone
+                from datetime import datetime
 
-                IST = timezone(timedelta(hours=5, minutes=30))
+                from chetak_config_common.clock import IST
+
                 return datetime.fromtimestamp(epoch, tz=IST).strftime("%Y-%m-%d")
         except (ValueError, TypeError):
             pass

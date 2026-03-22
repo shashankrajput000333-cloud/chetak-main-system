@@ -12,8 +12,9 @@ from __future__ import annotations
 
 import json
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 
+from chetak_config_common.clock import IST
 from chetak_infra_common import RedisManager
 
 logger = logging.getLogger(__name__)
@@ -21,9 +22,6 @@ logger = logging.getLogger(__name__)
 __all__ = ["PerformanceStore"]
 
 _TTL_SECONDS = 90 * 86400  # 90 days
-IST = timezone(timedelta(hours=5, minutes=30))
-
-
 class PerformanceStore:
     """Persists performance snapshots to Redis with 90-day retention.
 

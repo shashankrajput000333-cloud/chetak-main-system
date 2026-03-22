@@ -16,13 +16,14 @@ from __future__ import annotations
 
 import hashlib
 import logging
-import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any
 
 import httpx
+
+from chetak_config_common.clock import now_ms
 
 logger = logging.getLogger(__name__)
 
@@ -53,7 +54,7 @@ class BrokerTokenSet:
     token_type: str = "Bearer"
     refresh_token: str = ""
     expires_at_ms: int = 0  # 0 = unknown/session-based
-    obtained_at_ms: int = field(default_factory=lambda: int(time.time() * 1000))
+    obtained_at_ms: int = field(default_factory=now_ms)
     raw: dict[str, Any] = field(default_factory=dict)
 
     @property
@@ -62,11 +63,11 @@ class BrokerTokenSet:
             return TokenStatus.NOT_OBTAINED
         if self.expires_at_ms == 0:
             return TokenStatus.VALID
-        now_ms = int(time.time() * 1000)
-        if now_ms >= self.expires_at_ms:
+        ts = now_ms()
+        if ts >= self.expires_at_ms:
             return TokenStatus.EXPIRED
         # Refresh 5 minutes before expiry
-        if now_ms >= self.expires_at_ms - 300_000:
+        if ts >= self.expires_at_ms - 300_000:
             return TokenStatus.NEEDS_REFRESH
         return TokenStatus.VALID
 
@@ -304,7 +305,7 @@ class UpstoxAuthFlow(BrokerAuthFlow):
 
         access_token = data.get("access_token", "")
         expires_in = data.get("expires_in", 0)
-        expires_at = int(time.time() * 1000) + (expires_in * 1000) if expires_in else 0
+        expires_at = now_ms() + (expires_in * 1000) if expires_in else 0
         return BrokerTokenSet(
             broker="upstox",
             access_token=access_token,

@@ -6,9 +6,9 @@ full contract of the corresponding ABC.
 """
 from __future__ import annotations
 
-import time
 from typing import Any
 
+from chetak_config_common.clock import now_ms
 from src.repositories.base import (
     BacktestResultRecord,
     BacktestResultRepository,
@@ -66,7 +66,7 @@ class InMemoryOrderRepository(OrderRepository):
             # Reconstruct frozen dataclass with new status
             fields = {f: getattr(old, f) for f in old.__dataclass_fields__}
             fields["status"] = status
-            fields["updated_at"] = int(time.time() * 1000)
+            fields["updated_at"] = now_ms()
             self._store[order_id] = OrderRecord(**fields)
 
     async def get_by_ids(self, order_ids: list[str]) -> list[OrderRecord]:
@@ -101,7 +101,7 @@ class InMemoryStrategyRepository(StrategyRepository):
         if old:
             d = {f: getattr(old, f) for f in old.__dataclass_fields__}
             d.update(fields)
-            d["updated_at"] = int(time.time() * 1000)
+            d["updated_at"] = now_ms()
             self._store[strategy_id] = StrategyRecord(**d)
 
     async def delete(self, strategy_id: str) -> None:

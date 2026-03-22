@@ -7,10 +7,9 @@ These tests verify that:
 """
 from __future__ import annotations
 
-import time
-
 import pytest
 
+from chetak_config_common.clock import now_ms
 from chetak_models.tick import NormalizedTick
 from chetak_strategies.indicators.engine import IndicatorEngine
 
@@ -22,7 +21,7 @@ class TestSharedIndicatorWarmup:
         """Fresh IndicatorEngine should produce only vwap/obv (no EMA/RSI)."""
         engine = IndicatorEngine()
         tick = NormalizedTick(
-            symbol="NSE:TEST", timestamp=int(time.time() * 1000),
+            symbol="NSE:TEST", timestamp=now_ms(),
             price=1000.0, volume=100000, bid=999.95, ask=1000.05, sequence=0,
         )
         result = engine.on_tick(tick)
@@ -33,7 +32,7 @@ class TestSharedIndicatorWarmup:
     def test_indicator_engine_populated_after_warmup(self):
         """After 25+ ticks, IndicatorEngine should produce EMA/RSI/BB/etc."""
         engine = IndicatorEngine()
-        now = int(time.time() * 1000)
+        now = now_ms()
 
         for i in range(30):
             tick = NormalizedTick(
@@ -53,7 +52,7 @@ class TestSharedIndicatorWarmup:
         shared = IndicatorEngine()
 
         # Simulate what warmup does: feed ticks through the engine
-        now = int(time.time() * 1000)
+        now = now_ms()
         for i in range(50):
             tick = NormalizedTick(
                 symbol="NSE:TEST", timestamp=now + i * 60_000,
@@ -99,7 +98,7 @@ class TestSharedIndicatorWarmup:
         strategy._indicator_state = shared_indicators
 
         tick = NormalizedTick(
-            symbol="NSE:TEST", timestamp=int(time.time() * 1000),
+            symbol="NSE:TEST", timestamp=now_ms(),
             price=1010.0, volume=100000, bid=1009.95, ask=1010.05, sequence=0,
         )
 
@@ -115,7 +114,7 @@ class TestSharedIndicatorWarmup:
             "obv": 500000,
         }
         tick2 = NormalizedTick(
-            symbol="NSE:TEST", timestamp=int(time.time() * 1000) + 60_000,
+            symbol="NSE:TEST", timestamp=now_ms() + 60_000,
             price=999.0, volume=100000, bid=998.95, ask=999.05, sequence=1,
         )
         signal2 = strategy.on_tick(tick2)
@@ -224,7 +223,7 @@ class TestSilentReturnPaths:
         strategy._indicator_state = {}  # Empty — simulates failed indicator engine
 
         tick = NormalizedTick(
-            symbol="NSE:TEST", timestamp=int(time.time() * 1000),
+            symbol="NSE:TEST", timestamp=now_ms(),
             price=1000.0, volume=100000, bid=999.95, ask=1000.05, sequence=0,
         )
         signal = strategy.on_tick(tick)
@@ -247,7 +246,7 @@ class TestSilentReturnPaths:
         strategy._indicator_state = {"vwap": 1000.0, "obv": 50000}
 
         tick = NormalizedTick(
-            symbol="NSE:TEST", timestamp=int(time.time() * 1000),
+            symbol="NSE:TEST", timestamp=now_ms(),
             price=1000.0, volume=100000, bid=999.95, ask=1000.05, sequence=0,
         )
         signal = strategy.on_tick(tick)

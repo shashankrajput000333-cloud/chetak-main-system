@@ -16,13 +16,14 @@ import statistics
 import sys
 import time
 
+from chetak_config_common.clock import now_ms
+
 # Add strategy-engine to path
 sys.path.insert(0, "services/strategy-engine")
 
 from src.config import EngineConfig  # noqa: E402
 from src.engine import StrategyExecutionEngine  # noqa: E402
 from src.models import NormalizedTick, StrategyConfig  # noqa: E402
-
 
 SYMBOLS = [
     "NSE:RELIANCE", "NSE:TCS", "NSE:INFY", "NSE:HDFC", "NSE:ICICIBANK",
@@ -44,7 +45,7 @@ def make_config() -> EngineConfig:
 def make_ticks(n: int, symbols: list[str]) -> list[NormalizedTick]:
     """Pre-generate N ticks spread across symbols."""
     ticks = []
-    base_ts = int(time.time() * 1000)
+    base_ts = now_ms()
     for i in range(n):
         sym = symbols[i % len(symbols)]
         ticks.append(NormalizedTick(

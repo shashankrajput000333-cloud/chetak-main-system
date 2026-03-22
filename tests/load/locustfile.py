@@ -19,13 +19,13 @@ Environment variables:
 from __future__ import annotations
 
 import os
+
 from locust import events
 
 # Import user classes
 from users.api_user import ApiUser
-from users.ws_user import WebSocketUser
 from users.oms_user import OMSUser
-
+from users.ws_user import WebSocketUser
 
 # Test configuration
 TEST_HOST = os.environ.get("LOCUST_HOST", "http://localhost:8000")
@@ -53,7 +53,7 @@ def add_custom_arguments(parser):
 def on_test_start(environment, **kwargs):
     """Called when a test starts."""
     print(f"\n{'='*60}")
-    print(f"Chetak Load Test Starting")
+    print("Chetak Load Test Starting")
     print(f"Host: {environment.host}")
     print(f"Users: {environment.parsed_options.num_users if hasattr(environment.parsed_options, 'num_users') else 'N/A'}")
     print(f"{'='*60}\n")

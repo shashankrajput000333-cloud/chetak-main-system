@@ -11,10 +11,12 @@ Provides read/write access to the historical data pipeline:
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict
+
+from chetak_config_common.clock import IST
 
 from ....core.auth import require_roles
 from ....core.rate_limit import rate_limiter
@@ -23,8 +25,6 @@ from ...deps import get_market_data_service
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
-
-IST = timezone(timedelta(hours=5, minutes=30))
 
 candle_limiter = rate_limiter.dependency("market_data_candles", max_requests=60, window_seconds=60)
 download_limiter = rate_limiter.dependency("market_data_download", max_requests=5, window_seconds=60)

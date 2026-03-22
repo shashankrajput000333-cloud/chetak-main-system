@@ -5,13 +5,12 @@ and no-halt for L1 after 14:30.
 """
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 
 import pytest
 
+from chetak_config_common.clock import IST
 from src.services.mwcb_monitor import MWCBMonitor
-
-IST = timezone(timedelta(hours=5, minutes=30))
 
 
 def _ist(hour: int, minute: int = 0, second: int = 0) -> datetime:

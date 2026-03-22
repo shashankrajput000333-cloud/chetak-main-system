@@ -2,11 +2,11 @@
 from __future__ import annotations
 
 import sys
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime
 from types import ModuleType
 from unittest.mock import MagicMock, patch
 
-IST = timezone(timedelta(hours=5, minutes=30))
+from chetak_config_common.clock import IST
 
 # ---------------------------------------------------------------------------
 # Stub yfinance if not installed (optional dependency)

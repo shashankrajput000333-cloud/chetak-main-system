@@ -8,13 +8,12 @@ Usage:
     python scripts/benchmark_qclaw.py --orders 1000 --rate 100
 """
 
+import argparse
 import asyncio
+import logging
+import statistics
 import time
 import uuid
-import random
-import logging
-import argparse
-import statistics
 from dataclasses import dataclass
 
 import aiohttp
@@ -130,7 +129,7 @@ async def run_benchmark(num_orders: int, rate: int):
     # Wait for monitor to finish (with timeout)
     try:
         await asyncio.wait_for(monitor_task, timeout=10.0)
-    except asyncio.TimeoutError:
+    except TimeoutError:
         logger.warning("Monitor timed out - not all orders reached projection")
         
     await redis_client.close()

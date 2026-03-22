@@ -10,8 +10,9 @@ Tests:
 from __future__ import annotations
 
 import random
-from locust import HttpUser, task, between, tag
+
 from faker import Faker
+from locust import HttpUser, between, tag, task
 
 fake = Faker()
 

@@ -10,11 +10,13 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
 from typing import TYPE_CHECKING
 
 import orjson
 from prometheus_client import Counter
+
+from chetak_config_common.clock import IST
 
 from ..celery_app import app
 from ..db import get_shared_pool
@@ -24,8 +26,6 @@ if TYPE_CHECKING:
     import asyncpg
 
 logger = logging.getLogger(__name__)
-
-IST = timezone(timedelta(hours=5, minutes=30))
 
 TIER2_EVERY_N_CYCLES = 3  # Every 3rd cycle = every 15 min at 5-min intervals
 RATE_LIMIT_GAP_S = 0.15  # Min gap between broker API calls

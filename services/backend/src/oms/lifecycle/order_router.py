@@ -17,6 +17,8 @@ import logging
 import time
 from dataclasses import dataclass
 
+from chetak_config_common.clock import now_ms
+
 from ..execution.base import (
     BrokerExecutionBase,
     BrokerOrderAck,
@@ -199,7 +201,7 @@ class OrderRouter:
                     health.total_latency_ms += elapsed_ms
                     order.broker_order_id = ack.broker_order_id
                     order.status = OrderStatus.SUBMITTED
-                    order.submitted_at = int(time.time() * 1000)
+                    order.submitted_at = now_ms()
                     logger.info(
                         "Order routed: %s -> %s (broker_id=%s, %.0fms)",
                         order.order_id,

@@ -2,12 +2,13 @@
 from __future__ import annotations
 
 import logging
-import time
 from typing import Any
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
+
+from chetak_config_common.clock import now_ms
 
 from ....core.audit import AuditAction, audit_logger
 from ....core.auth import require_roles, verify_trading_pin
@@ -105,7 +106,7 @@ async def deploy_strategy(
             "type": "strategy_status",
             "schema_version": "1.1",
             "request_id": request.headers.get("X-Request-ID", str(uuid4())),
-            "ts_ms": int(time.time() * 1000),
+            "ts_ms": now_ms(),
             "strategy_id": req.strategy_id,
             "session_id": session.session_id,
             "state": session.state.value,
@@ -149,7 +150,7 @@ async def undeploy_strategy(
             "type": "strategy_status",
             "schema_version": "1.1",
             "request_id": request.headers.get("X-Request-ID", str(uuid4())),
-            "ts_ms": int(time.time() * 1000),
+            "ts_ms": now_ms(),
             "strategy_id": strategy_id,
             "state": session.state.value,
         },
@@ -176,7 +177,7 @@ async def pause_strategy(
             "type": "strategy_status",
             "schema_version": "1.1",
             "request_id": request.headers.get("X-Request-ID", str(uuid4())),
-            "ts_ms": int(time.time() * 1000),
+            "ts_ms": now_ms(),
             "strategy_id": strategy_id,
             "state": session.state.value,
         },
@@ -203,7 +204,7 @@ async def resume_strategy(
             "type": "strategy_status",
             "schema_version": "1.1",
             "request_id": request.headers.get("X-Request-ID", str(uuid4())),
-            "ts_ms": int(time.time() * 1000),
+            "ts_ms": now_ms(),
             "strategy_id": strategy_id,
             "state": session.state.value,
         },

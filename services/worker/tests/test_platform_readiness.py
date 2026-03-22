@@ -5,12 +5,9 @@ ML readiness pipeline (cold/warm/force), and platform status publishing.
 """
 from __future__ import annotations
 
-from datetime import timedelta, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-
-IST = timezone(timedelta(hours=5, minutes=30))
 
 
 def _make_async_cm(return_value: object) -> object:

@@ -14,6 +14,7 @@ import uuid
 from collections import OrderedDict
 from typing import Any
 
+from chetak_config_common.clock import now_ms
 from chetak_events import EventPublisher, OrderPlacedEvent
 from chetak_models.order import OrderAck, OrderRequest
 
@@ -148,7 +149,7 @@ class OrderSubmissionService:
             # All guards passed -- create ManagedOrder
             order_id = str(uuid.uuid4())
             managed = ManagedOrder(order_id=order_id, request=request)
-            managed.latency_waterfall["oms_received"] = int(_time.time() * 1000)
+            managed.latency_waterfall["oms_received"] = now_ms()
             self._orders[order_id] = managed
             self._symbol_orders.setdefault(request.symbol, []).append(order_id)
             self._evict_completed_orders()
@@ -158,7 +159,7 @@ class OrderSubmissionService:
             if idem_key:
                 self._idempotency_map[idem_key] = (order_id, _time.time())
 
-            managed.latency_waterfall["risk_checks_done"] = int(_time.time() * 1000)
+            managed.latency_waterfall["risk_checks_done"] = now_ms()
 
             # Increment daily count AFTER all guards pass (not inside RiskLayer3)
             if self._risk_layer3 is not None:
@@ -176,7 +177,7 @@ class OrderSubmissionService:
 
         # Route to broker if router is wired
         if self._router and getattr(self._router, "connected_brokers", None):
-            managed.latency_waterfall["sent_to_broker"] = int(_time.time() * 1000)
+            managed.latency_waterfall["sent_to_broker"] = now_ms()
             try:
                 broker_ack = await self._route_with_retry(managed)
             except Exception:
@@ -186,7 +187,7 @@ class OrderSubmissionService:
                     self._idempotency_map.pop(idem_key, None)
                 raise
             if broker_ack.status == "accepted":
-                managed.latency_waterfall["broker_ack"] = int(_time.time() * 1000)
+                managed.latency_waterfall["broker_ack"] = now_ms()
                 record_waterfall_phase(managed.latency_waterfall)
                 self._broker_map[order_id] = self._select_broker_name(request)
                 if self._lifecycle:

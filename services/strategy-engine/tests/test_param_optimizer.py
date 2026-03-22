@@ -1,10 +1,9 @@
 """Tests for ParamOptimizer grid and random search."""
 from __future__ import annotations
 
-import time
-
 import pytest
 
+from chetak_config_common.clock import now_ms
 from src.models import NormalizedTick, SignalType
 from src.optimization.param_optimizer import (
     OptimizationResult,
@@ -60,7 +59,7 @@ def _make_ticks(
     """Generate N ticks with a slight upward trend."""
     ticks = []
     price = start_price
-    base_ts = int(time.time() * 1000)
+    base_ts = now_ms()
     for i in range(n):
         price += trend
         ticks.append(

@@ -7,9 +7,6 @@ Requires: docker compose -f infrastructure/docker/docker-compose.test.yml up -d
 from __future__ import annotations
 
 import asyncio
-import time
-
-import pytest
 
 
 class TestPaperTradingSession:
@@ -89,6 +86,7 @@ class TestLiveTickConsumer:
     async def test_tick_consumer_receives_ticks(self, clean_redis):
         """LiveTickConsumer receives ticks published to Redis."""
         import orjson
+
         from services.simulation.src.paper_trading.live_tick_consumer import LiveTickConsumer
 
         # Create consumer with test Redis URL
@@ -128,6 +126,7 @@ class TestLiveTickConsumer:
     async def test_tick_consumer_multiple_symbols(self, clean_redis):
         """LiveTickConsumer handles multiple symbol subscriptions."""
         import orjson
+
         from services.simulation.src.paper_trading.live_tick_consumer import LiveTickConsumer
 
         redis_url = str(clean_redis.connection_pool.connection_kwargs.get("host", "localhost"))

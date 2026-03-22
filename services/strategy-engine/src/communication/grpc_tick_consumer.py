@@ -14,9 +14,11 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
 
 import grpc
+
+from chetak_config_common.clock import now_ms
 
 from ..metrics import TICKS_DROPPED, TICKS_RECEIVED
 from ..models import NormalizedTick
@@ -189,7 +191,7 @@ class GrpcTickConsumer:
                         symbol=tick_proto.symbol,
                         timestamp=tick_proto.exchange_ts.ToMilliseconds()
                         if tick_proto.exchange_ts.seconds > 0 or tick_proto.exchange_ts.nanos > 0
-                        else int(time.time() * 1_000),
+                        else now_ms(),
                         price=tick_proto.ltp,
                         volume=int(tick_proto.volume),
                         bid=tick_proto.bid,
@@ -244,8 +246,9 @@ class GrpcTickConsumer:
     @staticmethod
     def _is_market_hours() -> bool:
         """Check if current time is within NSE market hours (09:10-15:35 IST, weekdays)."""
-        _IST = timezone(timedelta(hours=5, minutes=30))
-        now = datetime.now(_IST)
+        from chetak_config_common.clock import IST
+
+        now = datetime.now(IST)
         if now.weekday() >= 5:  # Saturday/Sunday
             return False
         t = now.hour * 60 + now.minute

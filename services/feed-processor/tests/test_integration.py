@@ -15,11 +15,11 @@ Test matrix (from MARKET_DATA_FEED_ARCHITECTURE.md):
 
 from __future__ import annotations
 
-import time
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from chetak_config_common.clock import now_ms
 from src.config import FeedConfig
 from src.grpc.grpc_service import TickServicer
 from src.models import NormalizedTick
@@ -75,7 +75,7 @@ def _make_tick(
     BinaryTickCodec.register_symbol(symbol)
     return NormalizedTick(
         symbol=symbol,
-        timestamp=int(time.time() * 1_000),
+        timestamp=now_ms(),
         price=price,
         volume=1234567,
         bid=price - 0.25,

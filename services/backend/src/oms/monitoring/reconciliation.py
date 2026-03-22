@@ -20,6 +20,8 @@ from decimal import Decimal
 from enum import Enum
 from typing import Any
 
+from chetak_config_common.clock import now_ms
+
 logger = logging.getLogger(__name__)
 
 __all__ = [
@@ -58,7 +60,7 @@ class PositionDiscrepancy:
     oms_avg_price: Decimal = Decimal("0")
     broker_avg_price: float = 0.0
     message: str = ""
-    timestamp_ms: int = field(default_factory=lambda: int(time.time() * 1000))
+    timestamp_ms: int = field(default_factory=now_ms)
 
 
 @dataclass
@@ -72,7 +74,7 @@ class OrderDiscrepancy:
     oms_status: str = ""
     broker_status: str = ""
     message: str = ""
-    timestamp_ms: int = field(default_factory=lambda: int(time.time() * 1000))
+    timestamp_ms: int = field(default_factory=now_ms)
 
 
 @dataclass
@@ -82,7 +84,7 @@ class ReconciliationReport:
     order_discrepancies: list[OrderDiscrepancy] = field(default_factory=list)
     brokers_checked: list[str] = field(default_factory=list)
     duration_ms: int = 0
-    timestamp_ms: int = field(default_factory=lambda: int(time.time() * 1000))
+    timestamp_ms: int = field(default_factory=now_ms)
 
     @property
     def has_critical(self) -> bool:
@@ -364,15 +366,10 @@ class ReconciliationEngine:
 def _is_market_hours() -> bool:
     """Check if current IST time is within NSE market hours (9:00 - 15:30)."""
     import datetime
-    import zoneinfo
 
-    try:
-        ist = zoneinfo.ZoneInfo("Asia/Kolkata")
-    except Exception:
-        # Fallback: assume UTC+5:30
-        ist = datetime.timezone(datetime.timedelta(hours=5, minutes=30))
+    from chetak_config_common.clock import IST
 
-    now = datetime.datetime.now(ist)
+    now = datetime.datetime.now(IST)
     if now.weekday() >= 5:  # Saturday, Sunday
         return False
     market_open = now.replace(hour=9, minute=0, second=0, microsecond=0)

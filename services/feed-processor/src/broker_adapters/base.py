@@ -21,7 +21,10 @@ import asyncio
 import logging
 import time
 from abc import ABC, abstractmethod
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
+
+from chetak_config_common.clock import IST as _IST
+from chetak_config_common.clock import now_ms
 
 from ..metrics import (
     BROKER_CONNECTED,
@@ -56,8 +59,6 @@ class BrokerAdapterBase(ABC):
     # Tick staleness watchdog parameters
     STALENESS_CHECK_INTERVAL: float = 15.0    # seconds between checks
     STALENESS_THRESHOLD: float = 60.0         # seconds without ticks → force reconnect
-
-    _IST = timezone(timedelta(hours=5, minutes=30))
 
     def __init__(self, loop: asyncio.AbstractEventLoop) -> None:
         self._loop = loop
@@ -153,7 +154,7 @@ class BrokerAdapterBase(ABC):
         try:
             self._loop.call_soon_threadsafe(self._tick_queue.put_nowait, tick)
             self._ticks_received += 1
-            self._last_tick_at = int(time.time() * 1_000)
+            self._last_tick_at = now_ms()
             self._last_tick_mono = time.monotonic()
             TICKS_RECEIVED.labels(broker=self.broker_name).inc()
         except asyncio.QueueFull:
@@ -390,7 +391,7 @@ class BrokerAdapterBase(ABC):
     @classmethod
     def _in_market_hours(cls) -> bool:
         """Check if current IST time is within NSE market hours (09:15–15:30)."""
-        now_ist = datetime.now(cls._IST)
+        now_ist = datetime.now(_IST)
         if now_ist.weekday() >= 5:  # Saturday / Sunday
             return False
         t = now_ist.time()

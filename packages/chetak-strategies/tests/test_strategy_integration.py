@@ -15,13 +15,13 @@ Test approach:
 from __future__ import annotations
 
 import math
-import time
 from dataclasses import dataclass
 
 import pytest
 
 # Trigger @register_strategy decorators for all 19 builtin strategies
 import chetak_strategies.builtin  # noqa: F401
+from chetak_config_common.clock import now_ms
 from chetak_models.tick import NormalizedTick
 from chetak_strategies import STRATEGY_REGISTRY
 from chetak_strategies.indicators.engine import IndicatorEngine
@@ -33,7 +33,7 @@ from chetak_strategies.indicators.engine import IndicatorEngine
 def _make_trending_up(n: int = 100, base: float = 1000.0) -> list[NormalizedTick]:
     """Strong uptrend: +0.5% per bar with noise."""
     ticks = []
-    now = int(time.time() * 1000)
+    now = now_ms()
     price = base
     for i in range(n):
         price *= 1.005 + (0.001 * math.sin(i * 0.5))
@@ -48,7 +48,7 @@ def _make_trending_up(n: int = 100, base: float = 1000.0) -> list[NormalizedTick
 def _make_trending_down(n: int = 100, base: float = 1000.0) -> list[NormalizedTick]:
     """Strong downtrend: -0.5% per bar with noise."""
     ticks = []
-    now = int(time.time() * 1000)
+    now = now_ms()
     price = base
     for i in range(n):
         price *= 0.995 + (0.001 * math.sin(i * 0.5))
@@ -63,7 +63,7 @@ def _make_trending_down(n: int = 100, base: float = 1000.0) -> list[NormalizedTi
 def _make_crossover(n: int = 100, base: float = 1000.0) -> list[NormalizedTick]:
     """Down then sharp reversal up — designed to trigger EMA crossover."""
     ticks = []
-    now = int(time.time() * 1000)
+    now = now_ms()
     price = base
     for i in range(n):
         if i < 50:
@@ -81,7 +81,7 @@ def _make_crossover(n: int = 100, base: float = 1000.0) -> list[NormalizedTick]:
 def _make_mean_reverting(n: int = 120, base: float = 1000.0) -> list[NormalizedTick]:
     """Oscillating price that touches Bollinger Bands."""
     ticks = []
-    now = int(time.time() * 1000)
+    now = now_ms()
     for i in range(n):
         # Sine wave with period ~20 bars, amplitude ~5% (wider to trigger BB)
         price = base * (1 + 0.05 * math.sin(2 * math.pi * i / 20))
@@ -96,7 +96,7 @@ def _make_mean_reverting(n: int = 120, base: float = 1000.0) -> list[NormalizedT
 def _make_breakout(n: int = 80, base: float = 1000.0) -> list[NormalizedTick]:
     """Tight range then explosive breakout with volume surge."""
     ticks = []
-    now = int(time.time() * 1000)
+    now = now_ms()
     price = base
     for i in range(n):
         if i < 50:

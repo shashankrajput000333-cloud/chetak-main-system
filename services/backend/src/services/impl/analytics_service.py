@@ -4,7 +4,7 @@ from __future__ import annotations
 import logging
 import math
 from collections import defaultdict
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from ...repositories.base import TradeLogRepository
@@ -127,7 +127,8 @@ def compute_histogram(pnls: list[float], num_bins: int = 20) -> dict[str, Any]:
 
 def compute_time_of_day(trades: list[Any]) -> list[dict[str, Any]]:
     """Group trades by IST hour and compute per-hour PnL/win-rate."""
-    ist = timezone(timedelta(hours=5, minutes=30))
+    from chetak_config_common.clock import IST
+
     hourly: dict[int, list[float]] = defaultdict(list)
 
     for t in trades:
@@ -144,7 +145,7 @@ def compute_time_of_day(trades: list[Any]) -> list[dict[str, Any]]:
                 dt = ts if ts.tzinfo else ts.replace(tzinfo=UTC)
             else:
                 continue
-            hour = dt.astimezone(ist).hour
+            hour = dt.astimezone(IST).hour
             if 9 <= hour <= 15:
                 hourly[hour].append(pnl)
 

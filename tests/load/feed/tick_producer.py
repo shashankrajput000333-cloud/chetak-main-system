@@ -15,8 +15,10 @@ import asyncio
 import json
 import random
 import time
+from collections.abc import AsyncGenerator
 from dataclasses import dataclass
-from typing import AsyncGenerator
+
+from chetak_config_common.clock import now_ms
 
 try:
     from aiokafka import AIOKafkaProducer
@@ -62,7 +64,7 @@ def generate_tick(symbol: str, base_price: int) -> dict:
         "bid_paisa": bid,
         "ask_paisa": ask,
         "volume": random.randint(100, 10000),
-        "timestamp": int(time.time() * 1000),
+        "timestamp": now_ms(),
         "exchange": "NSE",
     }
 
@@ -116,7 +118,7 @@ async def run_producer(config: TickConfig) -> None:
     symbols = DEFAULT_SYMBOLS[:config.symbols]
     base_prices = {s: random.randint(100000, 500000) for s in symbols}  # Rs 1000-5000
 
-    print(f"Starting tick producer:")
+    print("Starting tick producer:")
     print(f"  Kafka: {config.kafka_bootstrap}")
     print(f"  Topic: {config.kafka_topic}")
     print(f"  Rate: {config.rate:,} ticks/sec")
@@ -184,7 +186,7 @@ async def run_simulation(config: TickConfig) -> None:
             print(f"Generated: {produced:,} | Rate: {produced/elapsed:,.0f}/s")
 
     elapsed = time.time() - start_time
-    print(f"\nSimulation complete:")
+    print("\nSimulation complete:")
     print(f"  Total ticks: {produced:,}")
     print(f"  Duration: {elapsed:.1f}s")
     print(f"  Actual rate: {produced/elapsed:,.0f} ticks/sec")

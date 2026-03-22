@@ -29,7 +29,7 @@ def main() -> int:
     if "/docs/design/" in normalized and normalized.endswith(".md"):
         # Check if file already exists (edits to existing files are OK)
         if not os.path.exists(file_path):
-            print(f"BLOCKED: Do not create new .md files in docs/design/. Update existing docs instead.", file=sys.stderr)
+            print("BLOCKED: Do not create new .md files in docs/design/. Update existing docs instead.", file=sys.stderr)
             return 1
 
     return 0

@@ -5,13 +5,14 @@ import time
 
 import pytest
 
+from chetak_config_common.clock import now_ms
 from src.models import NormalizedTick, SignalType
 from src.risk.stop_manager import StopManager, StopOrder, StopType
 
 
 def _tick(symbol: str = "NSE:REL", price: float = 100.0) -> NormalizedTick:
     return NormalizedTick(
-        symbol=symbol, timestamp=int(time.time() * 1000),
+        symbol=symbol, timestamp=now_ms(),
         price=price, volume=1000,
     )
 

@@ -19,8 +19,10 @@ import csv
 import os
 import sys
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from pathlib import Path
+
+from chetak_config_common.clock import IST
 
 try:
     import yfinance as yf
@@ -34,8 +36,6 @@ try:
 except ImportError:
     print("ERROR: psycopg2-binary is required.  pip install psycopg2-binary")
     sys.exit(1)
-
-IST = timezone(timedelta(hours=5, minutes=30))
 
 # Resolve CSV path relative to this script
 SCRIPT_DIR = Path(__file__).resolve().parent

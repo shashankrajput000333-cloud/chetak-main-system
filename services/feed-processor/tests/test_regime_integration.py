@@ -1,10 +1,9 @@
 """Tests for regime-aware deviation thresholds in the processor."""
 from __future__ import annotations
 
-import time
-
 import pytest
 
+from chetak_config_common.clock import now_ms
 from src.models import NormalizedTick
 from src.processing.processor import OptimizedFeedProcessor
 
@@ -12,7 +11,7 @@ from src.processing.processor import OptimizedFeedProcessor
 def _make_tick(symbol: str = "NSE:RELIANCE", price: float = 2500.0) -> NormalizedTick:
     return NormalizedTick(
         symbol=symbol,
-        timestamp=int(time.time() * 1000),
+        timestamp=now_ms(),
         price=price,
         volume=100000,
         broker="test",

@@ -11,14 +11,14 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import time
 from datetime import date as _date_type
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
 from typing import Any
 
 import orjson
 from prometheus_client import Counter
 
+from chetak_config_common.clock import IST, now_ms
 from chetak_infra_common import RedisManager
 
 from ..broker_adapters.base import BrokerAdapterBase
@@ -41,8 +41,6 @@ QUOTE_ERRORS_TOTAL = Counter(
 )
 
 logger = logging.getLogger(__name__)
-
-IST = timezone(timedelta(hours=5, minutes=30))
 
 # NSE holidays 2026 — update from circular in Dec 2025
 _NSE_HOLIDAYS_2026: frozenset[_date_type] = frozenset({
@@ -197,7 +195,7 @@ class QuoteValidator:
             quote = quotes.get(symbol, {})
             tick = NormalizedTick(
                 symbol=symbol,
-                timestamp=int(time.time() * 1_000),
+                timestamp=now_ms(),
                 price=quote.get("ltp", 0.0),
                 volume=quote.get("volume", 0),
                 bid=quote.get("bid", 0.0),

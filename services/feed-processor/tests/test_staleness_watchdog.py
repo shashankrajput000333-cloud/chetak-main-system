@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from chetak_config_common.clock import now_ms
 from src.broker_adapters.base import BrokerAdapterBase
 from src.models import ConnectionState, NormalizedTick
 
@@ -33,7 +34,7 @@ class _StubAdapter(BrokerAdapterBase):
     def normalize(self, raw: dict) -> NormalizedTick:
         return NormalizedTick(
             symbol=raw.get("symbol", "NSE:TEST"),
-            timestamp=int(time.time() * 1000),
+            timestamp=now_ms(),
             price=raw.get("price", 100.0),
             volume=0,
             bid=0.0,

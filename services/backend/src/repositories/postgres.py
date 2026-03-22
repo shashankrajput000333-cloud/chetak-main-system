@@ -9,10 +9,11 @@ from __future__ import annotations
 
 import json
 import logging
-import time
 from typing import Any
 
 import asyncpg
+
+from chetak_config_common.clock import now_ms
 
 from .base import (
     BacktestResultRecord,
@@ -84,7 +85,7 @@ class PgOrderRepository(OrderRepository):
             order.user_id,
             order.strategy_id,
             order.broker_order_id,
-            order.created_at or int(time.time() * 1000),
+            order.created_at or now_ms(),
         )
 
     async def get_by_id(self, order_id: str) -> OrderRecord | None:
@@ -126,7 +127,7 @@ class PgOrderRepository(OrderRepository):
         await self._pool.execute(
             "UPDATE orders SET status = $1, updated_at = $2 WHERE order_id = $3",
             status,
-            int(time.time() * 1000),
+            now_ms(),
             order_id,
         )
 
@@ -373,7 +374,7 @@ class PgUserRepository(UserRepository):
             user.role,
             user.hashed_password,
             user.trading_pin_hash,
-            user.created_at or int(time.time() * 1000),
+            user.created_at or now_ms(),
         )
 
     async def get_by_id(self, user_id: str) -> UserRecord | None:

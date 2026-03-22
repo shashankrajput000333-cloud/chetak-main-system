@@ -40,7 +40,7 @@ def collect_pytest_count(suite_path: Path, cmd: str) -> int | None:
         result = subprocess.run(
             cmd, shell=True, cwd=suite_path,
             capture_output=True, text=True, timeout=60,
-            env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
+            env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}, check=False,
         )
         output = result.stdout + result.stderr
         # pytest output: "424 tests collected" or "424 tests collected in 1.23s"

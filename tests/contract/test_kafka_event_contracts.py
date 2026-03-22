@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import pytest
 
-from chetak_events.base import EVENT_TYPE_REGISTRY, BaseEvent, OrderEvent, PositionEvent
+from chetak_events.base import EVENT_TYPE_REGISTRY
 from chetak_events.events import (
     OrderCancelledEvent,
     OrderFilledEvent,
@@ -17,7 +17,6 @@ from chetak_events.events import (
     PositionClosedEvent,
     PositionUpdatedEvent,
 )
-
 
 # ---------------------------------------------------------------------------
 # Fixtures

@@ -10,17 +10,18 @@ Tests:
 from __future__ import annotations
 
 import json
-import time
 import random
-from locust import User, task, between, events
-import websocket
+import time
+
 import gevent
+import websocket
+from locust import User, between, events, task
 
 
 class WebSocketClient:
     """WebSocket client wrapper for Locust."""
 
-    def __init__(self, host: str, user: "WebSocketUser"):
+    def __init__(self, host: str, user: WebSocketUser):
         self.host = host.replace("http://", "ws://").replace("https://", "wss://")
         self.user = user
         self.ws = None

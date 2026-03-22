@@ -5,10 +5,10 @@ Extracted from StrategyExecutionEngine._process_fills().
 from __future__ import annotations
 
 import asyncio
-import time
 from typing import TYPE_CHECKING
 
 from chetak_analytics_common.fill_math import realized_pnl as _realized_pnl
+from chetak_config_common.clock import now_ms
 from chetak_config_common.logging import get_logger
 from chetak_config_common.tracing import trace_span
 
@@ -115,11 +115,11 @@ class FillProcessingService:
                 continue
 
             try:
-                now_ms = int(time.time() * 1000)
-                if fill.timestamp > now_ms + 5000:
-                    logger.warning("Fill timestamp in future: %d (now=%d)", fill.timestamp, now_ms)
-                elif fill.timestamp < now_ms - 60_000:
-                    logger.warning("Stale fill timestamp: %d (%.1fs old)", fill.timestamp, (now_ms - fill.timestamp) / 1000)
+                ts = now_ms()
+                if fill.timestamp > ts + 5000:
+                    logger.warning("Fill timestamp in future: %d (now=%d)", fill.timestamp, ts)
+                elif fill.timestamp < ts - 60_000:
+                    logger.warning("Stale fill timestamp: %d (%.1fs old)", fill.timestamp, (ts - fill.timestamp) / 1000)
 
                 with trace_span("process_fill", {
                     "strategy_id": fill.strategy_id,

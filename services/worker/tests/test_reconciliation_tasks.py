@@ -1,12 +1,12 @@
 """Tests for intra-day OHLCV reconciliation task."""
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
 from unittest.mock import AsyncMock, patch
 
 import pytest
 
-IST = timezone(timedelta(hours=5, minutes=30))
+from chetak_config_common.clock import IST
 
 
 class TestTierSelection:

@@ -19,6 +19,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from prometheus_client import make_asgi_app
 
+from chetak_config_common.clock import now_ms
 from chetak_events import EventPublisher, OrderFilledEvent, OrderPlacedEvent
 from chetak_infra_common import BrokerSession, IdentityService, KafkaProducerManager
 
@@ -119,7 +120,7 @@ def ws_envelope(
         "type": event_type,
         "protocol_version": protocol_version,
         "request_id": request_id or str(uuid.uuid4()),
-        "ts_ms": int(time.time() * 1000),
+        "ts_ms": now_ms(),
         "payload": payload,
     }
 
@@ -519,7 +520,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
             while True:
                 try:
                     await oms_redis.setex(
-                        K.OMS.HEARTBEAT, 8, str(int(time.time() * 1000)),
+                        K.OMS.HEARTBEAT, 8, str(now_ms()),
                     )
                 except Exception:
                     logger.warning("OMS heartbeat write failed", exc_info=True)

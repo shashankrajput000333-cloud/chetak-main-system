@@ -20,6 +20,7 @@ import time
 
 from redis.asyncio import Redis
 
+from chetak_config_common.clock import now_ms
 from chetak_infra_common import IdentityService, RedisManager
 
 from ..broker_adapters.connection_manager import BrokerConnectionManager
@@ -249,12 +250,12 @@ class OptimizedFeedProcessor:
             return False
 
         # Timestamp must not be in the future (5s clock skew tolerance)
-        now_ms = int(time.time() * 1000)
-        if tick.timestamp > now_ms + 5000:
+        ts = now_ms()
+        if tick.timestamp > ts + 5000:
             TICKS_REJECTED.labels(reason="future_timestamp").inc()
             logger.warning(
                 "Tick rejected: future timestamp %d (now=%d) for %s",
-                tick.timestamp, now_ms, tick.symbol,
+                tick.timestamp, ts, tick.symbol,
             )
             return False
 
@@ -453,7 +454,7 @@ class OptimizedFeedProcessor:
             "start_seq": str(start_seq),
             "end_seq": str(end_seq),
             "gap_size": str(gap_size),
-            "detected_at": str(int(time.time() * 1_000)),
+            "detected_at": str(now_ms()),
         }
 
         if self._redis is not None:
@@ -522,7 +523,7 @@ class OptimizedFeedProcessor:
                         "symbol": symbol,
                         "start_seq": str(start_seq),
                         "end_seq": str(end_seq),
-                        "requested_at": str(int(time.time() * 1_000)),
+                        "requested_at": str(now_ms()),
                     },
                     maxlen=100,
                 )

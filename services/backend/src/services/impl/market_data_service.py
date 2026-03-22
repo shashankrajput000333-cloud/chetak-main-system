@@ -2,19 +2,16 @@
 from __future__ import annotations
 
 import logging
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from chetak_config_common.clock import IST as _IST
 from chetak_config_common.clock import parse_iso_utc
 
 from ...core.error_handling import NotFoundError
 from ..base import CandleData, MarketDataService, RedisReader, TaskDispatcher
 
 logger = logging.getLogger(__name__)
-
-# IST timezone offset
-_IST = timezone(timedelta(hours=5, minutes=30))
-
 
 class MarketDataServiceImpl(MarketDataService):
     """Candle queries, gap detection, and market data reads.

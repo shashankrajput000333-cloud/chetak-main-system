@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-import time
 from dataclasses import dataclass
 
 from chetak_broker_common.enums import ConnectionState
+from chetak_config_common.clock import now_ms
 
 
 @dataclass(slots=True)
@@ -40,8 +40,8 @@ class BrokerHealthScorer:
         if health.state != ConnectionState.CONNECTED:
             return 0.0
 
-        now_ms = int(time.time() * 1000)
-        if health.last_tick_at > 0 and (now_ms - health.last_tick_at) > self._stale_threshold_ms:
+        ts = now_ms()
+        if health.last_tick_at > 0 and (ts - health.last_tick_at) > self._stale_threshold_ms:
             return 0.1  # stale but connected
 
         # Latency component (0-0.5)

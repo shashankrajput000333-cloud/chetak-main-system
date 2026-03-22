@@ -2,12 +2,12 @@
 from __future__ import annotations
 
 import sys
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-IST = timezone(timedelta(hours=5, minutes=30))
+from chetak_config_common.clock import IST
 
 
 class TestCatchupBackfill:

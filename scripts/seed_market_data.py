@@ -18,7 +18,9 @@ import os
 import random
 import sys
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
+
+from chetak_config_common.clock import IST
 
 try:
     import psycopg2
@@ -48,9 +50,6 @@ SYMBOLS = {
 # Indian market hours: 09:15 - 15:30 IST  (375 minutes)
 MARKET_OPEN_H, MARKET_OPEN_M = 9, 15
 MARKET_CLOSE_H, MARKET_CLOSE_M = 15, 30
-IST = timezone(timedelta(hours=5, minutes=30))
-
-
 def trading_days(n_days: int) -> list[datetime]:
     """Return the last n_days trading days (Mon-Fri), ending yesterday."""
     days = []

@@ -17,11 +17,12 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from datetime import time as dt_time
 from enum import Enum
 from typing import TYPE_CHECKING, Any
 
+from chetak_config_common.clock import IST
 from chetak_infra_common import InstrumentSyncer
 from chetak_models.market_calendar import IndianMarketCalendar, MarketCalendar
 
@@ -33,9 +34,6 @@ if TYPE_CHECKING:
     from ..models import StrategyConfig
 
 logger = logging.getLogger(__name__)
-
-IST = timezone(timedelta(hours=5, minutes=30))
-
 
 class MarketPhase(str, Enum):
     """Trading day phases."""

@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING
 import orjson
 from redis.asyncio import Redis
 
+from chetak_config_common.clock import now_ms
 from chetak_infra_common import RedisManager
 
 if TYPE_CHECKING:
@@ -141,7 +142,7 @@ class MlStatePublisher:
                 "active": True,
                 "current_penalty": dm.penalty,
             },
-            "timestamp_ms": int(time.time() * 1000),
+            "timestamp_ms": now_ms(),
         })
 
         if self._redis:

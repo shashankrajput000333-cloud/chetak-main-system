@@ -5,10 +5,9 @@ a real database or broker API.
 """
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 
-# Define IST directly to avoid importing from historical_data (which pulls in Celery)
-IST = timezone(timedelta(hours=5, minutes=30))
+from chetak_config_common.clock import IST
 
 
 class TestGapDetectionLogic:

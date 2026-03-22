@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
 
+from chetak_config_common.clock import now_ms
 from chetak_models.enums import SignalType
 from chetak_strategies import STRATEGY_REGISTRY
 
@@ -160,7 +161,7 @@ class BacktestEngine:
         await loader.connect()
 
         start_ts = int(datetime.fromisoformat(config.start_date).timestamp() * 1000) if config.start_date else 0
-        end_ts = int(datetime.fromisoformat(config.end_date).timestamp() * 1000) if config.end_date else int(time.time() * 1000)
+        end_ts = int(datetime.fromisoformat(config.end_date).timestamp() * 1000) if config.end_date else now_ms()
 
         candle_lists = await asyncio.gather(
             *[loader.load_candles(sym, start_ts, end_ts, "1m") for sym in config.symbols]

@@ -13,15 +13,14 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
 from datetime import time as dt_time
+
+from chetak_config_common.clock import IST
 
 from ..models import OrderRequest, OrderSide, OrderType
 
 logger = logging.getLogger(__name__)
-
-# IST = UTC + 5:30
-IST = timezone(timedelta(hours=5, minutes=30))
 
 # EOD square-off time: 15:15 IST (15 minutes before market close)
 EOD_TIME = dt_time(15, 15, 0)

@@ -2,11 +2,11 @@
 """Tests for tick enrichment in the processing pipeline."""
 from __future__ import annotations
 
-import time
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from chetak_config_common.clock import now_ms
 from src.models import NormalizedTick
 from src.processing.instrument_metadata_cache import InstrumentMetadata
 
@@ -14,7 +14,7 @@ from src.processing.instrument_metadata_cache import InstrumentMetadata
 def _make_tick(symbol: str = "NSE:RELIANCE", price: float = 2500.0) -> NormalizedTick:
     return NormalizedTick(
         symbol=symbol,
-        timestamp=int(time.time() * 1000),
+        timestamp=now_ms(),
         price=price,
         volume=100000,
         broker="test",

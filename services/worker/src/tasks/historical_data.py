@@ -8,10 +8,12 @@ from __future__ import annotations
 
 import logging
 from datetime import date as _date_type
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 
 import httpx
+
+from chetak_config_common.clock import IST
 
 if TYPE_CHECKING:
     import asyncpg
@@ -23,8 +25,6 @@ from .historical_writer import _normalize_symbol
 from .nse_holidays import is_trading_day
 
 logger = logging.getLogger(__name__)
-
-IST = timezone(timedelta(hours=5, minutes=30))
 
 MIN_BACKFILL_DATES: dict[str, _date_type] = {
     "fyers": _date_type(2024, 1, 1),

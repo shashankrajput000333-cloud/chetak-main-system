@@ -10,9 +10,10 @@ Tracks:
 from __future__ import annotations
 
 import logging
-import time
 from dataclasses import dataclass, field
 from enum import Enum
+
+from chetak_config_common.clock import now_ms
 
 logger = logging.getLogger(__name__)
 
@@ -166,14 +167,14 @@ class TradeJournal:
     ) -> str:
         """Record a new signal. Returns journal_id."""
         self._counter += 1
-        jid = f"j-{self._counter}-{int(time.time() * 1000)}"
+        jid = f"j-{self._counter}-{now_ms()}"
         entry = JournalEntry(
             journal_id=jid,
             strategy_id=strategy_id,
             symbol=symbol,
             side=side,
             state=JournalEntryState.SIGNAL,
-            signal_time=int(time.time() * 1000),
+            signal_time=now_ms(),
             signal_price=signal_price,
             signal_type=signal_type,
             signal_confidence=confidence,
@@ -191,7 +192,7 @@ class TradeJournal:
         if entry is None:
             return
         entry.state = JournalEntryState.ORDER
-        entry.order_time = int(time.time() * 1000)
+        entry.order_time = now_ms()
         entry.order_price = price
         entry.order_quantity = quantity
         entry.order_type = order_type
@@ -209,7 +210,7 @@ class TradeJournal:
         if entry is None:
             return
         entry.state = JournalEntryState.FILLED
-        entry.fill_time = int(time.time() * 1000)
+        entry.fill_time = now_ms()
         entry.fill_price = fill_price
         entry.fill_quantity = quantity
         entry.fill_fees = fees
@@ -254,7 +255,7 @@ class TradeJournal:
             return None
 
         entry.state = JournalEntryState.CLOSED
-        entry.exit_time = int(time.time() * 1000)
+        entry.exit_time = now_ms()
         entry.exit_price = exit_price
         entry.exit_reason = reason
         self._completed.append(entry)
@@ -304,9 +305,10 @@ class TradeJournal:
         Returns count flushed.
         """
         import json
-        from datetime import datetime, timedelta, timezone
+        from datetime import datetime
 
-        IST = timezone(timedelta(hours=5, minutes=30))
+        from chetak_config_common.clock import IST
+
         date_str = datetime.now(IST).strftime("%Y-%m-%d")
         flushed = 0
 

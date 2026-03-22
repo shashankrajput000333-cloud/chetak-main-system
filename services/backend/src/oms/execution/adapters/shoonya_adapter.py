@@ -7,9 +7,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import time
 
 import httpx
+
+from chetak_config_common.clock import now_ms
 
 from ...models import FillRecord, ManagedOrder
 from ..base import (
@@ -201,7 +202,7 @@ class ShoonyaExecution(BrokerExecutionBase):
                         order_id=broker_order_id,
                         fill_price=float(t.get("flprc", 0)),
                         fill_qty=int(t.get("flqty", 0)),
-                        timestamp=int(time.time() * 1000),
+                        timestamp=now_ms(),
                         broker_fill_id=str(t.get("flid", "")),
                     ))
             return fills

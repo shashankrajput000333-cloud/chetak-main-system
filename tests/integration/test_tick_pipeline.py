@@ -6,10 +6,7 @@ Requires: docker compose -f infrastructure/docker/docker-compose.test.yml up -d
 """
 from __future__ import annotations
 
-import asyncio
 import time
-
-import pytest
 
 
 class TestTickPubSub:

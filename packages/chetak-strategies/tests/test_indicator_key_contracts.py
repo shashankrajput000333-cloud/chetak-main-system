@@ -11,11 +11,11 @@ This test would have caught:
 from __future__ import annotations
 
 import re
-import time
 from pathlib import Path
 
 import pytest
 
+from chetak_config_common.clock import now_ms
 from chetak_strategies.indicators.engine import IndicatorEngine
 
 BUILTIN_DIR = Path(__file__).resolve().parent.parent / "src" / "chetak_strategies" / "builtin"
@@ -36,12 +36,12 @@ def _build_indicator_engine_keys() -> set[str]:
     all_keys: set[str] = set()
 
     base = 2500.0
-    now_ms = int(time.time() * 1000)
+    base_ts = now_ms()
 
     for i in range(30):
         tick = NormalizedTick(
             symbol="NSE:TEST",
-            timestamp=now_ms + i * 60_000,  # 1 min apart
+            timestamp=base_ts + i * 60_000,  # 1 min apart
             price=base + (i % 7) * 3 - 10,  # oscillating
             volume=100_000 + i * 5_000,
             bid=base - 0.05,

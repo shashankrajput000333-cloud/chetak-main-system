@@ -14,15 +14,14 @@ import logging
 import os
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
-from zoneinfo import ZoneInfo
 
 import orjson
+
+from chetak_config_common.clock import IST
 
 from ..celery_app import app
 
 logger = logging.getLogger(__name__)
-
-IST = ZoneInfo("Asia/Kolkata")
 
 __all__ = ["auto_backtest"]
 

@@ -8,13 +8,13 @@ Publishes fill events to:
 from __future__ import annotations
 
 import logging
-import time
 from decimal import Decimal
 from typing import Any
 
 import orjson
 
 from chetak_analytics_common.fill_math import slippage_bps, weighted_avg_price
+from chetak_config_common.clock import now_ms
 from chetak_events import EventPublisher, OrderFilledEvent
 
 from ..models import FillRecord, ManagedOrder
@@ -102,7 +102,7 @@ class FillTracker:
             )
             return FillRecord(
                 order_id=order_id, fill_price=Decimal("0"),
-                fill_qty=0, timestamp=int(time.time() * 1000),
+                fill_qty=0, timestamp=now_ms(),
             )
 
         # Broker fill ID dedup — reject duplicate fill messages
@@ -113,7 +113,7 @@ class FillTracker:
             )
             return FillRecord(
                 order_id=order_id, fill_price=Decimal("0"),
-                fill_qty=0, timestamp=int(time.time() * 1000),
+                fill_qty=0, timestamp=now_ms(),
             )
         if broker_fill_id:
             self._seen_broker_fill_ids.add(broker_fill_id)
@@ -129,14 +129,14 @@ class FillTracker:
                 )
                 return FillRecord(
                     order_id=order_id, fill_price=Decimal("0"),
-                    fill_qty=0, timestamp=int(time.time() * 1000),
+                    fill_qty=0, timestamp=now_ms(),
                 )
 
         # Ensure Decimal at system boundary (accepts both float and Decimal)
         d_fill_price = fill_price if isinstance(fill_price, Decimal) else Decimal(str(fill_price))
         d_fees = fees if isinstance(fees, Decimal) else Decimal(str(fees))
 
-        ts = int(time.time() * 1000)
+        ts = now_ms()
         record = FillRecord(
             order_id=order_id,
             fill_price=d_fill_price,

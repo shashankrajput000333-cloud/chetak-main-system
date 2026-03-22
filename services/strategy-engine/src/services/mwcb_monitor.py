@@ -10,13 +10,11 @@ set_opening_price() called in daily_orchestrator._market_open().
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 
 from chetak_config_common.logging import get_logger
 
 logger = get_logger(__name__)
-
-IST = timezone(timedelta(hours=5, minutes=30))
 
 _L1_THRESHOLD = -10.0
 _L2_THRESHOLD = -15.0

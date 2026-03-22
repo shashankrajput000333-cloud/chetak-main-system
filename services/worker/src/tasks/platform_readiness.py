@@ -15,16 +15,16 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from typing import Any
 
 import orjson
 
+from chetak_config_common.clock import IST
+
 from ..celery_app import app
 
 logger = logging.getLogger(__name__)
-
-IST = timezone(timedelta(hours=5, minutes=30))
 
 # Symbols for ML signal model training (matches ml_tasks.DEFAULT_TRAINING_SYMBOLS)
 DEFAULT_TRAINING_SYMBOLS = [

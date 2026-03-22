@@ -1,9 +1,9 @@
 """Tests for NSE market calendar (exchange_calendars integration)."""
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime
 
-IST = timezone(timedelta(hours=5, minutes=30))
+from chetak_config_common.clock import IST
 
 
 class TestIsTradingDay:

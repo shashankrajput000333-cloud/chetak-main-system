@@ -2,10 +2,9 @@
 """Direct tests for processor._validate_tick() -- previously zero coverage."""
 from __future__ import annotations
 
-import time
-
 import pytest
 
+from chetak_config_common.clock import now_ms
 from src.models import NormalizedTick
 from src.processing.processor import OptimizedFeedProcessor
 
@@ -23,7 +22,7 @@ def _make_tick(
 ) -> NormalizedTick:
     return NormalizedTick(
         symbol=symbol,
-        timestamp=timestamp or int(time.time() * 1000),
+        timestamp=timestamp or now_ms(),
         price=price,
         volume=volume,
         bid=bid,
@@ -66,13 +65,13 @@ class TestBasicValidation:
         assert processor._validate_tick(tick) is False
 
     def test_future_timestamp_rejected(self, processor) -> None:
-        future_ms = int(time.time() * 1000) + 60_000  # 1 min ahead
+        future_ms = now_ms() + 60_000  # 1 min ahead
         tick = _make_tick(timestamp=future_ms)
         assert processor._validate_tick(tick) is False
 
     def test_clock_skew_tolerance_5s(self, processor) -> None:
         """Ticks 4s in the future should pass (5s tolerance)."""
-        near_future_ms = int(time.time() * 1000) + 4_000
+        near_future_ms = now_ms() + 4_000
         tick = _make_tick(timestamp=near_future_ms)
         assert processor._validate_tick(tick) is True
 

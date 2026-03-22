@@ -29,6 +29,8 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
+from chetak_config_common.clock import now_ms
+
 if TYPE_CHECKING:
     from ..engine import StrategyExecutionEngine
 
@@ -223,7 +225,7 @@ class PositionRectifier:
                 side: Any = OrderSide.BUY if diff > 0 else OrderSide.SELL
                 quantity: int = abs(diff)
                 fill_price: Decimal = Decimal("0")  # Will be set from broker data
-                timestamp: int = int(time.time() * 1000)
+                timestamp: int = now_ms()
                 fees: Decimal = Decimal("0")
 
             fill = SyntheticFill()

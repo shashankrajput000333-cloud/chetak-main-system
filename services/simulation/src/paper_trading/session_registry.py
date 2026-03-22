@@ -6,6 +6,8 @@ import logging
 import time
 from typing import Any
 
+from chetak_config_common.clock import now_ms
+
 from .engine import PaperTradingEngine, PaperTradingResult
 
 logger = logging.getLogger(__name__)
@@ -30,7 +32,7 @@ class SessionRegistry:
         redis_url: str = "redis://pulse:6379",
     ) -> PaperTradingEngine:
         """Create and start a new paper trading session."""
-        session_id = f"paper_{int(time.time() * 1000)}"
+        session_id = f"paper_{now_ms()}"
         engine = PaperTradingEngine(
             session_id=session_id,
             initial_capital=initial_capital,

@@ -5,10 +5,7 @@ Requires: docker compose -f infrastructure/docker/docker-compose.test.yml up -d
 """
 from __future__ import annotations
 
-import time
-
-import pytest
-
+from chetak_config_common.clock import now_ms
 from services.backend.src.repositories.base import OrderRecord
 
 
@@ -31,7 +28,7 @@ def _make_order(
         status=status,
         user_id=user_id,
         strategy_id=strategy_id,
-        created_at=int(time.time() * 1000),
+        created_at=now_ms(),
     )
 
 
@@ -82,7 +79,7 @@ class TestListOrders:
         assert len(result) == 3
 
     async def test_list_ordered_by_created_at_desc(self, order_repo):
-        now = int(time.time() * 1000)
+        now = now_ms()
         await order_repo.insert(_make_order("old", symbol="NSE:A"))
         # Small sleep to ensure created_at difference
         await order_repo.insert(OrderRecord(

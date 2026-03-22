@@ -5,8 +5,6 @@ Requires: docker compose -f infrastructure/docker/docker-compose.test.yml up -d
 """
 from __future__ import annotations
 
-import pytest
-
 from services.backend.src.repositories.base import StrategyRecord
 
 

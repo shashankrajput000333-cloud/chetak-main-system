@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 import sys
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
 from typing import Any
 
+from chetak_config_common.clock import IST as _IST
 from src.protocols import Event
 
 # -- ANSI colours -------------------------------------------------------
@@ -57,7 +58,6 @@ COLOR_MAP: dict[str, str] = {
     "signal_pipeline": GREY,
 }
 
-_IST = timezone(timedelta(hours=5, minutes=30))
 _BAR_LEN = 10
 _FILLED = "\u2588"  # █
 _EMPTY = "\u2591"  # ░

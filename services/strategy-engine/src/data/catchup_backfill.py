@@ -5,6 +5,7 @@ missing from ``ohlcv_1m`` if scout/rider weren't running.  This module
 detects the gap and fills it by calling forge's ``/api/v1/market-data/candles``
 endpoint (which reads from DB) and, if candles are missing, fetches them
 from the broker historical API via forge's ``/api/v1/market-data/download``
+from chetak_config_common.clock import IST
 endpoint via a direct broker HTTP call.
 
 QCLAW layer: Q-Adapter (uses httpx to call forge REST API).
@@ -16,7 +17,6 @@ from datetime import datetime, timedelta, timezone
 
 logger = logging.getLogger(__name__)
 
-IST = timezone(timedelta(hours=5, minutes=30))
 MARKET_OPEN_HOUR, MARKET_OPEN_MIN = 9, 15
 MARKET_CLOSE_HOUR, MARKET_CLOSE_MIN = 15, 30
 

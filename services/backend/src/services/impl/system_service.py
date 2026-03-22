@@ -4,6 +4,8 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from chetak_config_common.clock import now_ms
+
 from ...repositories.base import FillRepository, OrderRepository, StrategyRepository
 from ..base import RedisReader, SystemHealthResult, SystemService
 
@@ -138,6 +140,5 @@ class SystemServiceImpl(SystemService):
             except Exception:
                 pass
 
-        import time
-        result["timestamp"] = int(time.time() * 1000)
+        result["timestamp"] = now_ms()
         return result

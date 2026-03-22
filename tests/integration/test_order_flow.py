@@ -7,11 +7,7 @@ Requires: docker compose -f infrastructure/docker/docker-compose.test.yml up -d
 """
 from __future__ import annotations
 
-import asyncio
-import time
-
-import pytest
-
+from chetak_config_common.clock import now_ms
 from services.backend.src.repositories.base import OrderRecord
 
 
@@ -29,7 +25,7 @@ class TestOrderSubmissionDB:
             status="new",
             user_id="user-flow",
             strategy_id="ema_crossover",
-            created_at=int(time.time() * 1000),
+            created_at=now_ms(),
         )
         await order_repo.insert(order)
 
@@ -50,7 +46,7 @@ class TestOrderSubmissionDB:
             quantity=10,
             price_paisa=390000,
             status="new",
-            created_at=int(time.time() * 1000),
+            created_at=now_ms(),
         )
         await order_repo.insert(order)
 
@@ -73,7 +69,7 @@ class TestOrderSubmissionDB:
                 quantity=i + 1,
                 price_paisa=100000 + i * 1000,
                 status="new",
-                created_at=int(time.time() * 1000),
+                created_at=now_ms(),
             )
             for i in range(5)
         ]
@@ -164,7 +160,7 @@ class TestOrderFillDB:
             quantity=100,
             price_paisa=270000,
             status="new",
-            created_at=int(time.time() * 1000),
+            created_at=now_ms(),
         )
         await order_repo.insert(order)
 
@@ -194,7 +190,7 @@ class TestOrderFillDB:
             quantity=100,
             price_paisa=60000,
             status="new",
-            created_at=int(time.time() * 1000),
+            created_at=now_ms(),
         )
         await order_repo.insert(order)
 

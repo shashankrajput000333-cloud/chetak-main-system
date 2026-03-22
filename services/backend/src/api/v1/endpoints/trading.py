@@ -2,11 +2,12 @@
 from __future__ import annotations
 
 import logging
-import time
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, model_validator
+
+from chetak_config_common.clock import now_ms
 
 from ....core.auth import require_roles, verify_trading_pin
 from ....core.rate_limit import rate_limiter
@@ -87,7 +88,7 @@ async def place_order(
     from ....repositories.base import OrderRecord
 
     order_id = str(uuid4())
-    now_ms = int(time.time() * 1000)
+    ts_ms = now_ms()
 
     record = OrderRecord(
         order_id=order_id,
@@ -100,7 +101,7 @@ async def place_order(
         user_id=user.get("sub", ""),
         strategy_id="manual",
         broker_order_id="",
-        created_at=now_ms,
+        created_at=ts_ms,
     )
     await repo.insert(record)
 
@@ -108,7 +109,7 @@ async def place_order(
         "type": "order_update",
         "schema_version": "1.1",
         "request_id": request.headers.get("X-Request-ID", str(uuid4())),
-        "ts_ms": now_ms,
+        "ts_ms": ts_ms,
         "id": order_id,
         "order_id": order_id,
         "status": "submitted",
@@ -120,7 +121,7 @@ async def place_order(
         "price": req.normalized_price_paisa() / 100.0,
         "price_paisa": req.normalized_price_paisa(),
         "strategy_id": "manual",
-        "created_at": now_ms,
+        "created_at": ts_ms,
         "user": user.get("sub"),
     }
     await in_app_notifier.broadcast_channel("orders", event)
@@ -189,7 +190,7 @@ async def cancel_order(
             "type": "order_update",
             "schema_version": "1.1",
             "request_id": request.headers.get("X-Request-ID", str(uuid4())),
-            "ts_ms": int(time.time() * 1000),
+            "ts_ms": now_ms(),
             "id": order_id,
             "order_id": order_id,
             "symbol": record.symbol,
@@ -293,7 +294,7 @@ async def close_position(
     from ....repositories.base import OrderRecord
 
     order_id = str(uuid4())
-    now_ms = int(time.time() * 1000)
+    ts_ms = now_ms()
     record = OrderRecord(
         order_id=order_id,
         symbol=symbol,
@@ -305,7 +306,7 @@ async def close_position(
         user_id=user.get("sub", ""),
         strategy_id="manual_close",
         broker_order_id="",
-        created_at=now_ms,
+        created_at=ts_ms,
     )
     await order_repo.insert(record)
 
@@ -340,7 +341,7 @@ async def get_live_pnl(
     Aggregates data from the OMS gateway and order repository.
     """
     oms_gateway = getattr(request.app.state, "oms_gateway", None)
-    now_ms = int(time.time() * 1000)
+    ts_ms = now_ms()
 
     # Count orders by status from DB
     try:
@@ -377,7 +378,7 @@ async def get_live_pnl(
         positions=positions,
         open_order_count=open_count,
         filled_order_count=filled_count,
-        timestamp_ms=now_ms,
+        timestamp_ms=ts_ms,
     )
 
 

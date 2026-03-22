@@ -12,8 +12,8 @@ Checks:
 6. SQL Injection Patterns: No f-string SQL with user input.
 """
 import os
-import sys
 import re
+import sys
 from pathlib import Path
 
 # -- Configuration -----------------------------------------------------------
@@ -71,7 +71,7 @@ def check_qclaw_layering(root_dir: Path) -> int:
 
                 file_path = Path(r) / file
                 try:
-                    with open(file_path, "r", encoding="utf-8") as f_obj:
+                    with open(file_path, encoding="utf-8") as f_obj:
                         lines = f_obj.readlines()
 
                     for i, line in enumerate(lines):

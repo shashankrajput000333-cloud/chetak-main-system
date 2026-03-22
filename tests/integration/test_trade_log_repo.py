@@ -8,7 +8,7 @@ Requires: docker compose -f infrastructure/docker/docker-compose.test.yml up -d
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 
@@ -22,30 +22,30 @@ async def _seed_trades(repo) -> None:
         TradeLogRecord(
             trade_id="t1", order_id="o1", strategy_id="s1", symbol="NSE:RELIANCE-EQ",
             side="buy", quantity=10, fill_price=2456.75, net_value=1000.0,
-            timestamp=datetime(2025, 1, 10, tzinfo=timezone.utc),
+            timestamp=datetime(2025, 1, 10, tzinfo=UTC),
         ),
         TradeLogRecord(
             trade_id="t2", order_id="o2", strategy_id="s1", symbol="NSE:RELIANCE-EQ",
             side="sell", quantity=10, fill_price=2450.0, net_value=-200.0,
-            timestamp=datetime(2025, 1, 20, tzinfo=timezone.utc),
+            timestamp=datetime(2025, 1, 20, tzinfo=UTC),
         ),
         # January -- strategy s2
         TradeLogRecord(
             trade_id="t3", order_id="o3", strategy_id="s2", symbol="NSE:INFY-EQ",
             side="buy", quantity=5, fill_price=1500.0, net_value=500.0,
-            timestamp=datetime(2025, 1, 25, tzinfo=timezone.utc),
+            timestamp=datetime(2025, 1, 25, tzinfo=UTC),
         ),
         # February -- strategy s1
         TradeLogRecord(
             trade_id="t4", order_id="o4", strategy_id="s1", symbol="NSE:TCS-EQ",
             side="buy", quantity=8, fill_price=3800.0, net_value=2000.0,
-            timestamp=datetime(2025, 2, 5, tzinfo=timezone.utc),
+            timestamp=datetime(2025, 2, 5, tzinfo=UTC),
         ),
         # February -- strategy s2 (loss)
         TradeLogRecord(
             trade_id="t5", order_id="o5", strategy_id="s2", symbol="NSE:INFY-EQ",
             side="sell", quantity=5, fill_price=1480.0, net_value=-100.0,
-            timestamp=datetime(2025, 2, 15, tzinfo=timezone.utc),
+            timestamp=datetime(2025, 2, 15, tzinfo=UTC),
         ),
     ]
     for t in trades:

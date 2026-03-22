@@ -24,6 +24,8 @@ from typing import Any
 
 import numpy as np
 
+from chetak_config_common.clock import now_ms
+
 from .data_loader import DataLoader, HistoricalCandle
 from .engine import (
     BacktestConfig,
@@ -361,7 +363,7 @@ class VectorizedBacktestEngine:
         )
         end_ts = (
             int(datetime.fromisoformat(config.end_date).timestamp() * 1000)
-            if config.end_date else int(time.time() * 1000)
+            if config.end_date else now_ms()
         )
 
         all_candles = await self._load_candles(config.symbols, start_ts, end_ts)

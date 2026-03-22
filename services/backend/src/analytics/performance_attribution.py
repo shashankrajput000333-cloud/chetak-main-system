@@ -12,15 +12,13 @@ from __future__ import annotations
 import logging
 from collections import defaultdict
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
 
 from chetak_analytics_common import max_drawdown_pct as _max_drawdown_pct
 from chetak_analytics_common import sharpe_ratio as _sharpe_ratio
+from chetak_config_common.clock import IST
 
 logger = logging.getLogger(__name__)
-
-IST = timezone(timedelta(hours=5, minutes=30))
-
 
 @dataclass(slots=True)
 class TradeRecord:

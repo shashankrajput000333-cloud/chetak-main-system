@@ -17,6 +17,7 @@ import time
 import orjson
 from redis.asyncio import Redis
 
+from chetak_config_common.clock import now_ms
 from chetak_infra_common import RedisManager
 
 from ..metrics import (
@@ -311,7 +312,6 @@ class OrderPublisher:
 
     async def _simulate_fill(self, order: OrderRequest) -> None:
         """Simulate an immediate fill for paper trading."""
-        import time as _time
         from decimal import ROUND_HALF_UP, Decimal
 
         if order.price <= 0:
@@ -355,7 +355,7 @@ class OrderPublisher:
             side=order.side,
             quantity=order.quantity,
             fill_price=fill_price,
-            timestamp=int(_time.time() * 1000),
+            timestamp=now_ms(),
             fees=Decimal("0"),
         )
 

@@ -10,6 +10,7 @@ and ``from_dict()`` for deserialization.  Events flow through:
 Usage::
 
     from src.messaging.events import StrategyUpdatedEvent, OrderAckEvent
+from chetak_config_common.clock import now_ms
 
     event = StrategyUpdatedEvent(strategy_id="abc", params={"fast": 9})
     payload = event.to_dict()  # JSON-serializable dict
@@ -20,10 +21,11 @@ Usage::
 """
 from __future__ import annotations
 
-import time
 import uuid
 from dataclasses import asdict, dataclass, field
 from typing import Any
+
+from chetak_config_common.clock import now_ms
 
 
 @dataclass(frozen=True, slots=True)
@@ -38,7 +40,7 @@ class DomainEvent:
         if not self.event_id:
             object.__setattr__(self, "event_id", str(uuid.uuid4()))
         if not self.timestamp_ms:
-            object.__setattr__(self, "timestamp_ms", int(time.time() * 1000))
+            object.__setattr__(self, "timestamp_ms", now_ms())
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

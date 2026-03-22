@@ -7,9 +7,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import time
 from typing import Any, Protocol, runtime_checkable
 
+from chetak_config_common.clock import now_ms
 from chetak_events import EventPublisher
 
 from ..models import OrderStatus
@@ -109,7 +109,7 @@ class OrderLifecycle:
             )
             return False
 
-        ts = int(time.time() * 1000)
+        ts = now_ms()
 
         # ── DB persistence ────────────────────────────────────────────
         if self._db_pool is not None:

@@ -12,16 +12,16 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from datetime import time as dt_time
 from typing import TYPE_CHECKING
+
+from chetak_config_common.clock import IST
 
 if TYPE_CHECKING:
     from ..engine import StrategyExecutionEngine
 
 logger = logging.getLogger(__name__)
-
-IST = timezone(timedelta(hours=5, minutes=30))
 
 # Scan time: 9:20 AM IST (5 minutes after market open)
 SCAN_TIME = dt_time(9, 20, 0)
