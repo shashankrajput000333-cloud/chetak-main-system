@@ -6,6 +6,11 @@ from src.autonomous.adaptive_risk_manager import (
     RiskMultipliers,
     RiskRegime,
 )
+from src.autonomous.model_lifecycle_manager import (
+    ArchivedModel,
+    ModelLifecycleManager,
+    ModelState,
+)
 from src.autonomous.strategy_health_manager import (
     StrategyHealthManager,
     StrategyHealthState,
@@ -13,6 +18,9 @@ from src.autonomous.strategy_health_manager import (
 
 __all__ = [
     "AdaptiveRiskManager",
+    "ArchivedModel",
+    "ModelLifecycleManager",
+    "ModelState",
     "RiskMultipliers",
     "RiskRegime",
     "StrategyHealthManager",
