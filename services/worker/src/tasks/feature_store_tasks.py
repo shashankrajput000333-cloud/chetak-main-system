@@ -13,15 +13,15 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import UTC, datetime
 
 import numpy as np
+
+from chetak_config_common.clock import IST
 
 from ..celery_app import app
 
 logger = logging.getLogger(__name__)
-
-IST = timezone(offset=timedelta(hours=5, minutes=30))
 
 # Feature schema version — increment when feature set changes
 FEATURE_VERSION = "v3.0"  # Phase 4: 102 features (42+40+10+10)

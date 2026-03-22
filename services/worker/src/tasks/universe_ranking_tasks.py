@@ -16,13 +16,13 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from datetime import date, datetime, timezone
+from datetime import date, datetime
+
+from chetak_config_common.clock import IST
 
 from ..celery_app import app
 
 logger = logging.getLogger(__name__)
-
-IST = timezone(offset=__import__("datetime").timedelta(hours=5, minutes=30))
 
 
 @app.task(name="worker.train_universe_model", bind=True, max_retries=2)

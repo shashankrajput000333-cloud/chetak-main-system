@@ -13,13 +13,11 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
-from datetime import date, timedelta, timezone
+from datetime import date
 
 from ..celery_app import app
 
 logger = logging.getLogger(__name__)
-
-IST = timezone(offset=timedelta(hours=5, minutes=30))
 
 
 @app.task(name="worker.collect_fii_dii", bind=True, max_retries=3)
