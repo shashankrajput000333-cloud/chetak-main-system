@@ -16,6 +16,8 @@ import logging
 from dataclasses import dataclass, field
 from datetime import datetime
 
+from chetak_config_common.clock import iso_to_epoch_ms
+
 from .engine import BacktestConfig, BacktestEngine
 
 logger = logging.getLogger(__name__)
@@ -116,8 +118,8 @@ class WalkForwardOptimizer:
 
     async def run(self, start_date: str, end_date: str) -> WalkForwardResult:
         """Execute the full walk-forward optimization."""
-        start_ts = int(datetime.fromisoformat(start_date).timestamp() * 1000)
-        end_ts = int(datetime.fromisoformat(end_date).timestamp() * 1000)
+        start_ts = iso_to_epoch_ms(start_date)
+        end_ts = iso_to_epoch_ms(end_date)
 
         windows = self._create_windows(start_ts, end_ts)
         param_combos = self._generate_param_combos()

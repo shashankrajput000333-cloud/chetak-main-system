@@ -5,8 +5,9 @@ from __future__ import annotations
 import uuid
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from datetime import datetime
 from typing import Any
+
+from chetak_config_common.clock import now_ms
 
 # ── Event Type Registry ──────────────────────────────────────────────────────
 # Maps event_type string → concrete event class for discriminated deserialization.
@@ -38,7 +39,7 @@ class BaseEvent(ABC):
         if not self.event_id:
             self.event_id = f"evt_{uuid.uuid4().hex}"
         if not self.timestamp:
-            self.timestamp = int(datetime.utcnow().timestamp() * 1000)
+            self.timestamp = now_ms()
         if not self.event_type:
             self.event_type = self.__class__.__name__
 

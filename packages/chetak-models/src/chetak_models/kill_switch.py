@@ -48,5 +48,5 @@ class KillSwitchSyncMessage:
     source: KillSwitchSource
     triggered: bool  # True = triggered, False = reset
     reason: str
-    timestamp: float = field(default_factory=time.time)
+    timestamp: int = field(default_factory=lambda: int(time.time() * 1_000))  # epoch-ms (platform canonical format)
     triggered_by: str = ""

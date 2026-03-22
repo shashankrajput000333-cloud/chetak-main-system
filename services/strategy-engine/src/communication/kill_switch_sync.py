@@ -9,10 +9,10 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
-import time
 
 import orjson
 
+from chetak_config_common.clock import now_ms
 from chetak_infra_common import RedisManager
 from chetak_models.kill_switch import KillSwitchSource
 
@@ -57,7 +57,7 @@ class KillSwitchSync:
                 "source": KillSwitchSource.ENGINE.value,
                 "triggered": triggered,
                 "reason": reason,
-                "timestamp": time.time(),
+                "timestamp": now_ms(),
                 "triggered_by": triggered_by,
             })
             await redis.publish(_CHANNEL, payload)

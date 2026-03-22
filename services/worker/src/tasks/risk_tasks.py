@@ -67,13 +67,13 @@ async def _compute_var() -> dict[str, Any]:
         # Get per-symbol daily returns for portfolio-weighted VaR
         symbols = list(position_values.keys())
         returns_data = await conn.fetch(
-            """SELECT symbol, timestamp::date as dt,
-                   (close - LAG(close) OVER (PARTITION BY symbol ORDER BY timestamp)) /
-                   NULLIF(LAG(close) OVER (PARTITION BY symbol ORDER BY timestamp), 0) as daily_return
+            """SELECT symbol, ts::date as dt,
+                   (c - LAG(c) OVER (PARTITION BY symbol ORDER BY ts)) /
+                   NULLIF(LAG(c) OVER (PARTITION BY symbol ORDER BY ts), 0) as daily_return
             FROM market_data.ohlcv_daily
             WHERE symbol = ANY($1)
-            AND timestamp >= NOW() - INTERVAL '60 days'
-            ORDER BY symbol, timestamp""",
+            AND ts >= NOW() - INTERVAL '60 days'
+            ORDER BY symbol, ts""",
             symbols,
         )
 

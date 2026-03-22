@@ -5,6 +5,8 @@ import logging
 from datetime import UTC, datetime
 from typing import Any
 
+from chetak_config_common.clock import now_ms
+
 from ..base import (
     AllocationResult,
     IntelligenceService,
@@ -143,7 +145,7 @@ class IntelligenceServiceImpl(IntelligenceService):
         payload = orjson.dumps({
             "active": allocation > 0,
             "allocation": allocation,
-            "timestamp": datetime.now(UTC).isoformat(),
+            "timestamp": now_ms(),
         }).decode()
         await self._writer.set(3, key, payload, ttl=86400)
 

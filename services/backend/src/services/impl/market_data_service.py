@@ -5,6 +5,8 @@ import logging
 from datetime import UTC, datetime, timedelta, timezone
 from typing import Any
 
+from chetak_config_common.clock import parse_iso_utc
+
 from ...core.error_handling import NotFoundError
 from ..base import CandleData, MarketDataService, RedisReader, TaskDispatcher
 
@@ -46,23 +48,23 @@ class MarketDataServiceImpl(MarketDataService):
         table = table_map.get(interval, "ohlcv_1m")
 
         now = datetime.now(UTC)
-        start_dt = datetime.fromisoformat(start) if start else (now - timedelta(hours=24))
-        end_dt = datetime.fromisoformat(end) if end else now
+        start_dt = parse_iso_utc(start) if start else (now - timedelta(hours=24))
+        end_dt = parse_iso_utc(end) if end else now
 
         rows = await self._pool.fetch(
-            f"SELECT timestamp, open, high, low, close, volume "  # noqa: S608
-            f"FROM {table} WHERE symbol = $1 AND timestamp >= $2 AND timestamp <= $3 "
-            f"ORDER BY timestamp ASC LIMIT $4",
+            f"SELECT ts, o, h, l, c, v "  # noqa: S608
+            f"FROM {table} WHERE symbol = $1 AND ts >= $2 AND ts <= $3 "
+            f"ORDER BY ts ASC LIMIT $4",
             symbol, start_dt, end_dt, limit,
         )
         return [
             CandleData(
-                timestamp=str(r["timestamp"]),
-                open=float(r["open"]),
-                high=float(r["high"]),
-                low=float(r["low"]),
-                close=float(r["close"]),
-                volume=int(r.get("volume", 0)),
+                timestamp=str(r["ts"]),
+                open=float(r["o"]),
+                high=float(r["h"]),
+                low=float(r["l"]),
+                close=float(r["c"]),
+                volume=int(r.get("v", 0)),
             )
             for r in rows
         ]
@@ -70,20 +72,20 @@ class MarketDataServiceImpl(MarketDataService):
     async def detect_gaps(
         self, symbol: str, interval: str = "1m", date: str | None = None,
     ) -> list[dict[str, Any]]:
-        target_date = datetime.fromisoformat(date).date() if date else datetime.now(_IST).date()
+        target_date = parse_iso_utc(date).date() if date else datetime.now(_IST).date()
         start_dt = datetime.combine(target_date, datetime.min.time(), tzinfo=_IST).replace(hour=9, minute=15)
         end_dt = start_dt.replace(hour=15, minute=30)
 
         rows = await self._pool.fetch(
             """
-            SELECT gs.ts AS expected, d.timestamp AS actual
-            FROM generate_series($1::timestamptz, $2::timestamptz, '1 minute'::interval) gs(ts)
-            LEFT JOIN ohlcv_1m d ON d.symbol = $3 AND d.timestamp = gs.ts
-            WHERE d.timestamp IS NULL
-              AND EXTRACT(DOW FROM gs.ts) NOT IN (0, 6)
-              AND gs.ts::time >= '09:15'::time
-              AND gs.ts::time < '15:30'::time
-            ORDER BY gs.ts
+            SELECT gs.expected AS expected, d.ts AS actual
+            FROM generate_series($1::timestamptz, $2::timestamptz, '1 minute'::interval) gs(expected)
+            LEFT JOIN ohlcv_1m d ON d.symbol = $3 AND d.ts = gs.expected
+            WHERE d.ts IS NULL
+              AND EXTRACT(DOW FROM gs.expected) NOT IN (0, 6)
+              AND gs.expected::time >= '09:15'::time
+              AND gs.expected::time < '15:30'::time
+            ORDER BY gs.expected
             """,
             start_dt, end_dt, symbol,
         )
@@ -93,9 +95,9 @@ class MarketDataServiceImpl(MarketDataService):
         row = await self._pool.fetchrow(
             """
             SELECT
-                (SELECT MAX(timestamp) FROM ohlcv_1m) AS latest_1m,
-                (SELECT COUNT(*) FROM ohlcv_1m WHERE timestamp >= NOW() - INTERVAL '1 hour') AS count_1h,
-                (SELECT MAX(timestamp) FROM ohlcv_daily) AS latest_daily,
+                (SELECT MAX(ts) FROM ohlcv_1m) AS latest_1m,
+                (SELECT COUNT(*) FROM ohlcv_1m WHERE ts >= NOW() - INTERVAL '1 hour') AS count_1h,
+                (SELECT MAX(ts) FROM ohlcv_daily) AS latest_daily,
                 (SELECT COUNT(*) FROM ohlcv_daily) AS total_daily
             """
         )

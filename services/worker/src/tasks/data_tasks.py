@@ -119,7 +119,18 @@ async def _async_aggregate_ohlcv(symbol: str | None, timeframe: str) -> dict:
                         *params,
                     )
             else:
-                # Higher timeframes: re-aggregate from 1m candles
+                # Higher timeframes: re-aggregate from 1m candles.
+                # Daily uses IST-aware bucketing so candles align to
+                # Indian trading days (09:15-15:30 IST).
+                if timeframe == "1d":
+                    bucket_expr = (
+                        "time_bucket(INTERVAL '1 day', "
+                        "ts AT TIME ZONE 'Asia/Kolkata'"
+                        ") AT TIME ZONE 'Asia/Kolkata'"
+                    )
+                else:
+                    bucket_expr = f"time_bucket(INTERVAL '{interval}', ts)"
+
                 async with conn.transaction():
                     result = await conn.execute(
                         f"""
@@ -127,7 +138,7 @@ async def _async_aggregate_ohlcv(symbol: str | None, timeframe: str) -> dict:
                             ts, symbol, o, h, l, c, v
                         )
                         SELECT
-                            time_bucket(INTERVAL '{interval}', ts) AS bucket_ts,
+                            {bucket_expr} AS bucket_ts,
                             symbol,
                             FIRST(o, ts) AS o,
                             MAX(h) AS h,
