@@ -19,6 +19,12 @@ from src.autonomous.strategy_health_manager import (
     StrategyHealthManager,
     StrategyHealthState,
 )
+from src.autonomous.universe_rotation_manager import (
+    RotationResult,
+    SymbolMetrics,
+    UniverseRotationManager,
+    UniverseState,
+)
 
 __all__ = [
     "AdaptiveRiskManager",
@@ -29,6 +35,10 @@ __all__ = [
     "RecoveryState",
     "RiskMultipliers",
     "RiskRegime",
+    "RotationResult",
     "StrategyHealthManager",
     "StrategyHealthState",
+    "SymbolMetrics",
+    "UniverseRotationManager",
+    "UniverseState",
 ]
