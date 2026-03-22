@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from chetak_config_common.autonomous.event_bus import LifecycleEvent, LifecycleEventBus
+from chetak_config_common.autonomous.state_machine import AutonomousStateMachine
 from chetak_config_common.autonomous.transition import (
     TransitionDef,
     TransitionGuard,
@@ -9,6 +10,7 @@ from chetak_config_common.autonomous.transition import (
 )
 
 __all__ = [
+    "AutonomousStateMachine",
     "LifecycleEvent",
     "LifecycleEventBus",
     "TransitionDef",
