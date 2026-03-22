@@ -187,6 +187,19 @@ class StrategyExecutionEngine:
             if hasattr(self._config, "alpha_pyramid_mode") else "disabled",
         )
 
+        # Autonomous lifecycle management (event bus + managers)
+        from chetak_config_common.autonomous import LifecycleEventBus
+        self._lifecycle_bus = LifecycleEventBus()
+
+        from .autonomous.adaptive_risk_manager import AdaptiveRiskManager
+        self._adaptive_risk_manager = AdaptiveRiskManager(
+            event_bus=self._lifecycle_bus,
+        )
+
+        # Per-strategy health managers — created in strategy_lifecycle.load_all_strategies()
+        from .autonomous.strategy_health_manager import StrategyHealthManager
+        self._strategy_health_managers: dict[str, StrategyHealthManager] = {}
+
         # DI registry
         self._dep_registry: dict[str, object] = {
             "model_server": self._model_server,

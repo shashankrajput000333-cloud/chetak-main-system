@@ -382,6 +382,19 @@ class DailyOrchestrator:
         except Exception:
             logger.warning("PRE-MARKET: Pyramid auto-promotion check failed")
 
+        # 14c. Evaluate autonomous strategy health (re-enable checks)
+        try:
+            for sid, health_mgr in engine._strategy_health_managers.items():
+                health_mgr.evaluate()
+        except Exception:
+            logger.warning("PRE-MARKET: Autonomous health evaluation failed")
+
+        # 14d. Evaluate autonomous risk regime
+        try:
+            engine._adaptive_risk_manager.evaluate()
+        except Exception:
+            logger.warning("PRE-MARKET: Autonomous risk evaluation failed")
+
         # 15. Reset multi-TF candle buffers for new trading day
         try:
             engine._live_multi_tf_computer.reset()
@@ -621,6 +634,28 @@ class DailyOrchestrator:
                 )
         except Exception:
             logger.warning("EOD: Pyramid mode evaluation failed")
+
+        # 4. Autonomous strategy health — record daily returns and evaluate
+        try:
+            for sid, pm in engine._position_managers.items():
+                if sid in engine._strategy_health_managers:
+                    strategy_pnl = pm.total_realized_pnl
+                    engine._strategy_health_managers[sid].record_daily_return(strategy_pnl)
+        except Exception:
+            logger.warning("EOD: Autonomous health recording failed")
+
+        # 5. Autonomous risk regime — record market return
+        try:
+            # Use aggregate portfolio return as proxy for market vol
+            total_pnl = sum(
+                pm.total_realized_pnl for pm in engine._position_managers.values()
+            )
+            base_capital = engine._adaptive_sizer.base_capital
+            if base_capital > 0:
+                daily_return = total_pnl / base_capital
+                engine._adaptive_risk_manager.record_daily_return(daily_return)
+        except Exception:
+            logger.warning("EOD: Autonomous risk recording failed")
 
     async def _post_market(self) -> None:
         """15:30 IST: Deactivate strategies, stop ticks, publish daily report."""
