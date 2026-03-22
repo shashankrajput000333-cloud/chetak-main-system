@@ -24,7 +24,7 @@ from ..celery_app import app
 logger = logging.getLogger(__name__)
 
 # Feature schema version — increment when feature set changes
-FEATURE_VERSION = "v3.0"  # Phase 4: 102 features (42+40+10+10)
+FEATURE_VERSION = "v4.0"  # L2=82 (base 42 + multi_tf 40), L1=108 (all features)
 
 
 @app.task(name="worker.precompute_features_offline", bind=True, max_retries=2)
