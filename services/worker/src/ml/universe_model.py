@@ -104,6 +104,8 @@ class UniverseModelTrainer:
         -------
         Array of scores in [0, 1], one per row.
         """
+        if len(X) == 0:
+            return np.array([], dtype=np.float64)
         if hasattr(model, "predict_proba"):
             proba = model.predict_proba(X)
             # Column 1 = probability of being in top decile
