@@ -19,12 +19,10 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from datetime import datetime
 from typing import Any
 
 import numpy as np
-
-from chetak_config_common.clock import now_ms
+from chetak_config_common.clock import iso_to_epoch_ms, now_ms
 
 from .data_loader import DataLoader, HistoricalCandle
 from .engine import (
@@ -358,11 +356,11 @@ class VectorizedBacktestEngine:
 
         # Load data
         start_ts = (
-            int(datetime.fromisoformat(config.start_date).timestamp() * 1000)
+            iso_to_epoch_ms(config.start_date)
             if config.start_date else 0
         )
         end_ts = (
-            int(datetime.fromisoformat(config.end_date).timestamp() * 1000)
+            iso_to_epoch_ms(config.end_date)
             if config.end_date else now_ms()
         )
 

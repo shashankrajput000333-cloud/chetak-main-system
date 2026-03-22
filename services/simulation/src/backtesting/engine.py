@@ -22,10 +22,9 @@ import logging
 import math
 import time
 from dataclasses import dataclass, field
-from datetime import datetime
 from decimal import Decimal
 
-from chetak_config_common.clock import now_ms
+from chetak_config_common.clock import iso_to_epoch_ms, now_ms, parse_iso_utc
 from chetak_models.enums import SignalType
 from chetak_strategies import STRATEGY_REGISTRY
 
@@ -160,8 +159,8 @@ class BacktestEngine:
         loader = DataLoader(dsn=self._dsn)
         await loader.connect()
 
-        start_ts = int(datetime.fromisoformat(config.start_date).timestamp() * 1000) if config.start_date else 0
-        end_ts = int(datetime.fromisoformat(config.end_date).timestamp() * 1000) if config.end_date else now_ms()
+        start_ts = iso_to_epoch_ms(config.start_date) if config.start_date else 0
+        end_ts = iso_to_epoch_ms(config.end_date) if config.end_date else now_ms()
 
         candle_lists = await asyncio.gather(
             *[loader.load_candles(sym, start_ts, end_ts, "1m") for sym in config.symbols]
@@ -382,7 +381,7 @@ def _compute_calmar(equity_curve: list[float], max_dd_pct: float, start: str, en
     if max_dd_pct == 0 or not start or not end:
         return 0.0
     try:
-        years = (datetime.fromisoformat(end) - datetime.fromisoformat(start)).days / 365.25
+        years = (parse_iso_utc(end) - parse_iso_utc(start)).days / 365.25
         if years <= 0 or len(equity_curve) < 2:
             return 0.0
         total_return = (equity_curve[-1] - equity_curve[0]) / equity_curve[0]

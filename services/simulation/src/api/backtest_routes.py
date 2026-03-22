@@ -11,12 +11,11 @@ import uuid
 from typing import Any
 
 import orjson
+from chetak_infra_common import RedisManager
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 from redis.asyncio import Redis
-
-from chetak_infra_common import RedisManager
 
 from ..backtesting.engine import BacktestConfig, BacktestEngine, BacktestResult, Trade
 from ..backtesting.portfolio_engine import (
@@ -132,11 +131,13 @@ def _build_equity_curve(
     """
     if not equity:
         return []
-    from datetime import datetime, timedelta
+    from datetime import timedelta
+
+    from chetak_config_common.clock import parse_iso_utc
 
     try:
-        start = datetime.fromisoformat(start_date)
-        end = datetime.fromisoformat(end_date)
+        start = parse_iso_utc(start_date)
+        end = parse_iso_utc(end_date)
     except (ValueError, TypeError):
         # Fallback: sequential day indices from epoch
         return [

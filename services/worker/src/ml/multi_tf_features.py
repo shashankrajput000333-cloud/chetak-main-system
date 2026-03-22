@@ -76,8 +76,10 @@ class MultiTFFeatureComputer:
         tf_data = {"5m": ohlcv_5m, "15m": ohlcv_15m, "1h": ohlcv_1h, "daily": ohlcv_daily}
 
         # Build a 1m reference DataFrame — strip timezone for merge_asof compat
+        from chetak_config_common.df_compat import ensure_tz_naive
+
         ref = pd.DataFrame({"timestamp": timestamps_1m})
-        ref["timestamp"] = pd.to_datetime(ref["timestamp"], utc=True).dt.tz_localize(None)
+        ref = ensure_tz_naive(ref, "timestamp")
 
         all_features = np.full((n, 40), np.nan, dtype=np.float64)
         col_offset = 0
@@ -89,8 +91,7 @@ class MultiTFFeatureComputer:
                 continue
 
             # Ensure timestamp column is datetime — strip tz for merge_asof compat
-            df = df.copy()
-            df["timestamp"] = pd.to_datetime(df["timestamp"], utc=True).dt.tz_localize(None)
+            df = ensure_tz_naive(df, "timestamp")
             df = df.sort_values("timestamp")
 
             # Compute 10 features for every row of the higher-TF DataFrame
