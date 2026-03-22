@@ -5,14 +5,23 @@ import {
   YAxis,
   CartesianGrid,
   Tooltip,
+  ReferenceLine,
+  ReferenceArea,
   ResponsiveContainer,
 } from "recharts";
+import { TrendingUp, TrendingDown } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { LoadingSkeleton } from "@/components/feedback/loading-skeleton";
 import { EmptyState } from "@/components/feedback/empty-state";
 import { useReconciliation, useBacktestComparison } from "../hooks";
 import { formatPercent } from "@/lib/formatters";
 import { cn } from "@/lib/utils";
+import {
+  CHART_TOOLTIP_STYLE,
+  CHART_GRID_STYLE,
+  CHART_AXIS_TICK,
+  CHART_AXIS_LINE,
+} from "../chart-theme";
 
 function AccuracyChart() {
   const { data, isLoading, isError } = useReconciliation();
@@ -21,7 +30,7 @@ function AccuracyChart() {
   if (isError || !data) return <EmptyState title="Reconciliation data unavailable" />;
 
   return (
-    <Card>
+    <Card className="border border-[var(--color-border)] animate-fade-in">
       <CardHeader className="py-3">
         <CardTitle className="text-sm font-medium flex items-center justify-between">
           <span>Learning Log ({data.period_days}d)</span>
@@ -33,34 +42,57 @@ function AccuracyChart() {
       <CardContent>
         <ResponsiveContainer width="100%" height={240}>
           <LineChart data={data.entries} margin={{ top: 5, right: 20, left: 10, bottom: 5 }}>
-            <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" />
+            <CartesianGrid {...CHART_GRID_STYLE} />
             <XAxis
               dataKey="date"
-              tick={{ fill: "var(--color-text-secondary)", fontSize: 11 }}
-              axisLine={{ stroke: "var(--color-border)" }}
+              tick={CHART_AXIS_TICK}
+              axisLine={CHART_AXIS_LINE}
             />
             <YAxis
               domain={[0.3, 0.8]}
-              tick={{ fill: "var(--color-text-secondary)", fontSize: 11 }}
-              axisLine={{ stroke: "var(--color-border)" }}
+              tick={CHART_AXIS_TICK}
+              axisLine={CHART_AXIS_LINE}
               tickFormatter={(v: number) => `${(v * 100).toFixed(0)}%`}
             />
             <Tooltip
-              contentStyle={{
-                backgroundColor: "var(--color-surface-1)",
-                border: "1px solid var(--color-border)",
-                borderRadius: 8,
-                color: "var(--color-text-primary)",
-              }}
+              contentStyle={CHART_TOOLTIP_STYLE}
               formatter={(value: number) => [formatPercent(value * 100), "Accuracy"]}
+            />
+            {/* Acceptable range shaded region */}
+            <ReferenceArea
+              y1={0.5}
+              y2={0.6}
+              fill="var(--color-primary)"
+              fillOpacity={0.06}
+              label={{
+                value: "Acceptable",
+                position: "insideTopLeft",
+                style: { fill: "var(--color-text-muted)", fontSize: 10 },
+              }}
+            />
+            {/* Overall accuracy reference line */}
+            <ReferenceLine
+              y={data.overall_accuracy}
+              stroke="var(--color-warn)"
+              strokeDasharray="4 4"
+              strokeOpacity={0.7}
+              label={{
+                value: `Overall ${formatPercent(data.overall_accuracy * 100)}`,
+                position: "insideTopRight",
+                style: { fill: "var(--color-warn)", fontSize: 10 },
+              }}
             />
             <Line
               type="monotone"
               dataKey="accuracy"
-              stroke="#20808D"
+              stroke="var(--color-primary)"
               strokeWidth={2}
-              dot={{ fill: "#20808D", r: 3 }}
-              activeDot={{ r: 5 }}
+              dot={{ fill: "var(--color-primary)", r: 3 }}
+              activeDot={{
+                r: 5,
+                fill: "var(--color-primary)",
+                style: { filter: "drop-shadow(0 0 4px var(--color-primary))" },
+              }}
             />
           </LineChart>
         </ResponsiveContainer>
@@ -77,8 +109,14 @@ function AccuracyChart() {
               </tr>
             </thead>
             <tbody>
-              {data.entries.map((e) => (
-                <tr key={e.date} className="border-b border-[var(--color-border)]/50">
+              {data.entries.map((e, idx) => (
+                <tr
+                  key={e.date}
+                  className={cn(
+                    "border-b border-[var(--color-border)]/50 hover:bg-[var(--color-surface-2)] transition-colors duration-150",
+                    idx % 2 === 0 && "bg-[var(--color-surface-1)]/50",
+                  )}
+                >
                   <td className="px-2 py-1.5 text-[var(--color-text-primary)]">{e.date}</td>
                   <td className="px-2 py-1.5 text-right font-mono tabular-nums">
                     {formatPercent(e.accuracy * 100)}
@@ -106,9 +144,10 @@ function BacktestGap() {
   if (isError || !data) return <EmptyState title="Backtest comparison unavailable" />;
 
   const gapDanger = Math.abs(data.gap) > 0.3;
+  const TrendIcon = data.gap > 0 ? TrendingUp : TrendingDown;
 
   return (
-    <Card>
+    <Card className="animate-fade-in" style={{ animationDelay: "50ms" }}>
       <CardHeader className="py-3">
         <CardTitle className="text-sm font-medium">Backtest vs Live</CardTitle>
       </CardHeader>
@@ -131,11 +170,13 @@ function BacktestGap() {
           role="status"
           aria-label={`Backtest gap: ${data.gap > 0 ? "+" : ""}${data.gap.toFixed(2)}${gapDanger ? " — significant divergence" : ""}`}
           className={cn(
-          "mt-4 rounded-lg p-3 text-center text-sm font-mono",
-          gapDanger
-            ? "bg-red-500/15 text-red-400 border border-red-500/30"
-            : "bg-[var(--color-profit)]/15 text-[var(--color-profit)] border border-[var(--color-profit)]/30",
-        )}>
+            "mt-4 rounded-lg p-3 text-center text-sm font-mono flex items-center justify-center gap-2",
+            gapDanger
+              ? "bg-[var(--color-loss)]/15 text-[var(--color-loss)] border border-[var(--color-loss)]/30 animate-pulse-glow"
+              : "bg-[var(--color-profit)]/15 text-[var(--color-profit)] border border-[var(--color-profit)]/30",
+          )}
+        >
+          <TrendIcon size={14} aria-hidden="true" />
           Gap: {data.gap > 0 ? "+" : ""}{data.gap.toFixed(2)}
           {gapDanger && " — Significant divergence detected"}
         </div>

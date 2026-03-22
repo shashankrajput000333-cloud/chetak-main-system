@@ -9,6 +9,7 @@ import {
   Tooltip,
   ResponsiveContainer,
   Cell,
+  LabelList,
 } from "recharts";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Card, CardContent } from "@/components/ui/card";
@@ -17,6 +18,13 @@ import { LoadingSkeleton } from "@/components/feedback/loading-skeleton";
 import { EmptyState } from "@/components/feedback/empty-state";
 import { useFeatureStatus, useFeatureImportance, useFeatureFreshness } from "../hooks";
 import { formatIndianNumber, formatIST } from "@/lib/formatters";
+import { cn } from "@/lib/utils";
+import {
+  CHART_TOOLTIP_STYLE,
+  CHART_GRID_STYLE,
+  CHART_AXIS_TICK,
+  CHART_AXIS_LINE,
+} from "../chart-theme";
 
 function StatusPanel() {
   const { data, isLoading, isError } = useFeatureStatus();
@@ -33,8 +41,12 @@ function StatusPanel() {
 
   return (
     <div className="grid grid-cols-2 md:grid-cols-4 gap-4 pt-4">
-      {kpis.map((k) => (
-        <Card key={k.label}>
+      {kpis.map((k, idx) => (
+        <Card
+          key={k.label}
+          className="border border-[var(--color-border)] hover:border-[var(--color-primary)]/30 transition-colors duration-200 animate-fade-in"
+          style={{ animationDelay: `${idx * 50}ms` }}
+        >
           <CardContent className="p-4">
             <p className="text-xs text-[var(--color-text-secondary)] mb-1">{k.label}</p>
             <p className="text-lg font-semibold font-mono tabular-nums text-[var(--color-text-primary)]">
@@ -60,41 +72,42 @@ function ImportancePanel() {
 
   return (
     <div className="pt-4">
-      <Card>
+      <Card className="border border-[var(--color-border)] animate-fade-in">
         <CardContent className="pt-4">
           <ResponsiveContainer width="100%" height={Math.max(300, sorted.length * 28)}>
             <BarChart
               data={sorted}
               layout="vertical"
-              margin={{ top: 5, right: 30, left: 140, bottom: 5 }}
+              margin={{ top: 5, right: 50, left: 140, bottom: 5 }}
             >
-              <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" />
+              <CartesianGrid {...CHART_GRID_STYLE} />
               <XAxis
                 type="number"
-                tick={{ fill: "var(--color-text-secondary)", fontSize: 12 }}
-                axisLine={{ stroke: "var(--color-border)" }}
+                tick={CHART_AXIS_TICK}
+                axisLine={CHART_AXIS_LINE}
               />
               <YAxis
                 dataKey="feature"
                 type="category"
-                tick={{ fill: "var(--color-text-secondary)", fontSize: 11 }}
-                axisLine={{ stroke: "var(--color-border)" }}
+                tick={{ ...CHART_AXIS_TICK, fontSize: 11 }}
+                axisLine={CHART_AXIS_LINE}
                 width={130}
               />
               <Tooltip
-                contentStyle={{
-                  backgroundColor: "var(--color-surface-1)",
-                  border: "1px solid var(--color-border)",
-                  borderRadius: 8,
-                  color: "var(--color-text-primary)",
-                }}
+                contentStyle={CHART_TOOLTIP_STYLE}
                 formatter={(value: number) => [value.toFixed(4), "Importance"]}
               />
               <Bar dataKey="importance" radius={[0, 4, 4, 0]}>
+                <LabelList
+                  dataKey="importance"
+                  position="right"
+                  formatter={(v: number) => v.toFixed(3)}
+                  style={{ fill: "var(--color-text-muted)", fontSize: 10 }}
+                />
                 {sorted.map((entry, idx) => (
                   <Cell
                     key={idx}
-                    fill={entry.importance >= 0 ? "#20808D" : "#ef4444"}
+                    fill={entry.importance >= 0 ? "var(--color-primary)" : "var(--color-loss)"}
                   />
                 ))}
               </Bar>
@@ -104,6 +117,12 @@ function ImportancePanel() {
       </Card>
     </div>
   );
+}
+
+function ageColor(minutes: number): string {
+  if (minutes < 5) return "text-[var(--color-profit)]";
+  if (minutes < 30) return "text-[var(--color-warn)]";
+  return "text-[var(--color-loss)]";
 }
 
 type FreshnessSort = "symbol" | "age_minutes";
@@ -140,11 +159,11 @@ function FreshnessPanel() {
       <p className="text-sm text-[var(--color-text-secondary)]" aria-live="polite">
         {data.stale_count} stale symbols of {data.symbols.length} total
       </p>
-      <Card>
+      <Card className="border border-[var(--color-border)] animate-fade-in">
         <CardContent className="p-0">
           <div className="overflow-auto max-h-[calc(100vh-360px)]">
             <table className="w-full text-sm">
-              <thead className="sticky top-0 bg-[var(--color-surface-1)] border-b border-[var(--color-border)]">
+              <thead className="sticky top-0 bg-[var(--color-surface-1)] border-b border-[var(--color-border)] shadow-[0_1px_0_var(--color-border)]">
                 <tr>
                   <th
                     role="columnheader"
@@ -179,10 +198,13 @@ function FreshnessPanel() {
                 </tr>
               </thead>
               <tbody>
-                {sorted.map((row) => (
+                {sorted.map((row, idx) => (
                   <tr
                     key={row.symbol}
-                    className="border-b border-[var(--color-border)]/50 hover:bg-[var(--color-surface-2)]"
+                    className={cn(
+                      "border-b border-[var(--color-border)]/50 hover:bg-[var(--color-surface-2)] transition-colors duration-150",
+                      idx % 2 === 0 && "bg-[var(--color-surface-1)]/50",
+                    )}
                   >
                     <td className="px-3 py-2 font-mono text-[var(--color-text-primary)]">
                       {row.symbol}
@@ -190,12 +212,14 @@ function FreshnessPanel() {
                     <td className="px-3 py-2 text-[var(--color-text-secondary)]">
                       {row.latest ? formatIST(row.latest, { timeStyle: "medium" }) : "—"}
                     </td>
-                    <td className="px-3 py-2 text-right font-mono tabular-nums text-[var(--color-text-secondary)]">
+                    <td className={cn("px-3 py-2 text-right font-mono tabular-nums", ageColor(row.age_minutes))}>
                       {row.age_minutes.toFixed(1)}
                     </td>
                     <td className="px-3 py-2 text-center">
                       {row.stale ? (
-                        <Badge className="bg-red-500/15 text-red-400 border-red-500/30">Stale</Badge>
+                        <Badge className="bg-[var(--color-loss)]/15 text-[var(--color-loss)] border-[var(--color-loss)]/30 animate-pulse-glow">
+                          Stale
+                        </Badge>
                       ) : (
                         <Badge className="bg-[var(--color-profit)]/15 text-[var(--color-profit)] border-[var(--color-profit)]/30">
                           Fresh
