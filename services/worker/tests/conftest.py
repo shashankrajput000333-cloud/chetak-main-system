@@ -57,9 +57,23 @@ for _mod_name in _CELERY_MODULES:
         elif _mod_name == "celery.schedules":
             _fake.crontab = MagicMock()
         elif _mod_name == "celery.signals":
+            def _passthrough_connect(fn=None, **_kw):
+                """Signal.connect() passthrough — preserves the original function."""
+                if fn is not None:
+                    return fn
+                return lambda f: f
+
             _fake.worker_ready = MagicMock()
             _fake.worker_shutdown = MagicMock()
             _fake.worker_process_shutdown = MagicMock()
+            # Task lifecycle signals — passthrough so decorated handlers
+            # remain callable in tests (e.g. test_task_recorder.py).
+            _fake.task_failure = MagicMock()
+            _fake.task_failure.connect = _passthrough_connect
+            _fake.task_postrun = MagicMock()
+            _fake.task_postrun.connect = _passthrough_connect
+            _fake.task_revoked = MagicMock()
+            _fake.task_revoked.connect = _passthrough_connect
         sys.modules[_mod_name] = _fake
 
 

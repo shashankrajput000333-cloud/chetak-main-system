@@ -322,6 +322,15 @@ app.conf.update(
             "options": {"queue": "ml_training"},
         },
 
+        # ── Monthly Universe Re-Scan ──────────────────────────────────────
+        # Scan all Nifty 200 symbols against all strategies: 1st of month, 20:00 IST
+        "monthly-universe-rescan": {
+            "task": "simulation.monthly-universe-rescan",
+            "schedule": crontab(day_of_month=1, hour=20, minute=0),
+            "kwargs": {"lookback_days": 60},
+            "options": {"queue": "simulation"},
+        },
+
         # ── Platform Readiness (Cold Start) ──────────────────────────────
         # Pre-market ML readiness: 08:00 IST daily (backfill data + train models if missing)
         "ensure-ml-ready-premarket": {
@@ -461,6 +470,8 @@ app.conf.update(
         "tasks.scanner_tasks.*": {"queue": "data"},
         "tasks.sentiment_tasks.*": {"queue": "data"},
         "ml.evolve-strategy": {"queue": "ml_training"},
+        "simulation.batch-backtest": {"queue": "simulation"},
+        "simulation.monthly-universe-rescan": {"queue": "simulation"},
     },
 )
 

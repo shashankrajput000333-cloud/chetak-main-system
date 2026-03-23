@@ -3,10 +3,14 @@
 Forge acts as an authenticated gateway.  All actual backtest logic lives
 in arena (Pod 8 -- :8003).  Endpoints map forge's ``/backtest/*`` to
 arena's ``/backtest/*`` routes.
+
+Batch backtest endpoints dispatch long-running Celery tasks to rider
+and poll results via Redis DB 3.
 """
 from __future__ import annotations
 
 import logging
+from typing import Any
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException
@@ -14,7 +18,8 @@ from pydantic import BaseModel, Field
 
 from ....core.auth import require_roles
 from ....core.rate_limit import rate_limiter
-from ...deps import get_arena_client
+from ....services.base import RedisReader
+from ...deps import get_arena_client, get_redis_reader
 
 logger = logging.getLogger(__name__)
 
@@ -380,3 +385,221 @@ async def get_parity_history(
     """Get parity history for a strategy (proxied to arena)."""
     data = await _arena_request(client, "GET", f"/backtest/parity/{strategy_id}")
     return data
+
+
+# ---------------------------------------------------------------------------
+# Batch Backtest -- multi-symbol x multi-timeframe via Celery
+# ---------------------------------------------------------------------------
+
+batch_limiter = rate_limiter.dependency("batch_backtest", max_requests=2, window_seconds=120)
+
+
+class BatchBacktestRequest(BaseModel):
+    """Request to run a batch backtest across symbols and timeframes."""
+
+    strategy_name: str
+    symbols: list[str] = Field(
+        ...,
+        description='Symbol list or ["nifty_200"] for all 202 constituents',
+    )
+    timeframes: list[str] = Field(
+        default=["1m"],
+        description="Candle timeframes for backtest",
+    )
+    params: dict[str, Any] = Field(default_factory=dict)
+    start_date: str
+    end_date: str
+    initial_capital: float = 1_000_000.0
+    slippage_bps: float = 5.0
+
+
+class BatchBacktestSubmitResponse(BaseModel):
+    """Response after queuing a batch backtest."""
+
+    task_id: str
+    status: str
+    message: str
+
+
+class BatchBacktestStatistics(BaseModel):
+    """Aggregate statistics from batch backtest."""
+
+    pbo: float | None = None
+    min_btl_years: float | None = None
+    best_trial: str = ""
+    best_sharpe: float = 0.0
+    deflated_sharpe_ratio: float | None = None
+    n_trials: int = 0
+
+
+class BatchSymbolResult(BaseModel):
+    """Per-symbol, per-timeframe result summary."""
+
+    symbol: str = ""
+    timeframe: str = ""
+    total_pnl: float = 0.0
+    total_trades: int = 0
+    win_rate: float = 0.0
+    sharpe_ratio: float = 0.0
+    sortino_ratio: float = 0.0
+    max_drawdown: float = 0.0
+    profit_factor: float = 0.0
+    elapsed_ms: float = 0.0
+    error: str | None = None
+
+
+class BatchBacktestStatusResponse(BaseModel):
+    """Full batch backtest status and results."""
+
+    task_id: str
+    status: str
+    strategy_name: str = ""
+    total_runs: int = 0
+    completed: int = 0
+    errors: int = 0
+    results: dict[str, dict[str, BatchSymbolResult]] = Field(default_factory=dict)
+    statistics: BatchBacktestStatistics = Field(default_factory=BatchBacktestStatistics)
+
+
+def _get_celery_app() -> Any:
+    """Lazy import Celery app to dispatch tasks."""
+    try:
+        from celery import Celery
+
+        celery_app = Celery(
+            "chetak-worker",
+            broker="redis://pulse:6379/0",
+            backend="redis://pulse:6379/0",
+        )
+        return celery_app
+    except ImportError:
+        return None
+
+
+@router.post("/batch", response_model=BatchBacktestSubmitResponse)
+async def submit_batch_backtest(
+    req: BatchBacktestRequest,
+    _: dict = Depends(require_roles("admin", "trader")),
+    __: None = Depends(batch_limiter),
+) -> BatchBacktestSubmitResponse:
+    """Queue a batch backtest across multiple symbols and timeframes.
+
+    Returns a task_id for polling.  Use ``GET /backtest/batch/{task_id}``
+    to check progress and retrieve results.
+
+    Pass ``symbols: ["nifty_200"]`` to expand to all 202 Nifty 200 symbols.
+    """
+    celery_app = _get_celery_app()
+    if celery_app is None:
+        raise HTTPException(
+            status_code=503,
+            detail="Celery not available -- worker service may be down",
+        )
+
+    # Calculate expected runs for the message
+    n_symbols = len(req.symbols)
+    if n_symbols == 1 and req.symbols[0].lower() == "nifty_200":
+        n_symbols = 202
+    n_timeframes = len(req.timeframes)
+    total_runs = n_symbols * n_timeframes
+
+    result = celery_app.send_task(
+        "simulation.batch-backtest",
+        kwargs={
+            "strategy_name": req.strategy_name,
+            "symbols": req.symbols,
+            "timeframes": req.timeframes,
+            "params": req.params,
+            "start_date": req.start_date,
+            "end_date": req.end_date,
+            "initial_capital": req.initial_capital,
+            "slippage_bps": req.slippage_bps,
+        },
+        queue="simulation",
+    )
+
+    return BatchBacktestSubmitResponse(
+        task_id=result.id,
+        status="PENDING",
+        message=(
+            f"Batch backtest queued: {n_symbols} symbols x "
+            f"{n_timeframes} timeframes = {total_runs} runs"
+        ),
+    )
+
+
+@router.get("/batch/{task_id}", response_model=BatchBacktestStatusResponse)
+async def get_batch_backtest_status(
+    task_id: str,
+    _: dict = Depends(require_roles("admin", "trader", "viewer")),
+    redis_reader: RedisReader | None = Depends(get_redis_reader),
+) -> BatchBacktestStatusResponse:
+    """Poll batch backtest status and results.
+
+    Results are stored in Redis DB 3 under ``batch_backtest:{task_id}``.
+    Returns current progress (completed/total_runs) while running,
+    and full results + PBO/MinBTL statistics once complete.
+    """
+    if redis_reader is None:
+        raise HTTPException(status_code=503, detail="Redis not available")
+
+    raw = await redis_reader.get(3, f"batch_backtest:{task_id}")
+
+    if raw is None:
+        # Check Celery task state as fallback
+        celery_app = _get_celery_app()
+        if celery_app is not None:
+            async_result = celery_app.AsyncResult(task_id)
+            state = async_result.state if async_result else "UNKNOWN"
+            return BatchBacktestStatusResponse(
+                task_id=task_id,
+                status=state,
+            )
+        raise HTTPException(status_code=404, detail="Batch backtest not found")
+
+    import orjson
+
+    data = orjson.loads(raw)
+
+    # Parse per-symbol results
+    parsed_results: dict[str, dict[str, BatchSymbolResult]] = {}
+    raw_results = data.get("results", {})
+    for symbol, timeframe_map in raw_results.items():
+        parsed_results[symbol] = {}
+        for tf, result_data in timeframe_map.items():
+            if isinstance(result_data, dict):
+                parsed_results[symbol][tf] = BatchSymbolResult(
+                    symbol=result_data.get("symbol", symbol),
+                    timeframe=result_data.get("timeframe", tf),
+                    total_pnl=result_data.get("total_pnl", 0.0),
+                    total_trades=result_data.get("total_trades", 0),
+                    win_rate=result_data.get("win_rate", 0.0),
+                    sharpe_ratio=result_data.get("sharpe_ratio", 0.0),
+                    sortino_ratio=result_data.get("sortino_ratio", 0.0),
+                    max_drawdown=result_data.get("max_drawdown", 0.0),
+                    profit_factor=result_data.get("profit_factor", 0.0),
+                    elapsed_ms=result_data.get("elapsed_ms", 0.0),
+                    error=result_data.get("error"),
+                )
+
+    # Parse statistics
+    raw_stats = data.get("statistics", {})
+    statistics = BatchBacktestStatistics(
+        pbo=raw_stats.get("pbo"),
+        min_btl_years=raw_stats.get("min_btl_years"),
+        best_trial=raw_stats.get("best_trial", ""),
+        best_sharpe=raw_stats.get("best_sharpe", 0.0),
+        deflated_sharpe_ratio=raw_stats.get("deflated_sharpe_ratio"),
+        n_trials=raw_stats.get("n_trials", 0),
+    )
+
+    return BatchBacktestStatusResponse(
+        task_id=task_id,
+        status=data.get("status", "UNKNOWN"),
+        strategy_name=data.get("strategy_name", ""),
+        total_runs=data.get("total_runs", 0),
+        completed=data.get("completed", 0),
+        errors=data.get("errors", 0),
+        results=parsed_results,
+        statistics=statistics,
+    )
