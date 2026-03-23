@@ -5,18 +5,18 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from src.api.deps import get_redis_writer
+
 
 class TestStrategyHaltEndpoint:
     @pytest.mark.asyncio
     async def test_halt_strategy(self, auth_client) -> None:
         """POST /risk/strategies/{id}/halt publishes halt message."""
-        mock_redis = AsyncMock()
-        mock_redis.publish = AsyncMock(return_value=1)
-        mock_redis_mgr = AsyncMock()
-        mock_redis_mgr.get = AsyncMock(return_value=mock_redis)
+        mock_writer = AsyncMock()
+        mock_writer.publish = AsyncMock(return_value=None)
 
-        # Set redis_manager on app state
-        auth_client._transport.app.state.redis_manager = mock_redis_mgr
+        # Override the DI provider for redis_writer
+        auth_client._transport.app.dependency_overrides[get_redis_writer] = lambda: mock_writer
 
         resp = await auth_client.post(
             "/api/v1/risk/strategies/momentum_1/halt",
@@ -28,19 +28,19 @@ class TestStrategyHaltEndpoint:
         assert data["status"] == "halt_requested"
         assert data["strategy_id"] == "momentum_1"
 
-        mock_redis.publish.assert_awaited_once()
-        call_args = mock_redis.publish.call_args
-        assert call_args[0][0] == "killswitch:strategy"
+        mock_writer.publish.assert_awaited_once()
+        call_args = mock_writer.publish.call_args
+        # RedisWriterAdapter.publish(db, channel, message)
+        assert call_args[0][0] == 2  # Redis DB 2
+        assert call_args[0][1] == "killswitch:strategy"
 
     @pytest.mark.asyncio
     async def test_resume_strategy(self, auth_client) -> None:
         """POST /risk/strategies/{id}/resume publishes resume message."""
-        mock_redis = AsyncMock()
-        mock_redis.publish = AsyncMock(return_value=1)
-        mock_redis_mgr = AsyncMock()
-        mock_redis_mgr.get = AsyncMock(return_value=mock_redis)
+        mock_writer = AsyncMock()
+        mock_writer.publish = AsyncMock(return_value=None)
 
-        auth_client._transport.app.state.redis_manager = mock_redis_mgr
+        auth_client._transport.app.dependency_overrides[get_redis_writer] = lambda: mock_writer
 
         resp = await auth_client.post(
             "/api/v1/risk/strategies/momentum_1/resume",
@@ -51,4 +51,7 @@ class TestStrategyHaltEndpoint:
         assert data["status"] == "resume_requested"
         assert data["strategy_id"] == "momentum_1"
 
-        mock_redis.publish.assert_awaited_once()
+        mock_writer.publish.assert_awaited_once()
+        call_args = mock_writer.publish.call_args
+        assert call_args[0][0] == 2  # Redis DB 2
+        assert call_args[0][1] == "killswitch:strategy"

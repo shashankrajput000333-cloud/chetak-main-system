@@ -1,16 +1,13 @@
 """Risk management endpoints -- VaR, stress tests, concentration, correlations, kill switch, regime, OTR."""
 from __future__ import annotations
 
-from decimal import Decimal
-
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from ....core.auth import require_roles, verify_trading_pin
 from ....core.rate_limit import rate_limiter
-from ....risk.portfolio_risk import PortfolioPosition
 from ....services.base import RiskService
-from ...deps import get_risk_service
+from ...deps import get_oms_gateway, get_redis_writer, get_risk_service
 
 router = APIRouter()
 risk_limiter = rate_limiter.dependency("risk_query", max_requests=20, window_seconds=60)
@@ -79,30 +76,6 @@ class CorrelationResponse(BaseModel):
 # ---------------------------------------------------------------------------
 # Endpoints
 # ---------------------------------------------------------------------------
-
-
-def _load_positions_from_oms(request: Request) -> list[PortfolioPosition]:
-    """Build PortfolioPosition list from OMS gateway filled orders."""
-    gateway = getattr(request.app.state, "oms_gateway", None)
-    if gateway is None:
-        return []
-
-    positions: dict[str, PortfolioPosition] = {}
-    for order in gateway._orders.values():
-        if order.filled_qty <= 0:
-            continue
-        sym = order.request.symbol
-        if sym not in positions:
-            positions[sym] = PortfolioPosition(symbol=sym, quantity=0)
-        p = positions[sym]
-        p.quantity += order.filled_qty
-        # Weighted average price update
-        prev_cost = p.avg_price * Decimal(str(p.quantity - order.filled_qty))
-        new_cost = order.avg_fill_price * Decimal(str(order.filled_qty))
-        p.avg_price = (prev_cost + new_cost) / Decimal(str(p.quantity))
-        p.current_price = order.avg_fill_price  # best available proxy
-
-    return list(positions.values())
 
 
 @router.get("/var", response_model=VaRResponse)
@@ -263,27 +236,19 @@ class KillSwitchStatusResponse(BaseModel):
     history: list[KillSwitchEventResponse] = []
 
 
-def _get_oms_gateway(request: Request):
-    """Resolve the OMS gateway from app state."""
-    gateway = getattr(request.app.state, "oms_gateway", None)
-    if gateway is None:
-        from fastapi import HTTPException
-        raise HTTPException(status_code=503, detail="OMS gateway not available")
-    return gateway
-
-
 @router.post("/kill-switch/activate", response_model=KillSwitchStatusResponse)
 async def activate_kill_switch(
-    request: Request,
     req: KillSwitchActivateRequest,
     user: dict = Depends(require_roles("admin")),
     _: None = Depends(verify_trading_pin),
+    gateway=Depends(get_oms_gateway),
 ):
     """Activate the global kill switch. Cancels all open orders and halts trading.
 
     Requires admin role and trading PIN.
     """
-    gateway = _get_oms_gateway(request)
+    if gateway is None:
+        raise HTTPException(status_code=503, detail="OMS gateway not available")
     username = user.get("sub", "unknown")
     await gateway.activate_kill_switch(
         triggered_by=f"api:{username}",
@@ -312,15 +277,16 @@ async def activate_kill_switch(
 
 @router.post("/kill-switch/deactivate", response_model=KillSwitchStatusResponse)
 async def deactivate_kill_switch(
-    request: Request,
     user: dict = Depends(require_roles("admin")),
     _: None = Depends(verify_trading_pin),
+    gateway=Depends(get_oms_gateway),
 ):
     """Deactivate the kill switch and resume normal trading.
 
     Requires admin role and trading PIN.
     """
-    gateway = _get_oms_gateway(request)
+    if gateway is None:
+        raise HTTPException(status_code=503, detail="OMS gateway not available")
     username = user.get("sub", "unknown")
     await gateway.deactivate_kill_switch(reset_by=f"api:{username}")
 
@@ -346,11 +312,12 @@ async def deactivate_kill_switch(
 
 @router.get("/kill-switch/status", response_model=KillSwitchStatusResponse)
 async def get_kill_switch_status(
-    request: Request,
     _: dict = Depends(require_roles("admin", "trader")),
+    gateway=Depends(get_oms_gateway),
 ):
     """Get current kill switch status and recent history."""
-    gateway = _get_oms_gateway(request)
+    if gateway is None:
+        raise HTTPException(status_code=503, detail="OMS gateway not available")
     ks = gateway.kill_switch
     return KillSwitchStatusResponse(
         is_active=ks.is_active,
@@ -380,25 +347,16 @@ admin_router = APIRouter()
 
 @admin_router.get("/kill-switch", response_model=KillSwitchStatusResponse)
 async def admin_kill_switch_status(
-    request: Request,
     _: dict = Depends(require_roles("admin", "trader")),
+    gateway=Depends(get_oms_gateway),
 ):
     """Alias for GET /risk/kill-switch/status (convenience for frontend/Telegram)."""
-    return await get_kill_switch_status(request, _)
+    return await get_kill_switch_status(_, gateway=gateway)
 
 
 # ---------------------------------------------------------------------------
 # Per-Strategy Halt/Resume
 # ---------------------------------------------------------------------------
-
-
-def _get_redis_manager(request: Request):
-    """Resolve RedisManager from app state."""
-    rm = getattr(request.app.state, "redis_manager", None)
-    if rm is None:
-        from fastapi import HTTPException
-        raise HTTPException(status_code=503, detail="Redis not available")
-    return rm
 
 
 class StrategyHaltRequest(BaseModel):
@@ -415,27 +373,24 @@ class StrategyHaltResponse(BaseModel):
     response_model=StrategyHaltResponse,
 )
 async def halt_strategy(
-    request: Request,
     strategy_id: str,
     req: StrategyHaltRequest = StrategyHaltRequest(),
     user: dict = Depends(require_roles("admin")),
     _: None = Depends(verify_trading_pin),
+    redis_writer=Depends(get_redis_writer),
 ):
     """Halt a specific strategy. Publishes to engine via Redis."""
     import json as _json
 
-    rm = _get_redis_manager(request)
-    engine_redis = await rm.get(2)
+    if redis_writer is None:
+        raise HTTPException(status_code=503, detail="Redis not available")
     username = user.get("sub", "unknown")
-    await engine_redis.publish(
-        "killswitch:strategy",
-        _json.dumps({
-            "action": "halt",
-            "strategy_id": strategy_id,
-            "reason": req.reason,
-            "triggered_by": f"api:{username}",
-        }),
-    )
+    await redis_writer.publish(2, "killswitch:strategy", _json.dumps({
+        "action": "halt",
+        "strategy_id": strategy_id,
+        "reason": req.reason,
+        "triggered_by": f"api:{username}",
+    }))
     return StrategyHaltResponse(status="halt_requested", strategy_id=strategy_id)
 
 
@@ -444,23 +399,20 @@ async def halt_strategy(
     response_model=StrategyHaltResponse,
 )
 async def resume_strategy(
-    request: Request,
     strategy_id: str,
     user: dict = Depends(require_roles("admin")),
     _: None = Depends(verify_trading_pin),
+    redis_writer=Depends(get_redis_writer),
 ):
     """Resume a halted strategy. Publishes to engine via Redis."""
     import json as _json
 
-    rm = _get_redis_manager(request)
-    engine_redis = await rm.get(2)
+    if redis_writer is None:
+        raise HTTPException(status_code=503, detail="Redis not available")
     username = user.get("sub", "unknown")
-    await engine_redis.publish(
-        "killswitch:strategy",
-        _json.dumps({
-            "action": "resume",
-            "strategy_id": strategy_id,
-            "triggered_by": f"api:{username}",
-        }),
-    )
+    await redis_writer.publish(2, "killswitch:strategy", _json.dumps({
+        "action": "resume",
+        "strategy_id": strategy_id,
+        "triggered_by": f"api:{username}",
+    }))
     return StrategyHaltResponse(status="resume_requested", strategy_id=strategy_id)
