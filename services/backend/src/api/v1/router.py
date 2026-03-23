@@ -10,6 +10,7 @@ from .endpoints import (
     audit,
     auth,
     autonomous,
+    autonomous_lifecycle,
     backtest,
     brokers,
     chat,
@@ -62,6 +63,7 @@ api_router.include_router(ml.router, prefix="/ml", tags=["ml"])
 api_router.include_router(chat.router, prefix="/chat", tags=["chat"])
 api_router.include_router(intelligence.router, prefix="/intelligence", tags=["intelligence"])
 api_router.include_router(autonomous.router, prefix="/autonomous", tags=["autonomous"])
+api_router.include_router(autonomous_lifecycle.router, prefix="/autonomous", tags=["autonomous-lifecycle"])
 api_router.include_router(system_health.router, prefix="/system", tags=["system"])
 api_router.include_router(risk.admin_router, prefix="/admin", tags=["admin"])
 

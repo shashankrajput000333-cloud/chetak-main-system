@@ -1124,3 +1124,26 @@ CREATE TABLE IF NOT EXISTS ml_features.learning_log (
     adjustments JSONB,
     created_at TIMESTAMPTZ DEFAULT NOW()
 );
+
+-- Autonomous lifecycle management — immutable audit trail
+CREATE TABLE IF NOT EXISTS autonomous_transitions (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    manager TEXT NOT NULL,
+    entity_id TEXT NOT NULL,
+    from_state TEXT NOT NULL,
+    to_state TEXT NOT NULL,
+    trigger TEXT NOT NULL,
+    reason TEXT NOT NULL DEFAULT '',
+    actor TEXT NOT NULL DEFAULT '',
+    metrics_snapshot JSONB,
+    guards_evaluated TEXT[],
+    guards_passed TEXT[],
+    timestamp TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_autonomous_transitions_time
+    ON autonomous_transitions (timestamp DESC);
+CREATE INDEX IF NOT EXISTS idx_autonomous_transitions_manager
+    ON autonomous_transitions (manager, timestamp DESC);
+CREATE INDEX IF NOT EXISTS idx_autonomous_transitions_entity
+    ON autonomous_transitions (manager, entity_id, timestamp DESC);

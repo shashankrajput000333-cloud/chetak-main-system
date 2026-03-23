@@ -122,6 +122,24 @@ class _ML:
         return f"ml:model:{model_name}:meta"
 
 
+class _Autonomous:
+    """Redis DB 3 + DB 5 — Autonomous lifecycle keys."""
+
+    RISK_MULTIPLIERS = "autonomous:risk:multipliers"  # DB 5, 120s TTL
+
+    @staticmethod
+    def state(manager: str, entity_id: str) -> str:
+        return f"autonomous:state:{manager}:{entity_id}"
+
+    @staticmethod
+    def lockout(strategy_id: str) -> str:
+        return f"autonomous:lockout:{strategy_id}"
+
+    UNIVERSE_PENDING = "autonomous:universe:pending"
+    UNIVERSE_CURRENT = "autonomous:universe:current"
+    RECOVERY_RAMP = "autonomous:recovery:ramp"
+
+
 class _OMS:
     """Redis DB 5 — Order Management System keys."""
 
@@ -158,6 +176,7 @@ class RedisKeys:
     Session = _Session
     Cache = _Cache
     ML = _ML
+    autonomous = _Autonomous()
     OMS = _OMS
 
 
