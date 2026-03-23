@@ -13,9 +13,11 @@ from httpx import ASGITransport, AsyncClient
 
 # ── Import all real DI factory functions ──────────────────────────────
 from src.api.deps import (
+    get_advanced_order_engine,
     get_alpha_read_service,
     get_analytics_service,
     get_backtest_repo,
+    get_broker_token_store,
     get_feature_store_service,
     get_fill_repo,
     get_instrument_service,
@@ -25,6 +27,7 @@ from src.api.deps import (
     get_market_data_service,
     get_ml_service,
     get_monte_carlo_repo,
+    get_oms_gateway,
     get_order_repo,
     get_paper_trading_repo,
     get_performance_report_repo,
@@ -263,6 +266,13 @@ def client(
     # Redis writer override — mock for webhook endpoint
     _mock_redis_writer = AsyncMock()
     app.dependency_overrides[get_redis_writer] = lambda: _mock_redis_writer
+    # OMS gateway override — None by default (kill switch endpoints return 503)
+    app.dependency_overrides[get_oms_gateway] = lambda: None
+    # Advanced order engine override — uses AdvancedOrderEngine with no real router
+    from src.oms.advanced_orders import AdvancedOrderEngine
+    app.dependency_overrides[get_advanced_order_engine] = lambda: AdvancedOrderEngine(order_router=None)
+    # Broker token store override — empty dict (no broker tokens in test env)
+    app.dependency_overrides[get_broker_token_store] = lambda: {}
 
     # ── Security overrides ────────────────────────────────────────────
     # Override the ROOT auth dependency so every require_roles() variant

@@ -4,13 +4,14 @@ from __future__ import annotations
 import logging
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from ....core.auth import require_roles
 from ....core.broker_auth import get_auth_flow
 from ....core.rate_limit import rate_limiter
 from ....orchestrator.broker_selector import BrokerSelector
+from ...deps import get_broker_token_store, get_oms_gateway
 
 logger = logging.getLogger(__name__)
 
@@ -59,14 +60,13 @@ class BrokerDetailResponse(BaseModel):
 
 @router.get("/", response_model=list[BrokerStatusResponse])
 async def list_brokers(
-    request: Request,
     _: dict = Depends(require_roles("admin")),
     __: None = Depends(broker_list_limiter),
+    token_store: dict = Depends(get_broker_token_store),
 ):
     """List all registered brokers with their current scoring metrics."""
     selector = get_broker_selector()
     scores = selector.get_scores()
-    token_store: dict = getattr(request.app.state, "broker_tokens", {})
     return [
         BrokerStatusResponse(
             broker=s.broker,
@@ -83,15 +83,14 @@ async def list_brokers(
 
 @router.get("/{broker_name}", response_model=BrokerDetailResponse)
 async def get_broker(
-    request: Request,
     broker_name: str,
     _: dict = Depends(require_roles("admin")),
     __: None = Depends(broker_get_limiter),
+    token_store: dict = Depends(get_broker_token_store),
 ):
     """Get detailed score breakdown for a specific broker."""
     selector = get_broker_selector()
     scores = selector.get_scores()
-    token_store: dict = getattr(request.app.state, "broker_tokens", {})
     for s in scores:
         if s.broker == broker_name:
             return BrokerDetailResponse(
@@ -174,11 +173,11 @@ async def get_broker_auth_url(
 
 @router.post("/{broker_name}/exchange-token", response_model=TokenExchangeResponse)
 async def exchange_broker_token(
-    request: Request,
     broker_name: str,
     req: TokenExchangeRequest,
     _: dict = Depends(require_roles("admin")),
     __: None = Depends(auth_limiter),
+    token_store: dict = Depends(get_broker_token_store),
 ):
     """Exchange an authorization code for an access token.
 
@@ -199,10 +198,8 @@ async def exchange_broker_token(
             broker=broker_name, status="error", message=str(exc),
         )
 
-    # Store token in app state for the OMS gateway to use
-    token_store = getattr(request.app.state, "broker_tokens", {})
+    # Store token in the DI-injected dict (mutating the shared reference)
     token_store[broker_name] = token_set
-    request.app.state.broker_tokens = token_store
 
     logger.info("Token obtained for broker=%s status=%s", broker_name, token_set.status.value)
     return TokenExchangeResponse(
@@ -215,12 +212,11 @@ async def exchange_broker_token(
 
 @router.get("/{broker_name}/token-status", response_model=TokenStatusResponse)
 async def get_broker_token_status(
-    request: Request,
     broker_name: str,
     _: dict = Depends(require_roles("admin")),
+    token_store: dict = Depends(get_broker_token_store),
 ):
     """Check the current token status for a broker."""
-    token_store: dict = getattr(request.app.state, "broker_tokens", {})
     token_set = token_store.get(broker_name)
     if not token_set:
         return TokenStatusResponse(broker=broker_name, has_token=False)
@@ -321,13 +317,13 @@ class BrokerTestResponse(BaseModel):
 
 @router.post("/{broker_name}/test", response_model=BrokerTestResponse)
 async def test_broker_connection(
-    request: Request,
     broker_name: str,
     _: dict = Depends(require_roles("admin")),
     __: None = Depends(auth_limiter),
+    token_store: dict = Depends(get_broker_token_store),
+    gateway=Depends(get_oms_gateway),
 ):
     """Test broker connection by attempting adapter initialization or fund check."""
-    token_store: dict = getattr(request.app.state, "broker_tokens", {})
     token_set = token_store.get(broker_name)
 
     if not token_set:
@@ -337,7 +333,7 @@ async def test_broker_connection(
         )
 
     # Try to validate the token via the order router's broker
-    order_router = getattr(request.app.state, "order_router", None)
+    order_router = getattr(gateway, "order_router", None) if gateway else None
     if order_router is None:
         return BrokerTestResponse(
             broker=broker_name, connected=False,
