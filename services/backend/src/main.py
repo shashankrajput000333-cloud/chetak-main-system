@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import os
 import time
 import uuid
 from collections.abc import AsyncIterator
@@ -13,14 +12,15 @@ from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 
 import httpx
-from chetak_config_common.clock import now_ms
-from chetak_events import EventPublisher, OrderFilledEvent, OrderPlacedEvent
-from chetak_infra_common import BrokerSession, IdentityService, KafkaProducerManager
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from prometheus_client import make_asgi_app
+
+from chetak_config_common.clock import now_ms
+from chetak_events import EventPublisher, OrderFilledEvent, OrderPlacedEvent
+from chetak_infra_common import BrokerSession, IdentityService, KafkaProducerManager
 
 from .core import auth as auth_module
 from .core import rate_limit as rate_limit_module
@@ -407,7 +407,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
 
             instrument_asyncpg()
         except ImportError:
-            pass
+            logger.warning("asyncpg instrumentation unavailable — tracing degraded")
 
     # 6. OMS Gateway + Broker wiring (in-process)
     oms_gateway = LocalOMSGateway()
@@ -509,9 +509,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
             logger.warning("Could not load shared broker tokens from IdentityService", exc_info=True)
 
     # 6b. Load broker credentials from config.json (fallback if IdentityService has no tokens)
-    config_path = Path(
-        os.environ.get("CHETAK_CONFIG_PATH", "config.json")
-    )
+    config_path = Path(config.config_path)
     if config_path.exists():
         try:
             broker_cfg = json.loads(config_path.read_text()).get("brokers", {})
@@ -735,6 +733,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
                         try:
                             payload = json.loads(data_raw)
                         except (json.JSONDecodeError, TypeError):
+                            logger.debug("Malformed token refresh payload — skipped")
                             continue
                         bname = payload.get("broker", "")
                         if not bname:
@@ -762,7 +761,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
                                 bname, exc_info=True,
                             )
                 except asyncio.CancelledError:
-                    pass
+                    logger.debug("Token refresh listener cancelled")
                 finally:
                     await pubsub.unsubscribe(K.Session.TOKEN_REFRESHED_CHANNEL)
                     await pubsub.aclose()
@@ -798,6 +797,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
                         import orjson
                         tick = orjson.loads(data_raw)
                     except Exception:
+                        logger.debug("Malformed tick payload — skipped")
                         continue
                     symbol = tick.get("symbol", "")
                     if not symbol:
@@ -812,7 +812,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
                     }
                     await in_app_notifier.broadcast_symbol(symbol, ws_tick)
             except asyncio.CancelledError:
-                pass
+                logger.debug("Tick relay cancelled")
             finally:
                 await pubsub.punsubscribe("ticks:*")
                 await pubsub.aclose()
@@ -845,6 +845,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
                     try:
                         fill_data = json.loads(data_raw)
                     except (json.JSONDecodeError, TypeError):
+                        logger.debug("Malformed fill relay payload — skipped")
                         continue
                     # Broadcast position update to frontend
                     pos_event = {
@@ -858,7 +859,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
                     }
                     await in_app_notifier.broadcast_channel("positions", pos_event)
             except asyncio.CancelledError:
-                pass
+                logger.debug("Fill relay cancelled")
             finally:
                 await pubsub.unsubscribe(K.OMS.ORDERS_FILL_CHANNEL)
                 await pubsub.aclose()
@@ -897,10 +898,11 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
                     try:
                         event = json.loads(data_raw)
                     except (json.JSONDecodeError, TypeError):
+                        logger.debug("Malformed decisions payload — skipped")
                         continue
                     await in_app_notifier.broadcast_channel("decisions", event)
             except asyncio.CancelledError:
-                pass
+                logger.debug("Decisions relay cancelled")
             finally:
                 await pubsub.unsubscribe("decisions:feed")
                 await pubsub.aclose()
@@ -1021,8 +1023,11 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     logger.info("Backend API stopped")
 
 
+# Module-level config for app construction (before lifespan runs)
+_startup_config = BackendConfig()
+
 # Disable OpenAPI docs in production (OWASP FASTAPI-OPENAPI-001)
-_is_dev = os.environ.get("ENVIRONMENT", "development").lower() in ("development", "dev", "local", "test")
+_is_dev = _startup_config.environment.lower() in ("development", "dev", "local", "test")
 app = FastAPI(
     title="Chetak Trading Platform",
     version="2.0.0",
@@ -1033,9 +1038,8 @@ app = FastAPI(
 )
 app.mount("/metrics", make_asgi_app())
 
-# CORS — origins configurable via BACKEND_CORS_ORIGINS env var (comma-separated)
-_cors_raw = os.environ.get("BACKEND_CORS_ORIGINS", "http://localhost:3000,http://localhost:5173")
-_cors_origins = [o.strip() for o in _cors_raw.split(",") if o.strip()]
+# CORS — origins from BackendConfig (comma-separated)
+_cors_origins = [o.strip() for o in _startup_config.cors_origins.split(",") if o.strip()]
 
 app.add_middleware(
     CORSMiddleware,
@@ -1246,7 +1250,7 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
                 )
             )
     except WebSocketDisconnect:
-        pass
+        logger.debug("WebSocket client disconnected: user=%s session=%s", authed_username, ws_session_id)
     except Exception:
         logger.exception("WebSocket session error", extra={"user": authed_username})
     finally:
