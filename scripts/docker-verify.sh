@@ -71,7 +71,8 @@ while [[ $# -gt 0 ]]; do
 done
 
 # ---- Container categories ---------------------------------------------------
-HEALTHY_CONTAINERS=(vault pulse herald forge scout brain arena visor watchtower mirror)
+HEALTHY_CONTAINERS=(vault pulse herald forge scout brain arena watchtower mirror)
+# NOTE: visor (frontend) archived 2026-03-23 — remove from healthcheck list
 RUNNING_CONTAINERS=(rider guru scribe sentinel)
 ONESHOT_CONTAINERS=(herald-init forge-init)
 

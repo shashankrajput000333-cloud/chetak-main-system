@@ -26,7 +26,8 @@ echo ""
 # ── 1. Container Health ──────────────────────────────────────────────
 echo "1. Container Health"
 
-CORE_CONTAINERS=(chetak-vault chetak-pulse chetak-herald chetak-forge chetak-brain chetak-scout chetak-rider chetak-visor)
+CORE_CONTAINERS=(chetak-vault chetak-pulse chetak-herald chetak-forge chetak-brain chetak-scout chetak-rider)
+# NOTE: chetak-visor (frontend) archived 2026-03-23
 for c in "${CORE_CONTAINERS[@]}"; do
   health=$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}running{{end}}' "$c" 2>/dev/null || echo "missing")
   running=$(docker inspect -f '{{.State.Running}}' "$c" 2>/dev/null || echo "false")

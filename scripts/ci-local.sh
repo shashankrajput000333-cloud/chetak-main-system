@@ -28,7 +28,7 @@ cd "$REPO_ROOT"
 
 # ---- Flags -----------------------------------------------------------------
 LINT_ONLY=false
-SKIP_FRONTEND=false
+SKIP_FRONTEND=true  # Frontend archived 2026-03-23 — new UI pending integration
 RUN_DOCKER=false
 
 for arg in "$@"; do
