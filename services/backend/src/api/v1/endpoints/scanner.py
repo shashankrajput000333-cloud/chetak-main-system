@@ -8,10 +8,11 @@ from __future__ import annotations
 import logging
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from ....core.auth import require_roles
+from ...deps import get_arena_client
 
 logger = logging.getLogger(__name__)
 
@@ -34,21 +35,6 @@ class ScanResponse(BaseModel):
 
 
 # ---------------------------------------------------------------------------
-# Helper — reuse arena client from app state
-# ---------------------------------------------------------------------------
-
-
-def _get_arena_client(request: Request) -> httpx.AsyncClient:
-    client: httpx.AsyncClient | None = getattr(request.app.state, "arena_client", None)
-    if client is None:
-        raise HTTPException(
-            status_code=503,
-            detail="Simulation service (arena) client not configured",
-        )
-    return client
-
-
-# ---------------------------------------------------------------------------
 # Endpoints -- proxy to arena
 # ---------------------------------------------------------------------------
 
@@ -56,11 +42,10 @@ def _get_arena_client(request: Request) -> httpx.AsyncClient:
 @router.post("/run", response_model=ScanResponse)
 async def run_scan(
     req: ScanRequest,
-    request: Request,
     _: dict = Depends(require_roles("admin", "trader")),
+    client: httpx.AsyncClient = Depends(get_arena_client),
 ):
     """Run a stock scan (proxied to arena)."""
-    client = _get_arena_client(request)
     try:
         resp = await client.request(
             "POST", "/scanner/run",

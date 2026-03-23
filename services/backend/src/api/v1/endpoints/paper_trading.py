@@ -9,11 +9,12 @@ from __future__ import annotations
 import logging
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from ....core.auth import require_roles
 from ....core.rate_limit import rate_limiter
+from ...deps import get_arena_client
 
 logger = logging.getLogger(__name__)
 
@@ -79,17 +80,8 @@ class PaperPositionItem(BaseModel):
 
 
 # ---------------------------------------------------------------------------
-# Helper — get httpx client from app state
+# Helper — forward request to arena and handle errors
 # ---------------------------------------------------------------------------
-
-def _get_arena_client(request: Request) -> httpx.AsyncClient:
-    client: httpx.AsyncClient | None = getattr(request.app.state, "arena_client", None)
-    if client is None:
-        raise HTTPException(
-            status_code=503,
-            detail="Simulation service (arena) client not configured",
-        )
-    return client
 
 
 async def _arena_request(
@@ -135,12 +127,11 @@ async def _arena_request(
 @router.post("/start", response_model=PaperSessionResponse)
 async def start_paper_session(
     req: PaperStartRequest,
-    request: Request,
     _: dict = Depends(require_roles("admin", "trader")),
     __: None = Depends(start_limiter),
+    client: httpx.AsyncClient = Depends(get_arena_client),
 ):
     """Start a new paper trading session (proxied to arena)."""
-    client = _get_arena_client(request)
     data = await _arena_request(client, "POST", "/paper/start", json={
         "strategy_type": req.strategy_name,
         "symbols": req.symbols,
@@ -159,11 +150,10 @@ async def start_paper_session(
 @router.get("/{session_id}/status", response_model=PaperStatusResponse)
 async def get_paper_status(
     session_id: str,
-    request: Request,
     _: dict = Depends(require_roles("admin", "trader", "viewer")),
+    client: httpx.AsyncClient = Depends(get_arena_client),
 ):
     """Get status of a paper trading session (proxied to arena)."""
-    client = _get_arena_client(request)
     data = await _arena_request(client, "GET", f"/paper/status/{session_id}")
     return PaperStatusResponse(**data)
 
@@ -171,11 +161,10 @@ async def get_paper_status(
 @router.get("/{session_id}/portfolio", response_model=PaperPortfolio)
 async def get_paper_portfolio(
     session_id: str,
-    request: Request,
     _: dict = Depends(require_roles("admin", "trader", "viewer")),
+    client: httpx.AsyncClient = Depends(get_arena_client),
 ):
     """Get portfolio snapshot for a paper trading session (proxied to arena)."""
-    client = _get_arena_client(request)
     positions = await _arena_request(client, "GET", f"/paper/positions/{session_id}")
     return PaperPortfolio(session_id=session_id, positions=positions)
 
@@ -183,11 +172,10 @@ async def get_paper_portfolio(
 @router.post("/{session_id}/stop", response_model=PaperStopResponse)
 async def stop_paper_session(
     session_id: str,
-    request: Request,
     _: dict = Depends(require_roles("admin", "trader")),
+    client: httpx.AsyncClient = Depends(get_arena_client),
 ):
     """Stop a running paper trading session (proxied to arena)."""
-    client = _get_arena_client(request)
     data = await _arena_request(client, "POST", f"/paper/stop/{session_id}")
     return PaperStopResponse(
         session_id=data.get("session_id", session_id),
@@ -202,9 +190,8 @@ async def stop_paper_session(
 
 @router.get("/sessions", response_model=list[dict])
 async def list_paper_sessions(
-    request: Request,
     _: dict = Depends(require_roles("admin", "trader", "viewer")),
+    client: httpx.AsyncClient = Depends(get_arena_client),
 ):
     """List all active paper trading sessions (proxied to arena)."""
-    client = _get_arena_client(request)
     return await _arena_request(client, "GET", "/paper/sessions")

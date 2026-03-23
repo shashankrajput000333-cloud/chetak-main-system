@@ -9,11 +9,12 @@ from __future__ import annotations
 import logging
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from ....core.auth import require_roles
 from ....core.rate_limit import rate_limiter
+from ...deps import get_arena_client
 
 logger = logging.getLogger(__name__)
 
@@ -60,18 +61,8 @@ class MonteCarloResponse(BaseModel):
 
 
 # ---------------------------------------------------------------------------
-# Helper — reuse arena client from app state
+# Helper — forward request to arena and handle errors
 # ---------------------------------------------------------------------------
-
-
-def _get_arena_client(request: Request) -> httpx.AsyncClient:
-    client: httpx.AsyncClient | None = getattr(request.app.state, "arena_client", None)
-    if client is None:
-        raise HTTPException(
-            status_code=503,
-            detail="Simulation service (arena) client not configured",
-        )
-    return client
 
 
 async def _arena_request(
@@ -114,9 +105,9 @@ async def _arena_request(
 @router.post("/run", response_model=MonteCarloResponse)
 async def run_monte_carlo(
     req: MonteCarloRequest,
-    request: Request,
     _: dict = Depends(require_roles("admin", "trader")),
     __: None = Depends(mc_limiter),
+    client: httpx.AsyncClient = Depends(get_arena_client),
 ):
     """Run a Monte Carlo simulation (proxied to arena)."""
     from uuid import uuid4
@@ -129,8 +120,6 @@ async def run_monte_carlo(
             status="failed",
             message="No trade P&L data provided",
         )
-
-    client = _get_arena_client(request)
     data = await _arena_request(client, "POST", "/monte-carlo/run", json={
         "trade_pnls": req.trade_pnls,
         "num_simulations": req.num_simulations,

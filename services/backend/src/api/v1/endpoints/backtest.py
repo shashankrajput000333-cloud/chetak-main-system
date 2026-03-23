@@ -9,11 +9,12 @@ from __future__ import annotations
 import logging
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from ....core.auth import require_roles
 from ....core.rate_limit import rate_limiter
+from ...deps import get_arena_client
 
 logger = logging.getLogger(__name__)
 
@@ -121,18 +122,8 @@ class ParityComputeRequest(BaseModel):
 
 
 # ---------------------------------------------------------------------------
-# Helper — reuse arena client from app state
+# Helper — forward request to arena and handle errors
 # ---------------------------------------------------------------------------
-
-
-def _get_arena_client(request: Request) -> httpx.AsyncClient:
-    client: httpx.AsyncClient | None = getattr(request.app.state, "arena_client", None)
-    if client is None:
-        raise HTTPException(
-            status_code=503,
-            detail="Simulation service (arena) client not configured",
-        )
-    return client
 
 
 async def _arena_request(
@@ -180,12 +171,11 @@ async def _arena_request(
 @router.post("/run", response_model=BacktestResponse)
 async def run_backtest(
     req: BacktestRunRequest,
-    request: Request,
     _: dict = Depends(require_roles("admin", "trader")),
     __: None = Depends(run_limiter),
+    client: httpx.AsyncClient = Depends(get_arena_client),
 ):
     """Run a backtest (proxied to arena). May take 10-60s for large date ranges."""
-    client = _get_arena_client(request)
     data = await _arena_request(client, "POST", "/backtest/run", json={
         "strategy_type": req.strategy_name,
         "symbols": req.symbols,
@@ -227,11 +217,10 @@ async def run_backtest(
 @router.get("/results/{backtest_id}", response_model=BacktestResponse)
 async def get_backtest(
     backtest_id: str,
-    request: Request,
     _: dict = Depends(require_roles("admin", "trader", "viewer")),
+    client: httpx.AsyncClient = Depends(get_arena_client),
 ):
     """Retrieve a specific backtest result (proxied to arena)."""
-    client = _get_arena_client(request)
     data = await _arena_request(client, "GET", f"/backtest/results/{backtest_id}")
     raw_curve = data.get("equity_curve", [])
     curve = [
@@ -263,11 +252,10 @@ async def get_backtest(
 
 @router.get("/list", response_model=list[BacktestListItem])
 async def list_backtests(
-    request: Request,
     _: dict = Depends(require_roles("admin", "trader", "viewer")),
+    client: httpx.AsyncClient = Depends(get_arena_client),
 ):
     """List recent backtest results (proxied to arena)."""
-    client = _get_arena_client(request)
     data = await _arena_request(client, "GET", "/backtest/list")
     if not isinstance(data, list):
         return []
@@ -290,12 +278,11 @@ async def list_backtests(
 @router.post("/run-vectorized")
 async def run_vectorized_backtest(
     req: VectorizedBacktestRequest,
-    request: Request,
     _: dict = Depends(require_roles("admin", "trader")),
     __: None = Depends(run_limiter),
+    client: httpx.AsyncClient = Depends(get_arena_client),
 ):
     """Run a vectorized (numpy-based) backtest (proxied to arena)."""
-    client = _get_arena_client(request)
     data = await _arena_request(client, "POST", "/backtest/run-vectorized", json={
         "strategy_type": req.strategy_name,
         "symbols": req.symbols,
@@ -311,12 +298,11 @@ async def run_vectorized_backtest(
 @router.post("/portfolio")
 async def run_portfolio_backtest(
     req: PortfolioBacktestRequest,
-    request: Request,
     _: dict = Depends(require_roles("admin", "trader")),
     __: None = Depends(run_limiter),
+    client: httpx.AsyncClient = Depends(get_arena_client),
 ):
     """Run a multi-strategy portfolio backtest (proxied to arena)."""
-    client = _get_arena_client(request)
     data = await _arena_request(client, "POST", "/backtest/portfolio", json={
         "strategies": [s.model_dump() for s in req.strategies],
         "total_capital": req.total_capital,
@@ -332,12 +318,11 @@ async def run_portfolio_backtest(
 @router.post("/stress")
 async def run_stress_test(
     req: StressTestRequest,
-    request: Request,
     _: dict = Depends(require_roles("admin", "trader")),
     __: None = Depends(run_limiter),
+    client: httpx.AsyncClient = Depends(get_arena_client),
 ):
     """Run stress test across historical crises (proxied to arena)."""
-    client = _get_arena_client(request)
     data = await _arena_request(client, "POST", "/backtest/stress", json={
         "strategy_type": req.strategy_name,
         "symbols": req.symbols,
@@ -352,12 +337,11 @@ async def run_stress_test(
 @router.post("/ml")
 async def run_ml_backtest(
     req: MLBacktestRequest,
-    request: Request,
     _: dict = Depends(require_roles("admin", "trader")),
     __: None = Depends(run_limiter),
+    client: httpx.AsyncClient = Depends(get_arena_client),
 ):
     """Run an ML-enhanced backtest (proxied to arena)."""
-    client = _get_arena_client(request)
     data = await _arena_request(client, "POST", "/backtest/ml", json={
         "strategy_name": req.strategy_name,
         "symbols": req.symbols,
@@ -374,12 +358,11 @@ async def run_ml_backtest(
 @router.post("/parity/compute")
 async def compute_parity(
     req: ParityComputeRequest,
-    request: Request,
     _: dict = Depends(require_roles("admin", "trader")),
     __: None = Depends(run_limiter),
+    client: httpx.AsyncClient = Depends(get_arena_client),
 ):
     """Compare live vs backtest fills (proxied to arena)."""
-    client = _get_arena_client(request)
     data = await _arena_request(client, "POST", "/backtest/parity/compute", json={
         "strategy_id": req.strategy_id,
         "start_date": req.start_date,
@@ -391,10 +374,9 @@ async def compute_parity(
 @router.get("/parity/{strategy_id}")
 async def get_parity_history(
     strategy_id: str,
-    request: Request,
     _: dict = Depends(require_roles("admin", "trader", "viewer")),
+    client: httpx.AsyncClient = Depends(get_arena_client),
 ):
     """Get parity history for a strategy (proxied to arena)."""
-    client = _get_arena_client(request)
     data = await _arena_request(client, "GET", f"/backtest/parity/{strategy_id}")
     return data
