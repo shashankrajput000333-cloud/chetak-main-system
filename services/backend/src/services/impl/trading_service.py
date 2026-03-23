@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 from collections import defaultdict
+from decimal import Decimal
 from typing import Any
 
 from ...core.error_handling import NotFoundError
@@ -122,4 +123,81 @@ class TradingServiceImpl(TradingService):
             "strategy_id": record.strategy_id,
             "symbol": record.symbol,
             "side": record.side,
+        }
+
+    async def submit_manual_order(
+        self, *, symbol: str, side: str, quantity: int,
+        price: Decimal, order_type: str = "MARKET", user_id: str = "",
+    ) -> dict[str, Any]:
+        """Route manual order through full OMS guard chain."""
+        if self._gateway is None:
+            return {"status": "rejected", "order_id": "", "reason": "OMS gateway not available"}
+
+        from chetak_models.enums import OrderSide
+        from chetak_models.order import OrderRequest, OrderType
+
+        order_side = OrderSide.BUY if side.lower() == "buy" else OrderSide.SELL
+        o_type = OrderType.LIMIT if order_type.upper() == "LIMIT" else OrderType.MARKET
+
+        request = OrderRequest(
+            strategy_id="manual",
+            symbol=symbol,
+            side=order_side,
+            quantity=quantity,
+            price=price,
+            order_type=o_type,
+            algo_id="MANUAL_UI",
+            tag=f"user:{user_id}",
+        )
+        ack = await self._gateway.submit_order(request)
+        return {
+            "status": ack.status,
+            "order_id": ack.order_id,
+            "reason": ack.reason or "",
+        }
+
+    async def close_position(
+        self, *, symbol: str, user_id: str = "",
+    ) -> dict[str, Any]:
+        """Close position by computing net fills and routing counter-order through OMS."""
+        fills = await self._fill_repo.list_recent(limit=10_000)
+        buy_qty = sum(f.quantity for f in fills if f.symbol == symbol and f.side == "buy")
+        sell_qty = sum(f.quantity for f in fills if f.symbol == symbol and f.side == "sell")
+        net = buy_qty - sell_qty
+
+        if net == 0:
+            return {"status": "rejected", "order_id": "", "reason": f"No open position for {symbol}"}
+
+        close_side = "sell" if net > 0 else "buy"
+        close_qty = abs(net)
+        return await self.submit_manual_order(
+            symbol=symbol, side=close_side, quantity=close_qty,
+            price=Decimal(0), order_type="MARKET", user_id=user_id,
+        )
+
+    async def run_reconciliation(self) -> dict[str, Any]:
+        """Delegate reconciliation to OMS gateway."""
+        if self._gateway is None:
+            return {
+                "total_discrepancies": 0, "has_critical": False,
+                "brokers_checked": [], "duration_ms": 0,
+                "position_discrepancies": [], "order_discrepancies": [],
+            }
+
+        report = await self._gateway.run_reconciliation()
+        return {
+            "total_discrepancies": report.total_discrepancies,
+            "has_critical": report.has_critical,
+            "brokers_checked": report.brokers_checked,
+            "duration_ms": report.duration_ms,
+            "position_discrepancies": [
+                {"type": d.discrepancy_type.value, "severity": d.severity.value,
+                 "symbol": d.symbol, "broker": d.broker, "message": d.message}
+                for d in report.position_discrepancies
+            ],
+            "order_discrepancies": [
+                {"type": d.discrepancy_type.value, "severity": d.severity.value,
+                 "symbol": getattr(d, "symbol", ""), "broker": d.broker, "message": d.message}
+                for d in report.order_discrepancies
+            ],
         }

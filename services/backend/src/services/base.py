@@ -12,6 +12,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from datetime import datetime
+from decimal import Decimal
 from typing import Any, Protocol, runtime_checkable
 
 # ---------------------------------------------------------------------------
@@ -251,6 +252,18 @@ class TradingService(ABC):
 
     @abstractmethod
     async def get_order_decision(self, order_id: str) -> dict[str, Any]: ...
+
+    @abstractmethod
+    async def submit_manual_order(
+        self, *, symbol: str, side: str, quantity: int,
+        price: Decimal, order_type: str = "MARKET", user_id: str = "",
+    ) -> dict[str, Any]: ...
+
+    @abstractmethod
+    async def close_position(self, *, symbol: str, user_id: str = "") -> dict[str, Any]: ...
+
+    @abstractmethod
+    async def run_reconciliation(self) -> dict[str, Any]: ...
 
 
 class RiskService(ABC):
