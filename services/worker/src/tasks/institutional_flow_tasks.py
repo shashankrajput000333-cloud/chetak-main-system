@@ -12,10 +12,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
 from datetime import date
 
 from ..celery_app import app
+from ..config import WorkerConfig
 
 logger = logging.getLogger(__name__)
 
@@ -39,12 +39,13 @@ async def _async_collect_fii_dii() -> dict:
         return {"status": "no_data", "date": today.isoformat()}
 
     # Persist to DB
-    db_url = os.environ.get("DATABASE_URL", "")
+    _config = WorkerConfig()
+    db_url = _config.database_url
     if db_url:
         await _persist_flow(db_url, today, flow_data)
 
     # Cache in Redis DB 3 for real-time features
-    redis_url = os.environ.get("REDIS_URL", "redis://localhost:6379")
+    redis_url = _config.redis_url
     try:
         import redis.asyncio as aioredis
 

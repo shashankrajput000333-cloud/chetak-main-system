@@ -382,12 +382,14 @@ async def _autopilot_daily_async(risk_budget: float) -> dict:
     """Async implementation of autopilot daily task."""
     import aioredis
 
+    from ..config import WorkerConfig
+
     date_str = datetime.now(UTC).strftime("%Y-%m-%d")
     symbols = _load_nifty200_symbols()
     logger.info("AutoPilot: loaded %d symbols", len(symbols))
 
     # Connect to Redis DB 3 (cache/sim/instruments)
-    redis_url = os.environ.get("REDIS_URL", "redis://localhost:6379")
+    redis_url = WorkerConfig().redis_url
     redis = await aioredis.from_url(f"{redis_url}/3")
 
     try:
@@ -472,7 +474,7 @@ async def _autopilot_daily_async(risk_budget: float) -> dict:
         await _store_autopilot_log(redis, decisions, date_str)
 
         # Apply to DB if we have a database URL
-        db_url = os.environ.get("DATABASE_URL")
+        db_url = WorkerConfig().database_url
         if db_url:
             try:
                 import asyncpg

@@ -1,12 +1,14 @@
 """Sentiment analysis Celery tasks.
 
-Orchestrates: news collection -> symbol extraction -> FinBERT scoring -> Redis cache.
+Orchestrates: news collection -> symbol extraction -> dual scoring -> Redis cache.
+
+Uses DualSentimentScorer (VADER + FinBERT) by default, falls back to
+FinBERT-only SentimentScorer if DualSentimentScorer fails to initialize.
 """
 from __future__ import annotations
 
 import asyncio
 import logging
-import os
 from datetime import date
 from typing import Any
 
@@ -14,14 +16,39 @@ import orjson
 import redis.asyncio as aioredis
 
 from ..celery_app import app
+from ..config import WorkerConfig
 
 logger = logging.getLogger(__name__)
+
+
+def _create_scorer() -> tuple[Any, bool]:
+    """Create the best available sentiment scorer.
+
+    Returns:
+        (scorer, is_dual) — the scorer instance and whether it's a DualSentimentScorer.
+    """
+    from ..ml.sentiment_scorer import DualSentimentScorer, SentimentScorer
+
+    try:
+        dual = DualSentimentScorer()
+        if dual.vader_available or dual.finbert_available:
+            logger.info(
+                "Using dual VADER+FinBERT scorer (vader=%s, finbert=%s)",
+                dual.vader_available,
+                dual.finbert_available,
+            )
+            return dual, True
+    except Exception:
+        logger.debug("DualSentimentScorer init failed, trying FinBERT-only")
+
+    logger.info("Falling back to FinBERT-only scorer")
+    return SentimentScorer(), False
 
 
 async def _collect_and_score() -> dict[str, Any]:
     """Full sentiment pipeline: collect -> extract symbols -> score."""
     from ..ml.news_collector import NewsCollector
-    from ..ml.sentiment_scorer import SentimentScorer, aggregate_sentiment_scores
+    from ..ml.sentiment_scorer import aggregate_sentiment_scores
     from ..ml.symbol_extractor import extract_symbols
 
     collector = NewsCollector()
@@ -35,25 +62,37 @@ async def _collect_and_score() -> dict[str, Any]:
         text = f"{article['title']} {article.get('text', '')}"
         article["symbols"] = extract_symbols(text)
 
-    # Score articles with FinBERT (skip if transformers unavailable)
-    scorer = SentimentScorer()
-    try:
-        texts = [f"{a['title']}. {a.get('text', '')[:200]}" for a in articles]
-        scores = scorer.score_batch(texts)
-    except Exception:
-        logger.warning("FinBERT scoring unavailable, using title-only heuristic")
-        scores = [("neutral", 0.5)] * len(articles)
+    texts = [f"{a['title']}. {a.get('text', '')[:200]}" for a in articles]
+    scorer, is_dual = _create_scorer()
+
+    # Score articles — DualSentimentScorer returns float[], SentimentScorer
+    # returns (label, confidence)[] requiring to_numeric() conversion.
+    numeric_scores: list[float]
+    if is_dual:
+        try:
+            numeric_scores = scorer.score_batch(texts)
+        except Exception:
+            logger.warning("Dual scoring failed, using neutral fallback")
+            numeric_scores = [0.0] * len(articles)
+    else:
+        try:
+            label_scores = scorer.score_batch(texts)
+            numeric_scores = [
+                scorer.to_numeric(label, conf) for label, conf in label_scores
+            ]
+        except Exception:
+            logger.warning("FinBERT scoring unavailable, using neutral fallback")
+            numeric_scores = [0.0] * len(articles)
 
     # Aggregate per symbol
     symbol_scores: dict[str, list[dict[str, Any]]] = {}
-    for article, (label, confidence) in zip(articles, scores):
-        numeric_score = scorer.to_numeric(label, confidence)
+    for article, score_val in zip(articles, numeric_scores):
         for sym in article.get("symbols", []):
             if sym not in symbol_scores:
                 symbol_scores[sym] = []
             symbol_scores[sym].append({
-                "score": numeric_score,
-                "confidence": confidence,
+                "score": score_val,
+                "confidence": abs(score_val),
                 "recency_weight": 1.0,
             })
 
@@ -71,7 +110,7 @@ async def _collect_and_score() -> dict[str, Any]:
 
 async def _cache_sentiment(result: dict[str, Any]) -> None:
     """Cache sentiment scores to Redis DB 3 with 2h TTL."""
-    redis_url = os.environ.get("WORKER_REDIS_URL", os.environ.get("REDIS_URL", "redis://localhost:6379"))
+    redis_url = WorkerConfig().redis_url
     # Strip DB suffix — we always use /3 for sentiment cache
     redis_url = redis_url.rsplit("/", 1)[0] if "/" in redis_url.split("//", 1)[-1] else redis_url
     r = aioredis.from_url(f"{redis_url}/3")

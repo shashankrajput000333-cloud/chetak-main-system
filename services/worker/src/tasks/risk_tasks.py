@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
 from collections import defaultdict
 from typing import Any
 
@@ -16,6 +15,7 @@ import orjson
 import redis.asyncio as aioredis
 
 from ..celery_app import app
+from ..config import WorkerConfig
 
 logger = logging.getLogger(__name__)
 
@@ -37,7 +37,6 @@ def _check_var_breach(
 
 async def _compute_var() -> dict[str, Any]:
     """Compute portfolio VaR from current positions."""
-    from ..config import WorkerConfig
     from ..db import get_shared_pool
 
     config = WorkerConfig()
@@ -101,7 +100,7 @@ async def _compute_var() -> dict[str, Any]:
 
 async def _publish_breach_alert(var_result: dict[str, Any]) -> None:
     """Publish VaR breach to Redis alert key."""
-    redis_url = os.environ.get("REDIS_URL", "redis://localhost:6379")
+    redis_url = WorkerConfig().redis_url
     r = aioredis.from_url(f"{redis_url}/5")
     try:
         await r.set(

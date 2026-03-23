@@ -14,6 +14,7 @@ import logging
 from datetime import date
 
 from ..celery_app import app
+from ..config import WorkerConfig
 
 logger = logging.getLogger(__name__)
 
@@ -39,11 +40,9 @@ async def _async_alpha_verification() -> dict:
     # Load model performance from DB if available, else use synthetic baseline
     layer_returns: dict[str, np.ndarray] = {}
     try:
-        import os
-
         import asyncpg
 
-        db_url = os.environ.get("DATABASE_URL", "")
+        db_url = WorkerConfig().database_url
         if db_url:
             conn = await asyncpg.connect(db_url)
             try:
@@ -88,7 +87,7 @@ async def _async_alpha_verification() -> dict:
     report_text = generate_alpha_report_text(report)
 
     # Publish to Redis DB 3
-    redis_url = os.environ.get("REDIS_URL", "redis://localhost:6379")
+    redis_url = WorkerConfig().redis_url
     try:
         import orjson
         import redis.asyncio as aioredis

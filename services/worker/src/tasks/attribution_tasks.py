@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
 from datetime import date
 from typing import Any
 
@@ -15,13 +14,13 @@ import orjson
 import redis.asyncio as aioredis
 
 from ..celery_app import app
+from ..config import WorkerConfig
 
 logger = logging.getLogger(__name__)
 
 
 async def _compute_attribution() -> dict[str, Any]:
     """Compute Brinson-Fachler attribution from trade log."""
-    from ..config import WorkerConfig
     from ..db import get_shared_pool
 
     config = WorkerConfig()
@@ -47,7 +46,7 @@ async def _compute_attribution() -> dict[str, Any]:
 
 async def _cache_attribution(result: dict[str, Any]) -> None:
     """Cache attribution to Redis DB 3."""
-    redis_url = os.environ.get("REDIS_URL", "redis://localhost:6379")
+    redis_url = WorkerConfig().redis_url
     r = aioredis.from_url(f"{redis_url}/3")
     try:
         key = f"attribution:{date.today().isoformat()}"

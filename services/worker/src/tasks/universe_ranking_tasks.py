@@ -21,6 +21,7 @@ from datetime import date, datetime
 from chetak_config_common.clock import IST
 
 from ..celery_app import app
+from ..config import WorkerConfig
 
 logger = logging.getLogger(__name__)
 
@@ -56,8 +57,6 @@ async def _async_train_universe(lookback_days: int) -> dict:
     Loads OHLCV daily for all symbols, computes cross-sectional features,
     trains LightGBM with rank-based labels, publishes model to Redis.
     """
-    import os
-
     import numpy as np
 
     from ..ml.cross_sectional_features import CrossSectionalFeatureComputer
@@ -66,7 +65,8 @@ async def _async_train_universe(lookback_days: int) -> dict:
 
     logger.info("Training universe model (lookback=%d days)", lookback_days)
 
-    db_url = os.environ.get("DATABASE_URL", "")
+    config = WorkerConfig()
+    db_url = config.database_url
     if not db_url:
         return {"status": "skipped", "reason": "no_db_url"}
 
@@ -152,7 +152,7 @@ async def _async_train_universe(lookback_days: int) -> dict:
         trainer.train(xs_features, labels)
 
         # Publish model metadata to Redis
-        redis_url = os.environ.get("REDIS_URL", "redis://localhost:6379")
+        redis_url = WorkerConfig().redis_url
         try:
             import orjson
             import redis.asyncio as aioredis
@@ -185,8 +185,6 @@ async def _async_train_universe(lookback_days: int) -> dict:
 
 async def _async_rank_universe(context: str) -> dict:
     """Rank universe and publish to Redis DB 3."""
-    import os
-
     today = date.today().isoformat()
     logger.info("Ranking universe (%s) for %s", context, today)
 
@@ -207,7 +205,7 @@ async def _async_rank_universe(context: str) -> dict:
         import numpy as np
         import redis.asyncio as aioredis
 
-        redis_url = os.environ.get("REDIS_URL", "redis://localhost:6379")
+        redis_url = WorkerConfig().redis_url
         r_ml = aioredis.from_url(redis_url, db=4)
         try:
             model_meta = await r_ml.get("ml:model:universe_l1:trained")
@@ -253,7 +251,7 @@ async def _async_rank_universe(context: str) -> dict:
         logger.warning("Ranking fallback to equal scores", exc_info=True)
 
     # Publish to Redis DB 3
-    redis_url = os.environ.get("REDIS_URL", "redis://localhost:6379")
+    redis_url = WorkerConfig().redis_url
     try:
         import redis.asyncio as aioredis
 

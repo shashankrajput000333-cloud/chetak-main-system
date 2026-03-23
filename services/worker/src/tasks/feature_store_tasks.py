@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
 from datetime import UTC, datetime
 
 import numpy as np
@@ -20,6 +19,7 @@ import numpy as np
 from chetak_config_common.clock import IST
 
 from ..celery_app import app
+from ..config import WorkerConfig
 
 logger = logging.getLogger(__name__)
 
@@ -53,7 +53,7 @@ async def _async_precompute_offline() -> dict:
     from ..data.feature_pool import get_feature_pool
     from ..tasks.sector_metadata_tasks import get_sector_map
 
-    db_url = os.environ.get("DATABASE_URL", "")
+    db_url = WorkerConfig().database_url
     if not db_url:
         return {"status": "skipped", "reason": "no_db_url"}
 
@@ -177,8 +177,9 @@ async def _compute_l2_features(conn: object, symbol: str) -> np.ndarray | None:
 
 async def _async_refresh_online() -> dict:
     """Read latest features from DB and write to Redis DB 4."""
-    redis_url = os.environ.get("REDIS_URL", "redis://localhost:6379")
-    db_url = os.environ.get("DATABASE_URL", "")
+    _config = WorkerConfig()
+    redis_url = _config.redis_url
+    db_url = _config.database_url
 
     if not db_url:
         return {"status": "skipped", "reason": "no_db_url"}
@@ -233,13 +234,15 @@ async def _async_refresh_online() -> dict:
 
 async def read_features_from_store(
     symbol: str,
-    redis_url: str = "redis://localhost:6379",
+    redis_url: str = "",
     db_url: str = "",
 ) -> np.ndarray | None:
     """Three-tier fallback feature reader: Redis → DB → None.
 
     Used by inference path to avoid on-the-fly computation.
     """
+    if not redis_url:
+        redis_url = WorkerConfig().redis_url
     # Tier 1: Redis (fastest)
     try:
         import orjson

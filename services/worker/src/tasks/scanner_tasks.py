@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
 from datetime import date
 from typing import Any
 
@@ -15,6 +14,7 @@ import orjson
 import redis.asyncio as aioredis
 
 from src.celery_app import app
+from src.config import WorkerConfig
 
 logger = logging.getLogger(__name__)
 
@@ -71,7 +71,7 @@ async def _run_scan() -> dict[str, Any]:
 
 async def _cache_results(results: dict[str, Any]) -> None:
     """Cache scan results to Redis DB 3."""
-    redis_url = os.environ.get("REDIS_URL", "redis://localhost:6379")
+    redis_url = WorkerConfig().redis_url
     r = aioredis.from_url(f"{redis_url}/3")
     try:
         key = f"scanner:premarket:{date.today().isoformat()}"
