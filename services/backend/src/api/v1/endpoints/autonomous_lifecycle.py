@@ -5,10 +5,11 @@ Reads state from Redis keys published by strategy-engine managers.
 from __future__ import annotations
 
 import logging
-import time
 
 import orjson
 from fastapi import APIRouter, Request
+
+from chetak_config_common.clock import now_ms
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -183,7 +184,7 @@ async def create_override(
             "entity_id": entity_id,
             "action": action,
             "overridden_by": "api",
-            "timestamp_ms": int(time.time() * 1000),
+            "timestamp_ms": now_ms(),
         })
         await redis.set(
             f"autonomous:override:{manager}:{entity_id}",
