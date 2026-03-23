@@ -110,3 +110,17 @@ export {
 } from "./useIntelligence";
 
 export { useInstruments } from "./useInstruments";
+
+export {
+  useReportPnL,
+  useTaxSummary,
+  useMarginReport,
+} from "./useReports";
+
+export type {
+  PnLEntry,
+  PnLResponse,
+  TaxCategory,
+  TaxSummaryResponse,
+  MarginResponse,
+} from "./useReports";
