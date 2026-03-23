@@ -197,11 +197,6 @@ registerWidget({
 });
 
 // -- WP-3 Strategy widgets (real implementations) --
-const DrawdownWidgetLazy = lazy(() =>
-  import("@/components/widgets/strategies/DrawdownWidget").then((m) => ({
-    default: m.DrawdownWidget,
-  })),
-);
 const MonthlyHeatmapLazy = lazy(() =>
   import("@/components/widgets/strategies/MonthlyHeatmap").then((m) => ({
     default: m.MonthlyHeatmap,
