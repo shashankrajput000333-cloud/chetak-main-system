@@ -90,6 +90,7 @@ class TickEvaluationService:
         self._redis_manager = redis_manager
         self._redis_db = redis_db
         self._last_pnl_publish: float = 0.0
+        self._risk_multiplier_publisher = None
         self._sector_rotation = sector_rotation
         self._regime_publisher = regime_publisher
         self._mwcb_monitor = mwcb_monitor
@@ -117,6 +118,20 @@ class TickEvaluationService:
             self._last_pnl_publish = now
         except Exception:
             logger.warning("Failed to publish daily P&L to Redis", exc_info=True)
+
+    async def _publish_risk_multipliers(self) -> None:
+        """Publish adaptive risk multipliers to Redis (throttled to every 30s).
+
+        Tuple of ``(RiskMultiplierPublisher, AdaptiveRiskManager)`` must be
+        set on ``_risk_multiplier_publisher`` by the engine at startup.
+        """
+        if self._risk_multiplier_publisher is None:
+            return
+        try:
+            publisher, manager = self._risk_multiplier_publisher
+            await publisher.publish(manager)
+        except Exception:
+            logger.warning("Failed to publish risk multipliers", exc_info=True)
 
     async def run(
         self,
@@ -166,6 +181,9 @@ class TickEvaluationService:
 
             # Publish aggregate P&L to Redis for OMS daily loss guard
             await self._publish_daily_pnl()
+
+            # Publish adaptive risk multipliers to Redis for OMS
+            await self._publish_risk_multipliers()
 
             try:
                 await self._evaluate_tick(tick)

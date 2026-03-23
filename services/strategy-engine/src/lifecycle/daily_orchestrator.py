@@ -395,6 +395,14 @@ class DailyOrchestrator:
         except Exception:
             logger.warning("PRE-MARKET: Autonomous risk evaluation failed")
 
+        # 14e. Force-publish risk multipliers to Redis after evaluation
+        try:
+            pub = getattr(engine, "_risk_multiplier_publisher", None)
+            if pub is not None:
+                await pub.publish(engine._adaptive_risk_manager, force=True)
+        except Exception:
+            logger.warning("PRE-MARKET: Risk multiplier publish failed")
+
         # 15. Reset multi-TF candle buffers for new trading day
         try:
             engine._live_multi_tf_computer.reset()

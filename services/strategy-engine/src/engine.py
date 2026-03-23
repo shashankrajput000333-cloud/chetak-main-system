@@ -349,6 +349,18 @@ class StrategyExecutionEngine:
             meta_labeler=self._meta_labeler,
         )
 
+        # Wire risk multiplier publisher (engine → Redis DB 5 → OMS)
+        if self._redis_manager is not None:
+            from .communication.risk_multiplier_publisher import RiskMultiplierPublisher
+
+            self._risk_multiplier_publisher = RiskMultiplierPublisher(
+                self._redis_manager, oms_db=5
+            )
+            self._tick_eval._risk_multiplier_publisher = (
+                self._risk_multiplier_publisher,
+                self._adaptive_risk_manager,
+            )
+
         self._fill_service = FillProcessingService(
             strategies=self._strategies,
             position_managers=self._position_managers,
