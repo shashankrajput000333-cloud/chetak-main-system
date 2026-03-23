@@ -64,6 +64,16 @@ class RedisReaderAdapter:
             return []
 
 
+    async def smembers(self, db: int, key: str) -> set[str]:
+        try:
+            conn = await self._manager.get(db, decode_responses=False)
+            raw = await conn.smembers(key)
+            return {item.decode() if isinstance(item, bytes) else item for item in raw} if raw else set()
+        except Exception:
+            logger.debug("RedisReaderAdapter.smembers(db=%d, key=%s) failed", db, key)
+            return set()
+
+
 class RedisWriterAdapter:
     """Adapts RedisManager to the ``RedisWriter`` protocol."""
 
