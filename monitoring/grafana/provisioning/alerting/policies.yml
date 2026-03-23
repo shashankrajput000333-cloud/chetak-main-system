@@ -1,10 +1,10 @@
 # Chetak Trading Platform -- Grafana Notification Policies
-# Routes alerts to Telegram based on severity and alert type
+# Telegram ARCHIVED (2026-03-23) — routes point to default email until new system
 apiVersion: 1
 
 policies:
   - orgId: 1
-    receiver: telegram
+    receiver: grafana-default-email
     group_by:
       - grafana_folder
       - alertname
@@ -13,21 +13,21 @@ policies:
     repeat_interval: 4h
     routes:
       # Kill switch -> highest priority, immediate
-      - receiver: telegram
+      - receiver: grafana-default-email
         matchers:
           - alertname = KillSwitchActivated
         group_wait: 0s
         repeat_interval: 15m
 
       # Critical alerts -> immediate notification
-      - receiver: telegram
+      - receiver: grafana-default-email
         matchers:
           - severity = critical
         group_wait: 0s
         repeat_interval: 1h
 
       # Warning alerts -> 1m group wait
-      - receiver: telegram
+      - receiver: grafana-default-email
         matchers:
           - severity = warning
         group_wait: 1m

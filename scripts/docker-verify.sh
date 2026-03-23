@@ -81,9 +81,10 @@ if [[ "$PROFILE_FLAGS" == *"monitoring-full"* ]]; then
     HEALTHY_CONTAINERS+=(chronicle tracer flower)
     RUNNING_CONTAINERS+=(tracker celery-exporter)
 fi
-if [[ "$PROFILE_FLAGS" == *"telegram"* ]]; then
-    RUNNING_CONTAINERS+=(messenger)
-fi
+# Telegram profile archived 2026-03-23
+# if [[ "$PROFILE_FLAGS" == *"telegram"* ]]; then
+#     RUNNING_CONTAINERS+=(messenger)
+# fi
 
 # ---- State ------------------------------------------------------------------
 FAILED=0

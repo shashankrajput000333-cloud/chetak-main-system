@@ -803,28 +803,22 @@ services:
   # TIER 5: UTILITIES
   # ============================================================
 
-  # Telegram Bot (CI/CD control via chat) -- "messenger"
-  # Only starts with: docker compose --profile telegram up -d
-  messenger:
-    profiles: [ "telegram" ]
-    build:
-      context: ../..
-      dockerfile: services/telegram-bot/Dockerfile
-    image: chetak/messenger:dev
-    container_name: chetak-messenger
-    environment:
-      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN}
-      TELEGRAM_ALLOWED_CHAT_IDS: ${TELEGRAM_ALLOWED_CHAT_IDS:-}
-      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
-      GITHUB_REPO: ${GITHUB_REPO:-}
-    restart: unless-stopped
-    networks:
-      - chetak-app
-    deploy:
-      resources:
-        limits:
-          cpus: "0.25"
-          memory: 256M
+  # Telegram Bot — ARCHIVED (2026-03-23)
+  # Service archived to services/telegram-bot.archived/
+  # Will be replaced by new alert/notification system.
+  # messenger:
+  #   profiles: [ "telegram" ]
+  #   build:
+  #     context: ../..
+  #     dockerfile: services/telegram-bot/Dockerfile
+  #   image: chetak/messenger:dev
+  #   container_name: chetak-messenger
+  #   environment:
+  #     TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN}
+  #     TELEGRAM_ALLOWED_CHAT_IDS: ${TELEGRAM_ALLOWED_CHAT_IDS:-}
+  #   restart: unless-stopped
+  #   networks:
+  #     - chetak-app
 
   # Hawkeye Monitor (real-time trading decision dashboard) -- "monitor"
   # Only starts with: docker compose --profile monitor up -d
