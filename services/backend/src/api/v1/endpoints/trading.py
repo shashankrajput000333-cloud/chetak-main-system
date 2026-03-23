@@ -12,9 +12,9 @@ from chetak_config_common.clock import now_ms
 from ....core.auth import require_roles, verify_trading_pin
 from ....core.rate_limit import rate_limiter
 from ....notifications.in_app_notifier import in_app_notifier
-from ....repositories.base import FillRepository, OrderRepository
+from ....repositories.base import OrderRepository
 from ....services.base import TradingService
-from ...deps import get_fill_repo, get_order_repo, get_trading_service
+from ...deps import get_order_repo, get_redis_writer, get_trading_service
 from ..schemas.trading import WebhookAckResponse
 
 logger = logging.getLogger(__name__)
@@ -69,63 +69,34 @@ class OrderListItem(BaseModel):
 
 @router.post("/orders", response_model=OrderResponse)
 async def place_order(
-    request: Request,
     req: PlaceOrderRequest,
     user: dict = Depends(require_roles("admin", "trader")),
     _: None = Depends(verify_trading_pin),
     __: None = Depends(order_limiter),
-    repo: OrderRepository = Depends(get_order_repo),
+    svc: TradingService = Depends(get_trading_service),
 ):
-    """Submit an order to OMS and persist to DB."""
-    # Kill switch guard
-    oms_gateway = getattr(request.app.state, "oms_gateway", None)
-    if oms_gateway is not None and oms_gateway.kill_switch.is_active:
-        raise HTTPException(
-            status_code=403,
-            detail=f"Trading halted: {oms_gateway.kill_switch.reason}",
-        )
+    """Submit a manual order through the full OMS guard chain."""
+    from decimal import Decimal
 
-    from ....repositories.base import OrderRecord
-
-    order_id = str(uuid4())
-    ts_ms = now_ms()
-
-    record = OrderRecord(
-        order_id=order_id,
-        symbol=req.symbol,
-        side=req.side,
-        quantity=req.quantity,
-        price_paisa=req.normalized_price_paisa(),
-        order_type=req.order_type,
-        status="submitted",
-        user_id=user.get("sub", ""),
-        strategy_id="manual",
-        broker_order_id="",
-        created_at=ts_ms,
+    price = Decimal(str(req.normalized_price_paisa())) / 100
+    result = await svc.submit_manual_order(
+        symbol=req.symbol, side=req.side, quantity=req.quantity,
+        price=price, order_type=req.order_type, user_id=user.get("sub", ""),
     )
-    await repo.insert(record)
-
-    event = {
-        "type": "order_update",
-        "schema_version": "1.1",
-        "request_id": request.headers.get("X-Request-ID", str(uuid4())),
-        "ts_ms": ts_ms,
-        "id": order_id,
-        "order_id": order_id,
-        "status": "submitted",
-        "symbol": req.symbol,
-        "side": req.side,
-        "order_type": req.order_type,
-        "quantity": req.quantity,
-        "qty": req.quantity,
-        "price": req.normalized_price_paisa() / 100.0,
-        "price_paisa": req.normalized_price_paisa(),
-        "strategy_id": "manual",
-        "created_at": ts_ms,
-        "user": user.get("sub"),
-    }
-    await in_app_notifier.broadcast_channel("orders", event)
-    return OrderResponse(order_id=order_id, status="submitted", message="Order queued")
+    if result["status"] == "accepted":
+        await in_app_notifier.broadcast_channel("orders", {
+            "type": "order_update", "schema_version": "1.1",
+            "order_id": result["order_id"], "status": "submitted",
+            "symbol": req.symbol, "side": req.side, "quantity": req.quantity,
+            "price": req.normalized_price_paisa() / 100.0,
+            "price_paisa": req.normalized_price_paisa(),
+            "strategy_id": "manual", "user": user.get("sub"),
+            "ts_ms": now_ms(),
+        })
+    return OrderResponse(
+        order_id=result["order_id"], status=result["status"],
+        message=result.get("reason", ""),
+    )
 
 
 @router.get("/orders", response_model=list[OrderListItem])
@@ -254,131 +225,42 @@ class ClosePositionRequest(BaseModel):
 
 @router.post("/positions/{symbol}/close", response_model=OrderResponse)
 async def close_position(
-    request: Request,
     symbol: str,
     req: ClosePositionRequest | None = None,
     user: dict = Depends(require_roles("admin", "trader")),
     _: None = Depends(verify_trading_pin),
     __: None = Depends(order_limiter),
-    order_repo: OrderRepository = Depends(get_order_repo),
-    fill_repo: FillRepository = Depends(get_fill_repo),
+    svc: TradingService = Depends(get_trading_service),
 ):
-    """Close an open position by placing a counter-order at market price."""
-    # Aggregate fills to find net position for symbol
-    try:
-        fills = await fill_repo.list_recent(limit=10000)
-    except Exception:
-        raise HTTPException(status_code=503, detail="Could not load fills")
-
-    net_qty: dict[str, int] = {}
-    net_side: dict[str, str] = {}
-    for f in fills:
-        if f.symbol != symbol:
-            continue
-        key = f.side
-        net_qty[key] = net_qty.get(key, 0) + f.quantity
-        net_side[key] = f.side
-
-    # Determine position to close (buy fills minus sell fills, or vice versa)
-    buy_qty = net_qty.get("buy", 0)
-    sell_qty = net_qty.get("sell", 0)
-    net = buy_qty - sell_qty
-
-    if net == 0:
-        raise HTTPException(status_code=400, detail=f"No open position for {symbol}")
-
-    # Counter-order: if net > 0 (long), sell; if net < 0 (short), buy
-    close_side = "sell" if net > 0 else "buy"
-    close_qty = abs(net)
-
-    from ....repositories.base import OrderRecord
-
-    order_id = str(uuid4())
-    ts_ms = now_ms()
-    record = OrderRecord(
-        order_id=order_id,
-        symbol=symbol,
-        side=close_side,
-        quantity=close_qty,
-        price_paisa=0,
-        order_type="MARKET",
-        status="submitted",
-        user_id=user.get("sub", ""),
-        strategy_id="manual_close",
-        broker_order_id="",
-        created_at=ts_ms,
-    )
-    await order_repo.insert(record)
-
-    await in_app_notifier.broadcast_channel(
-        "orders",
-        {
-            "type": "order_update",
-            "id": order_id,
-            "order_id": order_id,
-            "status": "submitted",
-            "symbol": symbol,
-            "side": close_side,
-            "quantity": close_qty,
-            "order_type": "MARKET",
-            "strategy_id": "manual_close",
-        },
-    )
+    """Close an open position by routing counter-order through OMS."""
+    result = await svc.close_position(symbol=symbol, user_id=user.get("sub", ""))
+    if result["status"] == "rejected" and "No open position" in result.get("reason", ""):
+        raise HTTPException(status_code=400, detail=result["reason"])
+    if result["status"] == "accepted":
+        await in_app_notifier.broadcast_channel("orders", {
+            "type": "order_update", "order_id": result["order_id"],
+            "status": "submitted", "symbol": symbol, "strategy_id": "manual_close",
+        })
     return OrderResponse(
-        order_id=order_id, status="submitted",
-        message=f"Close order placed: {close_side} {close_qty} {symbol}",
+        order_id=result["order_id"], status=result["status"],
+        message=result.get("reason", f"Close order placed for {symbol}"),
     )
 
 
 @router.get("/live-pnl", response_model=LivePnLResponse)
 async def get_live_pnl(
-    request: Request,
     _: dict = Depends(require_roles("admin", "trader", "viewer")),
-    order_repo: OrderRepository = Depends(get_order_repo),
+    svc: TradingService = Depends(get_trading_service),
 ):
-    """Get real-time P&L summary across all positions and orders.
-
-    Aggregates data from the OMS gateway and order repository.
-    """
-    oms_gateway = getattr(request.app.state, "oms_gateway", None)
-    ts_ms = now_ms()
-
-    # Count orders by status from DB
-    try:
-        all_orders = await order_repo.list_orders(limit=1000)
-        open_count = sum(1 for o in all_orders if o.status in ("submitted", "open", "partial"))
-        filled_count = sum(1 for o in all_orders if o.status == "filled")
-    except Exception:
-        logger.warning("get_live_pnl order count failed", exc_info=True)
-        open_count = 0
-        filled_count = 0
-
-    # Get position data from OMS gateway
-    positions: list[PositionItem] = []
-    realized_pnl = 0.0
-    if oms_gateway is not None:
-        for order in oms_gateway._orders.values():
-            if order.filled_qty > 0:
-                avg_paisa = int(order.avg_fill_price * 100)
-                avg_price = float(order.avg_fill_price) if order.avg_fill_price else None
-                positions.append(PositionItem(
-                    symbol=order.request.symbol,
-                    side=order.request.side.value if hasattr(order.request.side, "value") else str(order.request.side),
-                    quantity=order.filled_qty,
-                    avg_price=avg_price,
-                    avg_entry=avg_price,
-                    avg_price_paisa=avg_paisa,
-                    strategy_id=order.request.strategy_id,
-                ))
-
+    """Get real-time P&L summary from OMS gateway."""
+    data = await svc.get_live_pnl()
     return LivePnLResponse(
-        total_realized_pnl=realized_pnl,
-        total_unrealized_pnl=0.0,
-        net_pnl=realized_pnl,
-        positions=positions,
-        open_order_count=open_count,
-        filled_order_count=filled_count,
-        timestamp_ms=ts_ms,
+        total_realized_pnl=data.get("total_pnl", 0.0),
+        total_unrealized_pnl=data.get("unrealized_pnl", 0.0),
+        net_pnl=data.get("total_pnl", 0.0),
+        open_order_count=data.get("open_orders", 0),
+        filled_order_count=data.get("filled_orders", 0),
+        timestamp_ms=now_ms(),
     )
 
 
@@ -401,42 +283,21 @@ class ReconciliationResponse(BaseModel):
 
 @router.post("/reconcile", response_model=ReconciliationResponse)
 async def run_reconciliation(
-    request: Request,
     _: dict = Depends(require_roles("admin")),
+    svc: TradingService = Depends(get_trading_service),
 ):
-    """Trigger a manual reconciliation between OMS and broker state.
-
-    Compares positions and open orders with all connected brokers.
-    """
-    oms_gateway = getattr(request.app.state, "oms_gateway", None)
-    if oms_gateway is None:
-        raise HTTPException(status_code=503, detail="OMS gateway not available")
-
-    report = await oms_gateway.run_reconciliation()
+    """Trigger a manual reconciliation between OMS and broker state."""
+    data = await svc.run_reconciliation()
     return ReconciliationResponse(
-        total_discrepancies=report.total_discrepancies,
-        has_critical=report.has_critical,
-        brokers_checked=report.brokers_checked,
-        duration_ms=report.duration_ms,
+        total_discrepancies=data["total_discrepancies"],
+        has_critical=data["has_critical"],
+        brokers_checked=data["brokers_checked"],
+        duration_ms=data["duration_ms"],
         position_discrepancies=[
-            ReconciliationDiscrepancy(
-                type=d.discrepancy_type.value,
-                severity=d.severity.value,
-                symbol=d.symbol,
-                broker=d.broker,
-                message=d.message,
-            )
-            for d in report.position_discrepancies
+            ReconciliationDiscrepancy(**d) for d in data.get("position_discrepancies", [])
         ],
         order_discrepancies=[
-            ReconciliationDiscrepancy(
-                type=d.discrepancy_type.value,
-                severity=d.severity.value,
-                symbol=getattr(d, "symbol", ""),
-                broker=d.broker,
-                message=d.message,
-            )
-            for d in report.order_discrepancies
+            ReconciliationDiscrepancy(**d) for d in data.get("order_discrepancies", [])
         ],
     )
 
@@ -449,34 +310,25 @@ async def run_reconciliation(
 async def broker_order_webhook(
     request: Request,
     broker: str,
+    redis_writer=Depends(get_redis_writer),
 ):
-    """
-    Tier 2 Backup: Receive order updates directly from brokers via HTTP push.
-    This protects against WebSocket disconnects or dropped packets.
-    """
+    """Tier 2 Backup: Receive order updates from brokers via HTTP push."""
     try:
         payload = await request.json()
     except Exception:
         raise HTTPException(status_code=400, detail="Invalid JSON payload")
 
-    # Access Redis from application state
-    redis_manager = getattr(request.app.state, "redis_manager", None)
-    if not redis_manager:
+    if not redis_writer:
         raise HTTPException(status_code=503, detail="Message broker unavailable")
 
-    try:
-
-        import orjson
-        pubsub_payload = {
-            "broker": broker.lower(),
-            "event_type": "order_update_webhook",
-            "raw_data": payload,
-        }
-        # Push to the exact same channel as Tier 1. The OMS Gateway handles idempotency.
-        await redis_manager.publish("orders:updates", orjson.dumps(pubsub_payload))
-        return {"status": "accepted", "message": "Webhook payload received and queued"}
-    except Exception:
-        raise HTTPException(status_code=500, detail="Failed to publish webhook payload")
+    import orjson
+    msg = orjson.dumps({
+        "broker": broker.lower(),
+        "event_type": "order_update_webhook",
+        "raw_data": payload,
+    })
+    await redis_writer.publish(5, "orders:updates", msg.decode())
+    return {"status": "accepted", "message": "Webhook payload received and queued"}
 
 
 # ---------------------------------------------------------------------------
@@ -493,26 +345,20 @@ class LatencyWaterfallResponse(BaseModel):
 @router.get("/orders/{order_id}/latency", response_model=LatencyWaterfallResponse)
 async def get_order_latency(
     order_id: str,
-    request: Request,
     _: dict = Depends(require_roles("admin", "trader")),
+    svc: TradingService = Depends(get_trading_service),
 ):
     """Get latency waterfall breakdown for an order."""
-    gateway = request.app.state.oms_gateway
-    managed = gateway.get_order(order_id)
-    if not managed:
+    from ....core.error_handling import NotFoundError
+
+    try:
+        data = await svc.get_order_latency(order_id)
+    except NotFoundError:
         raise HTTPException(status_code=404, detail="Order not found")
-
-    wf = managed.latency_waterfall
-    total = 0
-    if wf.get("oms_received") and wf.get("fill_received"):
-        total = wf["fill_received"] - wf["oms_received"]
-    elif wf.get("oms_received") and wf.get("broker_ack"):
-        total = wf["broker_ack"] - wf["oms_received"]
-
     return LatencyWaterfallResponse(
-        order_id=order_id,
-        waterfall=wf,
-        total_latency_ms=total,
+        order_id=data["order_id"],
+        waterfall=data.get("waterfall", {}),
+        total_latency_ms=data.get("total_latency_ms", 0),
     )
 
 

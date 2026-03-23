@@ -29,6 +29,7 @@ from src.api.deps import (
     get_paper_trading_repo,
     get_performance_report_repo,
     get_reconciliation_service,
+    get_redis_writer,
     get_risk_service,
     get_risk_snapshot_repo,
     get_strategy_repo,
@@ -219,9 +220,21 @@ def client(
     from src.services.impl.risk_service import RiskServiceImpl
     _risk_svc = RiskServiceImpl()
     app.dependency_overrides[get_risk_service] = lambda: _risk_svc
-    # Trading service override
+    # Trading service override — with mock OMS gateway so manual orders are accepted
+    from uuid import uuid4 as _uuid4
+
     from src.services.impl.trading_service import TradingServiceImpl
-    _trading_svc = TradingServiceImpl(order_repo=order_repo, fill_repo=fill_repo)
+    _mock_oms_ack = MagicMock(status="accepted", order_id="", reason=None)
+    # Generate unique order_id per call
+    _mock_oms_gw = MagicMock()
+    _mock_oms_gw.submit_order = AsyncMock(
+        side_effect=lambda req: MagicMock(
+            status="accepted", order_id=str(_uuid4()), reason=None,
+        )
+    )
+    _trading_svc = TradingServiceImpl(
+        order_repo=order_repo, fill_repo=fill_repo, oms_gateway=_mock_oms_gw,
+    )
     app.dependency_overrides[get_trading_service] = lambda: _trading_svc
     # MarketData service override — needs mock pool
     from src.services.impl.market_data_service import MarketDataServiceImpl
@@ -247,6 +260,9 @@ def client(
     app.dependency_overrides[get_paper_trading_repo] = lambda: paper_trading_repo
     app.dependency_overrides[get_risk_snapshot_repo] = lambda: risk_snapshot_repo
     app.dependency_overrides[get_performance_report_repo] = lambda: performance_report_repo
+    # Redis writer override — mock for webhook endpoint
+    _mock_redis_writer = AsyncMock()
+    app.dependency_overrides[get_redis_writer] = lambda: _mock_redis_writer
 
     # ── Security overrides ────────────────────────────────────────────
     # Override the ROOT auth dependency so every require_roles() variant
