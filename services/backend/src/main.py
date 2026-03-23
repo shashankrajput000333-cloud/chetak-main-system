@@ -13,15 +13,14 @@ from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 
 import httpx
+from chetak_config_common.clock import now_ms
+from chetak_events import EventPublisher, OrderFilledEvent, OrderPlacedEvent
+from chetak_infra_common import BrokerSession, IdentityService, KafkaProducerManager
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from prometheus_client import make_asgi_app
-
-from chetak_config_common.clock import now_ms
-from chetak_events import EventPublisher, OrderFilledEvent, OrderPlacedEvent
-from chetak_infra_common import BrokerSession, IdentityService, KafkaProducerManager
 
 from .core import auth as auth_module
 from .core import rate_limit as rate_limit_module
@@ -94,6 +93,68 @@ async def _periodic_outbox_sweep(
         except Exception:
             logger.warning("Outbox sweep failed — will retry", exc_info=True)
         await asyncio.sleep(interval)
+
+
+async def _validate_startup(
+    db_pool: object | None,
+    redis_manager: object | None,
+    *,
+    kafka: object | None = None,
+) -> dict[str, bool]:
+    """Post-init health check — fail-hard on DB/Redis, warn-only on Kafka.
+
+    Called once during lifespan after all ``app.state`` assignments, before
+    background tasks start.  A ``RuntimeError`` here prevents the service
+    from accepting traffic.
+
+    Args:
+        db_pool: asyncpg connection pool (or ``None`` if DB init failed).
+        redis_manager: ``RedisManager`` instance (or ``None``).
+        kafka: ``KafkaProducerManager`` (optional).
+
+    Returns:
+        ``{"database": True, "redis": True, "kafka": bool}``
+
+    Raises:
+        RuntimeError: If database or Redis is unreachable.
+    """
+    result: dict[str, bool] = {"database": False, "redis": False, "kafka": False}
+
+    # ── Database ────────────────────────────────────────────────────────
+    if db_pool is None:
+        raise RuntimeError("Database pool is None — startup aborted")
+    try:
+        async with db_pool.acquire() as conn:
+            await conn.fetchval("SELECT 1")
+        result["database"] = True
+    except Exception as exc:
+        raise RuntimeError(f"Database health check failed: {exc}") from exc
+
+    # ── Redis (DB 2 = sessions, DB 5 = OMS) ─────────────────────────────
+    if redis_manager is None:
+        raise RuntimeError("Redis manager is None — startup aborted")
+    try:
+        r2 = await redis_manager.get(2)
+        await r2.ping()
+        r5 = await redis_manager.get(5)
+        await r5.ping()
+        result["redis"] = True
+    except Exception as exc:
+        raise RuntimeError(f"Redis health check failed: {exc}") from exc
+
+    # ── Kafka (warn-only) ───────────────────────────────────────────────
+    if kafka is not None:
+        result["kafka"] = True
+    else:
+        logger.warning("Kafka not available — event sourcing disabled")
+
+    logger.info(
+        "Startup validation: db=%s redis=%s kafka=%s",
+        result["database"],
+        result["redis"],
+        result["kafka"],
+    )
+    return result
 
 
 # Global instances (set during lifespan)
@@ -500,6 +561,13 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         "/api/v1/auth/refresh",
         "/api/v1/auth/csrf",
     }
+
+    # ── Post-init startup validation (fail-hard on DB/Redis) ────────────
+    await _validate_startup(
+        db.pool if db else None,
+        redis,
+        kafka=application.state.kafka_manager,
+    )
 
     if redis is not None:
         session_revoke_listener_task = asyncio.create_task(
