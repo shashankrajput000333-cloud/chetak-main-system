@@ -1,4 +1,4 @@
-"""Shared asyncpg pool factory for worker tasks.
+"""Shared asyncpg pool factory and Redis helpers for worker tasks.
 
 Production-grade defaults:
 - max_inactive_connection_lifetime: 300s (recycle stale connections behind NAT)
@@ -8,10 +8,27 @@ Production-grade defaults:
 from __future__ import annotations
 
 import asyncio
+import re
 
 import asyncpg
 
 from .config import WorkerConfig
+
+
+def strip_redis_db(url: str) -> str:
+    """Strip DB number from Redis URL so explicit ``db=`` kwarg takes effect.
+
+    ``redis.from_url("redis://host:6379/0", db=2)`` silently uses DB 0
+    because the URL path wins.  Stripping ``/0`` ensures the ``db=`` kwarg
+    is respected.
+
+    Usage::
+
+        r = aioredis.from_url(strip_redis_db(config.redis_url), db=3)
+    """
+    if not isinstance(url, str):
+        return url  # passthrough for mocks in tests
+    return re.sub(r"/\d+$", "", url)
 
 # Default pool settings for worker tasks
 _POOL_MIN = 1

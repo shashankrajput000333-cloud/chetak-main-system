@@ -16,6 +16,7 @@ from datetime import date
 
 from ..celery_app import app
 from ..config import WorkerConfig
+from ..db import strip_redis_db
 
 logger = logging.getLogger(__name__)
 
@@ -49,7 +50,7 @@ async def _async_collect_fii_dii() -> dict:
     try:
         import redis.asyncio as aioredis
 
-        r = aioredis.from_url(redis_url, db=3)
+        r = aioredis.from_url(strip_redis_db(redis_url), db=3)
         try:
             import orjson
 

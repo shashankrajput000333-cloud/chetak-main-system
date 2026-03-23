@@ -17,6 +17,7 @@ from pathlib import Path
 from chetak_config_common.clock import IST
 
 from ..celery_app import app
+from ..db import strip_redis_db
 
 log = logging.getLogger(__name__)
 
@@ -53,7 +54,7 @@ def _get_redis_client(db: int = 3):
     from ..config import WorkerConfig
 
     config = WorkerConfig()
-    return redis.from_url(config.redis_url, db=db, decode_responses=True)
+    return redis.from_url(strip_redis_db(config.redis_url), db=db, decode_responses=True)
 
 
 class _DownloadCircuitBreaker:
@@ -397,7 +398,7 @@ async def _async_train_pipeline(
     })
 
     for sym in symbols:
-        redis_ml = aioredis.from_url(config.redis_url, db=4, decode_responses=False)
+        redis_ml = aioredis.from_url(strip_redis_db(config.redis_url), db=4, decode_responses=False)
         try:
             result = await pipeline.run(
                 TrainingConfig(symbol=sym, lookback_days=lookback_days),
@@ -580,7 +581,7 @@ async def _async_daily_learning() -> dict:
         from ..config import WorkerConfig
 
         _config = WorkerConfig()
-        redis4 = aioredis.from_url(_config.redis_url, db=4, decode_responses=True)
+        redis4 = aioredis.from_url(strip_redis_db(_config.redis_url), db=4, decode_responses=True)
         try:
             # Scan for active challengers
             async for key in redis4.scan_iter(match="ml:challenger:*:start_date"):

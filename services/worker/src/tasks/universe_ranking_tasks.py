@@ -22,6 +22,7 @@ from chetak_config_common.clock import IST
 
 from ..celery_app import app
 from ..config import WorkerConfig
+from ..db import strip_redis_db
 
 logger = logging.getLogger(__name__)
 
@@ -157,7 +158,7 @@ async def _async_train_universe(lookback_days: int) -> dict:
             import orjson
             import redis.asyncio as aioredis
 
-            r = aioredis.from_url(redis_url, db=4)
+            r = aioredis.from_url(strip_redis_db(redis_url), db=4)
             try:
                 await r.set("ml:model:universe_l1:trained", orjson.dumps({
                     "date": date.today().isoformat(),
@@ -206,7 +207,7 @@ async def _async_rank_universe(context: str) -> dict:
         import redis.asyncio as aioredis
 
         redis_url = WorkerConfig().redis_url
-        r_ml = aioredis.from_url(redis_url, db=4)
+        r_ml = aioredis.from_url(strip_redis_db(redis_url), db=4)
         try:
             model_meta = await r_ml.get("ml:model:universe_l1:trained")
         finally:
@@ -255,7 +256,7 @@ async def _async_rank_universe(context: str) -> dict:
     try:
         import redis.asyncio as aioredis
 
-        r = aioredis.from_url(redis_url, db=3)
+        r = aioredis.from_url(strip_redis_db(redis_url), db=3)
         try:
             ranked_data = json.dumps([
                 {"symbol": s, "alpha_score": round(score, 6), "rank": i + 1}

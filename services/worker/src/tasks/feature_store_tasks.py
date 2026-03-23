@@ -20,6 +20,7 @@ from chetak_config_common.clock import IST
 
 from ..celery_app import app
 from ..config import WorkerConfig
+from ..db import strip_redis_db
 
 logger = logging.getLogger(__name__)
 
@@ -192,7 +193,7 @@ async def _async_refresh_online() -> dict:
         from ..data.feature_pool import get_feature_pool
 
         pool = await get_feature_pool(db_url)
-        r = aioredis.from_url(redis_url, db=4)
+        r = aioredis.from_url(strip_redis_db(redis_url), db=4)
 
         try:
             async with pool.acquire() as conn:
@@ -248,7 +249,7 @@ async def read_features_from_store(
         import orjson
         import redis.asyncio as aioredis
 
-        r = aioredis.from_url(redis_url, db=4)
+        r = aioredis.from_url(strip_redis_db(redis_url), db=4)
         try:
             raw = await r.hget(f"features:{symbol}", "vector")
             if raw is not None:
