@@ -156,6 +156,39 @@ class RiskServiceImpl(RiskService):
 
         return OTRStatus(ratio=0.0, status="ok")
 
+    async def get_risk_metrics(self) -> dict[str, Any]:
+        """Aggregate risk snapshot -- regime, OTR, kill switch, daily P&L."""
+        regime = await self.get_regime()
+        otr = await self.get_otr()
+
+        daily_pnl = 0.0
+        if self._redis:
+            raw = await self._redis.get(2, "engine:daily_pnl")
+            if raw:
+                try:
+                    daily_pnl = float(raw)
+                except (ValueError, TypeError):
+                    pass
+
+        ks_active = False
+        if self._gateway:
+            ks = getattr(self._gateway, "kill_switch", None)
+            ks_active = getattr(ks, "is_active", False) if ks else False
+
+        return {
+            "daily_pnl": daily_pnl,
+            "regime": regime.regime,
+            "regime_confidence": regime.confidence,
+            "hurst": regime.hurst,
+            "otr": {
+                "ratio": otr.ratio,
+                "status": otr.status,
+                "orders": otr.orders,
+                "trades": otr.trades,
+            },
+            "kill_switch_active": ks_active,
+        }
+
     # ── Private ────────────────────────────────────────────────────
 
     def _get_positions(self) -> list[dict[str, Any]]:

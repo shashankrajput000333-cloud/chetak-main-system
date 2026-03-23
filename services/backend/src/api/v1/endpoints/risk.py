@@ -211,6 +211,21 @@ async def get_otr(
 
 
 # ---------------------------------------------------------------------------
+# Aggregate Risk Metrics
+# ---------------------------------------------------------------------------
+
+
+@router.get("/metrics")
+async def get_risk_metrics(
+    _: dict = Depends(require_roles("admin", "trader")),
+    __: None = Depends(risk_limiter),
+    svc: RiskService = Depends(get_risk_service),
+):
+    """Aggregate risk dashboard -- single snapshot of all risk state."""
+    return await svc.get_risk_metrics()
+
+
+# ---------------------------------------------------------------------------
 # Kill Switch
 # ---------------------------------------------------------------------------
 

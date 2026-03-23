@@ -287,6 +287,9 @@ class RiskService(ABC):
     @abstractmethod
     async def get_otr(self) -> OTRStatus: ...
 
+    @abstractmethod
+    async def get_risk_metrics(self) -> dict[str, Any]: ...
+
 
 class AnalyticsService(ABC):
     """Performance attribution, drawdown, rolling metrics, time-of-day analysis."""
