@@ -5,7 +5,7 @@ Extends ChetakBaseSettings for shared Redis/Kafka/Postgres config.
 """
 from __future__ import annotations
 
-from pydantic import model_validator
+from pydantic import AliasChoices, Field, model_validator
 
 from chetak_config_common.base import ChetakBaseSettings
 
@@ -13,6 +13,11 @@ from chetak_config_common.base import ChetakBaseSettings
 class BackendConfig(ChetakBaseSettings):
     """Pod 5 configuration."""
 
+    # Broker config JSON path (reads CHETAK_CONFIG_PATH or BACKEND_CONFIG_PATH)
+    config_path: str = Field(
+        default="config.json",
+        validation_alias=AliasChoices("CHETAK_CONFIG_PATH", "BACKEND_CONFIG_PATH"),
+    )
     # Database
     database_url: str = "postgresql+asyncpg://chetak:change-me-local@vault:5432/trading_db"
     db_pool_min: int = 5
