@@ -1,87 +1,97 @@
 """Tests for autonomous lifecycle API endpoints.
 
-Verifies 8 endpoints at /api/v1/autonomous/lifecycle/* with mocked Redis.
+Verifies 8 endpoints at /api/v1/autonomous/lifecycle/* with mocked Redis DI.
 """
 from __future__ import annotations
 
 import os
-from unittest.mock import AsyncMock, MagicMock
 
 import orjson
 import pytest
 from httpx import ASGITransport, AsyncClient
 
-# ── Helpers ────────────────────────────────────────────────────────
+from src.api.deps import get_redis_reader, get_redis_writer
+
+# ── Mock RedisReader/Writer ──────────────────────────────────────────
 
 
-class _AsyncIterator:
-    """Helper for mocking redis.scan_iter()."""
+class _MockRedisReader:
+    """In-memory mock conforming to the RedisReader protocol."""
 
-    def __init__(self, items):
-        self._items = iter(items)
+    def __init__(self) -> None:
+        self._store: dict[int, dict[str, str | bytes | None]] = {}
+        self._sets: dict[int, dict[str, set[str]]] = {}
 
-    def __aiter__(self):
-        return self
+    def seed(self, db: int, key: str, value: str | bytes) -> None:
+        self._store.setdefault(db, {})[key] = value
 
-    async def __anext__(self):
-        try:
-            return next(self._items)
-        except StopIteration:
-            raise StopAsyncIteration
+    def seed_set(self, db: int, key: str, members: set[str]) -> None:
+        self._sets.setdefault(db, {})[key] = members
+
+    async def get(self, db: int, key: str) -> str | None:
+        raw = self._store.get(db, {}).get(key)
+        if raw is None:
+            return None
+        return raw.decode() if isinstance(raw, bytes) else raw
+
+    async def hgetall(self, db: int, key: str) -> dict[str, str]:
+        return {}
+
+    async def scan_keys(self, db: int, pattern: str) -> list[str]:
+        import fnmatch
+        all_keys = list(self._store.get(db, {}).keys())
+        return [k for k in all_keys if fnmatch.fnmatch(k, pattern)]
+
+    async def lrange(self, db: int, key: str, start: int, stop: int) -> list[str]:
+        return []
+
+    async def smembers(self, db: int, key: str) -> set[str]:
+        return self._sets.get(db, {}).get(key, set())
+
+
+class _MockRedisWriter:
+    """In-memory mock conforming to the RedisWriter protocol."""
+
+    def __init__(self) -> None:
+        self.writes: list[tuple[int, str, str, int | None]] = []
+
+    async def set(self, db: int, key: str, value: str, *, ttl: int | None = None) -> None:
+        self.writes.append((db, key, value, ttl))
+
+    async def publish(self, db: int, channel: str, message: str) -> None:
+        pass
+
+    async def delete(self, db: int, key: str) -> None:
+        pass
 
 
 # ── Fixtures ───────────────────────────────────────────────────────
 
 
-def _make_scan_iter(keys):
-    """Return a callable that produces a fresh async iterator each call.
-
-    redis.scan_iter() is NOT a coroutine — it returns an async iterator
-    directly.  AsyncMock wraps it in a coroutine which breaks ``async for``.
-    """
-    def scan_iter(pattern="*"):
-        return _AsyncIterator(keys)
-    return scan_iter
+@pytest.fixture
+def mock_reader():
+    return _MockRedisReader()
 
 
 @pytest.fixture
-def mock_redis_manager():
-    """Create mock RedisManager returning per-DB mock Redis connections."""
-    redis3 = AsyncMock()  # DB 3 - autonomous state / overrides / universe
-    redis5 = AsyncMock()  # DB 5 - OMS / risk multipliers
-
-    # Default: empty scan_iter
-    redis3.scan_iter = _make_scan_iter([])
-
-    async def get_db(db: int, decode_responses: bool = True):
-        if db == 3:
-            return redis3
-        if db == 5:
-            return redis5
-        return AsyncMock()
-
-    manager = MagicMock()
-    manager.get = AsyncMock(side_effect=get_db)
-    return manager, redis3, redis5
+def mock_writer():
+    return _MockRedisWriter()
 
 
 @pytest.fixture
-def app_with_mocks(mock_redis_manager):
-    """Create FastAPI app with mocked Redis + auth."""
-    manager, redis3, redis5 = mock_redis_manager
-
+def app_with_mocks(mock_reader, mock_writer):
+    """Create FastAPI app with mocked Redis DI + auth."""
+    from src.core.auth import get_current_user
     from src.main import app
 
-    app.state.redis_manager = manager
-
-    from src.core.auth import get_current_user
-
+    app.dependency_overrides[get_redis_reader] = lambda: mock_reader
+    app.dependency_overrides[get_redis_writer] = lambda: mock_writer
     app.dependency_overrides[get_current_user] = lambda: {
         "username": "admin",
         "role": "admin",
     }
 
-    yield app, redis3, redis5
+    yield app, mock_reader, mock_writer
 
     app.dependency_overrides.clear()
 
@@ -125,8 +135,7 @@ class TestDecisionsEndpoint:
     @pytest.mark.asyncio
     async def test_empty_decisions(self, app_with_mocks) -> None:
         """No autonomous state keys -> empty managers list."""
-        app, redis3, _ = app_with_mocks
-        redis3.scan_iter = _make_scan_iter([])
+        app, reader, _ = app_with_mocks
 
         async with AsyncClient(
             transport=ASGITransport(app=app), base_url="http://test"
@@ -140,22 +149,14 @@ class TestDecisionsEndpoint:
     @pytest.mark.asyncio
     async def test_decisions_returns_parsed_states(self, app_with_mocks) -> None:
         """State keys present -> returns parsed JSON objects."""
-        app, redis3, _ = app_with_mocks
+        app, reader, _ = app_with_mocks
 
-        state_data = {
-            "autonomous:state:risk:global": orjson.dumps(
-                {"name": "adaptive_risk", "state": "normal"}
-            ),
-            "autonomous:state:strategy_health:ema_1": orjson.dumps(
-                {"name": "strategy_health", "state": "active", "entity": "ema_1"}
-            ),
-        }
-        redis3.scan_iter = _make_scan_iter(list(state_data.keys()))
-
-        async def mock_get(key):
-            return state_data.get(key)
-
-        redis3.get = AsyncMock(side_effect=mock_get)
+        reader.seed(3, "autonomous:state:risk:global", orjson.dumps(
+            {"name": "adaptive_risk", "state": "normal"}
+        ).decode())
+        reader.seed(3, "autonomous:state:strategy_health:ema_1", orjson.dumps(
+            {"name": "strategy_health", "state": "active", "entity": "ema_1"}
+        ).decode())
 
         async with AsyncClient(
             transport=ASGITransport(app=app), base_url="http://test"
@@ -177,8 +178,7 @@ class TestRiskRegimeEndpoint:
     @pytest.mark.asyncio
     async def test_missing_key_returns_defaults(self, app_with_mocks) -> None:
         """No risk multipliers key -> return normal defaults with stale=True."""
-        app, _, redis5 = app_with_mocks
-        redis5.get = AsyncMock(return_value=None)
+        app, _, _ = app_with_mocks
 
         async with AsyncClient(
             transport=ASGITransport(app=app), base_url="http://test"
@@ -195,7 +195,7 @@ class TestRiskRegimeEndpoint:
     @pytest.mark.asyncio
     async def test_present_key_returns_parsed_data(self, app_with_mocks) -> None:
         """Risk multipliers key present -> return parsed data with stale=False."""
-        app, _, redis5 = app_with_mocks
+        app, reader, _ = app_with_mocks
 
         multipliers = {
             "regime": "cautious",
@@ -207,7 +207,7 @@ class TestRiskRegimeEndpoint:
             },
             "vol": 0.25,
         }
-        redis5.get = AsyncMock(return_value=orjson.dumps(multipliers))
+        reader.seed(5, "autonomous:risk:multipliers", orjson.dumps(multipliers).decode())
 
         async with AsyncClient(
             transport=ASGITransport(app=app), base_url="http://test"
@@ -227,8 +227,7 @@ class TestRiskRegimeEndpoint:
 class TestHealthSummaryEndpoint:
     @pytest.mark.asyncio
     async def test_empty_health_summary(self, app_with_mocks) -> None:
-        app, redis3, _ = app_with_mocks
-        redis3.scan_iter = _make_scan_iter([])
+        app, _, _ = app_with_mocks
 
         async with AsyncClient(
             transport=ASGITransport(app=app), base_url="http://test"
@@ -240,22 +239,14 @@ class TestHealthSummaryEndpoint:
 
     @pytest.mark.asyncio
     async def test_health_summary_with_strategies(self, app_with_mocks) -> None:
-        app, redis3, _ = app_with_mocks
+        app, reader, _ = app_with_mocks
 
-        health_data = {
-            "autonomous:state:strategy_health:ema_1": orjson.dumps(
-                {"strategy_id": "ema_1", "state": "active"}
-            ),
-            "autonomous:state:strategy_health:rsi_bb": orjson.dumps(
-                {"strategy_id": "rsi_bb", "state": "degraded"}
-            ),
-        }
-        redis3.scan_iter = _make_scan_iter(list(health_data.keys()))
-
-        async def mock_get(key):
-            return health_data.get(key)
-
-        redis3.get = AsyncMock(side_effect=mock_get)
+        reader.seed(3, "autonomous:state:strategy_health:ema_1", orjson.dumps(
+            {"strategy_id": "ema_1", "state": "active"}
+        ).decode())
+        reader.seed(3, "autonomous:state:strategy_health:rsi_bb", orjson.dumps(
+            {"strategy_id": "rsi_bb", "state": "degraded"}
+        ).decode())
 
         async with AsyncClient(
             transport=ASGITransport(app=app), base_url="http://test"
@@ -276,8 +267,7 @@ class TestHealthSummaryEndpoint:
 class TestTimelineEndpoint:
     @pytest.mark.asyncio
     async def test_empty_timeline(self, app_with_mocks) -> None:
-        app, redis3, _ = app_with_mocks
-        redis3.scan_iter = _make_scan_iter([])
+        app, _, _ = app_with_mocks
 
         async with AsyncClient(
             transport=ASGITransport(app=app), base_url="http://test"
@@ -290,29 +280,21 @@ class TestTimelineEndpoint:
     @pytest.mark.asyncio
     async def test_timeline_sorted_desc_with_limit(self, app_with_mocks) -> None:
         """History records from multiple managers sorted by timestamp descending."""
-        app, redis3, _ = app_with_mocks
+        app, reader, _ = app_with_mocks
 
-        state_data = {
-            "autonomous:state:risk:global": orjson.dumps({
-                "name": "adaptive_risk",
-                "history": [
-                    {"trigger": "vol_spike", "timestamp_ms": 1000},
-                    {"trigger": "vol_normal", "timestamp_ms": 3000},
-                ],
-            }),
-            "autonomous:state:strategy_health:ema_1": orjson.dumps({
-                "name": "strategy_health",
-                "history": [
-                    {"trigger": "cusum_alarm", "timestamp_ms": 2000},
-                ],
-            }),
-        }
-        redis3.scan_iter = _make_scan_iter(list(state_data.keys()))
-
-        async def mock_get(key):
-            return state_data.get(key)
-
-        redis3.get = AsyncMock(side_effect=mock_get)
+        reader.seed(3, "autonomous:state:risk:global", orjson.dumps({
+            "name": "adaptive_risk",
+            "history": [
+                {"trigger": "vol_spike", "timestamp_ms": 1000},
+                {"trigger": "vol_normal", "timestamp_ms": 3000},
+            ],
+        }).decode())
+        reader.seed(3, "autonomous:state:strategy_health:ema_1", orjson.dumps({
+            "name": "strategy_health",
+            "history": [
+                {"trigger": "cusum_alarm", "timestamp_ms": 2000},
+            ],
+        }).decode())
 
         async with AsyncClient(
             transport=ASGITransport(app=app), base_url="http://test"
@@ -335,9 +317,7 @@ class TestTimelineEndpoint:
 class TestUniverseEndpoint:
     @pytest.mark.asyncio
     async def test_empty_universe(self, app_with_mocks) -> None:
-        app, redis3, _ = app_with_mocks
-        redis3.smembers = AsyncMock(return_value=set())
-        redis3.get = AsyncMock(return_value=None)
+        app, _, _ = app_with_mocks
 
         async with AsyncClient(
             transport=ASGITransport(app=app), base_url="http://test"
@@ -351,16 +331,13 @@ class TestUniverseEndpoint:
 
     @pytest.mark.asyncio
     async def test_universe_with_members_and_pending(self, app_with_mocks) -> None:
-        app, redis3, _ = app_with_mocks
-        redis3.smembers = AsyncMock(
-            return_value={"NSE:RELIANCE", "NSE:TCS", "NSE:INFY"}
-        )
-        redis3.get = AsyncMock(
-            return_value=orjson.dumps({
-                "symbols_to_add": ["NSE:HDFCBANK"],
-                "symbols_to_remove": ["NSE:INFY"],
-            })
-        )
+        app, reader, _ = app_with_mocks
+
+        reader.seed_set(3, "autonomous:universe:current", {"NSE:RELIANCE", "NSE:TCS", "NSE:INFY"})
+        reader.seed(3, "autonomous:universe:pending", orjson.dumps({
+            "symbols_to_add": ["NSE:HDFCBANK"],
+            "symbols_to_remove": ["NSE:INFY"],
+        }).decode())
 
         async with AsyncClient(
             transport=ASGITransport(app=app), base_url="http://test"
@@ -382,8 +359,7 @@ class TestOverrideEndpoint:
     @pytest.mark.asyncio
     async def test_override_writes_to_redis(self, app_with_mocks) -> None:
         """Override should write to Redis with 24h TTL."""
-        app, redis3, _ = app_with_mocks
-        redis3.set = AsyncMock()
+        app, _, writer = app_with_mocks
 
         async with AsyncClient(
             transport=ASGITransport(app=app), base_url="http://test"
@@ -404,10 +380,11 @@ class TestOverrideEndpoint:
         assert data["entity_id"] == "ema_1"
 
         # Verify Redis write
-        redis3.set.assert_called_once()
-        call_args = redis3.set.call_args
-        assert "autonomous:override:strategy_health:ema_1" in call_args.args
-        assert call_args.kwargs.get("ex") == 86400  # 24h TTL
+        assert len(writer.writes) == 1
+        db, key, value, ttl = writer.writes[0]
+        assert db == 3
+        assert key == "autonomous:override:strategy_health:ema_1"
+        assert ttl == 86400
 
 
 # ── GET /lifecycle/overrides ───────────────────────────────────────
@@ -416,8 +393,7 @@ class TestOverrideEndpoint:
 class TestOverridesListEndpoint:
     @pytest.mark.asyncio
     async def test_empty_overrides(self, app_with_mocks) -> None:
-        app, redis3, _ = app_with_mocks
-        redis3.scan_iter = _make_scan_iter([])
+        app, _, _ = app_with_mocks
 
         async with AsyncClient(
             transport=ASGITransport(app=app), base_url="http://test"
@@ -429,22 +405,14 @@ class TestOverridesListEndpoint:
 
     @pytest.mark.asyncio
     async def test_overrides_returns_active_overrides(self, app_with_mocks) -> None:
-        app, redis3, _ = app_with_mocks
+        app, reader, _ = app_with_mocks
 
-        override_data = {
-            "autonomous:override:strategy_health:ema_1": orjson.dumps({
-                "manager": "strategy_health",
-                "entity_id": "ema_1",
-                "action": "force_enable",
-                "timestamp_ms": 1000,
-            }),
-        }
-        redis3.scan_iter = _make_scan_iter(list(override_data.keys()))
-
-        async def mock_get(key):
-            return override_data.get(key)
-
-        redis3.get = AsyncMock(side_effect=mock_get)
+        reader.seed(3, "autonomous:override:strategy_health:ema_1", orjson.dumps({
+            "manager": "strategy_health",
+            "entity_id": "ema_1",
+            "action": "force_enable",
+            "timestamp_ms": 1000,
+        }).decode())
 
         async with AsyncClient(
             transport=ASGITransport(app=app), base_url="http://test"
