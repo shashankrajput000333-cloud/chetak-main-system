@@ -380,17 +380,14 @@ except ImportError:
 
 async def _autopilot_daily_async(risk_budget: float) -> dict:
     """Async implementation of autopilot daily task."""
-    import aioredis
-
-    from ..config import WorkerConfig
+    from ..db import get_redis
 
     date_str = datetime.now(UTC).strftime("%Y-%m-%d")
     symbols = _load_nifty200_symbols()
     logger.info("AutoPilot: loaded %d symbols", len(symbols))
 
     # Connect to Redis DB 3 (cache/sim/instruments)
-    redis_url = WorkerConfig().redis_url
-    redis = await aioredis.from_url(f"{redis_url}/3")
+    redis = await get_redis(3)
 
     try:
         # Read backtest results (written by auto_backtest at 17:00)
@@ -414,7 +411,7 @@ async def _autopilot_daily_async(risk_budget: float) -> dict:
                         pass
 
         # Read live performance from Redis DB 2
-        redis2 = await aioredis.from_url(f"{redis_url}/2")
+        redis2 = await get_redis(2)
         live_perf: dict[tuple[str, str], dict] = {}
         try:
             keys = await redis2.keys("perf:*:daily_returns")
@@ -474,6 +471,7 @@ async def _autopilot_daily_async(risk_budget: float) -> dict:
         await _store_autopilot_log(redis, decisions, date_str)
 
         # Apply to DB if we have a database URL
+        from ..config import WorkerConfig
         db_url = WorkerConfig().database_url
         if db_url:
             try:

@@ -28,12 +28,12 @@ _FYERS_FUNDS_URL = "https://api-t1.fyers.in/api/v2/funds"
 
 async def _redis_hgetall(redis_url: str, db: int, key: str) -> dict[str, str]:
     """One-shot HGETALL for IdentityService HASH keys."""
+    from ..db import get_redis
+
     try:
-        import redis.asyncio as aioredis
-    except ImportError:
+        client = await get_redis(db)
+    except Exception:
         return {}
-    base = redis_url.rsplit("/", 1)[0] if "/" in redis_url else redis_url
-    client = aioredis.from_url(f"{base}/{db}", decode_responses=True)
     try:
         result = await client.hgetall(key)
         return result if isinstance(result, dict) else {}

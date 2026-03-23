@@ -13,10 +13,9 @@ from datetime import date
 from typing import Any
 
 import orjson
-import redis.asyncio as aioredis
 
 from ..celery_app import app
-from ..config import WorkerConfig
+from ..db import get_redis
 
 logger = logging.getLogger(__name__)
 
@@ -110,10 +109,7 @@ async def _collect_and_score() -> dict[str, Any]:
 
 async def _cache_sentiment(result: dict[str, Any]) -> None:
     """Cache sentiment scores to Redis DB 3 with 2h TTL."""
-    redis_url = WorkerConfig().redis_url
-    # Strip DB suffix — we always use /3 for sentiment cache
-    redis_url = redis_url.rsplit("/", 1)[0] if "/" in redis_url.split("//", 1)[-1] else redis_url
-    r = aioredis.from_url(f"{redis_url}/3")
+    r = await get_redis(3)
     try:
         scores = result.get("scores", {})
         for sym, score_data in scores.items():

@@ -68,9 +68,9 @@ def _build_violation_publisher(
         # 2. If action is HALT_ALGO, trigger per-strategy kill switch
         if violation.get("action_taken") == "HALT_ALGO" and redis_url:
             try:
-                import redis.asyncio as aioredis
+                from ..db import get_redis
 
-                r = aioredis.from_url(redis_url, db=2, decode_responses=False)
+                r = await get_redis(2, decode_responses=False)
                 halt_msg = orjson.dumps({
                     "strategy_id": violation.get("algo_id", ""),
                     "action": "halt",

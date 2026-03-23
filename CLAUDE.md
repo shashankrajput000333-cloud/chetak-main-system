@@ -306,7 +306,7 @@ When using ANY library API not verified in this session: check `node_modules/<pk
 ### Dependencies
 - **pandas version**: Must use `pandas>=2.2.2` with `numpy>=2.0.0`. pandas 2.2.0 requires `numpy<2` — causes Docker build failure.
 - **lucide-react version**: Must use `lucide-react>=0.400` with React 19.
-- **Worker Redis URL**: NEVER use `os.environ.get("REDIS_URL", "redis://localhost:6379")` in worker tasks — it fails in Docker (Redis is `pulse:6379`). Always use `WorkerConfig().redis_url` from `from ..config import WorkerConfig`. Same for `DATABASE_URL` → `WorkerConfig().database_url`. Fixed in 10 task files (2026-03-24).
+- **Worker Redis — use `get_redis(db)` factory**: NEVER create Redis connections ad-hoc in worker tasks. Use `from ..db import get_redis` → `r = await get_redis(3)` or `r = await get_redis("ml")`. The factory handles URL stripping, DB routing, and config automatically. Three footgun patterns banned (enforced by contract test `test_redis_connection_contracts.py`): (1) `os.environ.get("REDIS_URL", "redis://localhost:6379")` — localhost fails in Docker; (2) `from_url(url, db=N)` — `db=` kwarg silently ignored when URL has `/0` path; (3) `from_url(f"{url}/N")` — fragile string interpolation. Logical names: `get_redis("ml")` → DB 4, `get_redis("cache")` → DB 3, `get_redis("oms")` → DB 5. Full map in `services/worker/src/db.py:REDIS_DB_MAP`.
 - **Celery Prometheus multiproc**: `PROMETHEUS_MULTIPROC_DIR` must exist BEFORE any `prometheus_client` imports. Worker Dockerfile pre-creates it.
 - **curl_cffi**: Required by `upstox_auth.py` for Cloudflare bypass. Bundles libcurl — no system deps needed.
 - **redis version pin**: ALL shared packages must pin `redis>=5.0,<6.0`. Celery 5.4 kombu uses API removed in redis 7.x.

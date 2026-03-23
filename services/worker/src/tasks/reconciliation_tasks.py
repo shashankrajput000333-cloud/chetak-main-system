@@ -128,11 +128,12 @@ async def _publish_correction(redis: object, correction: dict) -> None:
 
 async def _redis_get(redis_url: str, db: int, key: str) -> bytes | None:
     """One-shot Redis GET — returns raw bytes or None."""
+    from ..db import get_redis
+
     try:
-        import redis.asyncio as aioredis
-    except ImportError:
+        client = await get_redis(db, decode_responses=False)
+    except Exception:
         return None
-    client = aioredis.from_url(f"{redis_url}/{db}", decode_responses=False)
     try:
         return await client.get(key)
     except Exception:
@@ -147,11 +148,12 @@ async def _redis_hgetall(redis_url: str, db: int, key: str) -> dict[str, str]:
     IdentityService stores broker sessions as Redis HASHes via HSET.
     Must use HGETALL (not GET) to read them.
     """
+    from ..db import get_redis
+
     try:
-        import redis.asyncio as aioredis
-    except ImportError:
+        client = await get_redis(db)
+    except Exception:
         return {}
-    client = aioredis.from_url(f"{redis_url}/{db}", decode_responses=True)
     try:
         result = await client.hgetall(key)
         return result if isinstance(result, dict) else {}
@@ -256,9 +258,9 @@ async def _reconcile_intraday_async(
     result["symbols"] = len(symbols)
 
     try:
-        import redis.asyncio as aioredis
-        redis_client = aioredis.from_url(f"{redis_url}/2", decode_responses=False)
-    except ImportError:
+        from ..db import get_redis
+        redis_client = await get_redis(2, decode_responses=False)
+    except Exception:
         redis_client = None
 
     try:

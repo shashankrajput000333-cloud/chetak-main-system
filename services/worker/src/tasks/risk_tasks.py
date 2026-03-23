@@ -12,10 +12,9 @@ from typing import Any
 
 import numpy as np
 import orjson
-import redis.asyncio as aioredis
 
 from ..celery_app import app
-from ..config import WorkerConfig
+from ..db import get_redis
 
 logger = logging.getLogger(__name__)
 
@@ -39,8 +38,7 @@ async def _compute_var() -> dict[str, Any]:
     """Compute portfolio VaR from current positions."""
     from ..db import get_shared_pool
 
-    config = WorkerConfig()
-    pool = await get_shared_pool(config)
+    pool = await get_shared_pool()
     async with pool.acquire() as conn:
         # Get current positions (avg_entry_price_paisa is BIGINT in paisa)
         rows = await conn.fetch(
@@ -100,8 +98,7 @@ async def _compute_var() -> dict[str, Any]:
 
 async def _publish_breach_alert(var_result: dict[str, Any]) -> None:
     """Publish VaR breach to Redis alert key."""
-    redis_url = WorkerConfig().redis_url
-    r = aioredis.from_url(f"{redis_url}/5")
+    r = await get_redis(5)
     try:
         await r.set(
             "risk:var_breach",

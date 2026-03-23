@@ -15,10 +15,9 @@ from datetime import date
 from typing import Any
 
 import orjson
-import redis.asyncio as aioredis
 
 from src.celery_app import app
-from src.config import WorkerConfig
+from src.db import get_redis
 
 logger = logging.getLogger(__name__)
 
@@ -159,8 +158,7 @@ async def _store_bhavcopy(rows: list[dict[str, Any]]) -> int:
 
 async def _cache_delivery_scores(rows: list[dict[str, Any]]) -> None:
     """Cache delivery data to Redis DB 3 with 24h TTL."""
-    redis_url = WorkerConfig().redis_url
-    r = aioredis.from_url(f"{redis_url}/3")
+    r = await get_redis(3)
     try:
         for row in rows:
             key = f"delivery:{row['symbol']}"

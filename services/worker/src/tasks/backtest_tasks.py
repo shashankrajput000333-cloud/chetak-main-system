@@ -41,16 +41,11 @@ class BacktestRanking:
     lookback_days: int
 
 
-async def _store_ranking(ranking: BacktestRanking, redis_url: str = "") -> None:
+async def _store_ranking(ranking: BacktestRanking) -> None:
     """Store ranking in Redis DB 3 with 30-day TTL."""
-    try:
-        import redis.asyncio as aioredis
-    except ImportError:
-        logger.warning("redis[asyncio] not installed -- skipping ranking storage")
-        return
+    from ..db import get_redis
 
-    url = redis_url or os.getenv("REDIS_URL", "redis://pulse:6379")
-    client = aioredis.from_url(f"{url}/3", decode_responses=False)
+    client = await get_redis(3, decode_responses=False)
     try:
         key = f"backtest:ranking:{ranking.strategy_id}:{ranking.run_date}"
         data = orjson.dumps(asdict(ranking))
@@ -65,16 +60,11 @@ async def _store_ranking(ranking: BacktestRanking, redis_url: str = "") -> None:
 
 async def _get_previous_ranking(
     strategy_id: str,
-    redis_url: str = "",
 ) -> BacktestRanking | None:
     """Fetch previous ranking for degradation comparison."""
-    try:
-        import redis.asyncio as aioredis
-    except ImportError:
-        return None
+    from ..db import get_redis
 
-    url = redis_url or os.getenv("REDIS_URL", "redis://pulse:6379")
-    client = aioredis.from_url(f"{url}/3", decode_responses=False)
+    client = await get_redis(3, decode_responses=False)
     try:
         key = f"backtest:ranking:latest:{strategy_id}"
         data = await client.get(key)
@@ -128,7 +118,6 @@ async def _check_degradation(
 async def _run_auto_backtest_async(
     dsn: str,
     lookback_days: int = 90,
-    redis_url: str = "",
 ) -> dict:
     """Core async logic for auto-backtesting all active strategies."""
     import asyncpg
@@ -183,10 +172,10 @@ async def _run_auto_backtest_async(
                 )
 
                 # Get previous for degradation check
-                previous = await _get_previous_ranking(strategy_id, redis_url)
+                previous = await _get_previous_ranking(strategy_id)
 
                 # Store current
-                await _store_ranking(ranking, redis_url)
+                await _store_ranking(ranking)
 
                 # Check degradation
                 alerts = await _check_degradation(ranking, previous)
@@ -240,6 +229,5 @@ def auto_backtest(self, lookback_days: int = 90) -> dict:
         "DATABASE_URL",
         "postgresql://chetak:change-me-local@vault:5432/trading_db",
     )
-    redis_url = os.getenv("REDIS_URL", "redis://pulse:6379")
 
-    return asyncio.run(_run_auto_backtest_async(dsn, lookback_days, redis_url))
+    return asyncio.run(_run_auto_backtest_async(dsn, lookback_days))

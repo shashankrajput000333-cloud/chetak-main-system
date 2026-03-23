@@ -30,6 +30,78 @@ def strip_redis_db(url: str) -> str:
         return url  # passthrough for mocks in tests
     return re.sub(r"/\d+$", "", url)
 
+
+# ---------------------------------------------------------------------------
+# Centralized Redis connection factory — USE THIS, not raw from_url()
+# ---------------------------------------------------------------------------
+
+# Logical name -> Redis DB mapping (single source of truth)
+# Matches CLAUDE.md Redis DB Allocation table.
+REDIS_DB_MAP: dict[str, int] = {
+    "celery": 0,
+    "feed": 1,
+    "ticks": 1,
+    "session": 2,
+    "engine": 2,
+    "cache": 3,
+    "instruments": 3,
+    "autopilot": 3,
+    "universe": 3,
+    "attribution": 3,
+    "bhavcopy": 3,
+    "scanner": 3,
+    "sentiment": 3,
+    "ml": 4,
+    "models": 4,
+    "features": 4,
+    "oms": 5,
+    "orders": 5,
+    "fills": 5,
+}
+
+
+async def get_redis(
+    db: int | str,
+    *,
+    config: WorkerConfig | None = None,
+    decode_responses: bool = True,
+) -> object:
+    """Create an async Redis connection for the specified DB.
+
+    Accepts either an integer DB number or a logical name from REDIS_DB_MAP.
+    Handles the ``strip_redis_db()`` footgun automatically -- callers never
+    need to worry about URL format.
+
+    Usage::
+
+        r = await get_redis("ml")           # -> Redis DB 4
+        r = await get_redis(3)              # -> Redis DB 3
+        r = await get_redis("universe")     # -> Redis DB 3
+        r = await get_redis("ml", decode_responses=False)  # Binary mode
+
+    Always close with ``await r.aclose()`` in a try/finally block.
+    """
+    import redis.asyncio as aioredis
+
+    if config is None:
+        config = WorkerConfig()
+
+    if isinstance(db, str):
+        db_num = REDIS_DB_MAP.get(db)
+        if db_num is None:
+            raise ValueError(
+                f"Unknown Redis logical name {db!r}. "
+                f"Valid names: {sorted(REDIS_DB_MAP.keys())}"
+            )
+    else:
+        db_num = db
+
+    base_url = strip_redis_db(config.redis_url)
+    return aioredis.from_url(
+        base_url, db=db_num, decode_responses=decode_responses,
+    )
+
+
 # Default pool settings for worker tasks
 _POOL_MIN = 1
 _POOL_MAX = 3
