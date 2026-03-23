@@ -306,6 +306,7 @@ When using ANY library API not verified in this session: check `node_modules/<pk
 ### Dependencies
 - **pandas version**: Must use `pandas>=2.2.2` with `numpy>=2.0.0`. pandas 2.2.0 requires `numpy<2` — causes Docker build failure.
 - **lucide-react version**: Must use `lucide-react>=0.400` with React 19.
+- **Worker Redis URL**: NEVER use `os.environ.get("REDIS_URL", "redis://localhost:6379")` in worker tasks — it fails in Docker (Redis is `pulse:6379`). Always use `WorkerConfig().redis_url` from `from ..config import WorkerConfig`. Same for `DATABASE_URL` → `WorkerConfig().database_url`. Fixed in 10 task files (2026-03-24).
 - **Celery Prometheus multiproc**: `PROMETHEUS_MULTIPROC_DIR` must exist BEFORE any `prometheus_client` imports. Worker Dockerfile pre-creates it.
 - **curl_cffi**: Required by `upstox_auth.py` for Cloudflare bypass. Bundles libcurl — no system deps needed.
 - **redis version pin**: ALL shared packages must pin `redis>=5.0,<6.0`. Celery 5.4 kombu uses API removed in redis 7.x.
