@@ -266,6 +266,51 @@ def get_backtest_service(request: Request) -> BacktestService:
     return BacktestServiceImpl()
 
 
+# ── Component DI providers (Tier 1.5 — app.state extraction) ────
+
+
+def get_oms_gateway(request: Request):
+    """Resolve OMS gateway from app state. Returns None if unavailable."""
+    return getattr(request.app.state, "oms_gateway", None)
+
+
+def get_redis_reader(request: Request):
+    """Resolve RedisReader adapter from app state. Returns None if unavailable."""
+    reader, _ = _redis_adapters(request)
+    return reader
+
+
+def get_redis_writer(request: Request):
+    """Resolve RedisWriter adapter from app state. Returns None if unavailable."""
+    _, writer = _redis_adapters(request)
+    return writer
+
+
+def get_broker_token_store(request: Request) -> dict:
+    """Resolve broker token dict from app state."""
+    return getattr(request.app.state, "broker_tokens", {})
+
+
+def get_arena_client(request: Request):
+    """Resolve httpx arena client. Raises 503 if not configured."""
+    client = getattr(request.app.state, "arena_client", None)
+    if client is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Simulation service not configured",
+        )
+    return client
+
+
+def get_advanced_order_engine(request: Request):
+    """Build AdvancedOrderEngine with real OrderRouter when available."""
+    from ..oms.advanced_orders import AdvancedOrderEngine
+
+    gateway = getattr(request.app.state, "oms_gateway", None)
+    order_router = getattr(gateway, "order_router", None) if gateway else None
+    return AdvancedOrderEngine(order_router=order_router)
+
+
 # ── Alpha Pyramid service factories ──────────────────────────────
 
 
