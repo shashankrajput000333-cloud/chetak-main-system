@@ -313,6 +313,7 @@ When using ANY library API not verified in this session: check `node_modules/<pk
 
 ### VPS Deployment
 - **Docker DNS in containers**: Fresh VPS Docker can't resolve `deb.debian.org`. Add `"dns": ["8.8.8.8", "8.8.4.4"]` to `/etc/docker/daemon.json`. Without this, all `apt-get` inside Dockerfiles hang forever.
+- **Docker DNS vs BIND (named) conflict**: CWP's BIND listens on ALL interfaces (including Docker bridge IPs 172.x.0.1) with `recursion no`. This intercepts container DNS queries and returns SERVFAIL for external domains (Fyers, Upstox, Yahoo, etc.). **Fix**: `systemctl restart docker` to re-create resolver chains. **Verify**: `docker exec chetak-scout python3 -c "import socket; print(socket.getaddrinfo('api-t2.fyers.in', 443)[0][4])"`. See `infrastructure/vps/SERVER.md` Docker DNS section for full details.
 - **Bcrypt hash shell escaping**: `$2b$12$...` hashes get destroyed by bash `$` interpolation. NEVER pass bcrypt through shell variables or `psql -c`. Use Python `asyncpg` inside the container instead.
 - **CSF vs firewalld**: CWP servers have CSF pre-installed. CSF and firewalld CANNOT coexist. Use CSF only. Edit `/etc/csf/csf.conf` TCP_IN, then `csf -r`.
 - **VPS server record**: `infrastructure/vps/SERVER.md` — READ before ANY server change.

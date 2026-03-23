@@ -121,6 +121,7 @@ Sub-minute data: 1-day chunks. Daily data: 1-month chunks. Compression enabled a
 
 ### Docker Compose
 - **Docker DNS on RHEL/AlmaLinux**: Default Docker bridge network inherits host DNS via `/etc/resolv.conf`, but CWP's named (BIND) on localhost:53 blocks Docker's DNS. Fix: add `"dns": ["8.8.8.8", "8.8.4.4", "1.1.1.1"]` to `/etc/docker/daemon.json`.
+- **Docker DNS vs BIND conflict (2026-03-23)**: Even with daemon.json DNS configured, BIND's `listen-on { any; }` intercepts container queries on Docker bridge gateway IPs (`172.x.0.1:53`) with `recursion no` → external DNS fails. **Fix**: `systemctl restart docker` to re-create resolver chains. Recurs after `csf -r`, `systemctl restart named`, or reboot. See `infrastructure/vps/SERVER.md` Docker DNS section.
 - **CSF port management**: VPS uses CSF (not firewalld). Chetak ports must be in `/etc/csf/csf.conf` TCP_IN. After edit: `csf -r` to reload. Current Chetak ports: 3000,3001,8000,8001,8002,8003,9090.
 - **OTLP endpoints disabled by default**: `*_OTLP_ENDPOINT` env vars are empty unless `monitoring-full` profile is active. Services degrade gracefully (tracing disabled).
 - **`kafka-topics` not `kafka-topics.sh`**: Confluent Kafka image uses `kafka-topics` binary directly. Using `.sh` suffix fails silently.

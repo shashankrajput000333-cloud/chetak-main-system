@@ -240,7 +240,30 @@ Config file: `/etc/fail2ban/jail.local`
 |---------|-------|
 | Storage driver | overlay2 |
 | Log driver | json-file (10MB max, 3 files) |
+| DNS | 8.8.8.8, 8.8.4.4, 1.1.1.1 |
 | Config file | /etc/docker/daemon.json |
+
+### Docker DNS vs BIND (named) Conflict — CRITICAL
+
+**Problem (discovered 2026-03-23)**: CWP's BIND (`named`) listens on `any` interface (including Docker bridge gateway IPs: `172.17.0.1`, `172.18.0.1`, etc.) with `recursion no`. Docker's embedded resolver (`127.0.0.11`) forwards to these gateway IPs where BIND intercepts but can't resolve external domains → all container DNS fails → broker APIs unreachable → no ticks → no signals.
+
+**Symptoms**: `socket.gaierror: [Errno -3] Temporary failure in name resolution` inside any container trying to reach external hosts (`api-t2.fyers.in`, `api.upstox.com`, etc.).
+
+**Fix**: Restart Docker daemon (`systemctl restart docker`). This re-creates the embedded resolver chains so they properly use the `dns` entries from `/etc/docker/daemon.json` (8.8.8.8, 8.8.4.4, 1.1.1.1) instead of falling through to BIND on the gateway IP.
+
+**IMPORTANT**: This can recur after:
+- `csf -r` (CSF reload flushes iptables, `csfpost.sh` restarts Docker, but DNS state may be stale)
+- `systemctl restart named` (BIND rebinds to new Docker bridge IPs)
+- Server reboot (boot order: named → Docker — usually OK, but verify)
+
+**Verification command**:
+```bash
+docker exec chetak-scout python3 -c "import socket; print(socket.getaddrinfo('api-t2.fyers.in', 443)[0][4])"
+# Expected: ('104.18.x.x', 443)
+# If fails: systemctl restart docker && cd /opt/chetak && docker compose -f infrastructure/docker/docker-compose.yml up -d
+```
+
+**Root cause NOT fixed** (BIND `listen-on { any; }` is CWP-managed — changing it risks breaking CWP). The fix is operational: restart Docker when DNS breaks. Long-term: either restrict BIND to `listen-on { 127.0.0.1; 160.250.205.59; }` (excludes Docker bridges) or switch to a DNS forwarder like `dnsmasq`.
 
 ## System Tuning
 
