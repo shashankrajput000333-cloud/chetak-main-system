@@ -720,3 +720,186 @@ registerWidget({
   defaultSize: { w: 4, h: 3 },
   minSize: { w: 3, h: 2 },
 });
+
+// -- WP-10 Simulation Lab widgets (real implementations) --
+const BacktestConfigWidget = lazy(() =>
+  import("@/components/widgets/simulation/BacktestConfig").then((m) => ({
+    default: m.BacktestConfig,
+  })),
+);
+const EquityMonteCarloWidget = lazy(() =>
+  import("@/components/widgets/simulation/EquityMonteCarlo").then((m) => ({
+    default: m.EquityMonteCarlo,
+  })),
+);
+const MultiTFMatrixWidget = lazy(() =>
+  import("@/components/widgets/simulation/MultiTFMatrix").then((m) => ({
+    default: m.MultiTFMatrix,
+  })),
+);
+const RegimeTearsheetWidget = lazy(() =>
+  import("@/components/widgets/simulation/RegimeTearsheet").then((m) => ({
+    default: m.RegimeTearsheet,
+  })),
+);
+const TradeScatterSimWidget = lazy(() =>
+  import("@/components/widgets/simulation/TradeScatterSim").then((m) => ({
+    default: m.TradeScatterSim,
+  })),
+);
+const CostWaterfallWidget = lazy(() =>
+  import("@/components/widgets/simulation/CostWaterfall").then((m) => ({
+    default: m.CostWaterfall,
+  })),
+);
+const WalkForwardTableWidget = lazy(() =>
+  import("@/components/widgets/simulation/WalkForwardTable").then((m) => ({
+    default: m.WalkForwardTable,
+  })),
+);
+const UniverseHeatmapWidget = lazy(() =>
+  import("@/components/widgets/simulation/UniverseHeatmap").then((m) => ({
+    default: m.UniverseHeatmap,
+  })),
+);
+const TopPerformersWidget = lazy(() =>
+  import("@/components/widgets/simulation/TopPerformers").then((m) => ({
+    default: m.TopPerformers,
+  })),
+);
+const DSRRankingWidget = lazy(() =>
+  import("@/components/widgets/simulation/DSRRanking").then((m) => ({
+    default: m.DSRRanking,
+  })),
+);
+const DrawdownSimWidget = lazy(() =>
+  import("@/components/widgets/simulation/DrawdownSim").then((m) => ({
+    default: m.DrawdownSim,
+  })),
+);
+const MonthlyCalendarWidget = lazy(() =>
+  import("@/components/widgets/simulation/MonthlyCalendar").then((m) => ({
+    default: m.MonthlyCalendar,
+  })),
+);
+
+// Simulation widgets
+registerWidget({
+  id: "sim-backtest-config",
+  title: "Backtest Configuration",
+  category: "analytics",
+  component: BacktestConfigWidget,
+  defaultSize: { w: 12, h: 3 },
+  minSize: { w: 8, h: 2 },
+  description: "Strategy, symbol, date range, timeframe selection and run controls",
+});
+
+registerWidget({
+  id: "sim-equity-mc",
+  title: "Equity Curve + MC Bands",
+  category: "analytics",
+  component: EquityMonteCarloWidget,
+  defaultSize: { w: 8, h: 4 },
+  minSize: { w: 4, h: 3 },
+  description: "Equity curve with Monte Carlo confidence bands (5-95th percentile)",
+});
+
+registerWidget({
+  id: "sim-multi-tf-matrix",
+  title: "Multi-Timeframe Matrix",
+  category: "analytics",
+  component: MultiTFMatrixWidget,
+  defaultSize: { w: 4, h: 4 },
+  minSize: { w: 3, h: 3 },
+  description: "Performance across timeframes (Sharpe, Win%, MaxDD, PF)",
+});
+
+registerWidget({
+  id: "sim-regime-tearsheet",
+  title: "Regime Tearsheet",
+  category: "analytics",
+  component: RegimeTearsheetWidget,
+  defaultSize: { w: 6, h: 5 },
+  minSize: { w: 4, h: 3 },
+  description: "Regime-conditional performance with P&L contribution bars",
+});
+
+registerWidget({
+  id: "sim-trade-scatter",
+  title: "Trade Scatter",
+  category: "analytics",
+  component: TradeScatterSimWidget,
+  defaultSize: { w: 6, h: 4 },
+  minSize: { w: 4, h: 3 },
+  description: "Holding time vs P&L scatter, colored by regime",
+});
+
+registerWidget({
+  id: "sim-cost-waterfall",
+  title: "Cost Waterfall",
+  category: "analytics",
+  component: CostWaterfallWidget,
+  defaultSize: { w: 6, h: 4 },
+  minSize: { w: 4, h: 3 },
+  description: "Indian 6-component fee decomposition: gross to net P&L",
+});
+
+registerWidget({
+  id: "sim-walk-forward",
+  title: "Walk-Forward Validation",
+  category: "analytics",
+  component: WalkForwardTableWidget,
+  defaultSize: { w: 12, h: 4 },
+  minSize: { w: 6, h: 3 },
+  description: "IS vs OOS Sharpe with degradation and robustness assessment",
+});
+
+registerWidget({
+  id: "sim-universe-heatmap",
+  title: "Universe Scan",
+  category: "analytics",
+  component: UniverseHeatmapWidget,
+  defaultSize: { w: 12, h: 6 },
+  minSize: { w: 6, h: 4 },
+  description: "202 symbols x strategies Sharpe heatmap from batch backtest",
+});
+
+registerWidget({
+  id: "sim-top-performers",
+  title: "Top Performers",
+  category: "analytics",
+  component: TopPerformersWidget,
+  defaultSize: { w: 6, h: 4 },
+  minSize: { w: 4, h: 3 },
+  description: "Sharpe vs Win Rate bubble chart of top 50 combos",
+});
+
+registerWidget({
+  id: "sim-dsr-ranking",
+  title: "Deflated Sharpe",
+  category: "analytics",
+  component: DSRRankingWidget,
+  defaultSize: { w: 6, h: 4 },
+  minSize: { w: 4, h: 3 },
+  description: "Raw vs deflated Sharpe comparison — overfitting detector",
+});
+
+registerWidget({
+  id: "sim-drawdown",
+  title: "Drawdown Analysis",
+  category: "analytics",
+  component: DrawdownSimWidget,
+  defaultSize: { w: 6, h: 4 },
+  minSize: { w: 4, h: 3 },
+  description: "Peak-to-trough drawdown with recovery annotations",
+});
+
+registerWidget({
+  id: "sim-monthly-calendar",
+  title: "Monthly Returns",
+  category: "analytics",
+  component: MonthlyCalendarWidget,
+  defaultSize: { w: 6, h: 4 },
+  minSize: { w: 4, h: 3 },
+  description: "Year x Month return heatmap grid",
+});

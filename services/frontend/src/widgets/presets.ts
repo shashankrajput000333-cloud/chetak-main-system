@@ -73,9 +73,27 @@ export const WORKSPACE_PRESETS: Record<string, WorkspacePreset> = {
       "regime-hmm",
     ],
   },
+  simulation: {
+    name: "Simulation Lab",
+    shortcut: "Ctrl+5",
+    widgets: [
+      "sim-backtest-config",
+      "sim-equity-mc",
+      "sim-multi-tf-matrix",
+      "sim-regime-tearsheet",
+      "sim-trade-scatter",
+      "sim-cost-waterfall",
+      "sim-walk-forward",
+      "sim-universe-heatmap",
+      "sim-top-performers",
+      "sim-dsr-ranking",
+      "sim-drawdown",
+      "sim-monthly-calendar",
+    ],
+  },
   operations: {
     name: "Operations",
-    shortcut: "Ctrl+5",
+    shortcut: "Ctrl+6",
     widgets: [
       "pipeline-dag",
       "task-feed",
@@ -85,7 +103,7 @@ export const WORKSPACE_PRESETS: Record<string, WorkspacePreset> = {
   },
   custom: {
     name: "Custom",
-    shortcut: "Ctrl+6",
+    shortcut: "Ctrl+7",
     widgets: [], // User-configured
   },
 };

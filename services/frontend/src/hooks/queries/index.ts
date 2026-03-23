@@ -75,6 +75,13 @@ export {
   useLearningLog,
   useAutonomousModels,
   useDataStatus,
+  usePipelineStatus,
+} from "./useSystem";
+
+export type {
+  PipelineTaskRecord,
+  PipelineSummary,
+  PipelineStatusResponse,
 } from "./useSystem";
 
 export {
@@ -85,6 +92,8 @@ export {
   useRunPortfolioBacktest,
   useRunStressBacktest,
   useRunMLBacktest,
+  useRunBatchBacktest,
+  useWalkForward,
 } from "./useBacktest";
 
 export {
