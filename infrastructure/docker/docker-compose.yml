@@ -572,41 +572,38 @@ services:
           cpus: "2.0"
           memory: 2G
 
-  # Pod 9: Frontend — ARCHIVED (2026-03-23)
-  # Visor frontend archived to services/frontend.archived/
-  # New UI being built externally — will be integrated as services/frontend/
-  # To restore: git mv services/frontend.archived services/frontend
-  #             then uncomment the visor service block below.
-  #
-  # visor:
-  #   build:
-  #     context: ../../services/frontend
-  #     dockerfile: Dockerfile
-  #   image: chetak/visor:dev
-  #   container_name: chetak-visor
-  #   restart: unless-stopped
-  #   ports:
-  #     - "3000:80"
-  #   environment:
-  #     VITE_API_URL: http://localhost:8000
-  #     VITE_WS_URL: ws://localhost:8000/ws
-  #     DISABLE_AUTH: "true"
-  #   depends_on:
-  #     forge:
-  #       condition: service_healthy
-  #   healthcheck:
-  #     test: [ "CMD-SHELL", "wget --no-verbose --tries=1 --spider http://127.0.0.1:80/ || exit 1" ]
-  #     interval: 10s
-  #     timeout: 5s
-  #     retries: 3
-  #   networks:
-  #     - chetak-app
-  #     - chetak-edge
-  #   deploy:
-  #     resources:
-  #       limits:
-  #         cpus: "0.5"
-  #         memory: 512M
+  # Pod 9: Frontend — "visor" (React + Nginx)
+  visor:
+    build:
+      context: ../../services/frontend
+      dockerfile: Dockerfile
+    image: chetak/visor:dev
+    container_name: chetak-visor
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      # Runtime env vars — injected into config.js by docker-entrypoint.sh
+      API_BASE_URL: ""
+      WS_BASE_URL: ""
+      ENVIRONMENT: "production"
+      AI_CHAT_ENABLED: "true"
+      DISABLE_AUTH: "${DISABLE_AUTH:-true}"
+    depends_on:
+      forge:
+        condition: service_healthy
+    healthcheck:
+      test: [ "CMD-SHELL", "wget --no-verbose --tries=1 --spider http://127.0.0.1:3000/health || exit 1" ]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+    networks:
+      - chetak-app
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 512M
 
   # ============================================================
   # TIER 4: OBSERVABILITY (Pod 10)

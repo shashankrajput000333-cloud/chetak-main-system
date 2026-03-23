@@ -7,16 +7,30 @@
 ```bash
 cd services/frontend
 npm run dev          # Start dev server on :3000
-npm test             # Run vitest (69+ tests)
+npm test             # Run vitest (801 tests, 86 files)
 npm run build        # Production build
 npx tsc --noEmit     # Type check only
+```
+
+## Docker
+
+```bash
+# Build visor image
+docker compose -f infrastructure/docker/docker-compose.yml build visor
+
+# Run (requires forge healthy)
+docker compose -f infrastructure/docker/docker-compose.yml up -d visor
+
+# Image: chetak/visor:dev — nginx:alpine serving Vite build
+# Runtime config injected via docker-entrypoint.sh -> config.js
+# Env vars: API_BASE_URL, WS_BASE_URL, ENVIRONMENT, AI_CHAT_ENABLED, DISABLE_AUTH
 ```
 
 ## Architecture
 
 ### Core Philosophy: "Observe, Don't Operate"
 
-This is an **autonomous supervision terminal**. The system trades autonomously via 28 strategies, 7 ML models, HMM regime detection, and a 10-guard OMS risk pipeline. The UI exists to:
+This is an **autonomous supervision terminal**. The system trades autonomously via 23 strategies, 7 ML models, HMM regime detection, and a 10-guard OMS risk pipeline. The UI exists to:
 
 1. **Monitor** — Watch the autonomous system operate (80% of screen)
 2. **Understand** — See WHY every decision was made
@@ -36,6 +50,9 @@ This is an **autonomous supervision terminal**. The system trades autonomously v
 | Client State | Zustand | 5.x |
 | Charts - Analytics | Recharts | 2.x |
 | Charts - Financial | TradingView Lightweight Charts | 5.x |
+| Charts - 3D/Plotly | react-plotly.js + plotly.js-dist-min | 3.x |
+| Tables | TanStack Table | 8.x |
+| Flow Diagrams | @xyflow/react | 12.x |
 | Icons | Lucide React | 0.575+ |
 | Animations | motion | 12.x |
 | Routing | react-router-dom | 7.x |
@@ -46,42 +63,82 @@ This is an **autonomous supervision terminal**. The system trades autonomously v
 
 | Pattern | Description |
 |---------|-------------|
-| `src/pages/*.tsx` | 13 page components (lazy-loaded) |
+| `src/pages/*.tsx` | 14 page components (lazy-loaded) |
 | `src/components/layout/*.tsx` | AppShell, Sidebar, TopBar, StatusBar, ChatPanel |
-| `src/components/controls/*.tsx` | KillSwitch, HaltAll (emergency buttons) |
-| `src/components/ui/*.tsx` | shadcn/ui primitives (17 components) |
-| `src/components/feedback/*.tsx` | ErrorBoundary, LoadingSkeleton |
-| `src/hooks/use*.ts` | Custom React hooks |
-| `src/stores/*.store.ts` | Zustand stores (auth, connection, ui) |
+| `src/components/feedback/*.tsx` | ErrorBoundary, PageErrorFallback, LoadingSkeleton |
+| `src/components/ui/*.tsx` | shadcn/ui primitives (16 components) |
+| `src/components/trading/*.tsx` | PriceFlash |
+| `src/components/charts/*.tsx` | ChartWrapper, EquityCurve, CandlestickChart, GaugeChart, HeatmapChart, SparklineChart, RegimeShadedChart |
+| `src/components/widgets/dashboard/*.tsx` | 8 dashboard widgets (KPI, equity, positions, orders, strategy health, regime, decisions, system) |
+| `src/components/widgets/risk/*.tsx` | 9 risk widgets (VaR, correlation, treemap, daily loss, OTR, margin, sunburst, kill switch, adaptive) |
+| `src/components/widgets/analytics/*.tsx` | 9 analytics widgets (returns, drawdown, Q-Q, violin, yearly, waterfall, attribution, Sankey, calendar) |
+| `src/components/widgets/ml/*.tsx` | 8 ML widgets (comparison, drift, anomaly, importance, surface, HMM, lifecycle, training DAG) |
+| `src/components/widgets/strategies/*.tsx` | 10 strategy widgets (card, radar, funnel, parallel coords, candlestick, regime equity, heatmap, Sharpe, drawdown, scatter, audit) |
+| `src/components/widgets/builder/*.tsx` | 4 builder widgets (NL input, visual builder, preview, backtest progress) |
+| `src/hooks/use*.ts` | Custom hooks: useWebSocket, useDensity, useChatStream |
+| `src/hooks/queries/*.ts` | 14 TanStack Query hooks (dashboard, strategies, trading, risk, system, backtest, journal, brokers, intelligence, instruments, analytics, ML, reports) |
+| `src/stores/*.store.ts` | 4 Zustand stores (auth, connection, ui, chat) |
 | `src/api/client.ts` | Axios instance with JWT + CSRF interceptors |
-| `src/api/endpoints/*.ts` | Per-domain API endpoint modules |
-| `src/lib/formatters.ts` | formatINR, formatISTTime, formatCompact, etc. |
+| `src/api/ws.ts` | WebSocket client with reconnection |
+| `src/widgets/widget-registry.ts` | 38 registered widgets with lazy imports |
+| `src/widgets/presets.ts` | 6 workspace presets (trading, analytics, risk, ml, operations, custom) |
+| `src/widgets/useLayoutPersist.ts` | Layout persistence via localStorage |
+| `src/widgets/WidgetGrid.tsx` | react-grid-layout v2 grid with ErrorBoundary per widget |
+| `src/lib/formatters.ts` | formatINR, formatISTTime, formatCompact, formatPnL, etc. |
 | `src/lib/constants.ts` | NAV_ITEMS, market session helpers, REGIME_CONFIG |
 | `src/lib/utils.ts` | cn() class merger |
 | `src/config.ts` | Runtime config from window.__ENV__ |
 | `src/design-tokens/*.css` | colors, typography, density, animations |
-| `src/router.tsx` | React Router with lazy imports |
+| `src/router.tsx` | React Router with lazy imports + per-page ErrorBoundary |
 | `src/test/setup.ts` | Vitest setup (mocks for matchMedia, ResizeObserver) |
 | `src/test/test-utils.tsx` | renderWithProviders (QueryClient + MemoryRouter) |
 
-### 13 Screens (Pages)
+### 14 Screens (Pages)
 
-| Screen | Path | Purpose |
-|--------|------|---------|
-| Dashboard | `/` | KPI cards, equity curve, positions, orders, strategy health |
-| Strategies | `/strategies` | 28 strategy cards grid |
-| Strategy Detail | `/strategies/:id` | Individual strategy deep-dive |
-| Pipeline | `/pipeline` | React Flow DAG, task status |
-| Risk | `/risk` | VaR, correlation, OTR, kill switch panel |
-| Analytics | `/analytics` | Tearsheet, Q-Q plot, monthly heatmap |
-| ML Pipeline | `/ml` | Model comparison, drift, anomaly |
-| Simulation Lab | `/simulation` | Backtest, Monte Carlo, stress test |
-| Back Office | `/backoffice` | Trade journal, reconciliation |
-| Brokers | `/brokers` | Broker connections, token status |
-| Strategy Builder | `/builder` | NL + visual strategy creation |
-| AI Chat | `/chat` | Full-screen AI conversation |
-| Settings | `/settings` | Platform configuration |
-| Activity | `/activity` | Real-time event feed |
+| Screen | Path | Widgets | Chart Library | Status |
+|--------|------|---------|---------------|--------|
+| Dashboard | `/` | 8 (KPI, equity, positions, orders, strategy health, regime, decisions, system) | Recharts, LW Charts | Full |
+| Strategies | `/strategies` | 3 views (grid, table, performance) + radar, funnel, parallel coords | Recharts, D3 | Full |
+| Strategy Detail | `/strategies/:id` | Candlestick, regime equity, heatmap, Sharpe, drawdown, scatter, audit | LW Charts, Recharts, D3 | Full |
+| Risk | `/risk` | 9 (VaR gauge, correlation, treemap, daily loss, OTR, margin, sunburst, kill switch, adaptive) | Recharts, D3 | Full |
+| Analytics | `/analytics` | 9 (returns, drawdown, Q-Q, violin, yearly, waterfall, attribution, Sankey, calendar) | Recharts, D3 | Full |
+| ML Pipeline | `/ml` | 8 (comparison, drift, anomaly, importance, 3D surface, HMM, lifecycle, DAG) | Recharts, Plotly, D3 | Full |
+| Strategy Builder | `/builder` | 4 (NL input, visual builder, preview, backtest) | @xyflow/react | Full |
+| Back Office | `/backoffice` | Trade journal, P&L report, tax summary, charges | Recharts | Full |
+| Brokers | `/brokers` | Broker cards, token status | -- | Full |
+| Settings | `/settings` | System health, risk config, UI preferences | -- | Full |
+| Pipeline | `/pipeline` | 5 (DAG, task feed, detail panel, health, history slider) | @xyflow/react | Full |
+| Simulation Lab | `/simulation` | 12 (backtest config, equity MC, multi-TF matrix, regime, scatter, waterfall, walk-forward, universe, top performers, DSR, drawdown, calendar) | Recharts, D3 | Full |
+| AI Chat | `/chat` | -- | -- | Stub (Chat Panel in sidebar is functional) |
+| Activity | `/activity` | -- | -- | Stub |
+
+### Error Handling Architecture
+
+Three layers of error boundaries protect the UI:
+
+1. **AppShell-level** (`AppShell.tsx`): Catches any unhandled error in the Outlet. Safety net.
+2. **Per-page** (`router.tsx`): Each route wraps its page in `ErrorBoundary + PageErrorFallback`. One page crash does not affect others.
+3. **Per-widget** (`WidgetGrid.tsx`): Each widget in the grid layout has its own ErrorBoundary. One widget crash shows inline error, rest continue.
+
+## Test Count Baseline (2026-03-24)
+
+| Category | Files | Tests |
+|----------|-------|-------|
+| Page tests | 14 | ~140 |
+| Widget tests (dashboard) | 8 | ~50 |
+| Widget tests (risk) | 8 | ~43 |
+| Widget tests (analytics) | 10 | ~38 |
+| Widget tests (ML) | 1 | ~8 |
+| Widget tests (strategies) | 2 | ~14 |
+| Widget tests (builder) | 7 | ~46 |
+| Component tests (feedback, layout, chat, trading) | 7 | ~54 |
+| Hook tests | 4 | ~26 |
+| Store tests | 1 | ~10 |
+| Lib tests (formatters, constants) | 2 | ~32 |
+| API/WebSocket tests | 1 | ~13 |
+| Widget infrastructure tests | 3 | ~29 |
+| Query hook tests | 1 | ~8 |
+| **Total** | **86** | **801** |
 
 ## Design System
 
@@ -167,9 +224,10 @@ const status = useConnectionStore((s) => s.status);
 
 ### Testing
 
-- Every component test wraps in `MemoryRouter` + `QueryClientProvider`
+- Every component test wraps in `MemoryRouter` + `QueryClientProvider` via `renderWithProviders`
 - Components using `Tooltip` must be wrapped in `TooltipProvider`
 - Mock API calls with `vi.mock("@/api/client", ...)`
+- Mock react-grid-layout with `vi.mock("react-grid-layout", ...)` in WidgetGrid-dependent tests
 - Use `data-testid` for test selectors
 - Test file location: alongside component in `__tests__/` directory
 
@@ -179,8 +237,19 @@ const status = useConnectionStore((s) => s.status);
 2. **Tailwind CSS 4** uses `@import "tailwindcss"` not `@tailwind base/components/utilities`
 3. **motion** imported from `motion/react`, NOT `framer-motion`
 4. **react-router-dom v7** uses `createBrowserRouter` + `RouterProvider`
-5. **Tooltip** requires `TooltipProvider` ancestor (including in tests)
-6. **window.__ENV__** provides runtime config — set in `public/config.js` (dev) or injected by Docker entrypoint (prod)
-7. **Dark theme only** — no light mode toggle. All colors via CSS variables.
-8. **Read-only dashboard** — NO buy/sell buttons, NO toggle switches for trading. All mutations via AI Chat.
-9. **Emergency controls** (Kill Switch, Halt All) are the ONLY mutation buttons visible in the UI.
+5. **react-grid-layout v2**: uses `ResponsiveGridLayout` + `useContainerWidth()`, NOT `WidthProvider(Responsive)` (v1 pattern)
+6. **Tooltip** requires `TooltipProvider` ancestor (including in tests)
+7. **window.__ENV__** provides runtime config — set in `public/config.js` (dev) or injected by Docker entrypoint (prod)
+8. **Dark theme only** — no light mode toggle. All colors via CSS variables.
+9. **Read-only dashboard** — NO buy/sell buttons, NO toggle switches for trading. All mutations via AI Chat.
+10. **Emergency controls** (Kill Switch, Halt All) are the ONLY mutation buttons visible in the UI.
+11. **Widget wiring is TWO steps**: (1) Register in `widget-registry.ts` with lazy import AND (2) add widget ID to a preset in `presets.ts`. Missing step 2 = registered but invisible.
+12. **Plotly chunk is large** (~4.8MB minified). It is lazy-loaded only on the ML Pipeline page. Do not import Plotly in non-ML pages.
+13. **nginx.conf hostnames baked in**: `proxy_pass http://forge:8000` — must rebuild visor image after hostname changes.
+
+## Known Limitations
+
+- Pipeline, SimulationLab, Chat (full-screen), Activity pages are stubs with placeholder content
+- Chat Panel sidebar is functional but full-screen `/chat` page is a stub
+- `operations` workspace preset uses WidgetPlaceholder components (4 widgets not yet implemented)
+- Plotly 3D surface widget (ParameterSurface) produces a large JS chunk
