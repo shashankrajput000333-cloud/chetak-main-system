@@ -13,7 +13,7 @@ from __future__ import annotations
 import logging
 from datetime import datetime, timedelta
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict
 
 from chetak_config_common.clock import IST
@@ -21,23 +21,13 @@ from chetak_config_common.clock import IST
 from ....core.auth import require_roles
 from ....core.rate_limit import rate_limiter
 from ....services.base import MarketDataService
-from ...deps import get_market_data_service
+from ...deps import get_db_pool, get_market_data_service
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
 
 candle_limiter = rate_limiter.dependency("market_data_candles", max_requests=60, window_seconds=60)
 download_limiter = rate_limiter.dependency("market_data_download", max_requests=5, window_seconds=60)
-
-
-def _get_pool(request: Request):
-    """Resolve the asyncpg pool via the application-level Database singleton."""
-    from .... import main as main_module
-
-    db = getattr(main_module, "db", None)
-    if db is None or db._pool is None:
-        raise HTTPException(status_code=503, detail="Database not available")
-    return db.pool
 
 
 # ---------------------------------------------------------------------------
@@ -120,15 +110,13 @@ class PipelineStatus(BaseModel):
 
 @router.get("/candles", response_model=CandleResponse, dependencies=[Depends(require_roles("user", "admin")), Depends(candle_limiter)])
 async def get_candles(
-    request: Request,
     symbol: str = Query(..., description="Instrument symbol, e.g. NSE:RELIANCE-EQ"),
     start: str | None = Query(None, description="Start timestamp ISO-8601 (default: -24h)"),
     end: str | None = Query(None, description="End timestamp ISO-8601 (default: now)"),
     timeframe: str = Query("1m", description="1m | 5m | 15m | 1h | 1d"),
+    pool=Depends(get_db_pool),
 ):
     """Return pre-aggregated OHLCV candles from ohlcv_1m."""
-    pool = _get_pool(request)
-
     end_dt = datetime.fromisoformat(end) if end else datetime.now(IST)
     start_dt = datetime.fromisoformat(start) if start else end_dt - timedelta(hours=24)
 
@@ -162,7 +150,7 @@ async def get_candles(
 async def trigger_download(req: DownloadRequest):
     """Enqueue a historical data download via Celery."""
     try:
-        from celery import Celery  # noqa: local import -- worker may not be co-located
+        from celery import Celery  # noqa: E402 -- local import, worker may not be co-located
 
         worker_app = Celery("chetak-worker", broker="redis://pulse:6379/0")
         result = worker_app.send_task(
@@ -178,13 +166,11 @@ async def trigger_download(req: DownloadRequest):
 
 @router.get("/gaps", response_model=GapResponse, dependencies=[Depends(require_roles("user", "admin")), Depends(candle_limiter)])
 async def detect_gaps(
-    request: Request,
     symbol: str = Query(..., description="Instrument symbol"),
     days: int = Query(7, ge=1, le=90, description="Number of days to scan"),
+    pool=Depends(get_db_pool),
 ):
     """Detect missing candle intervals for a symbol."""
-    pool = _get_pool(request)
-
     end_dt = datetime.now(IST)
     start_dt = end_dt - timedelta(days=days)
 
@@ -218,10 +204,8 @@ async def detect_gaps(
 
 
 @router.get("/status", response_model=PipelineStatus, dependencies=[Depends(require_roles("user", "admin"))])
-async def pipeline_status(request: Request):
+async def pipeline_status(pool=Depends(get_db_pool)):
     """Return latest timestamps and row counts for market data tables."""
-    pool = _get_pool(request)
-
     async with pool.acquire() as conn:
         ohlcv_row = await conn.fetchrow(
             "SELECT MAX(ts)::text AS latest, COUNT(*)::int AS cnt FROM market_data.ohlcv_1m"
@@ -239,10 +223,8 @@ async def pipeline_status(request: Request):
 
 
 @router.get("/fundamentals/{symbol}", response_model=FundamentalResponse, dependencies=[Depends(require_roles("user", "admin"))])
-async def get_fundamentals(request: Request, symbol: str):
+async def get_fundamentals(symbol: str, pool=Depends(get_db_pool)):
     """Return fundamental data for a symbol (PE, market cap, sector, etc.)."""
-    pool = _get_pool(request)
-
     async with pool.acquire() as conn:
         row = await conn.fetchrow(
             "SELECT * FROM fundamental_data WHERE symbol = $1", symbol,
