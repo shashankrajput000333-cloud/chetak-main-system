@@ -63,6 +63,21 @@
 - DB: `autonomous_transitions` audit table with 3 indexes
 - Tests: ~200 new tests (config-common 117, engine 60+, backend 24)
 
+### Architectural Consistency Overhaul (2026-03-24)
+
+Backend DI migration and feature gap remediation. 18 tasks across 4 phases.
+
+- [x] Enterprise 9-layer architecture + 28/28 DI migration (2026-03-24)
+- [x] Manual orders through OMS guard chain (CRITICAL fix)
+- [x] /risk/metrics aggregate endpoint
+- [x] orders:state WS relay
+- [x] Advanced orders WS broadcast
+- [x] Startup validation (fail-hard DB/Redis)
+- [x] 6 new DI providers in deps.py
+- [x] RedisReader.smembers() protocol extension
+- [x] TradingService OMS methods (submit_manual_order, close_position, run_reconciliation)
+- [x] 6 contract tests enforcing DI compliance
+
 ### Kafka Topics
 
 See [CLAUDE.md Kafka Topics Reference](../../CLAUDE.md) for the full 11-topic table. Key topics:

@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Architectural Consistency Overhaul (2026-03-24)
+- **CRITICAL FIX**: Manual orders now route through full OMS 11-step guard chain (kill switch, algo_id, risk, margin, broker)
+- **DI Migration**: Zero `request.app.state` in endpoint files — all 28+ endpoints use `Depends()` injection
+- **New Endpoint**: `GET /risk/metrics` — aggregate risk dashboard (regime, OTR, daily P&L, kill switch)
+- **New WS Relay**: `orders:state` broadcasts order lifecycle to frontend WebSocket
+- **New WS Broadcast**: Advanced orders (bracket/cover/GTT/iceberg/TWAP) now emit to WebSocket on placement
+- **Infrastructure**: Startup validation (fail-hard DB/Redis), config centralization, silent degradation logging
+- **DI Providers**: 6 new providers in deps.py (oms_gateway, redis_reader/writer, broker_tokens, arena_client, advanced_order_engine)
+- **Protocol Extension**: `RedisReader.smembers()` for set operations
+- **TradingService**: 3 new methods (submit_manual_order, close_position, run_reconciliation)
+- **Contract Tests**: 6 new tests enforcing DI compliance
+
 ### Autonomous Lifecycle Management (2026-03-23)
 
 #### Added

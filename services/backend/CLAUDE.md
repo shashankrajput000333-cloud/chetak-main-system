@@ -24,6 +24,12 @@ ruff check src/ tests/
 9. GUARD PIPELINE — oms/guards/ — 10-guard chain (institutional-grade)
 ```
 
+### DI Migration Status: COMPLETE (2026-03-24)
+- **28/28 endpoint modules** use `Depends()` for service/component injection
+- **Zero `request.app.state`** in endpoint files (auth.py CSRF/session deferred)
+- **6 new DI providers** in `deps.py`: `get_oms_gateway`, `get_redis_reader`, `get_redis_writer`, `get_broker_token_store`, `get_arena_client`, `get_advanced_order_engine`
+- **Contract test enforced**: `tests/contract/test_endpoint_di_contracts.py` (6 tests)
+
 ### Service Layer Pattern
 - **ABCs** in `services/base.py` — zero infra imports (QCLAW Q-Logic)
 - **Implementations** in `services/impl/*.py` — accept repos + RedisReader/RedisWriter protocols
