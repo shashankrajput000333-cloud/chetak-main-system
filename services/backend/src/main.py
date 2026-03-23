@@ -912,6 +912,52 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
             _relay_decisions_to_ws(), name="decisions-relay",
         )
 
+    # 10c. Orders state → WebSocket: relay order lifecycle changes to frontend
+    orders_state_relay_task: asyncio.Task[None] | None = None
+    if redis is not None and oms_redis is not None:
+        async def _relay_orders_state_to_ws() -> None:
+            """Subscribe to orders:state (Redis DB 5) and broadcast to WS 'orders' channel."""
+            assert oms_redis is not None
+            pubsub = oms_redis.pubsub()
+            await pubsub.subscribe(K.OMS.ORDERS_STATE_CHANNEL)
+            logger.info("Orders-state relay: subscribed to orders:state for WS broadcast")
+            try:
+                while True:
+                    msg = await pubsub.get_message(
+                        ignore_subscribe_messages=True, timeout=1.0,
+                    )
+                    if msg is None:
+                        await asyncio.sleep(0.05)
+                        continue
+                    data_raw = msg.get("data")
+                    if not isinstance(data_raw, (str, bytes)):
+                        continue
+                    try:
+                        data = json.loads(data_raw)
+                    except (json.JSONDecodeError, TypeError):
+                        logger.debug("Malformed orders:state payload — skipped")
+                        continue
+                    event = {
+                        "type": "order_state_change",
+                        "order_id": data.get("order_id", ""),
+                        "status": data.get("status", ""),
+                        "prev_status": data.get("prev_status", ""),
+                        "symbol": data.get("symbol", ""),
+                        "strategy_id": data.get("strategy_id", ""),
+                        "ts_ms": data.get("timestamp_ms", 0),
+                    }
+                    await in_app_notifier.broadcast_channel("orders", event)
+            except asyncio.CancelledError:
+                logger.debug("Orders-state relay cancelled")
+            finally:
+                await pubsub.unsubscribe(K.OMS.ORDERS_STATE_CHANNEL)
+                await pubsub.aclose()
+                logger.info("Orders-state relay stopped")
+
+        orders_state_relay_task = asyncio.create_task(
+            _relay_orders_state_to_ws(), name="orders-state-relay",
+        )
+
     # 11. Arena HTTP client for paper trading proxy (forge → arena:8003)
     arena_client = httpx.AsyncClient(
         base_url=config.arena_url,
@@ -995,6 +1041,10 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         decisions_relay_task.cancel()
         with suppress(asyncio.CancelledError):
             await decisions_relay_task
+    if orders_state_relay_task is not None:
+        orders_state_relay_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await orders_state_relay_task
 
     # 5. Disconnect all WebSocket clients
     await in_app_notifier.disconnect_all()
