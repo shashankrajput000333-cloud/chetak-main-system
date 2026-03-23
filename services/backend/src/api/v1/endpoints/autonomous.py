@@ -11,10 +11,12 @@ import json
 import logging
 from datetime import UTC, datetime
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 
 from ....core.auth import require_roles
+from ....services.base import RedisReader, RedisWriter
+from ...deps import get_db_pool_optional, get_redis_reader, get_redis_writer
 from ..schemas.autonomous import (
     BattlePlanResponse,
     DataStatusResponse,
@@ -38,45 +40,20 @@ class RealMoneyToggleRequest(BaseModel):
     enabled: bool = False
 
 
-# ── Helpers ─────────────────────────────────────────────────────────
-
-
-async def _get_redis(request: Request, db: int):
-    """Get Redis connection for specified DB via app-level RedisManager."""
-    manager = getattr(request.app.state, "redis_manager", None)
-    if manager is None:
-        return None
-    try:
-        return await manager.get(db)
-    except Exception:
-        logger.warning("Redis DB %d unavailable", db, exc_info=True)
-        return None
-
-
-def _get_pool(request: Request):
-    """Resolve the asyncpg pool via the application-level Database singleton."""
-    from .... import main as main_module
-
-    db_inst = getattr(main_module, "db", None)
-    if db_inst is None:
-        return None
-    pool = getattr(db_inst, "_pool", None)
-    return pool
-
-
 # ── Endpoints ───────────────────────────────────────────────────────
 
 
 @router.get("/training-status", response_model=TrainingStatusResponse)
-async def training_status(request: Request) -> dict:
+async def training_status(
+    redis_reader: RedisReader | None = Depends(get_redis_reader),
+    pool=Depends(get_db_pool_optional),
+) -> dict:
     """Current status of the autonomous training pipeline stages."""
-    redis3 = await _get_redis(request, 3)
-
     # -- Downloads section (Redis DB 3 hash) --
     downloads = {"status": "idle", "last_run": None, "symbols_count": 0}
-    if redis3 is not None:
+    if redis_reader is not None:
         try:
-            dl_data = await redis3.hgetall("autonomous:download:status")
+            dl_data = await redis_reader.hgetall(3, "autonomous:download:status")
             if dl_data:
                 downloads = {
                     "status": dl_data.get("status", "idle"),
@@ -88,9 +65,9 @@ async def training_status(request: Request) -> dict:
 
     # -- Training section (Redis DB 3 hash) --
     training = {"status": "idle", "last_run": None, "models_trained": 0}
-    if redis3 is not None:
+    if redis_reader is not None:
         try:
-            tr_data = await redis3.hgetall("autonomous:training:status")
+            tr_data = await redis_reader.hgetall(3, "autonomous:training:status")
             if tr_data:
                 training = {
                     "status": tr_data.get("status", "idle"),
@@ -102,9 +79,9 @@ async def training_status(request: Request) -> dict:
 
     # -- Walk-forward section (Redis DB 3 hash) --
     walk_forward = {"status": "idle", "last_run": None, "folds_complete": 0}
-    if redis3 is not None:
+    if redis_reader is not None:
         try:
-            wf_data = await redis3.hgetall("autonomous:walkforward:results")
+            wf_data = await redis_reader.hgetall(3, "autonomous:walkforward:results")
             if wf_data:
                 walk_forward = {
                     "status": "complete" if wf_data else "idle",
@@ -118,7 +95,6 @@ async def training_status(request: Request) -> dict:
 
     # -- Features section (DB model count) --
     features = {"status": "idle", "last_run": None, "feature_count": 42}
-    pool = _get_pool(request)
     if pool is not None:
         try:
             row = await pool.fetchrow(
@@ -143,14 +119,15 @@ async def training_status(request: Request) -> dict:
 
 
 @router.get("/battle-plan", response_model=BattlePlanResponse)
-async def battle_plan(request: Request) -> dict:
+async def battle_plan(
+    redis_reader: RedisReader | None = Depends(get_redis_reader),
+) -> dict:
     """Today's battle plan — regime, allocations, meta-labeler, sizing."""
     # -- Regime from Redis DB 4 --
     regime = {"current": "unknown", "confidence": 0.0, "updated_at": None}
-    redis4 = await _get_redis(request, 4)
-    if redis4 is not None:
+    if redis_reader is not None:
         try:
-            raw = await redis4.get("ml:hmm:regime:state")
+            raw = await redis_reader.get(4, "ml:hmm:regime:state")
             if raw:
                 state = json.loads(raw)
                 regime = {
@@ -163,11 +140,10 @@ async def battle_plan(request: Request) -> dict:
 
     # -- Allocations from Redis DB 3 (autopilot snapshot) --
     allocations: list[dict] = []
-    redis3 = await _get_redis(request, 3)
-    if redis3 is not None:
+    if redis_reader is not None:
         try:
             date_str = datetime.now(UTC).strftime("%Y-%m-%d")
-            raw = await redis3.get(f"autopilot:snapshot:{date_str}")
+            raw = await redis_reader.get(3, f"autopilot:snapshot:{date_str}")
             if raw:
                 entries = json.loads(raw)
                 for e in entries:
@@ -197,13 +173,15 @@ async def battle_plan(request: Request) -> dict:
 
 
 @router.get("/report-card", response_model=ReportCardResponse)
-async def report_card(request: Request) -> dict:
+async def report_card(
+    redis_reader: RedisReader | None = Depends(get_redis_reader),
+    pool=Depends(get_db_pool_optional),
+) -> dict:
     """Performance report card — PnL, accuracy, strategy performance, regime heatmap."""
     accuracy_timeline: list[dict] = []
     strategy_performance: list[dict] = []
 
     # -- Accuracy timeline from DB (last 30 days) --
-    pool = _get_pool(request)
     if pool is not None:
         try:
             rows = await pool.fetch(
@@ -225,31 +203,26 @@ async def report_card(request: Request) -> dict:
             logger.warning("Failed to read learning_log from DB", exc_info=True)
 
     # -- Strategy performance from Redis DB 2 (perf:* keys) --
-    redis2 = await _get_redis(request, 2)
-    if redis2 is not None:
+    if redis_reader is not None:
         try:
-            cursor = b"0"
-            while True:
-                cursor, keys = await redis2.scan(cursor, match="perf:*:daily_returns", count=100)
-                for key in keys:
-                    # key format: perf:<strategy_id>:daily_returns
-                    parts = key.split(":")
-                    if len(parts) >= 3:
-                        strategy_id = parts[1]
-                        raw = await redis2.get(key)
-                        if raw:
-                            try:
-                                returns = json.loads(raw)
-                                total_pnl = sum(returns) if isinstance(returns, list) else 0.0
-                                strategy_performance.append({
-                                    "strategy_id": strategy_id,
-                                    "total_pnl": round(total_pnl, 2),
-                                    "days_traded": len(returns) if isinstance(returns, list) else 0,
-                                })
-                            except (json.JSONDecodeError, TypeError):
-                                pass
-                if cursor == b"0" or cursor == 0:
-                    break
+            keys = await redis_reader.scan_keys(2, "perf:*:daily_returns")
+            for key in keys:
+                # key format: perf:<strategy_id>:daily_returns
+                parts = key.split(":")
+                if len(parts) >= 3:
+                    strategy_id = parts[1]
+                    raw = await redis_reader.get(2, key)
+                    if raw:
+                        try:
+                            returns = json.loads(raw)
+                            total_pnl = sum(returns) if isinstance(returns, list) else 0.0
+                            strategy_performance.append({
+                                "strategy_id": strategy_id,
+                                "total_pnl": round(total_pnl, 2),
+                                "days_traded": len(returns) if isinstance(returns, list) else 0,
+                            })
+                        except (json.JSONDecodeError, TypeError):
+                            pass
         except Exception:
             logger.warning("Failed to read perf keys from Redis", exc_info=True)
 
@@ -262,13 +235,14 @@ async def report_card(request: Request) -> dict:
 
 
 @router.get("/learning-log", response_model=LearningLogResponse)
-async def learning_log(request: Request) -> dict:
+async def learning_log(
+    pool=Depends(get_db_pool_optional),
+) -> dict:
     """Learning log — entries, insights, model history, corrections."""
     entries: list[dict] = []
     insights: list[dict] = []
     model_history: list[dict] = []
 
-    pool = _get_pool(request)
     if pool is not None:
         # -- Learning log entries (last 30) --
         try:
@@ -345,12 +319,14 @@ async def learning_log(request: Request) -> dict:
 
 
 @router.get("/models", response_model=ModelListResponse)
-async def models_list(request: Request) -> dict:
+async def models_list(
+    redis_reader: RedisReader | None = Depends(get_redis_reader),
+    pool=Depends(get_db_pool_optional),
+) -> dict:
     """List all trained models."""
     models: list[dict] = []
 
     # -- DB models (authoritative) --
-    pool = _get_pool(request)
     if pool is not None:
         try:
             rows = await pool.fetch(
@@ -387,13 +363,12 @@ async def models_list(request: Request) -> dict:
             logger.warning("Failed to read models from DB", exc_info=True)
 
     # -- Enrich with live status from Redis DB 4 --
-    redis4 = await _get_redis(request, 4)
-    if redis4 is not None:
+    if redis_reader is not None:
         try:
             live_meta: dict[str, dict] = {}
-            keys = await redis4.keys("ml:model:*:meta")
+            keys = await redis_reader.scan_keys(4, "ml:model:*:meta")
             for key in keys:
-                raw = await redis4.get(key)
+                raw = await redis_reader.get(4, key)
                 if raw:
                     data = json.loads(raw)
                     symbol = data.get("symbol", "")
@@ -412,14 +387,16 @@ async def models_list(request: Request) -> dict:
 
 
 @router.get("/data-status", response_model=DataStatusResponse)
-async def data_status(request: Request) -> dict:
+async def data_status(
+    redis_reader: RedisReader | None = Depends(get_redis_reader),
+    pool=Depends(get_db_pool_optional),
+) -> dict:
     """Data pipeline health: completeness, latest dates, download progress."""
     # Download progress from Redis DB 3
     download_progress: dict = {}
-    redis3 = await _get_redis(request, 3)
-    if redis3 is not None:
+    if redis_reader is not None:
         try:
-            dl_data = await redis3.hgetall("autonomous:download:status")
+            dl_data = await redis_reader.hgetall(3, "autonomous:download:status")
             if dl_data:
                 download_progress = {
                     "status": dl_data.get("status", "idle"),
@@ -439,7 +416,6 @@ async def data_status(request: Request) -> dict:
     # DB completeness from pool
     daily_stats: dict = {}
     intraday_stats: dict = {}
-    pool = _get_pool(request)
     if pool is not None:
         try:
             daily = await pool.fetchrow(
@@ -482,26 +458,29 @@ async def data_status(request: Request) -> dict:
 
 
 @router.post("/real-money/toggle", response_model=RealMoneyToggleResponse)
-async def real_money_toggle(body: RealMoneyToggleRequest, request: Request) -> dict:
+async def real_money_toggle(
+    body: RealMoneyToggleRequest,
+    redis_reader: RedisReader | None = Depends(get_redis_reader),
+    redis_writer: RedisWriter | None = Depends(get_redis_writer),
+) -> dict:
     """Toggle real money mode on/off."""
-    redis3 = await _get_redis(request, 3)
     config: dict = {}
-    if redis3 is not None:
+    if redis_reader is not None and redis_writer is not None:
         try:
             # Read existing config (STRING/JSON), merge new fields, write back
-            raw = await redis3.get("autopilot:config")
+            raw = await redis_reader.get(3, "autopilot:config")
             config = json.loads(raw) if raw else {}
             config["real_money_enabled"] = body.enabled
             config["real_money_toggled_at"] = datetime.now(UTC).isoformat()
-            await redis3.set("autopilot:config", json.dumps(config))
+            await redis_writer.set(3, "autopilot:config", json.dumps(config))
         except Exception:
             logger.warning("Failed to write autopilot config to Redis", exc_info=True)
             config = {}
 
     # Read back current config
-    if redis3 is not None and not config:
+    if redis_reader is not None and not config:
         try:
-            raw = await redis3.get("autopilot:config")
+            raw = await redis_reader.get(3, "autopilot:config")
             config = json.loads(raw) if raw else {}
         except Exception:
             logger.warning("Failed to read back autopilot config", exc_info=True)
@@ -519,7 +498,6 @@ async def real_money_toggle(body: RealMoneyToggleRequest, request: Request) -> d
 
 @router.post("/seed/ml", response_model=SeedResponse)
 async def trigger_ml_seed(
-    request: Request,
     _: dict = Depends(require_roles("admin")),
 ) -> dict:
     """Trigger ML readiness: backfill data + train models.
@@ -540,7 +518,6 @@ async def trigger_ml_seed(
 
 @router.post("/seed/platform", response_model=SeedResponse)
 async def trigger_platform_seed(
-    request: Request,
     _: dict = Depends(require_roles("admin")),
 ) -> dict:
     """Full platform readiness check + training.
@@ -559,13 +536,14 @@ async def trigger_platform_seed(
 
 
 @router.get("/readiness-status", response_model=ReadinessStatusResponse)
-async def readiness_status(request: Request) -> dict:
+async def readiness_status(
+    redis_reader: RedisReader | None = Depends(get_redis_reader),
+) -> dict:
     """Read the latest platform readiness status from Redis DB 3."""
-    redis3 = await _get_redis(request, 3)
-    if redis3 is None:
+    if redis_reader is None:
         return {"status": "unknown", "detail": "Redis unavailable"}
     try:
-        raw = await redis3.get("platform:readiness:status")
+        raw = await redis_reader.get(3, "platform:readiness:status")
         if raw:
             return json.loads(raw)
     except Exception:

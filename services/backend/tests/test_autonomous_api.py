@@ -1,13 +1,13 @@
 """Tests for /api/v1/autonomous endpoints.
 
 Routes: /training-status, /battle-plan, /report-card, /learning-log, /models, /real-money/toggle
-Verifies real Redis + DB reads with mocked backends.
+Verifies DI-based Redis + DB reads with mocked dependencies.
 """
 from __future__ import annotations
 
 import json
 from datetime import UTC, date, datetime
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from httpx import ASGITransport, AsyncClient
@@ -15,25 +15,34 @@ from httpx import ASGITransport, AsyncClient
 # ── Fixtures ────────────────────────────────────────────────────────
 
 
+class MockRedisReader:
+    """Mock RedisReaderAdapter for testing — routes calls by (db, key)."""
+
+    def __init__(self) -> None:
+        self.get = AsyncMock(return_value=None)
+        self.hgetall = AsyncMock(return_value={})
+        self.scan_keys = AsyncMock(return_value=[])
+        self.lrange = AsyncMock(return_value=[])
+        self.smembers = AsyncMock(return_value=set())
+
+
+class MockRedisWriter:
+    """Mock RedisWriterAdapter for testing."""
+
+    def __init__(self) -> None:
+        self.set = AsyncMock()
+        self.publish = AsyncMock()
+        self.delete = AsyncMock()
+
+
 @pytest.fixture
-def mock_redis_manager():
-    """Create mock RedisManager returning per-DB mock Redis connections."""
-    redis2 = AsyncMock()  # DB 2 - perf keys
-    redis3 = AsyncMock()  # DB 3 - autonomous / autopilot
-    redis4 = AsyncMock()  # DB 4 - ML models
+def mock_reader():
+    return MockRedisReader()
 
-    async def get_db(db: int, decode_responses: bool = True):
-        if db == 2:
-            return redis2
-        if db == 3:
-            return redis3
-        if db == 4:
-            return redis4
-        return AsyncMock()
 
-    manager = MagicMock()
-    manager.get = AsyncMock(side_effect=get_db)
-    return manager, redis2, redis3, redis4
+@pytest.fixture
+def mock_writer():
+    return MockRedisWriter()
 
 
 @pytest.fixture
@@ -46,27 +55,21 @@ def mock_pool():
 
 
 @pytest.fixture
-def app_with_mocks(mock_redis_manager, mock_pool):
-    """Create FastAPI app with mocked Redis + DB + auth."""
-    manager, redis2, redis3, redis4 = mock_redis_manager
-
-    from src.main import app
-
-    app.state.redis_manager = manager
-
-    # Override auth dependency
+def app_with_mocks(mock_reader, mock_writer, mock_pool):
+    """Create FastAPI app with DI overrides for Redis + DB + auth."""
+    from src.api.deps import get_db_pool_optional, get_redis_reader, get_redis_writer
     from src.core.auth import get_current_user
+    from src.main import app
 
     app.dependency_overrides[get_current_user] = lambda: {
         "username": "admin",
         "role": "admin",
     }
+    app.dependency_overrides[get_redis_reader] = lambda: mock_reader
+    app.dependency_overrides[get_redis_writer] = lambda: mock_writer
+    app.dependency_overrides[get_db_pool_optional] = lambda: mock_pool
 
-    # Patch the DB singleton
-    with patch(
-        "src.api.v1.endpoints.autonomous._get_pool", return_value=mock_pool
-    ):
-        yield app, redis2, redis3, redis4, mock_pool
+    yield app, mock_reader, mock_writer, mock_pool
 
     app.dependency_overrides.clear()
 
@@ -77,30 +80,34 @@ def app_with_mocks(mock_redis_manager, mock_pool):
 class TestTrainingStatus:
     @pytest.mark.asyncio
     async def test_returns_real_data_from_redis_and_db(self, app_with_mocks) -> None:
-        app, _, redis3, _, mock_pool = app_with_mocks
+        app, reader, _, mock_pool = app_with_mocks
 
-        # Setup Redis download status
-        redis3.hgetall = AsyncMock(side_effect=lambda key: {
-            "autonomous:download:status": {
-                "total": "202",
-                "completed": "198",
-                "failed": "4",
-                "status": "complete",
-                "last_run": "2026-03-09T17:30:00Z",
-            },
-            "autonomous:training:status": {
-                "trained": "15",
-                "skipped": "2",
-                "failed": "1",
-                "status": "complete",
-                "last_run": "2026-03-09T17:35:00Z",
-            },
-            "autonomous:walkforward:results": {
-                "NSE:RELIANCE": '{"sharpe": 1.2}',
-                "NSE:TCS": '{"sharpe": 0.8}',
-                "last_run": "2026-03-09T17:40:00Z",
-            },
-        }.get(key, {}))
+        # Setup Redis hgetall responses routed by (db, key)
+        async def hgetall_side_effect(db: int, key: str) -> dict:
+            data = {
+                (3, "autonomous:download:status"): {
+                    "total": "202",
+                    "completed": "198",
+                    "failed": "4",
+                    "status": "complete",
+                    "last_run": "2026-03-09T17:30:00Z",
+                },
+                (3, "autonomous:training:status"): {
+                    "trained": "15",
+                    "skipped": "2",
+                    "failed": "1",
+                    "status": "complete",
+                    "last_run": "2026-03-09T17:35:00Z",
+                },
+                (3, "autonomous:walkforward:results"): {
+                    "NSE:RELIANCE": '{"sharpe": 1.2}',
+                    "NSE:TCS": '{"sharpe": 0.8}',
+                    "last_run": "2026-03-09T17:40:00Z",
+                },
+            }
+            return data.get((db, key), {})
+
+        reader.hgetall = AsyncMock(side_effect=hgetall_side_effect)
 
         # Setup DB model count
         mock_pool.fetchrow = AsyncMock(return_value={
@@ -135,8 +142,8 @@ class TestTrainingStatus:
 
     @pytest.mark.asyncio
     async def test_returns_defaults_when_no_data(self, app_with_mocks) -> None:
-        app, _, redis3, _, mock_pool = app_with_mocks
-        redis3.hgetall = AsyncMock(return_value={})
+        app, reader, _, mock_pool = app_with_mocks
+        reader.hgetall = AsyncMock(return_value={})
         mock_pool.fetchrow = AsyncMock(return_value={"cnt": 0, "last_run": None})
 
         async with AsyncClient(
@@ -157,17 +164,15 @@ class TestTrainingStatus:
 class TestBattlePlan:
     @pytest.mark.asyncio
     async def test_with_regime_data(self, app_with_mocks) -> None:
-        app, _, redis3, redis4, _ = app_with_mocks
+        app, reader, _, _ = app_with_mocks
 
-        # Setup regime state in Redis DB 4
-        redis4.get = AsyncMock(return_value=json.dumps({
+        # Setup reader.get responses routed by (db, key)
+        regime_json = json.dumps({
             "label": "bull_low_vol",
             "probability": 0.87,
             "state_id": 2,
             "updated_at": "2026-03-09T10:00:00Z",
-        }))
-
-        # Setup autopilot snapshot in Redis DB 3
+        })
         snapshot = [
             {
                 "strategy_type": "ema_crossover",
@@ -182,7 +187,15 @@ class TestBattlePlan:
                 "active": True,
             },
         ]
-        redis3.get = AsyncMock(return_value=json.dumps(snapshot))
+
+        async def get_side_effect(db: int, key: str) -> str | None:
+            if db == 4 and key == "ml:hmm:regime:state":
+                return regime_json
+            if db == 3 and key.startswith("autopilot:snapshot:"):
+                return json.dumps(snapshot)
+            return None
+
+        reader.get = AsyncMock(side_effect=get_side_effect)
 
         async with AsyncClient(
             transport=ASGITransport(app=app), base_url="http://test"
@@ -208,9 +221,8 @@ class TestBattlePlan:
 
     @pytest.mark.asyncio
     async def test_with_no_data_returns_defaults(self, app_with_mocks) -> None:
-        app, _, redis3, redis4, _ = app_with_mocks
-        redis4.get = AsyncMock(return_value=None)
-        redis3.get = AsyncMock(return_value=None)
+        app, reader, _, _ = app_with_mocks
+        reader.get = AsyncMock(return_value=None)
 
         async with AsyncClient(
             transport=ASGITransport(app=app), base_url="http://test"
@@ -230,7 +242,7 @@ class TestBattlePlan:
 class TestReportCard:
     @pytest.mark.asyncio
     async def test_with_learning_log_and_perf_data(self, app_with_mocks) -> None:
-        app, redis2, redis3, _, mock_pool = app_with_mocks
+        app, reader, _, mock_pool = app_with_mocks
 
         # Mock DB learning_log rows
         mock_row = {
@@ -243,12 +255,17 @@ class TestReportCard:
         }
         mock_pool.fetch = AsyncMock(return_value=[mock_row])
 
-        # Mock Redis perf keys (scan + get pattern)
-        redis2.scan = AsyncMock(return_value=(
-            b"0",
-            ["perf:ema_crossover_RELIANCE:daily_returns"],
-        ))
-        redis2.get = AsyncMock(return_value=json.dumps([50.0, -20.0, 30.0]))
+        # Mock Redis scan_keys + get for perf keys
+        reader.scan_keys = AsyncMock(return_value=[
+            "perf:ema_crossover_RELIANCE:daily_returns",
+        ])
+
+        async def get_side_effect(db: int, key: str) -> str | None:
+            if db == 2 and key == "perf:ema_crossover_RELIANCE:daily_returns":
+                return json.dumps([50.0, -20.0, 30.0])
+            return None
+
+        reader.get = AsyncMock(side_effect=get_side_effect)
 
         async with AsyncClient(
             transport=ASGITransport(app=app), base_url="http://test"
@@ -276,7 +293,7 @@ class TestReportCard:
 class TestLearningLog:
     @pytest.mark.asyncio
     async def test_with_entries_and_models(self, app_with_mocks) -> None:
-        app, _, _, _, mock_pool = app_with_mocks
+        app, _, _, mock_pool = app_with_mocks
 
         # Mock learning_log rows
         log_row = {
@@ -339,7 +356,7 @@ class TestLearningLog:
 class TestModelsList:
     @pytest.mark.asyncio
     async def test_returns_models_with_live_enrichment(self, app_with_mocks) -> None:
-        app, _, _, redis4, mock_pool = app_with_mocks
+        app, reader, _, mock_pool = app_with_mocks
 
         # Mock DB models
         model_row = {
@@ -358,9 +375,9 @@ class TestModelsList:
         }
         mock_pool.fetch = AsyncMock(return_value=[model_row])
 
-        # Mock Redis live meta
-        redis4.keys = AsyncMock(return_value=["ml:model:RELIANCE:meta"])
-        redis4.get = AsyncMock(return_value=json.dumps({
+        # Mock Redis scan_keys + get for live meta
+        reader.scan_keys = AsyncMock(return_value=["ml:model:RELIANCE:meta"])
+        reader.get = AsyncMock(return_value=json.dumps({
             "symbol": "NSE:RELIANCE",
             "champion_model": "xgboost",
             "accuracy_pct": 71.5,
@@ -389,9 +406,9 @@ class TestModelsList:
 
     @pytest.mark.asyncio
     async def test_returns_empty_when_no_models(self, app_with_mocks) -> None:
-        app, _, _, redis4, mock_pool = app_with_mocks
+        app, reader, _, mock_pool = app_with_mocks
         mock_pool.fetch = AsyncMock(return_value=[])
-        redis4.keys = AsyncMock(return_value=[])
+        reader.scan_keys = AsyncMock(return_value=[])
 
         async with AsyncClient(
             transport=ASGITransport(app=app), base_url="http://test"
@@ -408,13 +425,9 @@ class TestModelsList:
 class TestRealMoneyToggle:
     @pytest.mark.asyncio
     async def test_toggle_writes_to_redis(self, app_with_mocks) -> None:
-        import json as _json
-
-        app, _, redis3, _, _ = app_with_mocks
-        # Now uses GET/SET (STRING), not HSET/HGETALL (HASH)
-        existing_config = _json.dumps({"risk_budget": 500_000})
-        redis3.get = AsyncMock(return_value=existing_config)
-        redis3.set = AsyncMock()
+        app, reader, writer, _ = app_with_mocks
+        existing_config = json.dumps({"risk_budget": 500_000})
+        reader.get = AsyncMock(return_value=existing_config)
 
         async with AsyncClient(
             transport=ASGITransport(app=app), base_url="http://test"
@@ -430,19 +443,19 @@ class TestRealMoneyToggle:
         assert data["status"] == "updated"
         assert "config" in data
 
-        # Verify Redis SET was called (single write with merged config)
-        assert redis3.set.call_count == 1
-        written_val = _json.loads(redis3.set.call_args[0][1])
+        # Verify Redis writer.set was called (single write with merged config)
+        assert writer.set.call_count == 1
+        call_args = writer.set.call_args
+        assert call_args[0][0] == 3  # db
+        assert call_args[0][1] == "autopilot:config"  # key
+        written_val = json.loads(call_args[0][2])
         assert written_val["real_money_enabled"] is True
         assert "real_money_toggled_at" in written_val
 
     @pytest.mark.asyncio
     async def test_toggle_disable(self, app_with_mocks) -> None:
-        import json as _json
-
-        app, _, redis3, _, _ = app_with_mocks
-        redis3.get = AsyncMock(return_value=_json.dumps({"real_money_enabled": True}))
-        redis3.set = AsyncMock()
+        app, reader, writer, _ = app_with_mocks
+        reader.get = AsyncMock(return_value=json.dumps({"real_money_enabled": True}))
 
         async with AsyncClient(
             transport=ASGITransport(app=app), base_url="http://test"

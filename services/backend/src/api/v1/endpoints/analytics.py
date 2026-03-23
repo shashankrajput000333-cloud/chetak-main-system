@@ -5,8 +5,7 @@ import logging
 import math
 from collections import defaultdict
 
-import orjson
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel
 
 from ....analytics.performance_attribution import PerformanceAttributionEngine
@@ -14,7 +13,7 @@ from ....core.auth import require_roles
 from ....core.rate_limit import rate_limiter
 from ....repositories.base import TradeLogRepository
 from ....services.base import AnalyticsService
-from ...deps import get_analytics_service, get_trade_log_repo
+from ...deps import get_analytics_service, get_oms_gateway, get_trade_log_repo
 from ..schemas.common import BrinsonAttributionResponse
 
 logger = logging.getLogger(__name__)
@@ -204,37 +203,6 @@ async def get_brinson_attribution(
 # ---------------------------------------------------------------------------
 
 
-async def _redis_get(request: Request, db: int, key: str) -> dict | None:
-    """Read a JSON value from a specific Redis DB."""
-    rm = getattr(request.app.state, "redis_manager", None)
-    if rm is None:
-        return None
-    try:
-        redis = await rm.get(db, decode_responses=False)
-        raw = await redis.get(key)
-        if raw:
-            return orjson.loads(raw)
-    except Exception:
-        logger.warning("_redis_get DB=%d key=%s failed", db, key, exc_info=True)
-    return None
-
-
-async def _redis_keys_pattern(request: Request, db: int, pattern: str) -> list[str]:
-    """Get keys matching a pattern from a specific Redis DB."""
-    rm = getattr(request.app.state, "redis_manager", None)
-    if rm is None:
-        logger.warning("redis_manager is None — cannot read Redis DB %d for pattern %s", db, pattern)
-        return []
-    try:
-        redis = await rm.get(db, decode_responses=True)
-        keys: list[str] = []
-        async for key in redis.scan_iter(match=pattern, count=200):
-            keys.append(key)
-        return keys
-    except Exception:
-        logger.warning("_redis_keys_pattern DB=%d pattern=%s failed", db, pattern, exc_info=True)
-        return []
-
 
 # ── Drawdown ────────────────────────────────────────────────────
 
@@ -260,7 +228,7 @@ async def get_drawdown(
     result = await svc.get_drawdown()
     points = [
         DrawdownPoint(date=d, drawdown_pct=dd)
-        for d, dd in zip(result.dates, result.underwater_curve)
+        for d, dd in zip(result.dates, result.underwater_curve, strict=False)
     ]
     return DrawdownResponse(
         max_drawdown_pct=result.max_drawdown_pct,
@@ -352,7 +320,6 @@ class ReturnsHistogramResponse(BaseModel):
 
 @router.get("/returns-histogram", response_model=ReturnsHistogramResponse)
 async def get_returns_histogram(
-    request: Request,
     num_bins: int = Query(20, ge=5, le=100),
     _: dict = Depends(require_roles("admin", "trader")),
     __: None = Depends(analytics_limiter),
@@ -447,12 +414,11 @@ class FillQualityResponse(BaseModel):
 
 @router.get("/fill-quality", response_model=FillQualityResponse)
 async def get_fill_quality(
-    request: Request,
     _: dict = Depends(require_roles("admin", "trader")),
     __: None = Depends(analytics_limiter),
+    gateway=Depends(get_oms_gateway),
 ):
     """Get fill quality metrics from OMS FillQualityScorer."""
-    gateway = getattr(request.app.state, "oms_gateway", None)
     if gateway is None:
         return FillQualityResponse()
 

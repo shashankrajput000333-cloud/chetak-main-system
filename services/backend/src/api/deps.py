@@ -141,6 +141,14 @@ def get_db_pool(request: Request):
     return _pool(request)
 
 
+def get_db_pool_optional(request: Request):
+    """Return the raw asyncpg pool, or None if unavailable (graceful degradation)."""
+    try:
+        return _pool(request)
+    except HTTPException:
+        return None
+
+
 def get_redis(request: Request):
     """Return the Redis client from app state (for CQRS read models)."""
     redis_client = getattr(request.app.state, "redis_client", None)
