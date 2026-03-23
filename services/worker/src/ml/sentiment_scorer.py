@@ -56,6 +56,90 @@ class SentimentScorer:
         return 0.0
 
 
+class DualSentimentScorer:
+    """Combined VADER (lexicon) + FinBERT (transformer) sentiment scorer.
+
+    Combined score: 0.3 * VADER + 0.7 * FinBERT.
+    Falls back gracefully if either is unavailable.
+    """
+
+    def __init__(self, vader_weight: float = 0.3, finbert_weight: float = 0.7) -> None:
+        if not 0.0 <= vader_weight <= 1.0:
+            msg = f"vader_weight must be in [0, 1], got {vader_weight}"
+            raise ValueError(msg)
+        if not 0.0 <= finbert_weight <= 1.0:
+            msg = f"finbert_weight must be in [0, 1], got {finbert_weight}"
+            raise ValueError(msg)
+        self._vader_weight = vader_weight
+        self._finbert_weight = finbert_weight
+        self._vader = self._init_vader()
+        self._finbert = self._init_finbert()
+
+    @staticmethod
+    def _init_vader() -> Any:
+        try:
+            from vaderSentiment.vaderSentiment import SentimentIntensityAnalyzer
+
+            return SentimentIntensityAnalyzer()
+        except ImportError:
+            return None
+
+    def _init_finbert(self) -> SentimentScorer | None:
+        try:
+            return SentimentScorer()
+        except Exception:
+            return None
+
+    def score_text(self, text: str) -> float:
+        """Score a single text. Returns value in [-1.0, +1.0]."""
+        if not text or not text.strip():
+            return 0.0
+        vader_score = 0.0
+        finbert_score = 0.0
+        vader_ok = self._vader is not None
+        finbert_ok = self._finbert is not None
+        if vader_ok:
+            try:
+                vader_score = self._vader.polarity_scores(text)["compound"]
+            except Exception:
+                vader_ok = False
+        if finbert_ok:
+            try:
+                result = self._finbert.score_batch([text])
+                if result and isinstance(result[0], tuple):
+                    label, confidence = result[0]
+                    if hasattr(self._finbert, "to_numeric"):
+                        finbert_score = self._finbert.to_numeric(label, confidence)
+                    else:
+                        # Fallback: positive→+conf, negative→-conf
+                        finbert_score = confidence if label == "positive" else -confidence
+                elif result:
+                    finbert_score = float(result[0])
+            except Exception:
+                finbert_ok = False
+        if vader_ok and finbert_ok:
+            return self._vader_weight * vader_score + self._finbert_weight * finbert_score
+        elif vader_ok:
+            return vader_score
+        elif finbert_ok:
+            return finbert_score
+        return 0.0
+
+    @property
+    def vader_available(self) -> bool:
+        """Whether VADER scorer is loaded."""
+        return self._vader is not None
+
+    @property
+    def finbert_available(self) -> bool:
+        """Whether FinBERT scorer is loaded."""
+        return self._finbert is not None
+
+    def score_batch(self, texts: list[str]) -> list[float]:
+        """Score a batch of texts."""
+        return [self.score_text(t) for t in texts]
+
+
 def aggregate_sentiment_scores(scores: list[dict[str, Any]]) -> dict[str, Any]:
     """Aggregate multiple article scores into a single symbol sentiment.
 

@@ -19,6 +19,7 @@ if TYPE_CHECKING:
     from chetak_strategies.regime import RegimeDetector
 
     from ..analytics.performance_tracker import PerformanceTracker
+    from ..analytics.stat_validator import StrategyStatValidator
     from ..analytics.trade_journal import TradeJournal
     from ..communication.order_publisher import OrderPublisher
     from ..positions.position_manager import PositionManager
@@ -45,6 +46,7 @@ class FillProcessingService:
         redis_manager: RedisManager,
         redis_session_db: int,
         regime_detector: RegimeDetector | None = None,
+        stat_validator: StrategyStatValidator | None = None,
     ) -> None:
         self._strategies = strategies
         self._position_managers = position_managers
@@ -53,6 +55,7 @@ class FillProcessingService:
         self._redis_manager = redis_manager
         self._redis_session_db = redis_session_db
         self._regime_detector = regime_detector
+        self._stat_validator = stat_validator
         self._order_publisher: OrderPublisher | None = None
 
     def set_order_publisher(self, publisher: OrderPublisher) -> None:
@@ -200,6 +203,21 @@ class FillProcessingService:
                             except Exception:
                                 logger.debug(
                                     "Regime outcome recording failed",
+                                    exc_info=True,
+                                )
+
+                            # Record stat validation outcome (chi-squared gate)
+                            try:
+                                if self._stat_validator is not None:
+                                    direction = 1 if before_side == OrderSide.BUY else -1
+                                    self._stat_validator.record_outcome(
+                                        fill.strategy_id,
+                                        signal_direction=direction,
+                                        actual_return=pnl,
+                                    )
+                            except Exception:
+                                logger.debug(
+                                    "Stat validator outcome recording failed",
                                     exc_info=True,
                                 )
 

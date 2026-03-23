@@ -20,6 +20,17 @@ INDIAN_NEWS_FEEDS: list[dict[str, str]] = [
 ]
 
 
+SYMBOL_QUERY_TEMPLATES: tuple[str, ...] = (
+    "{symbol} stock",
+    "{symbol} earnings",
+    "{symbol} market",
+    "{symbol} outlook",
+    "{symbol} analyst",
+    "{symbol} quarterly results",
+    "{symbol} management",
+)
+
+
 class NewsCollector:
     """Collect financial news from Indian RSS feeds."""
 
@@ -49,6 +60,49 @@ class NewsCollector:
                 break
 
         return articles[:max_articles]
+
+    def collect_symbol_news(
+        self,
+        symbol: str,
+        max_articles_per_query: int = 10,
+        query_templates: tuple[str, ...] | None = None,
+    ) -> list[dict[str, Any]]:
+        """Collect news for a specific symbol using multiple query variations.
+
+        Deduplicates articles by URL across all queries.
+        """
+        try:
+            import feedparser
+        except ImportError:
+            logger.warning("feedparser not installed, skipping symbol news")
+            return []
+
+        company = symbol.split(":")[-1] if ":" in symbol else symbol
+        templates = query_templates or SYMBOL_QUERY_TEMPLATES
+        seen_urls: set[str] = set()
+        articles: list[dict[str, Any]] = []
+
+        for template in templates:
+            query = template.format(symbol=company)
+            rss_url = f"https://news.google.com/rss/search?q={query}&hl=en-IN&gl=IN&ceid=IN:en"
+            try:
+                feed = feedparser.parse(rss_url)
+                for entry in feed.entries[:max_articles_per_query]:
+                    url = entry.get("link", "")
+                    if url and url not in seen_urls:
+                        seen_urls.add(url)
+                        articles.append({
+                            "title": entry.get("title", ""),
+                            "text": entry.get("summary", ""),
+                            "url": url,
+                            "source": f"Google News ({query})",
+                            "published_at": self._parse_date(entry),
+                        })
+            except Exception:
+                logger.debug("Failed query: %s", query)
+                continue
+
+        return articles
 
     def _fetch_feed(self, feedparser: Any, feed_config: dict[str, str]) -> list[dict[str, Any]]:
         """Parse a single RSS feed."""

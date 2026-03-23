@@ -24,6 +24,12 @@ class StopConfig:
     trail_pct: float = 1.5       # percentage trail
     atr_multiplier: float = 0.0  # if > 0, use ATR-based trail
     initial_stop_pct: float = 2.0  # initial stop loss percentage
+    ratcheting: bool = False
+    ratchet_levels: tuple[tuple[float, float], ...] = (
+        (2.0, 1.5),   # After 2xATR profit: tight trail
+        (1.0, 2.0),   # After 1xATR profit: moderate trail
+        (0.0, 3.0),   # Initial: loose trail
+    )
 
 
 class TrailingStopManager:
@@ -39,6 +45,7 @@ class TrailingStopManager:
 
     def __init__(self, config: StopConfig | None = None) -> None:
         self._config = config or StopConfig()
+        self._tightest_mult: dict[str, float] = {}
 
     def initialize_stop(self, position: Position) -> None:
         """Set initial stop loss based on entry price."""
@@ -50,6 +57,40 @@ class TrailingStopManager:
             position.trailing_stop = entry * (1 - pct)
         else:
             position.trailing_stop = entry * (1 + pct)
+
+    def _ratchet_trail_distance(
+        self,
+        price: float,
+        entry_price: float,
+        atr: float,
+        side: OrderSide,
+        symbol: str,
+    ) -> float:
+        """Compute ATR-ratcheted trail distance."""
+        if atr <= 0:
+            return price * (self._config.trail_pct / 100.0)
+
+        if side == OrderSide.BUY:
+            profit_atr = (price - entry_price) / atr
+        else:
+            profit_atr = (entry_price - price) / atr
+
+        trail_mult = self._config.ratchet_levels[-1][1]
+        for threshold, mult in self._config.ratchet_levels:
+            if profit_atr >= threshold:
+                trail_mult = mult
+                break
+
+        # Ratchet: never loosen
+        prev_mult = self._tightest_mult.get(symbol, float('inf'))
+        trail_mult = min(trail_mult, prev_mult)
+        self._tightest_mult[symbol] = trail_mult
+
+        return trail_mult * atr
+
+    def reset_symbol(self, symbol: str) -> None:
+        """Clear ratchet state for a symbol."""
+        self._tightest_mult.pop(symbol, None)
 
     def update(
         self,
@@ -67,7 +108,11 @@ class TrailingStopManager:
         price = tick.price
 
         # Calculate trail distance
-        if self._config.atr_multiplier > 0 and atr > 0:
+        if self._config.ratcheting and atr > 0:
+            entry = float(position.avg_entry_price)
+            symbol = getattr(position, 'symbol', 'unknown')
+            trail_distance = self._ratchet_trail_distance(price, entry, atr, position.side, symbol)
+        elif self._config.atr_multiplier > 0 and atr > 0:
             trail_distance = self._config.atr_multiplier * atr
         else:
             trail_distance = price * (self._config.trail_pct / 100.0)

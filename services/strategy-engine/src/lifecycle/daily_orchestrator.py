@@ -243,6 +243,12 @@ class DailyOrchestrator:
         except Exception:
             logger.exception("PRE-MARKET: Failed to reset ML monitors")
 
+        # 5a. Reset statistical validator (daily reset of chi-squared tracking)
+        try:
+            engine._stat_validator.reset()
+        except Exception:
+            logger.exception("PRE-MARKET: Failed to reset stat validator")
+
         # 5b. Reset regime detector and correlation monitor (E3, E6)
         try:
             engine._regime_detector.reset()

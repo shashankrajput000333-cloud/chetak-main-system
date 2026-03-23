@@ -14,6 +14,11 @@ Supported indicators:
   - ADX (14), Stochastic (14, 3, 3)
   - OBV (On Balance Volume)
   - CCI (20, Commodity Channel Index)
+  - Ichimoku Cloud (tenkan, kijun, span A/B)
+  - TRIX (14-period triple EMA rate of change)
+  - Ultimate Oscillator (7/14/28 multi-timeframe momentum)
+  - Mass Index (9-period double EMA range sum)
+  - Keltner Channel Squeeze (BB inside KC detection)
 
 All indicator values are stored in a flat dict keyed by
 ``<indicator>_<period>[_<timeframe>]`` (e.g. ``ema_9``, ``rsi_14_5m``).
@@ -30,6 +35,7 @@ import numpy as np
 from numpy.lib.stride_tricks import sliding_window_view
 
 from chetak_models import NormalizedTick
+from chetak_strategies.indicators.support_resistance import compute_support_resistance
 
 logger = logging.getLogger(__name__)
 
@@ -435,6 +441,134 @@ class IndicatorEngine:
             indicators[f"cci_20{suffix}"] = float(
                 self._cci(highs, lows, closes, 20)
             )
+
+        # -- MA Slope Indicators (ATR-normalized) ----------------------------
+        if n >= 24:
+            atr_val = indicators.get(f"atr_14{suffix}", 0.0)
+            sma_20_val = indicators.get(f"sma_20{suffix}")
+            ema_9_val = indicators.get(f"ema_9{suffix}")
+
+            # SMA_20 slope: change over last 5 bars, normalized by ATR
+            if sma_20_val is not None and n >= 25:
+                sma_current = float(np.mean(closes[-20:]))
+                sma_5_ago = float(np.mean(closes[-25:-5]))
+                if atr_val > 0:
+                    indicators[f"sma_20_slope_5{suffix}"] = (sma_current - sma_5_ago) / (4 * atr_val)
+                else:
+                    indicators[f"sma_20_slope_5{suffix}"] = 0.0
+
+            # EMA_9 slope: change over last 5 bars, normalized by ATR
+            if ema_9_val is not None and n >= 14:
+                ema_now = ema_9_val
+                # Approximate EMA 5 bars ago from buffer
+                older_closes = closes[-14:-5]
+                if len(older_closes) >= 9:
+                    ema_5_ago = float(_ema_numba(np.array(older_closes, dtype=np.float64), 9)) if _HAS_NUMBA else float(np.mean(older_closes[-9:]))
+                    if atr_val > 0:
+                        indicators[f"ema_9_slope_5{suffix}"] = (ema_now - ema_5_ago) / (4 * atr_val)
+                    else:
+                        indicators[f"ema_9_slope_5{suffix}"] = 0.0
+
+        # -- Fibonacci Retracement Levels ------------------------------------
+        if n >= 50:
+            from chetak_strategies.indicators.fibonacci import compute_fibonacci_levels
+            fib_levels = compute_fibonacci_levels(
+                np.array(highs), np.array(lows), lookback=50
+            )
+            for key, val in fib_levels.items():
+                indicators[f"{key}{suffix}"] = val
+
+        # -- Ichimoku Cloud -------------------------------------------------
+        # Tenkan-sen (9-period midpoint), Kijun-sen (26-period midpoint),
+        # Senkou Span A ((tenkan+kijun)/2), Senkou Span B (52-period midpoint)
+        if n >= 52:
+            tenkan = (float(np.max(highs[-9:])) + float(np.min(lows[-9:]))) / 2.0
+            kijun = (float(np.max(highs[-26:])) + float(np.min(lows[-26:]))) / 2.0
+            senkou_a = (tenkan + kijun) / 2.0
+            senkou_b = (float(np.max(highs[-52:])) + float(np.min(lows[-52:]))) / 2.0
+            indicators[f"ichimoku_tenkan{suffix}"] = tenkan
+            indicators[f"ichimoku_kijun{suffix}"] = kijun
+            indicators[f"ichimoku_spanA{suffix}"] = senkou_a
+            indicators[f"ichimoku_spanB{suffix}"] = senkou_b
+
+        # -- TRIX (Triple EMA rate of change) -------------------------------
+        # TRIX = 100 * (EMA3[-1] - EMA3[-2]) / EMA3[-2]
+        # where EMA3 = EMA(EMA(EMA(close, 14), 14), 14)
+        # Needs 3x14 = 42 bars for triple EMA to stabilize
+        if n >= 42:
+            ema1 = self._ema_array(closes, 14)
+            ema2 = self._ema_array(ema1, 14)
+            ema3 = self._ema_array(ema2, 14)
+            if len(ema3) >= 2 and ema3[-2] != 0.0:
+                indicators[f"trix_14{suffix}"] = (
+                    100.0 * (float(ema3[-1]) - float(ema3[-2])) / float(ema3[-2])
+                )
+            else:
+                indicators[f"trix_14{suffix}"] = 0.0
+
+        # -- Ultimate Oscillator (7/14/28 multi-timeframe momentum) ---------
+        # BP = Close - min(Low, PrevClose)
+        # TR = max(High, PrevClose) - min(Low, PrevClose)
+        # UO = 100 * (4*Avg7 + 2*Avg14 + Avg28) / 7
+        if n >= 29:  # 28 periods + 1 for previous close
+            bp = np.empty(n - 1, dtype=np.float64)
+            tr_uo = np.empty(n - 1, dtype=np.float64)
+            for i in range(1, n):
+                prev_c = closes[i - 1]
+                bp[i - 1] = closes[i] - min(lows[i], prev_c)
+                tr_uo[i - 1] = max(highs[i], prev_c) - min(lows[i], prev_c)
+            # Guard against zero true range
+            tr_uo_safe = np.where(tr_uo == 0.0, 1e-10, tr_uo)
+            sum_tr7 = float(np.sum(tr_uo_safe[-7:]))
+            sum_tr14 = float(np.sum(tr_uo_safe[-14:]))
+            sum_tr28 = float(np.sum(tr_uo_safe[-28:]))
+            avg7 = float(np.sum(bp[-7:])) / sum_tr7
+            avg14 = float(np.sum(bp[-14:])) / sum_tr14
+            avg28 = float(np.sum(bp[-28:])) / sum_tr28
+            indicators[f"ultosc{suffix}"] = (
+                100.0 * (4.0 * avg7 + 2.0 * avg14 + avg28) / 7.0
+            )
+
+        # -- Mass Index (volatility reversal detector) ----------------------
+        # Mass Index = sum of (EMA9(H-L) / EMA9(EMA9(H-L))) for last 25 bars
+        # EMA9 needs 9 bars to seed, double EMA needs 9 more -> 18 + 25 = 43
+        # but with rolling EMA from bar 0 we get usable values by bar 34
+        if n >= 34:
+            hl_range = highs - lows
+            ema_hl = self._ema_array(hl_range, 9)
+            ema_ema_hl = self._ema_array(ema_hl, 9)
+            # Safe divide: replace zeros with 1e-10 before dividing
+            safe_denom = np.where(ema_ema_hl != 0.0, ema_ema_hl, 1e-10)
+            ratios = ema_hl / safe_denom
+            # Where denominator was zero, force ratio to 1.0
+            ratios = np.where(ema_ema_hl != 0.0, ratios, 1.0)
+            indicators[f"mass_index{suffix}"] = float(np.sum(ratios[-25:]))
+
+        # -- Keltner Channel Squeeze ----------------------------------------
+        # Squeeze = BB inside KC (volatility compression, breakout imminent)
+        # KC: EMA21 +/- 1.5*ATR14.  BB: SMA20 +/- 2*std
+        # Squeeze = 1.0 if bb_upper < kc_upper AND bb_lower > kc_lower
+        if n >= 21:
+            ema_val = indicators.get(f"ema_21{suffix}", 0.0)
+            if ema_val == 0.0:
+                ema_val = indicators.get(f"sma_20{suffix}", 0.0)
+            atr_kc = indicators.get(f"atr_14{suffix}", 0.0)
+            bb_up = indicators.get(f"bb_upper{suffix}", 0.0)
+            bb_lo = indicators.get(f"bb_lower{suffix}", 0.0)
+            if ema_val > 0.0 and atr_kc > 0.0 and bb_up > 0.0:
+                kc_upper = ema_val + 1.5 * atr_kc
+                kc_lower = ema_val - 1.5 * atr_kc
+                squeeze = 1.0 if bb_up < kc_upper and bb_lo > kc_lower else 0.0
+                indicators[f"kc_squeeze{suffix}"] = squeeze
+
+        # -- Support / Resistance Levels ------------------------------------
+        if n >= 30:
+            sr_result = compute_support_resistance(
+                highs, lows, closes, volumes,
+                current_price=float(closes[-1]),
+            )
+            for key, val in sr_result.items():
+                indicators[f"{key}{suffix}"] = val
 
         return indicators
 

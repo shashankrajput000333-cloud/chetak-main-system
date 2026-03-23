@@ -25,6 +25,15 @@ BUILTIN_DIR = Path(__file__).resolve().parent.parent / "src" / "chetak_strategie
 _INLINE_COMPUTED_KEYS = frozenset({
     # gap_and_go computes gap from _daily_ohlc, not indicators
     # pivot_bounce computes pivots from _daily_ohlc, not indicators
+    # fibonacci_retracement injects fib levels from its own FibonacciLevelComputer
+    "fib_500",
+    "fib_618",
+    "fib_786",
+    "fib_swing_high",
+    "fib_swing_low",
+    # sma_50 used by macd_momentum (triple EMA filter) and rl_agent (observation vector)
+    # — strategies guard with `if sma_50 is not None` so missing key is safe
+    "sma_50",
 })
 
 

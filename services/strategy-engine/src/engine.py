@@ -26,6 +26,7 @@ from chetak_strategies.risk import CorrelationRiskMonitor
 
 from .analytics.performance_store import PerformanceStore
 from .analytics.performance_tracker import PerformanceTracker
+from .analytics.stat_validator import StrategyStatValidator
 from .analytics.trade_journal import TradeJournal
 from .communication.grpc_tick_consumer import GrpcTickConsumer
 from .communication.kafka_producer import KafkaEventProducer
@@ -103,6 +104,9 @@ class StrategyExecutionEngine:
 
         # Performance tracking
         self._performance_tracker = PerformanceTracker()
+
+        # Statistical validation (chi-squared gate per strategy)
+        self._stat_validator = StrategyStatValidator()
 
         # Health monitoring
         self._health_monitor = HealthMonitor(self, HealthConfig())
@@ -338,6 +342,7 @@ class StrategyExecutionEngine:
             universe_subscriber=self._universe_subscriber,
             alpha_pyramid_mode=self._config.alpha_pyramid_mode if hasattr(self._config, "alpha_pyramid_mode") else "disabled",
             l1_alpha_threshold=self._config.l1_alpha_threshold if hasattr(self._config, "l1_alpha_threshold") else 0.3,
+            stat_validator=self._stat_validator,
         )
 
         self._tick_eval = TickEvaluationService(
@@ -386,6 +391,7 @@ class StrategyExecutionEngine:
             redis_manager=self._redis_manager,
             redis_session_db=config.redis_session_db,
             regime_detector=self._regime_detector,
+            stat_validator=self._stat_validator,
         )
 
         self._lifecycle_service = StrategyLifecycleService(

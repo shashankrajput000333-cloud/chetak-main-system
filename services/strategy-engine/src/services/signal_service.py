@@ -17,6 +17,7 @@ if TYPE_CHECKING:
     from chetak_strategies.risk import CorrelationRiskMonitor
 
     from ..analytics.performance_tracker import PerformanceTracker
+    from ..analytics.stat_validator import StrategyStatValidator
     from ..analytics.trade_journal import TradeJournal
     from ..communication.ml_state_publisher import MlStatePublisher
     from ..communication.order_publisher import OrderPublisher
@@ -52,6 +53,7 @@ class SignalService:
         universe_subscriber: object | None = None,
         alpha_pyramid_mode: str = "disabled",
         l1_alpha_threshold: float = 0.3,
+        stat_validator: StrategyStatValidator | None = None,
     ) -> None:
         self._strategies = strategies
         self._strategy_configs = strategy_configs
@@ -67,6 +69,7 @@ class SignalService:
         self._universe_subscriber = universe_subscriber
         self._alpha_pyramid_mode = alpha_pyramid_mode
         self._l1_alpha_threshold = l1_alpha_threshold
+        self._stat_validator = stat_validator
         self._order_publisher: OrderPublisher | None = None
         self._ml_publisher: MlStatePublisher | None = None
 
@@ -137,6 +140,7 @@ class SignalService:
             # Track penalty components for inference recording
             _regime_penalty = 1.0
             _corr_penalty = 1.0
+            _stat_penalty = 1.0
             _combined_penalty = ml_penalty
 
             pm = self._position_managers.get(strategy_id)
@@ -206,6 +210,12 @@ class SignalService:
                 if corr_penalty < 1.0:
                     combined_penalty *= corr_penalty
 
+                # Statistical validation gate (chi-squared vs random)
+                if self._stat_validator is not None:
+                    _stat_penalty = self._stat_validator.get_multiplier(strategy_id)
+                    if _stat_penalty < 1.0:
+                        combined_penalty *= _stat_penalty
+
                 # L1 alpha scaling (universe model output)
                 if _l1_alpha < 1.0:
                     combined_penalty *= _l1_alpha
@@ -226,6 +236,7 @@ class SignalService:
                     "ml_penalty": round(ml_penalty, 4),
                     "regime_penalty": round(_regime_penalty, 4),
                     "correlation_penalty": round(_corr_penalty, 4),
+                    "stat_penalty": round(_stat_penalty, 4),
                     "l1_alpha": round(_l1_alpha, 4),
                     "combined_penalty": round(combined_penalty, 4),
                     "raw_quantity": qty,

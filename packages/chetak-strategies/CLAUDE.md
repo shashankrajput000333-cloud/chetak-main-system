@@ -116,11 +116,23 @@ class MyStrategy(BaseStrategy):
 | ADX | `adx_14` | 28 |
 | Stochastic | `stoch_k`, `stoch_d` | 14 |
 | CCI | `cci_20` | 20 |
+| Ichimoku Cloud | `ichimoku_tenkan`, `ichimoku_kijun`, `ichimoku_spanA`, `ichimoku_spanB` | 52 |
+| TRIX | `trix_14` | 42 |
+| Ultimate Oscillator | `ultosc` | 29 |
+| Mass Index | `mass_index` | 34 |
+| Keltner Squeeze | `kc_squeeze` (1.0=squeeze, 0.0=no squeeze) | 21 |
 | VWAP | `vwap` | 1 (resets daily) |
 | OBV | `obv` | 1 |
 | Volume MA/Ratio | `volume_ma_20`, `volume_ratio` | 20 |
 
 ### Key naming: `<indicator>_<period>[_<timeframe>]` — 1m timeframe has NO suffix.
+
+### New Indicator Details (2026-03-23)
+- **Ichimoku Cloud**: Tenkan-sen (9-period midpoint), Kijun-sen (26-period midpoint), Senkou Span A/B. Classic trend-following overlay.
+- **TRIX**: Rate of change of triple-smoothed EMA(14). Filters noise; positive = bullish, negative = bearish.
+- **Ultimate Oscillator**: Multi-timeframe momentum (7/14/28 weighted 4:2:1). Range [0,100], >70 overbought, <30 oversold.
+- **Mass Index**: Sum of 25 EMA9(H-L)/EMA9(EMA9(H-L)) ratios. Baseline ~25.0. >27 = reversal bulge (volatility expansion).
+- **Keltner Squeeze**: Binary (1.0/0.0). Detects Bollinger Bands inside Keltner Channel = low volatility compression, breakout imminent.
 
 ### Performance
 - Optional numba JIT (`_HAS_NUMBA` flag) for ~5-10x speedup on EMA

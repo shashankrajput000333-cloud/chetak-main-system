@@ -392,7 +392,7 @@ class TickEvaluationService:
         ema_fast = indicators.get("ema_fast", price)
         ema_slow = indicators.get("ema_slow", price)
         atr = indicators.get("atr_14", 0.0)
-        return np.array([
+        features = [
             indicators.get("rsi_14", 50.0),
             indicators.get("macd_histogram", 0.0),
             indicators.get("bb_bandwidth", 0.0),
@@ -401,4 +401,20 @@ class TickEvaluationService:
             indicators.get("volume_ratio", 1.0),
             indicators.get("price_change_pct", 0.0),
             indicators.get("volatility", 0.0),
-        ], dtype=np.float64)
+        ]
+
+        # ATR-normalized features (scale-invariant)
+        if atr > 0:
+            ema_9 = indicators.get("ema_9", price)
+            sma_20 = indicators.get("sma_20", price)
+            sma_50 = indicators.get("sma_50", price)
+            vwap = indicators.get("vwap", price)
+            features.append((ema_9 - sma_20) / atr)
+            features.append((price - sma_50) / atr)
+            features.append((price - vwap) / atr)
+            features.append(indicators.get("sma_20_slope_5", 0.0))
+            features.append(indicators.get("ema_9_slope_5", 0.0))
+        else:
+            features.extend([0.0, 0.0, 0.0, 0.0, 0.0])
+
+        return np.array(features, dtype=np.float64)

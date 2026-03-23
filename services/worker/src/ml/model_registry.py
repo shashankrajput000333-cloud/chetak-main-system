@@ -253,6 +253,14 @@ except ImportError:
     logger.info("CatBoost not available, skipping registration")
 
 
+try:
+    from .transformer_trainer import TransformerTrainer
+
+    _registry.register(TransformerTrainer())
+except ImportError:
+    logger.debug("PyTorch not available — TransformerTrainer not registered")
+
+
 def get_trainer(name: str) -> ModelTrainerProtocol:
     """Get a trainer by name from the global registry."""
     return _registry.get(name)

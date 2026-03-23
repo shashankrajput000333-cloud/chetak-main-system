@@ -59,6 +59,8 @@ class ModelServer:
         model_types: tuple[str, ...] = _DEFAULT_MODEL_TYPES,
         redis_manager: RedisManager | None = None,
         redis_db: int = 4,
+        selective_threshold: float = 0.65,
+        selectivity_ratio: float = 2.0,
     ) -> None:
         self._redis_url = redis_url
         self._redis_manager = redis_manager
@@ -70,6 +72,8 @@ class ModelServer:
         self._model_types = model_types
         self._reload_task: asyncio.Task[None] | None = None
         self._expiry_task: asyncio.Task[None] | None = None
+        self._selective_threshold = selective_threshold
+        self._selectivity_ratio = selectivity_ratio
 
         # Champion/Challenger support
         self._challengers: dict[str, object] = {}
@@ -229,6 +233,21 @@ class ModelServer:
         for model_type, model in self._models.items():
             start = time.monotonic()
             try:
+                # Selective filter: abstain on ambiguous predictions
+                if self._selective_threshold > 0 and model is not None and hasattr(model, 'predict_proba'):
+                    try:
+                        raw_probas = model.predict_proba(features.reshape(1, -1))[0]
+                        score, abstain = self._selective_filter(
+                            raw_probas, self._selective_threshold, self._selectivity_ratio
+                        )
+                        if abstain:
+                            logger.debug("Selective filter abstained for %s", model_type)
+                            results[model_type] = 0.0
+                            ML_INFERENCES.inc()
+                            continue
+                    except Exception:
+                        pass  # Fall through to normal inference
+
                 score = self._run_inference(model, features)
                 results[model_type] = score
                 ML_INFERENCES.inc()
@@ -412,6 +431,41 @@ class ModelServer:
                         await sub_redis.aclose()
                     except Exception:
                         pass
+
+    # ── Selective filter ─────────────────────────────────────────────────
+
+    @staticmethod
+    def _selective_filter(
+        probas: np.ndarray,
+        threshold: float,
+        ratio: float,
+    ) -> tuple[float, bool]:
+        """Filter predictions by selectivity criteria.
+
+        Returns (score, abstain) where abstain=True means the model
+        is not confident enough to signal.
+        """
+        if probas is None or len(probas) == 0:
+            return 0.0, True
+
+        max_p = float(np.max(probas))
+        sorted_p = np.sort(probas)
+        second_p = float(sorted_p[-2]) if len(sorted_p) >= 2 else 0.0
+
+        if max_p < threshold:
+            return 0.0, True
+
+        if second_p > 0 and max_p / second_p < ratio:
+            return 0.0, True
+
+        return max_p, False
+
+    @staticmethod
+    def _get_probas(model: object, features: np.ndarray) -> np.ndarray | None:
+        """Extract raw class probabilities from a model if available."""
+        if hasattr(model, "predict_proba"):
+            return model.predict_proba(features.reshape(1, -1))[0]  # type: ignore[union-attr]
+        return None
 
     # ── Internal ───────────────────────────────────────────────────────
 
