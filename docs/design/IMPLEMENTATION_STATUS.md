@@ -41,6 +41,28 @@
 | **SEBI Compliance** | DONE | Algo Registry, Order Tagging, OTR Monitoring |
 | **Performance** | DONE | `orjson` + LZ4 + 5ms linger; 31K tps benchmark (3 strategies, 10 symbols) |
 
+### Autonomous Lifecycle Management (2026-03-23)
+
+7-manager institutional-grade framework for self-tuning platform behavior. Independent managers extending `AutonomousStateMachine[S]` in `chetak-config-common`, wired via in-process `LifecycleEventBus` in strategy-engine, with Redis bridge to OMS and DB audit trail.
+
+| Manager | Priority | Status | States | Tests |
+|---------|----------|--------|--------|-------|
+| **StrategyHealthManager** | P0 | ACTIVE | 5 (ACTIVE/DEGRADED/DISABLED/COOLDOWN/SHADOW_RECOVERY) | CUSUM+SPRT detection, lockout escalation |
+| **AdaptiveRiskManager** | P0 | ACTIVE | 4 (RELAXED/NORMAL/CAUTIOUS/DEFENSIVE) | Volatility regime, dynamic multipliers |
+| **ModelLifecycleManager** | P1 | ACTIVE | 5 (TRAINING/SHADOW/CHAMPION/DEMOTED/ARCHIVED) | PSI/calibration demotion, Thompson Sampling |
+| **KillSwitchRecoveryManager** | P1 | ACTIVE | 6 (IDLE/TRIGGERED/LOCKOUT/VERIFYING/RAMPING/RECOVERED) | Graduated capital ramp (25%→100%), lockout escalation |
+| **UniverseRotationManager** | P2 | ACTIVE | 4 (STABLE/EVALUATING/ROTATING/COOLDOWN) | 6-step filter pipeline, graduated removal |
+| **PaperToLiveManager** | P2 | STUB | 4 (PAPER/SHADOW_LIVE/GRADUATED/LIVE) | Interface defined, evaluate() is no-op |
+| **BrokerResilienceManager** | P3 | STUB | 4 (HEALTHY/DEGRADED/FAILOVER/RECOVERY) | Protocol + stub, BrokerFailoverStrategy Protocol |
+
+**Cross-cutting infrastructure:**
+- Core: `AutonomousStateMachine[S]`, `LifecycleEventBus`, `TransitionDef/Guard/Record`, `CUSUMDetector`, `SPRTDetector`, `VolatilityRegimeDetector` (all in `chetak-config-common/autonomous/`)
+- Coordinator: Cross-manager events (KillSwitch trigger → AdaptiveRisk DEFENSIVE)
+- Redis bridge: `RiskMultiplierPublisher` (brain → Redis DB 5 → forge `DailyLossGuard`)
+- API: 8 endpoints at `/api/v1/autonomous/lifecycle/*` (decisions, risk-regime, health-summary, timeline, universe, override, overrides)
+- DB: `autonomous_transitions` audit table with 3 indexes
+- Tests: ~200 new tests (config-common 117, engine 60+, backend 24)
+
 ### Kafka Topics
 
 See [CLAUDE.md Kafka Topics Reference](../../CLAUDE.md) for the full 11-topic table. Key topics:

@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Autonomous Lifecycle Management (2026-03-23)
+
+#### Added
+- **7 autonomous managers**: StrategyHealthManager (P0, CUSUM/SPRT), AdaptiveRiskManager (P0, volatility regime), ModelLifecycleManager (P1, Thompson Sampling), KillSwitchRecoveryManager (P1, graduated recovery), UniverseRotationManager (P2, weekly rotation), PaperToLiveManager (P2, stub), BrokerResilienceManager (P3, stub)
+- **Core infrastructure** in `chetak-config-common/autonomous/`: AutonomousStateMachine[S], LifecycleEventBus, CUSUMDetector, SPRTDetector, VolatilityRegimeDetector, TransitionDef/Guard/Record
+- **Cross-manager event coordination**: KillSwitch trigger → AdaptiveRisk DEFENSIVE, model demotion → strategy health degraded
+- **Risk multiplier Redis bridge**: RiskMultiplierPublisher (brain → Redis DB 5, 30s throttle, 120s TTL), DailyLossGuard reads adaptive multiplier (fail-open)
+- **8 API endpoints** at `/api/v1/autonomous/lifecycle/`: decisions, risk-regime, health-summary, timeline, universe, override (POST), overrides
+- **DB audit table**: `autonomous_transitions` with 3 indexes for forensic compliance trail
+- **Redis keys**: `K.autonomous.*` (state, lockout, risk_multipliers, universe_current/pending, recovery_ramp)
+- **~200 new tests**: config-common 117, strategy-engine 60+, backend 24
+
 ### Combined Audit Integration (2026-03-17)
 
 #### Added
