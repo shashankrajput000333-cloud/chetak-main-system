@@ -1,0 +1,42 @@
+/* Barrel import — design tokens + Tailwind v4 */
+@import "tailwindcss";
+@import "./design-tokens/colors.css";
+@import "./design-tokens/density.css";
+@import "./design-tokens/typography.css";
+@import "./design-tokens/animations.css";
+
+/* Base layer overrides */
+*, *::before, *::after {
+  border-color: var(--color-border);
+}
+
+body {
+  background-color: var(--color-background);
+  margin: 0;
+  min-height: 100vh;
+}
+
+/* Scrollbar styling for dark theme */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--color-surface-4);
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--color-text-muted);
+}
+
+/* Selection color */
+::selection {
+  background-color: var(--color-primary-muted);
+  color: var(--color-text-primary);
+}
