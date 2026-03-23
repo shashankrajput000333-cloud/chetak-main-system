@@ -324,6 +324,32 @@ class AnalyticsService(ABC):
     @abstractmethod
     async def get_time_of_day(self) -> list[dict[str, Any]]: ...
 
+    @abstractmethod
+    async def get_regime_equity_curve(
+        self, strategy_id: str, days: int = 30,
+    ) -> dict[str, Any]: ...
+
+    @abstractmethod
+    async def get_tearsheet(
+        self, strategy_id: str, start_date: str | None = None,
+    ) -> dict[str, Any]: ...
+
+    @abstractmethod
+    async def get_qq_plot(
+        self, strategy_id: str, return_type: str = "daily",
+    ) -> dict[str, Any]: ...
+
+    @abstractmethod
+    async def get_strategy_funnel(
+        self, strategy_id: str, days: int = 30,
+    ) -> dict[str, Any]: ...
+
+    @abstractmethod
+    async def get_yearly_returns(self, strategy_id: str) -> dict[str, Any]: ...
+
+    @abstractmethod
+    async def get_decision_audit(self, order_id: str) -> dict[str, Any]: ...
+
 
 class MarketDataService(ABC):
     """OHLCV candles, gap detection, pipeline status, bhavcopy."""
@@ -356,6 +382,11 @@ class InstrumentService(ABC):
 
     @abstractmethod
     async def search(self, q: str, exchange: str = "NSE", segment: str | None = None, limit: int = 50) -> list[dict[str, Any]]: ...
+
+    @abstractmethod
+    async def get_metadata(self, symbol: str) -> dict[str, Any] | None:
+        """Return instrument metadata for a specific symbol, or None if not found."""
+        ...
 
 
 class JournalService(ABC):
@@ -428,13 +459,16 @@ class IntelligenceService(ABC):
 
 
 class SystemService(ABC):
-    """System health, dashboard summary."""
+    """System health, dashboard summary, pipeline observability."""
 
     @abstractmethod
     async def get_health(self) -> SystemHealthResult: ...
 
     @abstractmethod
     async def get_dashboard_summary(self) -> dict[str, Any]: ...
+
+    @abstractmethod
+    async def get_pipeline_status(self, date: str) -> dict[str, Any]: ...
 
 
 class BacktestService(ABC):

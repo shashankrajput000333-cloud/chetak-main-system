@@ -229,19 +229,38 @@ class SignalService:
                     return
 
                 # Build decision context for audit trail + UI visibility
-                decision_context = {
+                base_qty = qty  # pre-penalty quantity for audit
+                indicator_snapshot = {
+                    k: round(v, 6) for k, v in cached.items()
+                    if isinstance(v, (int, float))
+                }
+                decision_context: dict[str, object] = {
                     "signal_confidence": round(getattr(signal, "confidence", 0.0), 4),
                     "signal_type": signal.signal_type.value,
+                    "indicators": indicator_snapshot,
+                    "ml_score": round(ml_penalty, 4),
+                    "ml_abstained": getattr(signal, "_ml_abstained", False),
                     "regime": signal_regime.value if hasattr(signal_regime, "value") else str(signal_regime),
-                    "ml_penalty": round(ml_penalty, 4),
-                    "regime_penalty": round(_regime_penalty, 4),
+                    "regime_affinity": round(static_affinity, 4),
+                    "anomaly_distance": getattr(signal, "_anomaly_distance", None),
+                    "drift_psi": getattr(signal, "_drift_psi", None),
                     "correlation_penalty": round(_corr_penalty, 4),
                     "stat_penalty": round(_stat_penalty, 4),
                     "l1_alpha": round(_l1_alpha, 4),
-                    "combined_penalty": round(combined_penalty, 4),
-                    "raw_quantity": qty,
-                    "sizing_method": "half_kelly",
+                    "sizing": {
+                        "base_qty": base_qty,
+                        "ml_penalty": round(ml_penalty, 4),
+                        "regime_penalty": round(_regime_penalty, 4),
+                        "correlation_penalty": round(_corr_penalty, 4),
+                        "stat_penalty": round(_stat_penalty, 4),
+                        "combined_penalty": round(combined_penalty, 4),
+                        "final_qty": qty,
+                    },
                 }
+
+                # Merge with any existing upstream metadata (preserves algo_id context etc.)
+                existing_meta = order.metadata or {}
+                merged_metadata = {**existing_meta, "decision_context": decision_context}
 
                 order = OrderRequest(
                     strategy_id=order.strategy_id,
@@ -257,7 +276,8 @@ class SignalService:
                     broker_id=order.broker_id,
                     idempotency_key=order.idempotency_key,
                     tag=order.tag,
-                    metadata=decision_context,
+                    product_type=order.product_type,
+                    metadata=merged_metadata,
                 )
 
             current_pos = pm.get_position(signal.symbol) if pm else None

@@ -60,3 +60,56 @@ class InstrumentServiceImpl(InstrumentService):
             }
             for r in rows
         ]
+
+    async def get_metadata(self, symbol: str) -> dict[str, Any] | None:
+        """Fetch full metadata for a single instrument by exact symbol match.
+
+        Queries the ``instruments`` table joined with ``fundamental_data``
+        for market_cap.  Returns None if the symbol does not exist.
+        """
+        row = await self._pool.fetchrow(
+            """
+            SELECT
+                i.symbol,
+                i.exchange,
+                i.segment,
+                i.lot_size,
+                i.tick_size,
+                i.circuit_limit_pct,
+                i.sector,
+                i.isin,
+                i.is_active,
+                i.expiry_date,
+                i.strike_price,
+                i.option_type,
+                f.market_cap,
+                f.pe_ratio,
+                f.pb_ratio,
+                f.sector AS fundamental_sector
+            FROM instruments i
+            LEFT JOIN fundamental_data f ON f.symbol = i.symbol
+            WHERE i.symbol = $1
+            LIMIT 1
+            """,
+            symbol,
+        )
+        if row is None:
+            return None
+
+        return {
+            "symbol": row["symbol"],
+            "exchange": row.get("exchange", "NSE"),
+            "segment": row.get("segment", "EQ"),
+            "lot_size": int(row.get("lot_size", 1)),
+            "tick_size": float(row.get("tick_size", 0.05)),
+            "circuit_limit_pct": float(row["circuit_limit_pct"]) if row.get("circuit_limit_pct") is not None else 20.0,
+            "sector": row.get("sector") or row.get("fundamental_sector") or "",
+            "isin": row.get("isin", ""),
+            "is_active": bool(row.get("is_active", True)),
+            "market_cap": float(row["market_cap"]) if row.get("market_cap") is not None else None,
+            "pe_ratio": float(row["pe_ratio"]) if row.get("pe_ratio") is not None else None,
+            "pb_ratio": float(row["pb_ratio"]) if row.get("pb_ratio") is not None else None,
+            "expiry_date": str(row["expiry_date"]) if row.get("expiry_date") is not None else None,
+            "strike_price": float(row["strike_price"]) if row.get("strike_price") is not None else None,
+            "option_type": row.get("option_type"),
+        }
