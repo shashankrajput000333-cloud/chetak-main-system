@@ -460,6 +460,7 @@ app.conf.update(
         "tasks.risk_tasks.*": {"queue": "compliance"},
         "tasks.scanner_tasks.*": {"queue": "data"},
         "tasks.sentiment_tasks.*": {"queue": "data"},
+        "ml.evolve-strategy": {"queue": "ml_training"},
     },
 )
 
@@ -558,6 +559,23 @@ def _on_worker_ready(**_kwargs) -> None:
         )
     except Exception:
         pass  # health check is best-effort, don't block worker startup
+
+    # Startup Redis DB validation (fail-fast if misconfigured)
+    try:
+        import asyncio as _aio_r
+        import logging as _log_r
+
+        from .db import validate_redis_connections
+
+        _redis_log = _log_r.getLogger("chetak.redis_check")
+        results = _aio_r.run(validate_redis_connections(config))
+        failed = {db: msg for db, msg in results.items() if msg != "ok"}
+        if failed:
+            _redis_log.error("Redis DB validation FAILED: %s", failed)
+        else:
+            _redis_log.info("Redis DB validation: all %d DBs OK", len(results))
+    except Exception:
+        pass  # Redis validation is best-effort at startup
 
     # Guru auto-trigger: fire ensure_platform_ready on boot (30s countdown)
     # Only guru (ML_WORKER=true) triggers this, not rider

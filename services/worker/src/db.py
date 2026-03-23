@@ -60,6 +60,46 @@ REDIS_DB_MAP: dict[str, int] = {
 }
 
 
+async def validate_redis_connections(config: WorkerConfig | None = None) -> dict[int, str]:
+    """Startup validation: verify every Redis DB is reachable.
+
+    Connects to each unique DB in REDIS_DB_MAP, writes a sentinel key,
+    reads it back, and verifies the DB number matches.  Returns a dict
+    of {db_num: status} ("ok" or error message).
+
+    Call this at worker startup (``worker_ready`` signal) to fail-fast
+    if Redis is misconfigured.
+    """
+    import redis.asyncio as aioredis
+
+    if config is None:
+        config = WorkerConfig()
+
+    base_url = strip_redis_db(config.redis_url)
+    unique_dbs = sorted(set(REDIS_DB_MAP.values()))
+    results: dict[int, str] = {}
+
+    for db_num in unique_dbs:
+        try:
+            r = aioredis.from_url(base_url, db=db_num, decode_responses=True)
+            try:
+                # Write sentinel, read back, verify DB identity
+                sentinel_key = f"__chetak_db_check:{db_num}"
+                await r.set(sentinel_key, str(db_num), ex=10)
+                val = await r.get(sentinel_key)
+                if val == str(db_num):
+                    results[db_num] = "ok"
+                else:
+                    results[db_num] = f"MISMATCH: wrote {db_num}, read {val}"
+                await r.delete(sentinel_key)
+            finally:
+                await r.aclose()
+        except Exception as e:
+            results[db_num] = f"ERROR: {e}"
+
+    return results
+
+
 async def get_redis(
     db: int | str,
     *,

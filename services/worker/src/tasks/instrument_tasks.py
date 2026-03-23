@@ -39,15 +39,15 @@ def sync_instruments(self) -> dict[str, int]:
 
 async def _sync_instruments() -> dict[str, int]:
     """Async implementation of instrument sync."""
-    import os
 
     from chetak_infra_common import RedisManager
     from chetak_infra_common.instrument_sync import InstrumentSyncer
 
-    redis_url = os.environ.get("REDIS_URL", "redis://pulse:6379/0")
-    # Strip trailing /N from URL for RedisManager (it appends /{db} per call)
-    base_url = redis_url.rsplit("/", 1)[0] if redis_url.count("/") > 2 else redis_url
-    redis_manager = RedisManager(base_url=base_url)
+    from ..config import WorkerConfig
+    from ..db import strip_redis_db
+
+    redis_url = strip_redis_db(WorkerConfig().redis_url)
+    redis_manager = RedisManager(base_url=redis_url)
 
     syncer = InstrumentSyncer(redis_manager=redis_manager, db_index=3)
 

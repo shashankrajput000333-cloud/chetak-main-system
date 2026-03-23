@@ -86,6 +86,38 @@ rider worker process
 
 **Shutdown**: `worker_process_shutdown` signal → sets `writer._shutdown = True` → thread joins with 10s timeout.
 
+## Redis Connection Pattern (MANDATORY)
+
+**ALWAYS use `get_redis(db)` from `src.db` for ALL Redis connections in worker tasks.** Never use `aioredis.from_url()` directly.
+
+```python
+from ..db import get_redis
+
+# By DB number
+r = await get_redis(3)
+
+# By logical name (preferred — self-documenting)
+r = await get_redis("ml")           # → DB 4
+r = await get_redis("cache")        # → DB 3
+r = await get_redis("oms")          # → DB 5
+r = await get_redis("ml", decode_responses=False)  # Binary mode
+
+# Always close in try/finally
+try:
+    await r.set("key", "value", ex=86400)
+finally:
+    await r.aclose()
+```
+
+**Three BANNED patterns** (enforced by QCLAW audit Check 7 + contract tests):
+1. `os.environ.get("REDIS_URL", "redis://localhost:6379")` — localhost fails in Docker
+2. `aioredis.from_url(url, db=N)` — `db=` kwarg silently ignored when URL has `/0` path
+3. `aioredis.from_url(f"{url}/N")` — fragile string interpolation
+
+**Logical name → DB mapping**: `REDIS_DB_MAP` in `src/db.py` is the single source of truth.
+
+**Startup validation**: `validate_redis_connections()` runs at `worker_ready` signal — verifies all 6 DBs are reachable.
+
 ## Gotchas
 
 ### Celery & Beat

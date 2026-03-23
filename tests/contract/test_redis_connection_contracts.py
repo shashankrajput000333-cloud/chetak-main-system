@@ -53,9 +53,12 @@ class TestNoRawFromUrlWithDbKwarg:
         pattern = re.compile(r"from_url\([^)]*,\s*db\s*=")
         safe_pattern = re.compile(r"from_url\(\s*strip_redis_db\(")
 
+        # db.py is the factory itself — it's the ONE place from_url(url, db=N) is safe
+        allowed_files = {"db.py"}
+
         violations: list[str] = []
         for py_file in WORKER_SRC.rglob("*.py"):
-            if py_file.name.startswith("test_"):
+            if py_file.name.startswith("test_") or py_file.name in allowed_files:
                 continue
             content = _read_safe(py_file)
             for i, line in enumerate(content.splitlines(), 1):

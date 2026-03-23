@@ -229,6 +229,50 @@ def check_timestamp_conventions(root_dir: Path) -> int:
     return violations
 
 
+def check_redis_patterns(root_dir: Path) -> int:
+    """Check worker tasks for banned Redis connection patterns.
+
+    Banned patterns:
+    1. localhost:6379 hardcoded fallback
+    2. from_url(f"{url}/N") — fragile URL construction
+    3. os.environ.get("REDIS_URL") — bypass of WorkerConfig
+    """
+    print("Check 7: Redis Connection Patterns...")
+    worker_tasks = root_dir / "services" / "worker" / "src" / "tasks"
+    violations = 0
+
+    if not worker_tasks.is_dir():
+        return 0
+
+    patterns = [
+        (r'localhost:6379', "hardcoded localhost (use get_redis from src.db)"),
+        (r'os\.environ\.get\("REDIS_URL"', "raw os.environ REDIS_URL (use WorkerConfig)"),
+    ]
+    fstring_pattern = re.compile(r'from_url\(f"[^"]*\{[^}]*\}/[\d{]')
+
+    for py_file in worker_tasks.glob("*.py"):
+        try:
+            content = py_file.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            continue
+
+        for i, line in enumerate(content.splitlines(), 1):
+            stripped = line.strip()
+            if stripped.startswith("#") or stripped.startswith('"""') or stripped.startswith("'"):
+                continue
+            for pat, msg in patterns:
+                if re.search(pat, line):
+                    print(f"  VIOLATION: {py_file.name}:{i} — {msg}")
+                    violations += 1
+            if fstring_pattern.search(line):
+                print(f"  VIOLATION: {py_file.name}:{i} — f-string Redis URL (use get_redis)")
+                violations += 1
+
+    if violations == 0:
+        print("  OK — no banned Redis patterns found")
+    return violations
+
+
 # -- Main --------------------------------------------------------------------
 
 def main():
@@ -241,6 +285,7 @@ def main():
     total += check_timestamp_conventions(root_dir)
     check_raw_dict_returns(root_dir)  # informational
     check_di_bypass(root_dir)         # informational
+    total += check_redis_patterns(root_dir)
 
     if total > 0:
         print(f"\nFAILED: Found {total} QCLAW/architecture violations.")

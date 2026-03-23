@@ -162,3 +162,86 @@ class TestIdentityServiceHashContract:
         assert 'KEY_PREFIX = "identity:session:"' in self.IDENTITY_SVC, (
             "IdentityService KEY_PREFIX must be 'identity:session:'"
         )
+
+
+# ---------------------------------------------------------------------------
+# Cross-service Redis DB routing — producer and consumer must use same DB
+# ---------------------------------------------------------------------------
+
+
+class TestUniverseRankingDbRouting:
+    """Universe ranking pipeline: guru writes → brain reads, both via DB 3."""
+
+    PRODUCER = _read_file("services/worker/src/tasks/universe_ranking_tasks.py")
+    CONSUMER = _read_file("services/strategy-engine/src/data/universe_subscriber.py")
+
+    def test_producer_writes_to_db3(self) -> None:
+        """Universe ranking must publish to Redis DB 3."""
+        assert self.PRODUCER, "universe_ranking_tasks.py must exist"
+        # Must target DB 3 via get_redis(3) or strip_redis_db + db=3
+        assert (
+            'get_redis(3' in self.PRODUCER
+            or 'get_redis("cache"' in self.PRODUCER
+            or 'get_redis("universe"' in self.PRODUCER
+            or 'db=3' in self.PRODUCER
+        ), "Universe ranking must target Redis DB 3 for publishing"
+
+    def test_consumer_reads_from_db3(self) -> None:
+        """UniverseSubscriber must read from Redis DB 3."""
+        assert self.CONSUMER, "universe_subscriber.py must exist"
+        assert "redis_db: int = 3" in self.CONSUMER or "db=3" in self.CONSUMER, (
+            "UniverseSubscriber must read from DB 3"
+        )
+
+    def test_key_names_match(self) -> None:
+        """Producer key 'universe:top20:' must match consumer key."""
+        assert "universe:top20:" in self.PRODUCER
+        assert "universe:top20:" in self.CONSUMER
+
+
+class TestAutonomousTransitionDbRouting:
+    """Transition persistence: brain writes → worker reads, both via DB 3 stream."""
+
+    PRODUCER = _read_file(
+        "services/strategy-engine/src/communication/transition_persistence.py"
+    )
+    CONSUMER = _read_file("services/worker/src/tasks/fill_persistence.py")
+
+    def test_stream_name_matches(self) -> None:
+        """Both sides must use 'autonomous:transitions:persist'."""
+        assert "autonomous:transitions:persist" in self.PRODUCER
+        assert "autonomous:transitions:persist" in self.CONSUMER
+
+    def test_producer_uses_db3(self) -> None:
+        """TransitionPersistPublisher must target DB 3."""
+        assert self.PRODUCER
+        assert "db=3" in self.PRODUCER or "db: int = 3" in self.PRODUCER
+
+    def test_consumer_uses_db3(self) -> None:
+        """Worker consumer must read from DB 3."""
+        assert self.CONSUMER
+        assert "/3" in self.CONSUMER or "db=3" in self.CONSUMER or 'get_redis(3' in self.CONSUMER
+
+
+class TestRiskMultiplierDbRouting:
+    """Risk multiplier: brain writes → forge reads, both via DB 5."""
+
+    PRODUCER = _read_file(
+        "services/strategy-engine/src/communication/risk_multiplier_publisher.py"
+    )
+    CONSUMER = _read_file("services/backend/src/oms/guards/daily_loss_guard.py")
+
+    def test_producer_writes_db5(self) -> None:
+        """RiskMultiplierPublisher must write to OMS DB 5."""
+        assert self.PRODUCER
+        assert "oms_db: int = 5" in self.PRODUCER or "oms_db=5" in self.PRODUCER
+
+    def test_consumer_reads_db5(self) -> None:
+        """DailyLossGuard must read from DB 5."""
+        assert self.CONSUMER
+        assert "redis_manager.get(5)" in self.CONSUMER
+
+    def test_key_matches(self) -> None:
+        """Both sides must use 'autonomous:risk:multipliers'."""
+        assert "autonomous:risk:multipliers" in self.PRODUCER
+        assert "autonomous:risk:multipliers" in self.CONSUMER
