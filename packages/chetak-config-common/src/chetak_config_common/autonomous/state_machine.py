@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import logging
 from collections import deque
+from collections.abc import Callable
 from enum import Enum
 from typing import Any, Generic, TypeVar
 
@@ -34,6 +35,12 @@ class AutonomousStateMachine(Generic[S]):
     - Serialization (to_dict / get_audit_trail)
     """
 
+    # Type alias for the persistence callback.  The callback receives a
+    # JSON-serializable dict (``TransitionRecord.to_dict()``) and should
+    # publish it to a durable transport (e.g. Redis Stream).  It MUST NOT
+    # raise — exceptions are caught and logged.
+    PersistCallback = Callable[[dict[str, Any]], None]
+
     def __init__(
         self,
         *,
@@ -49,6 +56,15 @@ class AutonomousStateMachine(Generic[S]):
         self._event_bus = event_bus
         self._history: deque[TransitionRecord] = deque(maxlen=max_history)
         self._state_entered_ms: int = now_ms()
+        self._on_persist: AutonomousStateMachine.PersistCallback | None = None
+
+    def set_persist_callback(self, callback: PersistCallback) -> None:
+        """Wire a persistence callback for durable transition audit trail.
+
+        Called after every successful ``fire()`` with the TransitionRecord
+        dict.  Must be non-blocking (fire-and-forget).
+        """
+        self._on_persist = callback
 
     @property
     def state(self) -> S:
@@ -157,6 +173,17 @@ class AutonomousStateMachine(Generic[S]):
                 metadata=record.metrics_snapshot,
             )
             self._event_bus.emit(event)
+
+        # Persist transition to durable storage (fire-and-forget)
+        if self._on_persist is not None:
+            try:
+                self._on_persist(record.to_dict())
+            except Exception:
+                logger.warning(
+                    "%s: persist callback failed (non-blocking)",
+                    self._name,
+                    exc_info=True,
+                )
 
         logger.info(
             "%s: %s -> %s (trigger=%s, reason=%s)",

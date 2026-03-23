@@ -391,6 +391,12 @@ app.conf.update(
             "schedule": 5.0,
             "options": {"queue": "data"},
         },
+        # Drain autonomous transition records from Redis Stream to DB (every 5s)
+        "persist-autonomous-transitions-5s": {
+            "task": "worker.persist_autonomous_transitions",
+            "schedule": 5.0,
+            "options": {"queue": "data"},
+        },
 
         # ── Margin Snapshot ─────────────────────────────────────────────────
         # Broker funds snapshot: every 5 min during market hours (09-16 IST)
@@ -447,6 +453,7 @@ app.conf.update(
         "worker.ensure_platform_ready": {"queue": "ml_training"},
         "worker.persist_fills": {"queue": "data"},
         "worker.persist_trade_log": {"queue": "data"},
+        "worker.persist_autonomous_transitions": {"queue": "data"},
         "worker.snapshot_margin": {"queue": "maintenance"},
         "worker.ingest_fundamentals": {"queue": "data"},
         "tasks.bhavcopy_tasks.download_bhavcopy": {"queue": "data"},

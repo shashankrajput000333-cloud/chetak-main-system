@@ -217,6 +217,23 @@ class StrategyExecutionEngine:
             self._adaptive_risk_manager.on_kill_switch,
         )
 
+        # Wire transition persistence (all managers → Redis Stream → worker → DB)
+        self._transition_publisher = None
+        if self._redis_manager is not None:
+            from .communication.transition_persistence import TransitionPersistPublisher
+
+            self._transition_publisher = TransitionPersistPublisher(
+                self._redis_manager, db=3,
+            )
+            # Wire persist callback on all managers
+            self._adaptive_risk_manager.set_persist_callback(
+                self._transition_publisher.publish
+            )
+            self._kill_switch_recovery.set_persist_callback(
+                self._transition_publisher.publish
+            )
+            # Per-strategy health managers get callback in load_all_strategies()
+
         # DI registry
         self._dep_registry: dict[str, object] = {
             "model_server": self._model_server,
@@ -564,6 +581,11 @@ class StrategyExecutionEngine:
 
     async def run(self) -> None:
         """Main tick processing loop. Blocks until shutdown."""
+        # Wire event loop for synchronous persist callbacks (fire() is sync)
+        import asyncio
+
+        if self._transition_publisher is not None:
+            self._transition_publisher.set_loop(asyncio.get_running_loop())
         await self._tick_eval.run(self._tick_queue, self._shutdown_event)
 
     # ── Signal/order publishing (delegates to signal service) ─────────

@@ -319,3 +319,124 @@ def persist_trade_log(self) -> dict:
     except Exception as exc:
         logger.exception("persist_trade_log task failed")
         raise self.retry(exc=exc, countdown=10)
+
+
+# ── Autonomous Transition Persistence ──────────────────────────────
+
+_STREAM_TRANSITIONS = "autonomous:transitions:persist"
+_GROUP_TRANSITIONS = "autonomous-transitions-cg"
+
+
+async def _drain_autonomous_transitions() -> int:
+    """Read from autonomous:transitions:persist stream and write to DB."""
+    import redis.asyncio as aioredis
+
+    config = WorkerConfig()
+    # Transitions published to Redis DB 3 (cache/state db) by brain's managers
+    base_url = config.redis_url.rstrip("/")
+    redis_url = f"{base_url}/3"
+    r = aioredis.from_url(redis_url, decode_responses=True)
+
+    try:
+        await _ensure_consumer_group(r, _STREAM_TRANSITIONS, _GROUP_TRANSITIONS)
+
+        entries = await _read_pending_and_new(
+            r, _GROUP_TRANSITIONS, _CONSUMER_NAME, _STREAM_TRANSITIONS,
+        )
+
+        if not entries:
+            return 0
+
+        pool = await get_shared_pool()
+        processed = 0
+
+        for msg_id, fields in entries:
+            try:
+                await _write_transition_to_db(pool, fields)
+                await r.xack(_STREAM_TRANSITIONS, _GROUP_TRANSITIONS, msg_id)
+                processed += 1
+            except Exception:
+                logger.exception(
+                    "Failed to persist transition: manager=%s — will retry next cycle",
+                    fields.get("manager", "?"),
+                )
+
+        if processed > 0:
+            logger.info("Persisted %d autonomous transitions to DB", processed)
+        return processed
+    finally:
+        await r.aclose()
+
+
+async def _write_transition_to_db(pool, fields: dict) -> None:
+    """Write a single autonomous transition record to the DB."""
+    import orjson
+
+    manager = fields.get("manager", "")
+    entity_id = fields.get("entity_id", "global")
+    from_state = fields.get("from_state", "")
+    to_state = fields.get("to_state", "")
+    trigger = fields.get("trigger", "")
+    reason = fields.get("reason", "")
+    actor = fields.get("actor", "")
+    timestamp_ms = int(fields.get("timestamp_ms", "0"))
+
+    # Parse JSON-encoded fields (stored as strings in Redis Streams)
+    try:
+        metrics_snapshot = orjson.loads(fields.get("metrics_snapshot", "{}"))
+    except Exception:
+        metrics_snapshot = {}
+    try:
+        guards_evaluated = orjson.loads(fields.get("guards_evaluated", "[]"))
+    except Exception:
+        guards_evaluated = []
+    try:
+        guards_passed = orjson.loads(fields.get("guards_passed", "[]"))
+    except Exception:
+        guards_passed = []
+
+    # Convert epoch ms to datetime for TIMESTAMPTZ column
+    ts = (
+        datetime.fromtimestamp(timestamp_ms / 1000, tz=UTC)
+        if timestamp_ms
+        else datetime.now(UTC)
+    )
+
+    async with pool.acquire() as conn:
+        await conn.execute(
+            """
+            INSERT INTO autonomous_transitions (
+                manager, entity_id, from_state, to_state,
+                trigger, reason, actor,
+                metrics_snapshot, guards_evaluated, guards_passed,
+                timestamp
+            ) VALUES (
+                $1, $2, $3, $4,
+                $5, $6, $7,
+                $8, $9, $10,
+                $11
+            )
+            """,
+            manager,           # $1
+            entity_id,         # $2
+            from_state,        # $3
+            to_state,          # $4
+            trigger,           # $5
+            reason,            # $6
+            actor,             # $7
+            orjson.dumps(metrics_snapshot).decode(),  # $8 JSONB
+            guards_evaluated,  # $9 TEXT[]
+            guards_passed,     # $10 TEXT[]
+            ts,                # $11 TIMESTAMPTZ
+        )
+
+
+@app.task(name="worker.persist_autonomous_transitions", bind=True, max_retries=2)
+def persist_autonomous_transitions(self) -> dict:
+    """Drain autonomous:transitions:persist Redis Stream and write to DB."""
+    try:
+        count = asyncio.run(_drain_autonomous_transitions())
+        return {"status": "ok", "persisted": count}
+    except Exception as exc:
+        logger.exception("persist_autonomous_transitions task failed")
+        raise self.retry(exc=exc, countdown=10)
