@@ -10,7 +10,7 @@ interface StrategyListParams {
 export function useStrategies(params?: StrategyListParams) {
   return useQuery({
     queryKey: ["strategies", params],
-    queryFn: () => api.get("/strategies", { params }).then((r) => r.data),
+    queryFn: () => api.get("/strategies/", { params }).then((r) => r.data),
     refetchInterval: 30_000,
   });
 }

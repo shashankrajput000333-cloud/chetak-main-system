@@ -12,7 +12,7 @@ export function useOrders(params?: OrderListParams) {
   return useQuery({
     queryKey: ["orders", params],
     queryFn: () =>
-      api.get("/trading/orders", { params }).then((r) => r.data),
+      api.get("/trading/orders/", { params }).then((r) => r.data),
     refetchInterval: 5_000,
   });
 }
