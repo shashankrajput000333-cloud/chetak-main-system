@@ -69,7 +69,9 @@ async def list_journal_entries(
     svc: JournalService = Depends(get_journal_service),
 ):
     """List journal entries with optional filters."""
-    user_id = str(user.get("sub", user.get("user_id", "0")))
+    # JWT sub="admin" is a username, not integer user_id.
+    # Pass 0 to skip user filtering (admin sees all entries).
+    user_id = str(user.get("user_id", "0"))
     entries = await svc.list_entries(
         user_id, strategy_id=strategy_id, order_id=order_id, tag=tag, limit=limit,
     )

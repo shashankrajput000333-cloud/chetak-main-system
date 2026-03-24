@@ -32,8 +32,13 @@ class JournalServiceImpl(JournalService):
         tag: str | None = None,
         limit: int = 100,
     ) -> list[JournalEntry]:
+        # user_id column is INTEGER in DB — cast from string safely
+        try:
+            uid = int(user_id)
+        except (ValueError, TypeError):
+            uid = 0
         clauses = ["user_id = $1"]
-        args: list[Any] = [user_id]
+        args: list[Any] = [uid]
         idx = 2
 
         if strategy_id:
