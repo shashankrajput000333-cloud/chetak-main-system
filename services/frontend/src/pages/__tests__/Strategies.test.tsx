@@ -160,7 +160,7 @@ describe("Strategies Page", () => {
     } as ReturnType<typeof useStrategies>);
 
     renderWithProviders(<Strategies />);
-    expect(screen.getByText("4 of 4 strategies")).toBeInTheDocument();
+    expect(screen.getByText("4 of 4 autonomous strategies")).toBeInTheDocument();
   });
 
   it("filters by status", () => {

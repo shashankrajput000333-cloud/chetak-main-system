@@ -75,7 +75,9 @@ export function StatusBar() {
           </span>
         )}
         <span className="font-mono" data-testid="ist-clock">IST {formatISTTime(now)}</span>
-        <span>v4</span>
+        <span className="px-1.5 py-0.5 rounded text-[9px] font-mono bg-[var(--color-primary-muted)] text-[var(--color-primary)]">
+          Chetak v4.1
+        </span>
       </div>
     </footer>
   );

@@ -338,19 +338,65 @@ function BrokerCard({ brokerName }: { brokerName: string }) {
 // ---------------------------------------------------------------------------
 
 export default function Brokers() {
+  const { data: brokersData } = useBrokers();
+  const brokers = (brokersData as BrokerStatus[] | undefined) ?? [];
+  const connectedCount = brokers.filter((b) => b.connected).length;
+  const avgLatency =
+    brokers.length > 0
+      ? brokers.reduce((sum, b) => sum + (b.latency_p50 ?? 0), 0) / brokers.length
+      : 0;
+  const avgFillRate =
+    brokers.length > 0
+      ? brokers.reduce((sum, b) => sum + (b.fill_rate ?? 0), 0) / brokers.length
+      : 0;
+
   return (
     <div className="p-4 space-y-4" data-testid="page-brokers">
       {/* Page header */}
-      <div className="flex items-center gap-3">
-        <Landmark className="w-5 h-5 text-[var(--color-primary)]" />
-        <div>
-          <h1 className="text-lg font-semibold text-[var(--color-text-primary)]">
-            Brokers
-          </h1>
-          <p className="text-xs text-[var(--color-text-secondary)]">
-            Broker connections, token status, auto-login health, and scoring
-            metrics
-          </p>
+      <div className="flex items-center justify-between">
+        <div className="flex items-center gap-3">
+          <div className="flex items-center justify-center w-9 h-9 rounded-lg bg-[var(--color-primary-muted)]">
+            <Landmark className="w-4.5 h-4.5 text-[var(--color-primary)]" />
+          </div>
+          <div>
+            <h1 className="text-lg font-semibold text-[var(--color-text-primary)]">
+              Broker Connectivity
+            </h1>
+            <p className="text-xs text-[var(--color-text-secondary)]">
+              Multi-broker execution layer · Auto-login · Smart order routing
+            </p>
+          </div>
+        </div>
+
+        {/* Summary metrics strip */}
+        <div className="flex items-center gap-4">
+          <div className="text-right">
+            <p className="text-[10px] uppercase text-[var(--color-text-muted)] tracking-wider">Connected</p>
+            <p className={cn(
+              "text-sm font-mono font-semibold",
+              connectedCount === BROKER_NAMES.length
+                ? "text-[var(--color-profit)]"
+                : connectedCount > 0
+                  ? "text-[var(--color-warn)]"
+                  : "text-[var(--color-loss)]",
+            )}>
+              {connectedCount}/{BROKER_NAMES.length}
+            </p>
+          </div>
+          <div className="w-px h-8 bg-[var(--color-surface-3)]" />
+          <div className="text-right">
+            <p className="text-[10px] uppercase text-[var(--color-text-muted)] tracking-wider">Avg Latency</p>
+            <p className="text-sm font-mono font-semibold text-[var(--color-text-primary)]">
+              {avgLatency.toFixed(0)}ms
+            </p>
+          </div>
+          <div className="w-px h-8 bg-[var(--color-surface-3)]" />
+          <div className="text-right">
+            <p className="text-[10px] uppercase text-[var(--color-text-muted)] tracking-wider">Avg Fill</p>
+            <p className="text-sm font-mono font-semibold text-[var(--color-text-primary)]">
+              {formatPercent(avgFillRate)}
+            </p>
+          </div>
         </div>
       </div>
 

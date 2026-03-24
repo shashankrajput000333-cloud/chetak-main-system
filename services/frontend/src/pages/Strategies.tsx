@@ -15,6 +15,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useStrategies } from "@/hooks/queries/useStrategies";
 import { formatPnL, formatPercent } from "@/lib/formatters";
 import { cn } from "@/lib/utils";
+import { Brain } from "lucide-react";
 import {
   StrategyCard,
   type StrategyData,
@@ -226,13 +227,18 @@ export default function Strategies() {
     <div className="p-6" data-testid="page-strategies">
       {/* Header */}
       <div className="flex items-center justify-between mb-4">
-        <div>
-          <h1 className="text-xl font-semibold text-[var(--color-text-primary)]">
-            Strategies
-          </h1>
-          <p className="text-sm text-[var(--color-text-secondary)] mt-0.5">
-            {filtered.length} of {strategies.length} strategies
-          </p>
+        <div className="flex items-center gap-3">
+          <div className="flex items-center justify-center w-8 h-8 rounded-lg bg-[var(--color-primary-muted)]">
+            <Brain className="w-4 h-4 text-[var(--color-primary)]" />
+          </div>
+          <div>
+            <h1 className="text-xl font-semibold text-[var(--color-text-primary)]">
+              Strategies
+            </h1>
+            <p className="text-sm text-[var(--color-text-secondary)] mt-0.5">
+              {filtered.length} of {strategies.length} autonomous strategies
+            </p>
+          </div>
         </div>
       </div>
 

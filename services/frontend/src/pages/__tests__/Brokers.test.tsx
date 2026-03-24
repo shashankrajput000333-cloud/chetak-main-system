@@ -119,10 +119,10 @@ describe("Brokers Page", () => {
 
   it("renders page title and description", () => {
     renderWithProviders(<Brokers />);
-    expect(screen.getByText("Brokers")).toBeInTheDocument();
+    expect(screen.getByText("Broker Connectivity")).toBeInTheDocument();
     expect(
       screen.getByText(
-        "Broker connections, token status, auto-login health, and scoring metrics",
+        "Multi-broker execution layer · Auto-login · Smart order routing",
       ),
     ).toBeInTheDocument();
   });

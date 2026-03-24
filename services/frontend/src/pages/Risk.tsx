@@ -1,5 +1,7 @@
 import { WidgetGrid } from "@/widgets/WidgetGrid";
 import { WORKSPACE_PRESETS } from "@/widgets/presets";
+import { Badge } from "@/components/ui/badge";
+import { Shield, AlertTriangle } from "lucide-react";
 
 const RISK_WIDGETS = WORKSPACE_PRESETS.risk.widgets;
 
@@ -22,6 +24,22 @@ const RISK_WIDGETS = WORKSPACE_PRESETS.risk.widgets;
 export default function Risk() {
   return (
     <div className="p-2" data-testid="page-risk">
+      {/* Institutional header strip */}
+      <div className="flex items-center justify-between px-3 py-2 mb-2">
+        <div className="flex items-center gap-2.5">
+          <Shield className="w-4 h-4 text-[var(--color-warn)]" />
+          <span className="text-sm font-semibold text-[var(--color-text-primary)]">
+            Risk Management
+          </span>
+          <Badge variant="outline" className="text-[9px] font-mono gap-1">
+            <AlertTriangle className="w-2.5 h-2.5 text-[var(--color-warn)]" />
+            10-Guard Pipeline
+          </Badge>
+        </div>
+        <span className="text-[10px] text-[var(--color-text-muted)] font-mono">
+          SEBI Compliant · OTR ≤ 50
+        </span>
+      </div>
       <WidgetGrid
         widgetIds={RISK_WIDGETS}
         workspaceId="risk"

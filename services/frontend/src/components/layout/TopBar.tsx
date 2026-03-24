@@ -5,10 +5,12 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { getMarketSession, REGIME_CONFIG } from "@/lib/constants";
 import { useUIStore } from "@/stores/ui.store";
+import { useConnectionStore } from "@/stores/connection.store";
 
 export function TopBar() {
   const toggleChatPanel = useUIStore((s) => s.toggleChatPanel);
   const chatPanelOpen = useUIStore((s) => s.chatPanelOpen);
+  const wsStatus = useConnectionStore((s) => s.status);
   const [session, setSession] = useState(getMarketSession());
 
   // Update market session every 10 seconds
@@ -30,13 +32,29 @@ export function TopBar() {
   const regime = "NORMAL";
   const regimeInfo = REGIME_CONFIG[regime] ?? REGIME_CONFIG.NORMAL;
 
+  const isWsConnected = wsStatus === "connected";
+
   return (
     <header
       data-testid="topbar"
       className="flex items-center justify-between h-[var(--topbar-h)] px-4 bg-[var(--color-surface-1)] border-b border-[var(--color-border)]"
     >
-      {/* Left section: Market + Engine status */}
+      {/* Left section: Connection + Market + Engine status */}
       <div className="flex items-center gap-3">
+        <div className="flex items-center gap-1.5" data-testid="ws-indicator">
+          <span
+            className={cn(
+              "w-2 h-2 rounded-full",
+              isWsConnected
+                ? "bg-[var(--color-profit)] animate-pulse"
+                : "bg-[var(--color-loss)]",
+            )}
+          />
+          <span className="text-[10px] font-mono text-[var(--color-text-muted)]">
+            {isWsConnected ? "LIVE" : "OFFLINE"}
+          </span>
+        </div>
+        <div className="w-px h-4 bg-[var(--color-surface-3)]" />
         <Badge variant={sessionVariant} className="text-xs">
           {sessionLabel}
         </Badge>

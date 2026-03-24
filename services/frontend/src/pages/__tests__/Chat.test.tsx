@@ -10,13 +10,13 @@ describe("Chat Page", () => {
 
   it("displays the page title", () => {
     renderWithProviders(<Chat />);
-    expect(screen.getByText("AI Chat")).toBeInTheDocument();
+    expect(screen.getByText("AI Command Center")).toBeInTheDocument();
   });
 
   it("displays the description text", () => {
     renderWithProviders(<Chat />);
     expect(
-      screen.getByText(/Full-screen AI Chat/),
+      screen.getByText(/All platform mutations routed through conversational AI/),
     ).toBeInTheDocument();
   });
 });

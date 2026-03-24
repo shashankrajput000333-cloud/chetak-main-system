@@ -25,6 +25,6 @@ describe("StatusBar", () => {
 
   it("displays version indicator", () => {
     render(<StatusBar />);
-    expect(screen.getByText("v4")).toBeInTheDocument();
+    expect(screen.getByText("Chetak v4.1")).toBeInTheDocument();
   });
 });

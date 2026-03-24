@@ -49,7 +49,9 @@ export function Sidebar() {
       >
         {/* Logo area */}
         <div className="flex items-center justify-center h-[var(--topbar-h)] border-b border-[var(--color-border)]">
-          <span className="text-sm font-bold text-[var(--color-primary)]">C4</span>
+          <div className="flex items-center justify-center w-8 h-8 rounded-lg bg-[var(--color-primary-muted)]">
+            <span className="text-xs font-bold text-[var(--color-primary)] tracking-tight">C4</span>
+          </div>
         </div>
 
         {/* Navigation icons */}
