@@ -549,3 +549,287 @@ async def get_time_of_day(
             entries.append(TimeOfDayEntry(hour=hour))
 
     return TimeOfDayResponse(entries=entries)
+
+
+# ═══════════════════════════════════════════════════════════════════
+# v2 Analytics — Regime Equity Curve, Tearsheet, Q-Q Plot,
+#                Strategy Funnel, Yearly Returns
+# ═══════════════════════════════════════════════════════════════════
+
+
+# ── Regime Equity Curve ────────────────────────────────────────
+
+
+class RegimeEquityPoint(BaseModel):
+    date: str
+    equity: float = 0.0
+    benchmark: float = 0.0
+    regime: str = "UNKNOWN"
+
+
+class RegimeStatEntry(BaseModel):
+    days: int = 0
+    avg_return: float = 0.0
+    sharpe: float = 0.0
+
+
+class RegimeEquityCurveResponse(BaseModel):
+    data: list[RegimeEquityPoint] = []
+    regime_stats: dict[str, RegimeStatEntry] = {}
+
+
+@router.get("/regime-equity-curve", response_model=RegimeEquityCurveResponse)
+async def get_regime_equity_curve(
+    strategy_id: str = Query(..., min_length=1),
+    days: int = Query(30, ge=1, le=365),
+    _: dict = Depends(require_roles("admin", "trader")),
+    __: None = Depends(analytics_limiter),
+    svc: AnalyticsService = Depends(get_analytics_service),
+):
+    """Equity curve annotated with market regime labels per date."""
+    result = await svc.get_regime_equity_curve(strategy_id, days)
+    data = [RegimeEquityPoint(**pt) for pt in result.get("data", [])]
+    stats = {
+        k: RegimeStatEntry(**v)
+        for k, v in result.get("regime_stats", {}).items()
+    }
+    return RegimeEquityCurveResponse(data=data, regime_stats=stats)
+
+
+# ── Professional Tearsheet ─────────────────────────────────────
+
+
+class TearsheetSummary(BaseModel):
+    total_return: float = 0.0
+    cagr: float = 0.0
+    sharpe: float = 0.0
+    sortino: float = 0.0
+    calmar: float = 0.0
+    max_drawdown: float = 0.0
+    max_drawdown_duration_days: int = 0
+    win_rate: float = 0.0
+    profit_factor: float = 0.0
+    avg_win: float = 0.0
+    avg_loss: float = 0.0
+    total_trades: int = 0
+    best_trade: float = 0.0
+    worst_trade: float = 0.0
+    avg_holding_minutes: float = 0.0
+
+
+class MonthlyReturn(BaseModel):
+    year: int
+    month: int
+    return_pct: float = 0.0
+
+
+class YearlyReturn(BaseModel):
+    year: int
+    return_pct: float = 0.0
+
+
+class TearsheetResponse(BaseModel):
+    summary: TearsheetSummary = TearsheetSummary()
+    monthly_returns: list[MonthlyReturn] = []
+    daily_returns: list[float] = []
+    drawdown_series: list[float] = []
+    yearly_returns: list[YearlyReturn] = []
+
+
+@router.get("/tearsheet", response_model=TearsheetResponse)
+async def get_tearsheet(
+    strategy_id: str = Query(..., min_length=1),
+    start_date: str | None = Query(None),
+    _: dict = Depends(require_roles("admin", "trader")),
+    __: None = Depends(analytics_limiter),
+    svc: AnalyticsService = Depends(get_analytics_service),
+):
+    """Compute a professional-grade strategy performance tearsheet."""
+    result = await svc.get_tearsheet(strategy_id, start_date)
+    return TearsheetResponse(
+        summary=TearsheetSummary(**result.get("summary", {})),
+        monthly_returns=[MonthlyReturn(**m) for m in result.get("monthly_returns", [])],
+        daily_returns=result.get("daily_returns", []),
+        drawdown_series=result.get("drawdown_series", []),
+        yearly_returns=[YearlyReturn(**y) for y in result.get("yearly_returns", [])],
+    )
+
+
+# ── Q-Q Plot ──────────────────────────────────────────────────
+
+
+class ReferenceLine(BaseModel):
+    slope: float = 1.0
+    intercept: float = 0.0
+
+
+class QQStats(BaseModel):
+    kurtosis: float = 0.0
+    skewness: float = 0.0
+    jarque_bera_pvalue: float = 1.0
+    n_observations: int = 0
+
+
+class QQPlotResponse(BaseModel):
+    theoretical_quantiles: list[float] = []
+    observed_quantiles: list[float] = []
+    reference_line: ReferenceLine = ReferenceLine()
+    stats: QQStats = QQStats()
+
+
+@router.get("/qq-plot", response_model=QQPlotResponse)
+async def get_qq_plot(
+    strategy_id: str = Query(..., min_length=1),
+    return_type: str = Query("daily", pattern="^(daily|trade)$"),
+    _: dict = Depends(require_roles("admin", "trader")),
+    __: None = Depends(analytics_limiter),
+    svc: AnalyticsService = Depends(get_analytics_service),
+):
+    """Q-Q plot data comparing strategy returns to normal distribution."""
+    result = await svc.get_qq_plot(strategy_id, return_type)
+    return QQPlotResponse(
+        theoretical_quantiles=result.get("theoretical_quantiles", []),
+        observed_quantiles=result.get("observed_quantiles", []),
+        reference_line=ReferenceLine(**result.get("reference_line", {})),
+        stats=QQStats(**result.get("stats", {})),
+    )
+
+
+# ── Strategy Funnel ───────────────────────────────────────────
+
+
+class FunnelStage(BaseModel):
+    name: str
+    count: int = 0
+
+
+class StrategyFunnelResponse(BaseModel):
+    stages: list[FunnelStage] = []
+
+
+@router.get("/strategy-funnel", response_model=StrategyFunnelResponse)
+async def get_strategy_funnel(
+    strategy_id: str = Query(..., min_length=1),
+    days: int = Query(30, ge=1, le=365),
+    _: dict = Depends(require_roles("admin", "trader")),
+    __: None = Depends(analytics_limiter),
+    svc: AnalyticsService = Depends(get_analytics_service),
+):
+    """Strategy conversion funnel from signals to profitable trades."""
+    result = await svc.get_strategy_funnel(strategy_id, days)
+    return StrategyFunnelResponse(
+        stages=[FunnelStage(**s) for s in result.get("stages", [])],
+    )
+
+
+# ── Yearly Returns ────────────────────────────────────────────
+
+
+class YearlyReturnEntry(BaseModel):
+    year: int
+    return_pct: float = 0.0
+    sharpe: float = 0.0
+    max_dd: float = 0.0
+    trades: int = 0
+
+
+class YearlyReturnsResponse(BaseModel):
+    years: list[YearlyReturnEntry] = []
+
+
+@router.get("/yearly-returns", response_model=YearlyReturnsResponse)
+async def get_yearly_returns(
+    strategy_id: str = Query(..., min_length=1),
+    _: dict = Depends(require_roles("admin", "trader")),
+    __: None = Depends(analytics_limiter),
+    svc: AnalyticsService = Depends(get_analytics_service),
+):
+    """Aggregate strategy performance by calendar year."""
+    result = await svc.get_yearly_returns(strategy_id)
+    return YearlyReturnsResponse(
+        years=[YearlyReturnEntry(**y) for y in result.get("years", [])],
+    )
+
+
+# ═══════════════════════════════════════════════════════════════════
+# Decision Audit — full trade decision context with signal metadata
+# ═══════════════════════════════════════════════════════════════════
+
+
+class SignalInfo(BaseModel):
+    confidence: float = 0.0
+    type: str = ""
+
+
+class FilterResult(BaseModel):
+    passed: bool = True
+    detail: dict = {}
+
+
+class SizingInfo(BaseModel):
+    base_qty: int = 0
+    ml_penalty: float = 1.0
+    regime_penalty: float = 1.0
+    final_qty: int = 0
+
+
+class FillInfo(BaseModel):
+    fill_id: str = ""
+    quantity: int = 0
+    price_paisa: int = 0
+    side: str = ""
+    timestamp: str | None = None
+
+
+class DecisionAuditResponse(BaseModel):
+    order_id: str
+    timestamp_ms: int = 0
+    action: str = ""
+    symbol: str = ""
+    strategy_id: str = ""
+    signal: dict = {}
+    indicators: dict = {}
+    filters: dict = {}
+    sizing: dict = {}
+    expected_impact: dict = {}
+    fills: list[FillInfo] = []
+    raw_metadata: dict = {}
+
+
+@router.get("/decision-audit/{order_id}", response_model=DecisionAuditResponse)
+async def get_decision_audit(
+    order_id: str,
+    _: dict = Depends(require_roles("admin", "trader", "viewer")),
+    __: None = Depends(analytics_limiter),
+    svc: AnalyticsService = Depends(get_analytics_service),
+) -> DecisionAuditResponse:
+    """Full decision context for a specific trade.
+
+    Returns signal metadata, indicator values, filter results (regime, ML,
+    anomaly), position sizing, and expected impact (stop/target) from the
+    order's ``metadata`` JSONB column, enriched with fill data.
+    """
+    from ....core.error_handling import NotFoundError
+
+    try:
+        result = await svc.get_decision_audit(order_id)
+    except NotFoundError:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=404, detail=f"Order {order_id} not found")
+
+    fills = [FillInfo(**f) for f in result.get("fills", [])]
+
+    return DecisionAuditResponse(
+        order_id=result["order_id"],
+        timestamp_ms=result.get("timestamp_ms", 0),
+        action=result.get("action", ""),
+        symbol=result.get("symbol", ""),
+        strategy_id=result.get("strategy_id", ""),
+        signal=result.get("signal", {}),
+        indicators=result.get("indicators", {}),
+        filters=result.get("filters", {}),
+        sizing=result.get("sizing", {}),
+        expected_impact=result.get("expected_impact", {}),
+        fills=fills,
+        raw_metadata=result.get("raw_metadata", {}),
+    )

@@ -105,6 +105,10 @@ class _Cache:
         return "autonomous:walkforward:results"
 
     @staticmethod
+    def pipeline_tasks(date: str) -> str:
+        return f"pipeline:tasks:{date}"
+
+    @staticmethod
     def ratelimit(route_key: str, client_ip: str) -> str:
         return f"ratelimit:{route_key}:{client_ip}"
 

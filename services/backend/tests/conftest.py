@@ -200,9 +200,13 @@ def client(
     from src.services.impl.ml_service import MLServiceImpl
     _ml_svc = MLServiceImpl(redis_reader=None)
     app.dependency_overrides[get_ml_service] = lambda: _ml_svc
-    # Analytics service override
+    # Analytics service override — with order_repo + fill_repo for decision audit
     from src.services.impl.analytics_service import AnalyticsServiceImpl
-    _analytics_svc = AnalyticsServiceImpl(trade_log_repo=trade_log_repo)
+    _analytics_svc = AnalyticsServiceImpl(
+        trade_log_repo=trade_log_repo,
+        order_repo=order_repo,
+        fill_repo=fill_repo,
+    )
     app.dependency_overrides[get_analytics_service] = lambda: _analytics_svc
     # System/dashboard service override
     from src.services.impl.system_service import SystemServiceImpl

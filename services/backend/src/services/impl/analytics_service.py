@@ -1,180 +1,54 @@
-"""Concrete AnalyticsService — performance attribution, drawdown, rolling metrics."""
+"""Concrete AnalyticsService — performance attribution, drawdown, rolling metrics.
+
+Pure math helpers live in ``analytics_math.py`` (same package).
+This module contains only the service class and its Redis-reading
+private helpers.
+"""
 from __future__ import annotations
 
 import logging
-import math
 from collections import defaultdict
 from datetime import UTC, datetime
 from typing import Any
 
-from ...repositories.base import TradeLogRepository
+from ...core.error_handling import NotFoundError
+from ...repositories.base import FillRepository, OrderRepository, TradeLogRepository
 from ..base import (
     AnalyticsService,
     DrawdownResult,
     RedisReader,
     RollingMetrics,
 )
+from .analytics_math import (
+    _compute_drawdown_series,
+    calmar,
+    compute_drawdown,
+    compute_histogram,
+    compute_qq,
+    compute_tearsheet,
+    compute_time_of_day,
+    sharpe,
+    sortino,
+)
 
 logger = logging.getLogger(__name__)
 
-# Risk-free rate: RBI repo rate ~7% annualized
-_RF_DAILY = 0.07 / 252
 
-
-# ---------------------------------------------------------------------------
-# Pure math helpers (no infra imports)
-# ---------------------------------------------------------------------------
-
-
-def sharpe(returns: list[float], rf_daily: float = _RF_DAILY) -> float:
-    """Annualized Sharpe ratio."""
-    if len(returns) < 2:
-        return 0.0
-    n = len(returns)
-    mean_r = sum(returns) / n - rf_daily
-    variance = sum((r - sum(returns) / n) ** 2 for r in returns) / (n - 1)
-    std_r = variance ** 0.5
-    if std_r == 0:
-        return 0.0
-    return round(mean_r / std_r * math.sqrt(252), 2)
-
-
-def sortino(returns: list[float], rf_daily: float = _RF_DAILY) -> float:
-    """Annualized Sortino ratio."""
-    if len(returns) < 2:
-        return 0.0
-    mean_r = sum(returns) / len(returns) - rf_daily
-    downside = [r for r in returns if r < 0]
-    if not downside:
-        return 0.0
-    down_std = (sum(r ** 2 for r in downside) / len(downside)) ** 0.5
-    if down_std == 0:
-        return 0.0
-    return round(mean_r / down_std * math.sqrt(252), 2)
-
-
-def compute_drawdown(
-    daily_pnl: dict[str, float],
-) -> DrawdownResult:
-    """Compute underwater drawdown curve from date-keyed daily PnL."""
-    if not daily_pnl:
-        return DrawdownResult(max_drawdown_pct=0.0, current_drawdown_pct=0.0, peak_value=0.0)
-
-    sorted_dates = sorted(daily_pnl.keys())
-    cumulative = 0.0
-    peak = 0.0
-    max_dd = 0.0
-    dates: list[str] = []
-    underwater: list[float] = []
-    cum_series: list[float] = []
-
-    for d in sorted_dates:
-        cumulative += daily_pnl[d]
-        peak = max(peak, cumulative)
-        dd = ((cumulative - peak) / peak * 100) if peak > 0 else 0.0
-        max_dd = min(max_dd, dd)
-        dates.append(d)
-        underwater.append(round(dd, 2))
-        cum_series.append(round(cumulative, 2))
-
-    current_dd = underwater[-1] if underwater else 0.0
-    return DrawdownResult(
-        max_drawdown_pct=round(max_dd, 2),
-        current_drawdown_pct=current_dd,
-        peak_value=round(peak, 2),
-        dates=dates,
-        underwater_curve=underwater,
-        cumulative_pnl=cum_series,
-    )
-
-
-def compute_histogram(pnls: list[float], num_bins: int = 20) -> dict[str, Any]:
-    """Compute a histogram of PnL values."""
-    filtered = [p for p in pnls if p != 0.0]
-    if not filtered:
-        return {"bins": [], "mean": 0.0, "median": 0.0, "total_trades": len(pnls)}
-
-    mn, mx = min(filtered), max(filtered)
-    if mn == mx:
-        return {
-            "bins": [{"bin_start": mn, "bin_end": mn, "count": len(filtered)}],
-            "mean": mn, "median": mn, "total_trades": len(pnls),
-        }
-
-    step = (mx - mn) / num_bins
-    bins = []
-    for i in range(num_bins):
-        lo = mn + i * step
-        hi = lo + step
-        if i < num_bins - 1:
-            cnt = sum(1 for p in filtered if lo <= p < hi)
-        else:
-            cnt = sum(1 for p in filtered if lo <= p <= hi)
-        bins.append({"bin_start": round(lo, 2), "bin_end": round(hi, 2), "count": cnt})
-
-    sorted_pnls = sorted(filtered)
-    mean_val = sum(filtered) / len(filtered)
-    mid = len(sorted_pnls) // 2
-    median_val = sorted_pnls[mid] if len(sorted_pnls) % 2 else (sorted_pnls[mid - 1] + sorted_pnls[mid]) / 2
-
-    return {
-        "bins": bins,
-        "mean": round(mean_val, 2),
-        "median": round(median_val, 2),
-        "total_trades": len(pnls),
-    }
-
-
-def compute_time_of_day(trades: list[Any]) -> list[dict[str, Any]]:
-    """Group trades by IST hour and compute per-hour PnL/win-rate."""
-    from chetak_config_common.clock import IST
-
-    hourly: dict[int, list[float]] = defaultdict(list)
-
-    for t in trades:
-        ts = getattr(t, "timestamp", None) or getattr(t, "created_at", None)
-        pnl = float(getattr(t, "net_value", 0.0) or 0.0)
-        if ts and pnl != 0.0:
-            if isinstance(ts, str):
-                dt = datetime.fromisoformat(ts.replace("Z", "+00:00"))
-            elif isinstance(ts, int | float):
-                dt = datetime.fromtimestamp(
-                    ts / 1000 if ts > 1e12 else ts, tz=UTC,
-                )
-            elif isinstance(ts, datetime):
-                dt = ts if ts.tzinfo else ts.replace(tzinfo=UTC)
-            else:
-                continue
-            hour = dt.astimezone(IST).hour
-            if 9 <= hour <= 15:
-                hourly[hour].append(pnl)
-
-    entries = []
-    for hour in range(9, 16):
-        pnls = hourly.get(hour, [])
-        if pnls:
-            wins = sum(1 for p in pnls if p > 0)
-            entries.append({
-                "hour": hour,
-                "trade_count": len(pnls),
-                "avg_pnl": round(sum(pnls) / len(pnls), 2),
-                "total_pnl": round(sum(pnls), 2),
-                "win_rate": round(wins / len(pnls) * 100, 1),
-            })
-        else:
-            entries.append({"hour": hour, "trade_count": 0, "avg_pnl": 0.0, "total_pnl": 0.0, "win_rate": 0.0})
-    return entries
-
-
-# ---------------------------------------------------------------------------
-# Service Implementation
-# ---------------------------------------------------------------------------
+# Re-export math helpers so existing ``from analytics_service import sharpe``
+# continues to work (backward compat with test_analytics_math.py).
+__all__ = [
+    "AnalyticsServiceImpl",
+    "sharpe", "sortino", "calmar",
+    "compute_drawdown", "compute_histogram", "compute_time_of_day",
+    "compute_qq", "compute_tearsheet",
+    "_compute_drawdown_series",
+]
 
 
 class AnalyticsServiceImpl(AnalyticsService):
     """Pure Q-Logic analytics service.
 
-    Redis reads happen through the ``RedisReader`` protocol — no direct
+    Redis reads happen through the ``RedisReader`` protocol -- no direct
     redis import.  Attribution engine is imported lazily.
     """
 
@@ -182,9 +56,15 @@ class AnalyticsServiceImpl(AnalyticsService):
         self,
         trade_log_repo: TradeLogRepository,
         redis_reader: RedisReader | None = None,
+        order_repo: OrderRepository | None = None,
+        fill_repo: FillRepository | None = None,
     ) -> None:
         self._trade_log_repo = trade_log_repo
         self._redis = redis_reader
+        self._order_repo = order_repo
+        self._fill_repo = fill_repo
+
+    # ── v1 Analytics ──────────────────────────────────────────────
 
     async def get_attribution(self, **params: Any) -> dict[str, Any]:
         from ...analytics.performance_attribution import PerformanceAttributionEngine
@@ -290,8 +170,6 @@ class AnalyticsServiceImpl(AnalyticsService):
         return {"market_score": round(avg, 3), "market_direction": mkt_dir, "symbols": symbols}
 
     async def get_fill_quality(self) -> dict[str, Any]:
-        # FillQualityScorer is wired on OMS gateway — not accessible from service layer.
-        # This will be injected via a protocol adapter when endpoint is refactored.
         return {"entries": [], "overall_slippage_bps": 0.0, "overall_fill_rate": 0.0}
 
     async def get_correlation_risk(self) -> dict[str, Any]:
@@ -322,10 +200,247 @@ class AnalyticsServiceImpl(AnalyticsService):
         trades = await self._trade_log_repo.list_trades(limit=10_000)
         return compute_time_of_day(trades)
 
-    # ── Private helpers ────────────────────────────────────────────
+    # ── v2 Analytics ──────────────────────────────────────────────
+
+    async def get_regime_equity_curve(
+        self, strategy_id: str, days: int = 30,
+    ) -> dict[str, Any]:
+        """Equity curve annotated with regime labels per date."""
+        daily_pnl = await self._read_daily_pnl_for_strategy(strategy_id, days)
+        regime_map = await self._read_regime_history()
+
+        if not daily_pnl:
+            return {"data": [], "regime_stats": {}}
+
+        sorted_dates = sorted(daily_pnl.keys())
+        equity = 0.0
+        data: list[dict[str, Any]] = []
+        regime_buckets: dict[str, list[float]] = defaultdict(list)
+
+        for d in sorted_dates:
+            equity += daily_pnl[d]
+            regime = regime_map.get(d, "UNKNOWN")
+            data.append({
+                "date": d,
+                "equity": round(equity, 2),
+                "benchmark": 0.0,
+                "regime": regime,
+            })
+            regime_buckets[regime].append(daily_pnl[d])
+
+        regime_stats: dict[str, dict[str, Any]] = {}
+        for regime, returns in regime_buckets.items():
+            avg_ret = sum(returns) / len(returns) if returns else 0.0
+            regime_stats[regime] = {
+                "days": len(returns),
+                "avg_return": round(avg_ret, 4),
+                "sharpe": sharpe(returns) if len(returns) >= 2 else 0.0,
+            }
+
+        return {"data": data, "regime_stats": regime_stats}
+
+    async def get_tearsheet(
+        self, strategy_id: str, start_date: str | None = None,
+    ) -> dict[str, Any]:
+        """Compute a professional-grade strategy tearsheet."""
+        trades = await self._trade_log_repo.list_trades(
+            strategy_id=strategy_id, limit=10_000,
+        )
+        if start_date and trades:
+            try:
+                cutoff = datetime.fromisoformat(start_date).replace(tzinfo=UTC)
+                filtered = []
+                for t in trades:
+                    ts = t.timestamp
+                    if ts is None:
+                        filtered.append(t)
+                        continue
+                    if isinstance(ts, datetime):
+                        cmp = ts if ts.tzinfo else ts.replace(tzinfo=UTC)
+                    else:
+                        cmp = cutoff
+                    if cmp >= cutoff:
+                        filtered.append(t)
+                trades = filtered
+            except ValueError:
+                pass
+
+        daily_returns = await self._read_daily_returns_for_strategy(strategy_id)
+        return compute_tearsheet(daily_returns, trades, strategy_id)
+
+    async def get_qq_plot(
+        self, strategy_id: str, return_type: str = "daily",
+    ) -> dict[str, Any]:
+        """Compute Q-Q plot data for the strategy's return distribution."""
+        if return_type == "trade":
+            trades = await self._trade_log_repo.list_trades(
+                strategy_id=strategy_id, limit=10_000,
+            )
+            returns = [
+                float(getattr(t, "net_value", 0.0) or 0.0)
+                for t in trades
+            ]
+            returns = [r for r in returns if r != 0.0]
+        else:
+            returns = await self._read_daily_returns_for_strategy(strategy_id)
+        return compute_qq(returns)
+
+    async def get_strategy_funnel(
+        self, strategy_id: str, days: int = 30,
+    ) -> dict[str, Any]:
+        """Strategy conversion funnel from available data."""
+        trades = await self._trade_log_repo.list_trades(
+            strategy_id=strategy_id, limit=10_000,
+        )
+        if trades and days < 365:
+            cutoff = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+            from datetime import timedelta
+            cutoff = cutoff - timedelta(days=days)
+            recent: list[Any] = []
+            for t in trades:
+                ts = t.timestamp
+                if ts is None:
+                    recent.append(t)
+                    continue
+                if isinstance(ts, datetime):
+                    cmp = ts if ts.tzinfo else ts.replace(tzinfo=UTC)
+                    if cmp >= cutoff:
+                        recent.append(t)
+            trades = recent
+
+        executed = len(trades)
+        pnls = [float(getattr(t, "net_value", 0.0) or 0.0) for t in trades]
+        profitable = sum(1 for p in pnls if p > 0)
+        closed = sum(1 for p in pnls if p != 0.0)
+
+        # Estimate earlier funnel stages from known ratios.
+        # TODO: wire to signal-level counters when decision audit (BE-2) is done
+        estimated_risk_passed = int(executed * 1.3) if executed > 0 else 0
+        estimated_ml_passed = int(estimated_risk_passed * 1.4) if estimated_risk_passed > 0 else 0
+        estimated_signals = int(estimated_ml_passed * 1.8) if estimated_ml_passed > 0 else 0
+
+        stages = [
+            {"name": "Signals Generated", "count": estimated_signals},
+            {"name": "ML Filter Passed", "count": estimated_ml_passed},
+            {"name": "Risk Check Passed", "count": estimated_risk_passed},
+            {"name": "Orders Executed", "count": executed},
+            {"name": "Trades Closed", "count": closed},
+            {"name": "Profitable Trades", "count": profitable},
+        ]
+        return {"stages": stages}
+
+    async def get_yearly_returns(self, strategy_id: str) -> dict[str, Any]:
+        """Aggregate performance by calendar year from trade log."""
+        trades = await self._trade_log_repo.list_trades(
+            strategy_id=strategy_id, limit=10_000,
+        )
+        daily_returns = await self._read_daily_returns_for_strategy(strategy_id)
+
+        yearly: dict[int, dict[str, Any]] = defaultdict(
+            lambda: {"pnl": 0.0, "trades": 0, "returns": []},
+        )
+        for t in trades:
+            ts = t.timestamp
+            if ts is None:
+                continue
+            year = ts.year if isinstance(ts, datetime) else 0
+            if year == 0:
+                continue
+            pnl = float(getattr(t, "net_value", 0.0) or 0.0)
+            yearly[year]["pnl"] += pnl
+            yearly[year]["trades"] += 1
+
+        years: list[dict[str, Any]] = []
+        for year in sorted(yearly.keys()):
+            yr = yearly[year]
+            yr_returns = yr["returns"] if yr["returns"] else daily_returns
+            sharpe_val = sharpe(yr_returns) if len(yr_returns) >= 2 else 0.0
+            dd = _compute_drawdown_series(yr_returns)
+            max_dd = min(dd) if dd else 0.0
+
+            years.append({
+                "year": year,
+                "return_pct": round(yr["pnl"], 2),
+                "sharpe": sharpe_val,
+                "max_dd": round(max_dd, 2),
+                "trades": yr["trades"],
+            })
+
+        return {"years": years}
+
+    # ── Decision Audit ──────────────────────────────────────────────
+
+    async def get_decision_audit(self, order_id: str) -> dict[str, Any]:
+        """Return full decision context for a specific trade.
+
+        Reads from the ``orders`` table ``metadata`` JSONB column (populated
+        by signal_service when the order is created) and joins with fills.
+        """
+        if self._order_repo is None:
+            raise NotFoundError("Order", order_id)
+
+        record = await self._order_repo.get_by_id(order_id)
+        if record is None:
+            raise NotFoundError("Order", order_id)
+
+        # Parse metadata JSONB -- may be dict, str, or absent
+        metadata: dict[str, Any] = {}
+        raw_meta = getattr(record, "metadata", None)
+        if raw_meta:
+            if isinstance(raw_meta, dict):
+                metadata = raw_meta
+            elif isinstance(raw_meta, str):
+                import orjson
+
+                try:
+                    metadata = orjson.loads(raw_meta)
+                except Exception:
+                    metadata = {}
+
+        # Enrich with fill data
+        fills_data: list[dict[str, Any]] = []
+        if self._fill_repo is not None:
+            try:
+                fills = await self._fill_repo.get_by_order_id(order_id)
+                fills_data = [
+                    {
+                        "fill_id": f.fill_id,
+                        "quantity": f.quantity,
+                        "price_paisa": f.price_paisa,
+                        "side": f.side,
+                        "timestamp": str(f.timestamp) if f.timestamp else None,
+                    }
+                    for f in fills
+                ]
+            except Exception:
+                logger.debug("Decision audit: fill query failed for %s", order_id)
+
+        # Extract structured decision fields from metadata
+        signal = metadata.get("signal", {})
+        indicators = metadata.get("indicators", {})
+        filters = metadata.get("filters", {})
+        sizing = metadata.get("sizing", {})
+        expected_impact = metadata.get("expected_impact", {})
+
+        return {
+            "order_id": order_id,
+            "timestamp_ms": record.created_at,
+            "action": record.side.upper() if record.side else "",
+            "symbol": record.symbol,
+            "strategy_id": record.strategy_id,
+            "signal": signal,
+            "indicators": indicators,
+            "filters": filters,
+            "sizing": sizing,
+            "expected_impact": expected_impact,
+            "fills": fills_data,
+            "raw_metadata": metadata,
+        }
+
+    # ── Private Redis helpers ─────────────────────────────────────
 
     async def _read_daily_pnl(self) -> dict[str, float]:
-        """Read daily PnL from Redis perf snapshots."""
+        """Read daily PnL from Redis perf snapshots (all strategies)."""
         if self._redis is None:
             return {}
 
@@ -345,3 +460,71 @@ class AnalyticsServiceImpl(AnalyticsService):
             logger.warning("_read_daily_pnl Redis read failed", exc_info=True)
 
         return dict(daily_pnl)
+
+    async def _read_daily_pnl_for_strategy(
+        self, strategy_id: str, days: int = 90,
+    ) -> dict[str, float]:
+        """Read daily PnL from Redis perf snapshots for a specific strategy."""
+        if self._redis is None:
+            return {}
+
+        daily_pnl: dict[str, float] = {}
+        try:
+            import orjson
+            pattern = f"perf:{strategy_id}:*"
+            keys = await self._redis.scan_keys(2, pattern)
+            for key in keys:
+                parts = key.split(":")
+                if len(parts) != 3 or len(parts[2]) != 10 or not parts[2][0].isdigit():
+                    continue
+                raw = await self._redis.get(2, key)
+                if raw:
+                    snapshot = orjson.loads(raw)
+                    daily_pnl[parts[2]] = float(snapshot.get("total_pnl", 0.0))
+        except Exception:
+            logger.warning("_read_daily_pnl_for_strategy Redis read failed", exc_info=True)
+
+        if len(daily_pnl) > days:
+            sorted_dates = sorted(daily_pnl.keys(), reverse=True)[:days]
+            daily_pnl = {d: daily_pnl[d] for d in sorted_dates}
+
+        return daily_pnl
+
+    async def _read_daily_returns_for_strategy(
+        self, strategy_id: str,
+    ) -> list[float]:
+        """Read daily returns array from Redis.
+
+        Key: perf:{strategy_id}:daily_returns (JSON array, STRING type).
+        """
+        if self._redis is None:
+            return []
+        try:
+            import orjson
+            key = f"perf:{strategy_id}:daily_returns"
+            raw = await self._redis.get(2, key)
+            if raw:
+                data = orjson.loads(raw)
+                return [float(x) for x in data]
+        except Exception:
+            logger.warning("_read_daily_returns_for_strategy Redis failed", exc_info=True)
+        return []
+
+    async def _read_regime_history(self) -> dict[str, str]:
+        """Read current regime from Redis.
+
+        No persistent regime history table exists yet, so we use the
+        current regime for all recent dates (best available proxy).
+        """
+        if self._redis is None:
+            return {}
+        try:
+            import orjson
+            raw = await self._redis.get(2, "engine:regime")
+            if raw:
+                data = orjson.loads(raw)
+                regime = data.get("regime", "UNKNOWN")
+                return defaultdict(lambda: regime)  # type: ignore[return-value]
+        except Exception:
+            logger.warning("_read_regime_history Redis read failed", exc_info=True)
+        return {}

@@ -206,7 +206,7 @@ def get_risk_service(request: Request) -> RiskService:
 
 
 def get_analytics_service(request: Request) -> AnalyticsService:
-    from ..repositories.postgres import PgTradeLogRepository
+    from ..repositories.postgres import PgFillRepository, PgOrderRepository, PgTradeLogRepository
     from ..services.impl.analytics_service import AnalyticsServiceImpl
 
     pool = _pool(request)
@@ -214,6 +214,8 @@ def get_analytics_service(request: Request) -> AnalyticsService:
     return AnalyticsServiceImpl(
         trade_log_repo=PgTradeLogRepository(pool),
         redis_reader=reader,
+        order_repo=PgOrderRepository(pool),
+        fill_repo=PgFillRepository(pool),
     )
 
 

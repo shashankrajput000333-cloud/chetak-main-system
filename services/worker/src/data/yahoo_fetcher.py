@@ -8,13 +8,14 @@ All I/O runs through ``yf.download()`` which is inherently synchronous;
 callers in async contexts should run via a thread executor.
 """
 from __future__ import annotations
-from chetak_config_common.clock import IST
 
 import logging
 import math
 import random
 import time
-from datetime import date, timedelta, timezone
+from datetime import date
+
+from chetak_config_common.clock import IST
 
 logger = logging.getLogger(__name__)
 

@@ -1,11 +1,14 @@
-"""Concrete SystemService — health checks and dashboard summary."""
+"""Concrete SystemService — health checks, dashboard summary, pipeline status."""
 from __future__ import annotations
 
 import logging
 from typing import Any
 
+import orjson
+
 from chetak_config_common.clock import now_ms
 
+from ...core.redis_keys import RedisKeys as K
 from ...repositories.base import FillRepository, OrderRepository, StrategyRepository
 from ..base import RedisReader, SystemHealthResult, SystemService
 
@@ -142,3 +145,41 @@ class SystemServiceImpl(SystemService):
 
         result["timestamp"] = now_ms()
         return result
+
+    async def get_pipeline_status(self, date: str) -> dict[str, Any]:
+        """Read task execution records from Redis DB 3 for the given date.
+
+        Returns all task records with a summary of completed/failed/skipped counts.
+        """
+        key = K.Cache.pipeline_tasks(date)
+        tasks: list[dict[str, Any]] = []
+
+        if self._redis is not None:
+            try:
+                raw_items = await self._redis.lrange(3, key, 0, -1)
+                for raw in raw_items:
+                    try:
+                        record = orjson.loads(raw)
+                        tasks.append(record)
+                    except Exception:
+                        logger.debug("Skipping unparseable pipeline task record")
+            except Exception:
+                logger.warning("Failed to read pipeline status from Redis", exc_info=True)
+
+        # Compute summary counts
+        completed = sum(1 for t in tasks if t.get("status") == "completed")
+        failed = sum(1 for t in tasks if t.get("status") == "failed")
+        skipped = sum(1 for t in tasks if t.get("status") == "skipped")
+        revoked = sum(1 for t in tasks if t.get("status") == "revoked")
+
+        return {
+            "date": date,
+            "tasks": tasks,
+            "summary": {
+                "total": len(tasks),
+                "completed": completed,
+                "failed": failed,
+                "skipped": skipped,
+                "revoked": revoked,
+            },
+        }

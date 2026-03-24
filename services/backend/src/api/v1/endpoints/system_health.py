@@ -1,10 +1,12 @@
-"""System health endpoint — aggregate infrastructure status for v3.0 dashboard.
+"""System health + pipeline observability endpoints for v3.0 dashboard.
 
-Refactored to use SystemService for health checks.
+Refactored to use SystemService for health checks and pipeline status.
 """
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends
+from datetime import UTC, datetime
+
+from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel
 
 from ....core.auth import require_roles
@@ -94,4 +96,63 @@ async def get_system_health(
         redis=RedisStatus(connected=health.redis),
         kafka=KafkaStatus(connected=health.kafka),
         overall=health.overall,
+    )
+
+
+# ── Pipeline Status ──────────────────────────────────────────
+
+
+class PipelineTaskRecord(BaseModel):
+    task_name: str = ""
+    task_id: str = ""
+    status: str = ""
+    timestamp_ms: int = 0
+    duration_ms: float = 0.0
+    result_summary: dict = {}
+    error: str | None = None
+    skip_reason: str | None = None
+
+
+class PipelineSummary(BaseModel):
+    total: int = 0
+    completed: int = 0
+    failed: int = 0
+    skipped: int = 0
+    revoked: int = 0
+
+
+class PipelineStatusResponse(BaseModel):
+    date: str = ""
+    tasks: list[PipelineTaskRecord] = []
+    summary: PipelineSummary = PipelineSummary()
+
+
+@router.get("/pipeline-status", response_model=PipelineStatusResponse)
+async def get_pipeline_status(
+    date: str | None = Query(
+        None,
+        description="Date in YYYY-MM-DD format. Defaults to today (UTC).",
+        pattern=r"^\d{4}-\d{2}-\d{2}$",
+    ),
+    _: dict = Depends(require_roles("admin", "trader")),
+    __: None = Depends(system_limiter),
+    svc: SystemService = Depends(get_system_service),
+) -> PipelineStatusResponse:
+    """Get all Celery task execution records for a given date.
+
+    Records are written by worker signal handlers to Redis DB 3
+    and retained for 7 days.
+    """
+    if date is None:
+        date = datetime.now(UTC).strftime("%Y-%m-%d")
+
+    result = await svc.get_pipeline_status(date)
+
+    tasks = [PipelineTaskRecord(**t) for t in result.get("tasks", [])]
+    summary_data = result.get("summary", {})
+
+    return PipelineStatusResponse(
+        date=result.get("date", date),
+        tasks=tasks,
+        summary=PipelineSummary(**summary_data),
     )

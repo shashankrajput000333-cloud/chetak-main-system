@@ -29,5 +29,6 @@ from . import (
     scanner_tasks,  # noqa: F401
     sentiment_tasks,  # noqa: F401
     simulation_tasks,  # noqa: F401
+    task_recorder,  # noqa: F401 — registers Celery signal handlers
     universe_ranking_tasks,  # noqa: F401
 )
