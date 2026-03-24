@@ -207,8 +207,7 @@ class OrderPublisher:
         Returns True if published successfully, False if failed.
         """
         if self._paper_mode:
-            await self._simulate_fill(order)
-            return True
+            return await self._simulate_fill(order)
 
         if self._redis is None:
             logger.critical(
@@ -310,8 +309,13 @@ class OrderPublisher:
 
         return True
 
-    async def _simulate_fill(self, order: OrderRequest) -> None:
-        """Simulate an immediate fill for paper trading."""
+    async def _simulate_fill(self, order: OrderRequest) -> bool:
+        """Simulate an immediate fill for paper trading.
+
+        Returns True if fill succeeded, False if rejected (insufficient capital,
+        invalid price). Returning False allows signal_service to suppress
+        repeat signals for the same strategy×symbol.
+        """
         from decimal import ROUND_HALF_UP, Decimal
 
         if order.price <= 0:
@@ -319,7 +323,7 @@ class OrderPublisher:
                 "Paper fill skipped: zero/negative price. symbol=%s strategy=%s",
                 order.symbol, order.strategy_id,
             )
-            return
+            return False
 
         self._paper_order_counter += 1
 
@@ -342,7 +346,7 @@ class OrderPublisher:
                     notional, self.paper_available, self.paper_equity,
                     order.strategy_id, order.symbol,
                 )
-                return
+                return False
             self._paper_used_margin += notional
         else:
             # Sell releases margin
@@ -387,6 +391,7 @@ class OrderPublisher:
 
         # Persist paper fill to Redis Stream for worker DB writer
         await self._persist_paper_fill(order, fill, fill_price)
+        return True
 
     async def _persist_paper_fill(
         self, order: OrderRequest, fill: OrderFill, fill_price,

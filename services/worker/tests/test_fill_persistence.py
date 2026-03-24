@@ -150,9 +150,12 @@ class TestWriteFillToDb:
         fields["algo_id"] = "ALGO-001"
         await _write_fill_to_db(pool, fields)
 
-        # Orders insert: metadata ($11) should contain algo_id
+        # Orders insert: metadata ($11) is a JSON string for asyncpg JSONB
+        import orjson
+
         args = conn.execute.call_args_list[0][0]
-        assert args[11] == {"algo_id": "ALGO-001"}
+        assert isinstance(args[11], str)
+        assert orjson.loads(args[11]) == {"algo_id": "ALGO-001"}
 
     @pytest.mark.asyncio
     async def test_idempotent_fill_insert(self):

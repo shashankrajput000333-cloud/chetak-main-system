@@ -133,10 +133,14 @@ async def _write_fill_to_db(pool, fields: dict) -> None:
 
     fill_id = f"{order_id}-{timestamp_ms}"
 
-    # Build metadata JSONB with algo_id (orders table has no algo_id column)
-    metadata = {}
+    # Build metadata JSONB with algo_id (orders table has no algo_id column).
+    # asyncpg requires a JSON string for JSONB columns, not a Python dict.
+    import orjson
+
+    metadata_dict: dict = {}
     if algo_id:
-        metadata["algo_id"] = algo_id
+        metadata_dict["algo_id"] = algo_id
+    metadata = orjson.dumps(metadata_dict).decode()
 
     async with pool.acquire() as conn:
         async with conn.transaction():

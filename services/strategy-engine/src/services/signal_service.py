@@ -4,6 +4,7 @@ Extracted from StrategyExecutionEngine._handle_signal() and publish_order().
 """
 from __future__ import annotations
 
+import time as _time
 from typing import TYPE_CHECKING
 
 from chetak_config_common.logging import get_logger
@@ -11,6 +12,10 @@ from chetak_config_common.tracing import trace_span
 
 from ..metrics import SIGNALS_GENERATED, SIGNALS_REJECTED
 from ..models import OrderRequest, StrategyConfig
+
+# Cooldown period (seconds) after a publish failure (e.g. insufficient capital).
+# Prevents the same strategy×symbol from spamming rejected orders every tick.
+_PUBLISH_FAIL_COOLDOWN_SEC = 60.0
 
 if TYPE_CHECKING:
     from chetak_strategies.regime import RegimeDetector
@@ -72,6 +77,9 @@ class SignalService:
         self._stat_validator = stat_validator
         self._order_publisher: OrderPublisher | None = None
         self._ml_publisher: MlStatePublisher | None = None
+        # Cooldown tracker: maps "strategy_id:symbol" → expiry timestamp.
+        # Prevents signal spam after publish failures (e.g. insufficient capital).
+        self._publish_cooldowns: dict[str, float] = {}
 
     def set_order_publisher(self, publisher: OrderPublisher) -> None:
         """Late-bind the order publisher (created in engine.start())."""
@@ -96,6 +104,12 @@ class SignalService:
                     reason="ml_safety",
                 ).inc()
                 return
+
+            # Publish-failure cooldown: suppress repeat signals after rejection
+            cooldown_key = f"{strategy_id}:{signal.symbol}"
+            cooldown_expiry = self._publish_cooldowns.get(cooldown_key, 0.0)
+            if _time.monotonic() < cooldown_expiry:
+                return  # silently suppress — already counted as rejected
 
             # L1 Universe Gate: alpha_score scales final confidence
             _l1_alpha = 1.0
@@ -330,6 +344,10 @@ class SignalService:
                         strategy_id=strategy_id,
                         reason="publish_failed",
                     ).inc()
+                    # Set cooldown to prevent signal spam on repeated failures
+                    self._publish_cooldowns[cooldown_key] = (
+                        _time.monotonic() + _PUBLISH_FAIL_COOLDOWN_SEC
+                    )
 
     async def publish_order(self, order: OrderRequest) -> bool:
         """Publish an order (e.g. EOD squareoff) with pre-trade validation.
