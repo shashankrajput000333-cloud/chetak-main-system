@@ -10,8 +10,10 @@
  * - Bottom: TaskDetailPanel (slides up on task click)
  */
 import { useState, useCallback, useMemo } from "react";
+import { Workflow } from "lucide-react";
 import { usePipelineStatus } from "@/hooks/queries/useSystem";
 import { Skeleton } from "@/components/ui/skeleton";
+import { PageHeader } from "@/components/feedback/PageHeader";
 import {
   PipelineDAG,
   TaskFeed,
@@ -64,17 +66,13 @@ export default function Pipeline() {
     >
       {/* Page Header */}
       <div className="px-6 pt-4 pb-2 flex-shrink-0">
-        <div className="flex items-center justify-between mb-3">
-          <div>
-            <h1 className="text-xl font-semibold text-[var(--color-text-primary)]">
-              Pipeline Observatory
-            </h1>
-            <p className="text-sm text-[var(--color-text-secondary)] mt-0.5">
-              Celery task execution DAG, status monitoring, and execution history.
-            </p>
-          </div>
+        <PageHeader
+          icon={<Workflow className="w-4.5 h-4.5 text-[var(--color-primary)]" />}
+          title="Pipeline Observatory"
+          subtitle="Celery task execution DAG · Status monitoring · Execution history"
+        >
           <HistorySlider date={selectedDate} onDateChange={setSelectedDate} />
-        </div>
+        </PageHeader>
 
         {/* Health Summary */}
         <PipelineHealth summary={data?.summary} isLoading={isLoading} />

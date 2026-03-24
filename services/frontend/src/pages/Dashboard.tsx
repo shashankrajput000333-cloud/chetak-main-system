@@ -1,6 +1,6 @@
 import { WidgetGrid } from "@/widgets/WidgetGrid";
 import { WORKSPACE_PRESETS } from "@/widgets/presets";
-import { Badge } from "@/components/ui/badge";
+import { PageHeader } from "@/components/feedback/PageHeader";
 import { LayoutDashboard, Radio } from "lucide-react";
 
 const TRADING_WIDGETS = WORKSPACE_PRESETS.trading.widgets;
@@ -23,22 +23,17 @@ const TRADING_WIDGETS = WORKSPACE_PRESETS.trading.widgets;
 export default function Dashboard() {
   return (
     <div className="p-2" data-testid="page-dashboard">
-      {/* Institutional header strip */}
-      <div className="flex items-center justify-between px-3 py-2 mb-2">
-        <div className="flex items-center gap-2.5">
-          <LayoutDashboard className="w-4 h-4 text-[var(--color-primary)]" />
-          <span className="text-sm font-semibold text-[var(--color-text-primary)]">
-            Trading Dashboard
-          </span>
-          <Badge variant="outline" className="text-[9px] font-mono gap-1">
-            <Radio className="w-2.5 h-2.5 text-[var(--color-profit)]" />
-            LIVE
-          </Badge>
-        </div>
-        <span className="text-[10px] text-[var(--color-text-muted)] font-mono">
-          Glass Cockpit · Read-Only
-        </span>
-      </div>
+      <PageHeader
+        icon={<LayoutDashboard className="w-4.5 h-4.5 text-[var(--color-primary)]" />}
+        title="Trading Dashboard"
+        subtitle="Autonomous execution monitoring · Glass Cockpit"
+        badge={{
+          label: "LIVE",
+          icon: <Radio className="w-2.5 h-2.5 text-[var(--color-profit)]" />,
+          variant: "outline",
+        }}
+        rightLabel="Read-Only · NSE/BSE"
+      />
       <WidgetGrid
         widgetIds={TRADING_WIDGETS}
         workspaceId="trading"

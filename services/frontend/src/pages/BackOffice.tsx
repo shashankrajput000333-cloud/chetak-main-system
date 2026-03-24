@@ -9,8 +9,8 @@ import {
 } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
+import { PageHeader } from "@/components/feedback/PageHeader";
 import { cn } from "@/lib/utils";
 import {
   formatINR,
@@ -604,19 +604,12 @@ export default function BackOffice() {
   return (
     <div className="p-4 space-y-4" data-testid="page-backoffice">
       {/* Page header */}
-      <div className="flex items-center gap-3">
-        <Building2 className="w-5 h-5 text-[var(--color-primary)]" />
-        <div>
-          <h1 className="text-lg font-semibold text-[var(--color-text-primary)]">
-            Back Office
-          </h1>
-          <p className="text-xs text-[var(--color-text-secondary)]">
-            Trade reports, P&L statements, charges, and tax computation
-          </p>
-        </div>
-      </div>
-
-      <Separator className="bg-[var(--color-surface-3)]" />
+      <PageHeader
+        icon={<Building2 className="w-4.5 h-4.5 text-[var(--color-primary)]" />}
+        title="Back Office"
+        subtitle="Trade reports · P&L statements · Charges · Tax computation"
+        rightLabel="FY 2025-26"
+      />
 
       {/* Tab navigation */}
       <Tabs defaultValue="daily-mtm" data-testid="backoffice-tabs">

@@ -16,6 +16,7 @@ import { useUIStore, type Density } from "@/stores/ui.store";
 import { useSystemHealth } from "@/hooks/queries/useSystem";
 import { useRiskMetrics, useKillSwitchStatus } from "@/hooks/queries/useRisk";
 import { API_BASE_URL } from "@/config";
+import { PageHeader } from "@/components/feedback/PageHeader";
 import {
   Settings as SettingsIcon,
   User,
@@ -522,21 +523,12 @@ function ChatCTA({ text }: { text: string }) {
 export default function SettingsPage() {
   return (
     <div className="p-4 space-y-4" data-testid="page-settings">
-      {/* Page header */}
-      <div className="flex items-center gap-3">
-        <SettingsIcon className="w-5 h-5 text-[var(--color-primary)]" />
-        <div>
-          <h1 className="text-lg font-semibold text-[var(--color-text-primary)]">
-            Settings
-          </h1>
-          <p className="text-xs text-[var(--color-text-secondary)]">
-            Platform configuration and system health (read-only -- use AI Chat
-            to modify)
-          </p>
-        </div>
-      </div>
-
-      <Separator className="bg-[var(--color-surface-3)]" />
+      <PageHeader
+        icon={<SettingsIcon className="w-4.5 h-4.5 text-[var(--color-primary)]" />}
+        title="Settings"
+        subtitle="Platform configuration · System health · Read-only — use AI Chat to modify"
+        rightLabel="Chetak v4.1"
+      />
 
       {/* Settings grid */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">

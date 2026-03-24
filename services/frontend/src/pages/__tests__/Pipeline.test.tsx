@@ -187,7 +187,7 @@ describe("Pipeline Page", () => {
     renderPage();
     expect(screen.getByText("Pipeline Observatory")).toBeInTheDocument();
     expect(
-      screen.getByText(/Celery task execution DAG, status monitoring/),
+      screen.getByText(/Celery task execution DAG · Status monitoring/),
     ).toBeInTheDocument();
   });
 

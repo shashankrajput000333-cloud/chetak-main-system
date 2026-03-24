@@ -15,6 +15,7 @@ import {
   useBrokerTokenStatus,
 } from "@/hooks/queries/useBrokers";
 import { Landmark, Wifi, WifiOff, RefreshCw, Shield, Clock, Key } from "lucide-react";
+import { PageHeader } from "@/components/feedback/PageHeader";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -352,55 +353,31 @@ export default function Brokers() {
 
   return (
     <div className="p-4 space-y-4" data-testid="page-brokers">
-      {/* Page header */}
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <div className="flex items-center justify-center w-9 h-9 rounded-lg bg-[var(--color-primary-muted)]">
-            <Landmark className="w-4.5 h-4.5 text-[var(--color-primary)]" />
-          </div>
-          <div>
-            <h1 className="text-lg font-semibold text-[var(--color-text-primary)]">
-              Broker Connectivity
-            </h1>
-            <p className="text-xs text-[var(--color-text-secondary)]">
-              Multi-broker execution layer · Auto-login · Smart order routing
-            </p>
-          </div>
-        </div>
-
-        {/* Summary metrics strip */}
-        <div className="flex items-center gap-4">
-          <div className="text-right">
-            <p className="text-[10px] uppercase text-[var(--color-text-muted)] tracking-wider">Connected</p>
-            <p className={cn(
-              "text-sm font-mono font-semibold",
+      <PageHeader
+        icon={<Landmark className="w-4.5 h-4.5 text-[var(--color-primary)]" />}
+        title="Broker Connectivity"
+        subtitle="Multi-broker execution layer · Auto-login · Smart order routing"
+        metrics={[
+          {
+            label: "Connected",
+            value: `${connectedCount}/${BROKER_NAMES.length}`,
+            colorClass:
               connectedCount === BROKER_NAMES.length
                 ? "text-[var(--color-profit)]"
                 : connectedCount > 0
                   ? "text-[var(--color-warn)]"
                   : "text-[var(--color-loss)]",
-            )}>
-              {connectedCount}/{BROKER_NAMES.length}
-            </p>
-          </div>
-          <div className="w-px h-8 bg-[var(--color-surface-3)]" />
-          <div className="text-right">
-            <p className="text-[10px] uppercase text-[var(--color-text-muted)] tracking-wider">Avg Latency</p>
-            <p className="text-sm font-mono font-semibold text-[var(--color-text-primary)]">
-              {avgLatency.toFixed(0)}ms
-            </p>
-          </div>
-          <div className="w-px h-8 bg-[var(--color-surface-3)]" />
-          <div className="text-right">
-            <p className="text-[10px] uppercase text-[var(--color-text-muted)] tracking-wider">Avg Fill</p>
-            <p className="text-sm font-mono font-semibold text-[var(--color-text-primary)]">
-              {formatPercent(avgFillRate)}
-            </p>
-          </div>
-        </div>
-      </div>
-
-      <Separator className="bg-[var(--color-surface-3)]" />
+          },
+          {
+            label: "Avg Latency",
+            value: `${avgLatency.toFixed(0)}ms`,
+          },
+          {
+            label: "Avg Fill",
+            value: formatPercent(avgFillRate),
+          },
+        ]}
+      />
 
       {/* Broker cards grid */}
       <div

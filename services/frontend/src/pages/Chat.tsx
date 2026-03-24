@@ -7,6 +7,9 @@ import {
   Loader2,
   ShieldCheck,
   AlertTriangle,
+  Eye,
+  BarChart3,
+  Settings2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -17,6 +20,7 @@ import { useChatStream } from "@/hooks/useChatStream";
 import { ChatInput } from "@/components/chat/ChatInput";
 import { ToolCallDisplay } from "@/components/chat/ToolCallDisplay";
 import { PINDialog } from "@/components/chat/PINDialog";
+import { PageHeader } from "@/components/feedback/PageHeader";
 
 /**
  * AI Chat — Full-screen institutional command interface.
@@ -53,30 +57,44 @@ export default function Chat() {
     { label: "Risk Overview", prompt: "What's the current risk exposure?" },
     { label: "Active Strategies", prompt: "List all active strategies with P&L" },
     { label: "Market Regime", prompt: "What's the current market regime and Hurst exponent?" },
+    { label: "System Health", prompt: "Show me the current system health and service status" },
+    { label: "Kill Switch Status", prompt: "What is the current kill switch and halt status?" },
+    { label: "Broker Connectivity", prompt: "Check broker connectivity and token status" },
+    { label: "Model Drift Report", prompt: "Show me the latest ML model drift report" },
+  ];
+
+  const ACTION_CATEGORIES = [
+    {
+      label: "Monitor",
+      icon: Eye,
+      description: "Portfolio status, risk exposure, strategy health",
+    },
+    {
+      label: "Analyze",
+      icon: BarChart3,
+      description: "Performance attribution, regime analysis, P&L",
+    },
+    {
+      label: "Control",
+      icon: Settings2,
+      description: "Strategy toggles, risk limits, kill switch",
+    },
   ];
 
   return (
     <div className="flex flex-col h-full" data-testid="page-chat">
       {/* Header */}
-      <div className="flex items-center justify-between px-6 py-3 border-b border-[var(--color-border)]">
-        <div className="flex items-center gap-3">
-          <div className="flex items-center justify-center w-8 h-8 rounded-lg bg-[var(--color-primary-muted)]">
-            <MessageSquare className="w-4 h-4 text-[var(--color-primary)]" />
-          </div>
-          <div>
-            <h1 className="text-base font-semibold text-[var(--color-text-primary)]">
-              AI Command Center
-            </h1>
-            <p className="text-[11px] text-[var(--color-text-muted)]">
-              All platform mutations routed through conversational AI
-            </p>
-          </div>
-        </div>
-        <div className="flex items-center gap-2">
-          <Badge variant="outline" className="text-[10px] gap-1">
-            <ShieldCheck className="w-3 h-3" />
-            T0-T3 Tiered Auth
-          </Badge>
+      <div className="px-6 pt-4 pb-0">
+        <PageHeader
+          icon={<MessageSquare className="w-4.5 h-4.5 text-[var(--color-primary)]" />}
+          title="AI Command Center"
+          subtitle="All platform mutations routed through conversational AI"
+          badge={{
+            label: "T0-T3 Tiered Auth",
+            icon: <ShieldCheck className="w-3 h-3" />,
+            variant: "outline",
+          }}
+        >
           {messages.length > 0 && (
             <Button
               variant="ghost"
@@ -89,28 +107,51 @@ export default function Chat() {
               Clear
             </Button>
           )}
-        </div>
+        </PageHeader>
       </div>
 
       {/* Messages area */}
       <div
         ref={scrollRef}
-        className="flex-1 overflow-y-auto px-6 py-4 space-y-4"
+        className="flex-1 min-h-0 overflow-y-auto px-6 py-4 space-y-4"
         data-testid="chat-page-messages"
       >
         {messages.length === 0 && !isLoading ? (
-          /* Empty state: Welcome + quick prompts */
-          <div className="flex flex-col items-center justify-center h-full max-w-lg mx-auto text-center">
+          /* Empty state: Welcome + action categories + quick prompts */
+          <div className="flex flex-col items-center justify-center h-full max-w-2xl mx-auto text-center">
             <div className="flex items-center justify-center w-16 h-16 rounded-2xl bg-[var(--color-primary-muted)] mb-4">
               <Bot className="w-8 h-8 text-[var(--color-primary)]" />
             </div>
             <h2 className="text-lg font-semibold text-[var(--color-text-primary)] mb-1">
-              Chetak AI Assistant
+              Operational Command Interface
             </h2>
             <p className="text-sm text-[var(--color-text-secondary)] mb-6 max-w-sm">
               Your conversational interface to the autonomous trading system.
               Ask questions, monitor strategies, or issue commands.
             </p>
+
+            {/* Action Category cards */}
+            <div className="grid grid-cols-3 gap-3 mb-6 w-full">
+              {ACTION_CATEGORIES.map((cat) => {
+                const Icon = cat.icon;
+                return (
+                  <Card
+                    key={cat.label}
+                    className="flex flex-col items-center gap-2 px-4 py-4 bg-[var(--color-surface-1)] border border-[var(--color-surface-3)] hover:border-[var(--color-primary)]/40 hover:bg-[var(--color-primary-muted)]/30 transition-all cursor-default"
+                  >
+                    <div className="flex items-center justify-center w-9 h-9 rounded-lg bg-[var(--color-surface-3)]">
+                      <Icon className="w-4.5 h-4.5 text-[var(--color-primary)]" />
+                    </div>
+                    <p className="text-xs font-semibold text-[var(--color-text-primary)]">
+                      {cat.label}
+                    </p>
+                    <p className="text-[10px] text-[var(--color-text-muted)] leading-relaxed">
+                      {cat.description}
+                    </p>
+                  </Card>
+                );
+              })}
+            </div>
 
             {/* Tier explanation */}
             <div className="grid grid-cols-2 gap-2 mb-6 w-full max-w-md">
@@ -144,7 +185,7 @@ export default function Chat() {
                 <button
                   key={qp.label}
                   onClick={() => sendMessage(qp.prompt)}
-                  className="px-3 py-1.5 text-xs rounded-full border border-[var(--color-surface-3)] text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] hover:border-[var(--color-primary)] hover:bg-[var(--color-primary-muted)] transition-all"
+                  className="px-3 py-1.5 text-xs rounded-full border border-[var(--color-surface-3)] text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] hover:border-[var(--color-primary)] hover:bg-[var(--color-primary-muted)] transition-all cursor-pointer"
                   data-testid={`quick-prompt-${qp.label.toLowerCase().replace(/\s/g, "-")}`}
                 >
                   {qp.label}
@@ -236,6 +277,13 @@ export default function Chat() {
           {error}
         </div>
       )}
+
+      {/* Powered-by footer */}
+      <div className="px-6 pt-1 pb-0 text-center">
+        <p className="text-[10px] text-[var(--color-text-muted)] font-mono">
+          Powered by Chetak AI&nbsp;&middot;&nbsp;T0 Read-Only&nbsp;|&nbsp;T1 Low-Risk&nbsp;|&nbsp;T2 Medium&nbsp;|&nbsp;T3 Critical
+        </p>
+      </div>
 
       {/* Input area */}
       <div className="border-t border-[var(--color-border)] px-6 py-3">

@@ -114,7 +114,7 @@ describe("Settings Page", () => {
     expect(screen.getByText("Settings")).toBeInTheDocument();
     expect(
       screen.getByText(
-        "Platform configuration and system health (read-only -- use AI Chat to modify)",
+        "Platform configuration · System health · Read-only — use AI Chat to modify",
       ),
     ).toBeInTheDocument();
   });

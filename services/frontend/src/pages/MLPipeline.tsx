@@ -1,7 +1,9 @@
 import { Suspense } from "react";
+import { Cpu } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
+import { PageHeader } from "@/components/feedback/PageHeader";
 
 import { ModelComparison } from "@/components/widgets/ml/ModelComparison";
 import { DriftHeatmap } from "@/components/widgets/ml/DriftHeatmap";
@@ -64,18 +66,12 @@ function WidgetCard({ title, children, className, testId }: WidgetCardProps) {
 export default function MLPipeline() {
   return (
     <div className="p-4 space-y-4 h-full overflow-auto" data-testid="page-ml">
-      {/* Page header */}
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-lg font-semibold text-[var(--color-text-primary)]">
-            ML Pipeline
-          </h1>
-          <p className="text-xs text-[var(--color-text-secondary)] mt-0.5">
-            Model lifecycle, drift detection, anomaly monitoring, hyperparameter
-            landscape
-          </p>
-        </div>
-      </div>
+      <PageHeader
+        icon={<Cpu className="w-4.5 h-4.5 text-[var(--color-primary)]" />}
+        title="ML Pipeline"
+        subtitle="Model lifecycle · Drift detection · Anomaly monitoring · Hyperparameter landscape"
+        rightLabel="8 Model Widgets"
+      />
 
       {/* Top row: Lifecycle panel + Training DAG */}
       <div className="grid grid-cols-12 gap-4">

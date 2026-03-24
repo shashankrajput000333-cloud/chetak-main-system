@@ -1,5 +1,7 @@
+import { BarChart3 } from "lucide-react";
 import { useStrategies } from "@/hooks/queries/useStrategies";
 import { useAnalyticsStore } from "@/components/widgets/analytics/useAnalyticsStore";
+import { PageHeader } from "@/components/feedback/PageHeader";
 import { WidgetGrid } from "@/widgets/WidgetGrid";
 import { WORKSPACE_PRESETS } from "@/widgets/presets";
 import { cn } from "@/lib/utils";
@@ -31,10 +33,16 @@ export default function Analytics() {
 
   return (
     <div className="p-2" data-testid="page-analytics">
+      <PageHeader
+        icon={<BarChart3 className="w-4.5 h-4.5 text-[var(--color-primary)]" />}
+        title="Analytics"
+        subtitle="Institutional-grade tearsheet · Performance attribution"
+        rightLabel="9 Visualization Panels"
+      />
       {/* Strategy selector bar */}
       <div
         className={cn(
-          "flex items-center gap-3 mb-3 px-2 py-2",
+          "flex items-center gap-3 mt-3 mb-3 px-2 py-2",
           "bg-[var(--color-surface-1)] rounded-lg border border-[var(--color-surface-3)]",
         )}
       >

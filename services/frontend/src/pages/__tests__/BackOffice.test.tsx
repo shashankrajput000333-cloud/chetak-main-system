@@ -102,7 +102,7 @@ describe("BackOffice Page", () => {
     renderWithProviders(<BackOffice />);
     expect(screen.getByText("Back Office")).toBeInTheDocument();
     expect(
-      screen.getByText("Trade reports, P&L statements, charges, and tax computation"),
+      screen.getByText("Trade reports · P&L statements · Charges · Tax computation"),
     ).toBeInTheDocument();
   });
 

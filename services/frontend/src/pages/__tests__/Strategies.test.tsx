@@ -146,10 +146,10 @@ describe("Strategies Page", () => {
     renderWithProviders(<Strategies />);
     expect(screen.getByTestId("page-strategies")).toBeInTheDocument();
     expect(screen.getByTestId("strategy-grid")).toBeInTheDocument();
-    expect(screen.getByText("EMA Crossover")).toBeInTheDocument();
-    expect(screen.getByText("Bollinger Squeeze")).toBeInTheDocument();
-    expect(screen.getByText("ML Signal")).toBeInTheDocument();
-    expect(screen.getByText("Iron Condor")).toBeInTheDocument();
+    expect(screen.getAllByText("EMA Crossover").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Bollinger Squeeze").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("ML Signal").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Iron Condor").length).toBeGreaterThan(0);
   });
 
   it("shows strategy count in header", () => {
@@ -176,8 +176,8 @@ describe("Strategies Page", () => {
     fireEvent.click(screen.getByTestId("filter-status-active"));
 
     // Only active strategies should show
-    expect(screen.getByText("EMA Crossover")).toBeInTheDocument();
-    expect(screen.getByText("Bollinger Squeeze")).toBeInTheDocument();
+    expect(screen.getAllByText("EMA Crossover").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Bollinger Squeeze").length).toBeGreaterThan(0);
     expect(screen.queryByText("ML Signal")).not.toBeInTheDocument();
   });
 
@@ -193,7 +193,7 @@ describe("Strategies Page", () => {
     const searchInput = screen.getByTestId("strategy-search");
     fireEvent.change(searchInput, { target: { value: "ema" } });
 
-    expect(screen.getByText("EMA Crossover")).toBeInTheDocument();
+    expect(screen.getAllByText("EMA Crossover").length).toBeGreaterThan(0);
     expect(screen.queryByText("Bollinger Squeeze")).not.toBeInTheDocument();
     expect(screen.queryByText("Iron Condor")).not.toBeInTheDocument();
   });
@@ -239,7 +239,7 @@ describe("Strategies Page", () => {
 
     renderWithProviders(<Strategies />);
     expect(screen.getByTestId("page-strategies")).toBeInTheDocument();
-    expect(screen.getByText("EMA Crossover")).toBeInTheDocument();
+    expect(screen.getAllByText("EMA Crossover").length).toBeGreaterThan(0);
   });
 
   it("shows empty state when no strategies match filters", () => {
@@ -254,7 +254,8 @@ describe("Strategies Page", () => {
     const searchInput = screen.getByTestId("strategy-search");
     fireEvent.change(searchInput, { target: { value: "nonexistent_strategy_xyz" } });
 
-    expect(screen.getByText("No strategies match your filters")).toBeInTheDocument();
+    expect(screen.getByText("No strategies match")).toBeInTheDocument();
+    expect(screen.getByText("Try adjusting your search or filter criteria")).toBeInTheDocument();
   });
 
   it("renders category badges correctly", () => {

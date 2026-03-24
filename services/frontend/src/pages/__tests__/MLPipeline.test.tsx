@@ -178,7 +178,7 @@ describe("MLPipeline Page", () => {
     renderPage();
     expect(
       screen.getByText(
-        /Model lifecycle, drift detection, anomaly monitoring, hyperparameter/,
+        /Model lifecycle · Drift detection · Anomaly monitoring · Hyperparameter/,
       ),
     ).toBeInTheDocument();
   });

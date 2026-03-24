@@ -134,7 +134,7 @@ describe("StrategyBuilder Page", () => {
   it("description subtitle is present", () => {
     renderWithProviders(<StrategyBuilder />);
     expect(
-      screen.getByText(/create strategies using natural language or visual/i),
+      screen.getByText(/Natural language strategy design · Visual pipeline editor/i),
     ).toBeInTheDocument();
   });
 });

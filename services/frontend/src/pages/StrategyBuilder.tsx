@@ -12,10 +12,12 @@ import { Suspense, lazy } from "react";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
+import { PageHeader } from "@/components/feedback/PageHeader";
 import { NLStrategyInput } from "@/components/widgets/builder/NLStrategyInput";
 import { StrategyPreview } from "@/components/widgets/builder/StrategyPreview";
 import { BacktestProgress } from "@/components/widgets/builder/BacktestProgress";
 import { useBuilderStore } from "@/components/widgets/builder/useBuilderStore";
+import { Wrench } from "lucide-react";
 
 // Lazy load VisualBuilder since it pulls in @xyflow/react
 const VisualBuilder = lazy(
@@ -37,15 +39,12 @@ export default function StrategyBuilder() {
 
   return (
     <div className="p-4 space-y-4" data-testid="page-builder">
-      {/* Page header */}
-      <div>
-        <h1 className="text-lg font-semibold text-[var(--color-text-primary)]">
-          Strategy Builder
-        </h1>
-        <p className="text-xs text-[var(--color-text-secondary)] mt-1">
-          Create strategies using natural language or visual drag-and-drop blocks
-        </p>
-      </div>
+      <PageHeader
+        icon={<Wrench className="w-4.5 h-4.5 text-[var(--color-primary)]" />}
+        title="Strategy Builder"
+        subtitle="Natural language strategy design · Visual pipeline editor"
+        rightLabel="Experimental"
+      />
 
       {/* Main layout: Builder + Preview sidebar */}
       <div className="flex gap-4">

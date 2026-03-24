@@ -2,8 +2,10 @@ import { Suspense, lazy } from "react";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ErrorBoundary } from "@/components/feedback/error-boundary";
+import { PageHeader } from "@/components/feedback/PageHeader";
 import { useSimulationStore } from "@/components/widgets/simulation/useSimulationStore";
 import { cn } from "@/lib/utils";
+import { FlaskConical } from "lucide-react";
 
 // Lazy-load each widget for code splitting
 const BacktestConfig = lazy(() =>
@@ -127,6 +129,13 @@ export default function SimulationLab() {
 
   return (
     <div className="p-2 space-y-3" data-testid="page-simulation">
+      <PageHeader
+        icon={<FlaskConical className="w-4.5 h-4.5 text-[var(--color-primary)]" />}
+        title="Simulation Lab"
+        subtitle="Advanced backtesting · Monte Carlo · Walk-forward validation"
+        rightLabel="12 Simulation Widgets"
+      />
+
       {/* Config panel — always visible */}
       <ErrorBoundary>
         <Suspense fallback={<WidgetSkeleton />}>

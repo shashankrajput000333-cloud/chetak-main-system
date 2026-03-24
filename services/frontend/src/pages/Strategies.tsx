@@ -12,10 +12,13 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Card, CardContent } from "@/components/ui/card";
 import { useStrategies } from "@/hooks/queries/useStrategies";
 import { formatPnL, formatPercent } from "@/lib/formatters";
 import { cn } from "@/lib/utils";
-import { Brain } from "lucide-react";
+import { Brain, Search } from "lucide-react";
+import { PageHeader } from "@/components/feedback/PageHeader";
+import { EmptyState } from "@/components/feedback/EmptyState";
 import {
   StrategyCard,
   type StrategyData,
@@ -85,6 +88,61 @@ export default function Strategies() {
       return true;
     });
   }, [strategies, statusFilter, categoryFilter, search]);
+
+  // Header metrics derived from strategies data
+  const activeCount = useMemo(
+    () =>
+      strategies.filter((s) => {
+        const status = s.status ?? (s.is_active ? "active" : "disabled");
+        return status === "active";
+      }).length,
+    [strategies],
+  );
+
+  const degradedCount = useMemo(
+    () =>
+      strategies.filter((s) => {
+        const status = s.status ?? (s.is_active ? "active" : "disabled");
+        return status === "degraded";
+      }).length,
+    [strategies],
+  );
+
+  const avgSharpe = useMemo(() => {
+    const withSharpe = strategies.filter((s) => s.sharpe_ratio != null);
+    if (withSharpe.length === 0) return null;
+    const sum = withSharpe.reduce((acc, s) => acc + (s.sharpe_ratio ?? 0), 0);
+    return sum / withSharpe.length;
+  }, [strategies]);
+
+  // KPI strip derived values
+  const totalPnlToday = useMemo(
+    () => strategies.reduce((acc, s) => acc + (s.today_pnl ?? 0), 0),
+    [strategies],
+  );
+
+  const totalTrades = useMemo(
+    () => strategies.reduce((acc, s) => acc + (s.total_trades ?? 0), 0),
+    [strategies],
+  );
+
+  const bestSharpeStrategy = useMemo(() => {
+    if (strategies.length === 0) return null;
+    return strategies.reduce(
+      (best, s) =>
+        (s.sharpe_ratio ?? -Infinity) > (best?.sharpe_ratio ?? -Infinity) ? s : best,
+      null as StrategyData | null,
+    );
+  }, [strategies]);
+
+  const worstDrawdownStrategy = useMemo(() => {
+    if (strategies.length === 0) return null;
+    return strategies.reduce(
+      (worst, s) =>
+        Math.abs(s.max_drawdown ?? 0) > Math.abs(worst?.max_drawdown ?? 0) ? s : worst,
+      null as StrategyData | null,
+    );
+  }, [strategies]);
 
   // Table columns definition
   const columns: ColumnDef<StrategyData>[] = useMemo(
@@ -226,20 +284,110 @@ export default function Strategies() {
   return (
     <div className="p-6" data-testid="page-strategies">
       {/* Header */}
-      <div className="flex items-center justify-between mb-4">
-        <div className="flex items-center gap-3">
-          <div className="flex items-center justify-center w-8 h-8 rounded-lg bg-[var(--color-primary-muted)]">
-            <Brain className="w-4 h-4 text-[var(--color-primary)]" />
-          </div>
-          <div>
-            <h1 className="text-xl font-semibold text-[var(--color-text-primary)]">
-              Strategies
-            </h1>
-            <p className="text-sm text-[var(--color-text-secondary)] mt-0.5">
-              {filtered.length} of {strategies.length} autonomous strategies
+      <div className="mb-4">
+        <PageHeader
+          icon={<Brain className="w-4.5 h-4.5 text-[var(--color-primary)]" />}
+          title="Strategies"
+          subtitle={`${filtered.length} of ${strategies.length} autonomous strategies`}
+          metrics={[
+            {
+              label: "Active",
+              value: String(activeCount),
+              colorClass: "text-[var(--color-profit)]",
+            },
+            {
+              label: "Degraded",
+              value: String(degradedCount),
+              colorClass: "text-[var(--color-warn)]",
+            },
+            {
+              label: "Avg Sharpe",
+              value: avgSharpe != null ? avgSharpe.toFixed(2) : "--",
+            },
+          ]}
+        />
+      </div>
+
+      {/* KPI strip */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-4">
+        {/* Total P&L Today */}
+        <Card
+          className={cn(
+            "bg-[var(--color-surface-1)] border-[var(--color-surface-3)] py-0 gap-0 shadow-none",
+          )}
+        >
+          <CardContent className="p-3">
+            <p className="text-[10px] uppercase tracking-wider text-[var(--color-text-muted)] mb-1">
+              Total P&L Today
             </p>
-          </div>
-        </div>
+            <p
+              className={cn(
+                "text-sm font-mono font-semibold",
+                totalPnlToday >= 0
+                  ? "text-[var(--color-profit)]"
+                  : "text-[var(--color-loss)]",
+              )}
+            >
+              {formatPnL(totalPnlToday)}
+            </p>
+          </CardContent>
+        </Card>
+
+        {/* Total Trades */}
+        <Card
+          className="bg-[var(--color-surface-1)] border-[var(--color-surface-3)] py-0 gap-0 shadow-none"
+        >
+          <CardContent className="p-3">
+            <p className="text-[10px] uppercase tracking-wider text-[var(--color-text-muted)] mb-1">
+              Total Trades
+            </p>
+            <p className="text-sm font-mono font-semibold text-[var(--color-text-primary)]">
+              {totalTrades}
+            </p>
+          </CardContent>
+        </Card>
+
+        {/* Best Sharpe */}
+        <Card
+          className="bg-[var(--color-surface-1)] border-[var(--color-surface-3)] py-0 gap-0 shadow-none"
+        >
+          <CardContent className="p-3">
+            <p className="text-[10px] uppercase tracking-wider text-[var(--color-text-muted)] mb-1">
+              Best Sharpe
+            </p>
+            <p className="text-sm font-mono font-semibold text-[var(--color-text-primary)]">
+              {bestSharpeStrategy?.sharpe_ratio != null
+                ? bestSharpeStrategy.sharpe_ratio.toFixed(2)
+                : "--"}
+            </p>
+            {bestSharpeStrategy && (
+              <p className="text-[10px] text-[var(--color-text-muted)] truncate mt-0.5">
+                {bestSharpeStrategy.name ?? bestSharpeStrategy.type ?? bestSharpeStrategy.id}
+              </p>
+            )}
+          </CardContent>
+        </Card>
+
+        {/* Worst Drawdown */}
+        <Card
+          className="bg-[var(--color-surface-1)] border-[var(--color-surface-3)] py-0 gap-0 shadow-none"
+        >
+          <CardContent className="p-3">
+            <p className="text-[10px] uppercase tracking-wider text-[var(--color-text-muted)] mb-1">
+              Worst Drawdown
+            </p>
+            <p className="text-sm font-mono font-semibold text-[var(--color-loss)]">
+              {worstDrawdownStrategy?.max_drawdown != null
+                ? formatPnL(-Math.abs(worstDrawdownStrategy.max_drawdown))
+                : "--"}
+            </p>
+            {worstDrawdownStrategy && (
+              <p className="text-[10px] text-[var(--color-text-muted)] truncate mt-0.5">
+                {worstDrawdownStrategy.name ?? worstDrawdownStrategy.type ?? worstDrawdownStrategy.id}
+              </p>
+            )}
+          </CardContent>
+        </Card>
       </div>
 
       {/* Filter bar */}
@@ -302,17 +450,20 @@ export default function Strategies() {
 
         {/* Card Grid View */}
         <TabsContent value="grid">
-          <div
-            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4"
-            data-testid="strategy-grid"
-          >
-            {filtered.map((s) => (
-              <StrategyCard key={s.id} strategy={s} />
-            ))}
-          </div>
-          {filtered.length === 0 && (
-            <div className="text-center text-[var(--color-text-muted)] text-sm py-12">
-              No strategies match your filters
+          {filtered.length === 0 ? (
+            <EmptyState
+              icon={<Search className="w-5 h-5 text-[var(--color-text-muted)]" />}
+              title="No strategies match"
+              description="Try adjusting your search or filter criteria"
+            />
+          ) : (
+            <div
+              className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4"
+              data-testid="strategy-grid"
+            >
+              {filtered.map((s) => (
+                <StrategyCard key={s.id} strategy={s} />
+              ))}
             </div>
           )}
         </TabsContent>
