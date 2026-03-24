@@ -52,7 +52,7 @@ def _to_response(e) -> JournalEntryResponse:
         strategy_id=e.strategy_id or None,
         title=e.title,
         body=e.body,
-        tags=e.tags,
+        tags=e.tags if isinstance(e.tags, list) else [],
         sentiment=e.sentiment,
         created_at=str(e.created_at) if e.created_at else "",
         updated_at=str(e.updated_at) if e.updated_at else "",
@@ -69,7 +69,7 @@ async def list_journal_entries(
     svc: JournalService = Depends(get_journal_service),
 ):
     """List journal entries with optional filters."""
-    user_id = str(user.get("user_id", "0"))
+    user_id = str(user.get("sub", user.get("user_id", "0")))
     entries = await svc.list_entries(
         user_id, strategy_id=strategy_id, order_id=order_id, tag=tag, limit=limit,
     )

@@ -260,6 +260,7 @@ def get_system_service(request: Request) -> SystemService:
     pool = _pool(request)
     reader, _ = _redis_adapters(request)
     gateway = getattr(request.app.state, "oms_gateway", None)
+    kafka_producer = getattr(request.app.state, "kafka_producer", None)
     return SystemServiceImpl(
         db_pool=pool,
         redis_reader=reader,
@@ -267,6 +268,7 @@ def get_system_service(request: Request) -> SystemService:
         strategy_repo=PgStrategyRepository(pool),
         order_repo=PgOrderRepository(pool),
         fill_repo=PgFillRepository(pool),
+        kafka_producer=kafka_producer,
     )
 
 

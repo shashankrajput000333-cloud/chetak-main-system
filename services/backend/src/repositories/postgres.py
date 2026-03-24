@@ -423,7 +423,7 @@ class PgUserRepository(UserRepository):
             role=role,
             hashed_password=row.get("hashed_password") or "",
             trading_pin_hash=row.get("pin_hash") or "",
-            created_at=row.get("created_at", 0),
+            created_at=_ts_to_epoch_ms(row.get("created_at")),
         )
 
 

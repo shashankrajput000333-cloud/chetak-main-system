@@ -70,7 +70,7 @@ async def list_brokers(
     return [
         BrokerStatusResponse(
             broker=s.broker,
-            connected=s.is_available and s.broker in token_store,
+            connected=s.is_available and s.broker in (token_store or {}),
             composite_score=round(s.score, 2),
             latency_p50=s.latency_score,
             fill_rate=s.fill_rate_score,

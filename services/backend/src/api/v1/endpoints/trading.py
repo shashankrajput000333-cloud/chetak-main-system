@@ -213,7 +213,7 @@ async def list_positions(
         PositionItem(
             symbol=p.symbol, side=p.side, quantity=p.quantity,
             avg_price=p.avg_price, avg_entry=p.avg_price,
-            avg_price_paisa=int(p.avg_price * 100) if p.avg_price else 0,
+            avg_price_paisa=int(p.avg_price * 100) if p.avg_price is not None else 0,
         )
         for p in summaries
     ]

@@ -147,8 +147,12 @@ def compute_time_of_day(trades: list[Any]) -> list[dict[str, Any]]:
     for t in trades:
         ts = getattr(t, "timestamp", None) or getattr(t, "created_at", None)
         pnl = float(getattr(t, "net_value", 0.0) or 0.0)
-        if ts and pnl != 0.0:
+        if not ts or pnl == 0.0:
+            continue
+        try:
             if isinstance(ts, str):
+                if not ts or ts == "None":
+                    continue
                 dt = datetime.fromisoformat(ts.replace("Z", "+00:00"))
             elif isinstance(ts, int | float):
                 dt = datetime.fromtimestamp(
@@ -161,6 +165,8 @@ def compute_time_of_day(trades: list[Any]) -> list[dict[str, Any]]:
             hour = dt.astimezone(IST).hour
             if 9 <= hour <= 15:
                 hourly[hour].append(pnl)
+        except (ValueError, TypeError, OSError):
+            continue
 
     entries = []
     for hour in range(9, 16):

@@ -116,7 +116,16 @@ class RiskServiceImpl(RiskService):
 
         try:
             import orjson
-            raw = await self._redis.get(2, "engine:regime")
+
+            # Brain writes per-symbol regime: regime:state:{symbol} (DB 2, 300s TTL)
+            # Use NIFTY50 as market-wide regime proxy
+            raw = await self._redis.get(2, "regime:state:NSE:NIFTY50")
+            if not raw:
+                # Fallback: any available regime key
+                keys = await self._redis.scan_keys(2, "regime:state:*")
+                if keys:
+                    raw = await self._redis.get(2, keys[0])
+
             if raw:
                 data = orjson.loads(raw)
                 return RegimeInfo(
@@ -131,28 +140,33 @@ class RiskServiceImpl(RiskService):
         return RegimeInfo(regime="unknown", confidence=0.0, hurst=0.5)
 
     async def get_otr(self) -> OTRStatus:
-        if self._redis is None:
+        """Compute Order-to-Trade Ratio from OMS gateway's live order cache.
+
+        OTR = total_orders / max(filled_orders, 1).  SEBI limit is 50.
+        Previously read from ``sentinel:otr`` Redis key which was never written.
+        """
+        if self._gateway is None:
             return OTRStatus(ratio=0.0, status="ok")
 
         try:
-            import orjson
-            raw = await self._redis.get(2, "sentinel:otr")
-            if raw:
-                data = orjson.loads(raw)
-                ratio = float(data.get("ratio", 0.0))
-                orders = int(data.get("orders", 0))
-                trades = int(data.get("trades", 0))
+            orders = getattr(self._gateway, "_orders", {})
+            total = len(orders)
+            filled = sum(
+                1 for o in orders.values()
+                if getattr(o, "filled_qty", 0) > 0
+            )
+            ratio = round(total / max(filled, 1), 2) if total > 0 else 0.0
 
-                if ratio >= 50:
-                    status = "critical"
-                elif ratio >= 40:
-                    status = "warning"
-                else:
-                    status = "ok"
+            if ratio >= 50:
+                status = "critical"
+            elif ratio >= 40:
+                status = "warning"
+            else:
+                status = "ok"
 
-                return OTRStatus(ratio=round(ratio, 2), status=status, orders=orders, trades=trades)
+            return OTRStatus(ratio=ratio, status=status, orders=total, trades=filled)
         except Exception:
-            logger.warning("get_otr Redis read failed", exc_info=True)
+            logger.warning("get_otr computation failed", exc_info=True)
 
         return OTRStatus(ratio=0.0, status="ok")
 

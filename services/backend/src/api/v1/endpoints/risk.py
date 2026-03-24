@@ -87,6 +87,7 @@ async def get_var(
 ):
     """Compute Value-at-Risk for the current portfolio."""
     result = await svc.compute_var(lookback_days=lookback_days)
+    result = result or {}
     return VaRResponse(
         var_95=result.get("var_95", 0.0),
         var_99=result.get("var_99", 0.0),

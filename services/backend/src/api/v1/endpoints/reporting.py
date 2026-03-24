@@ -157,26 +157,35 @@ async def get_tax_summary(
             sells.setdefault(t.symbol, []).append(t)
 
     # FIFO match per symbol and feed into tax helper
+    from datetime import datetime as _dt
+
     for sym, sell_list in sells.items():
         buy_list = buys.get(sym, [])
+        # Copy quantities to avoid mutating original TradeLogRecords
+        buy_remaining = [b.quantity for b in buy_list]
         buy_idx = 0
         for s in sell_list:
             remaining = s.quantity
             while remaining > 0 and buy_idx < len(buy_list):
+                avail = buy_remaining[buy_idx]
+                if avail <= 0:
+                    buy_idx += 1
+                    continue
                 b = buy_list[buy_idx]
-                match_qty = min(remaining, b.quantity)
+                match_qty = min(remaining, avail)
                 buy_ts = str(b.timestamp or b.created_at or "")
                 sell_ts = str(s.timestamp or s.created_at or "")
-                buy_value = b.fill_price * match_qty
-                sell_value = s.fill_price * match_qty
-                charges = (b.total_charges or 0.0) + (s.total_charges or 0.0)
-                try:
-                    from datetime import datetime as _dt
-                    bd = _dt.fromisoformat(buy_ts[:10])
-                    sd = _dt.fromisoformat(sell_ts[:10])
-                    holding = (sd - bd).days
-                except Exception:
-                    holding = 0
+                buy_value = float(b.fill_price) * match_qty
+                sell_value = float(s.fill_price) * match_qty
+                charges = float(b.total_charges or 0.0) + float(s.total_charges or 0.0)
+                holding = 0
+                if buy_ts and sell_ts and buy_ts != "None" and sell_ts != "None":
+                    try:
+                        bd = _dt.fromisoformat(buy_ts[:10])
+                        sd = _dt.fromisoformat(sell_ts[:10])
+                        holding = (sd - bd).days
+                    except (ValueError, TypeError):
+                        pass
                 helper.add_equity_trade(
                     symbol=sym, buy_date=buy_ts, sell_date=sell_ts,
                     buy_value=buy_value, sell_value=sell_value,
@@ -184,8 +193,8 @@ async def get_tax_summary(
                     is_intraday=(holding == 0),
                 )
                 remaining -= match_qty
-                b.quantity -= match_qty
-                if b.quantity <= 0:
+                buy_remaining[buy_idx] -= match_qty
+                if buy_remaining[buy_idx] <= 0:
                     buy_idx += 1
 
     summary = helper.compute()

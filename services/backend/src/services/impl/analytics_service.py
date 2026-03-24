@@ -67,36 +67,56 @@ class AnalyticsServiceImpl(AnalyticsService):
     # ── v1 Analytics ──────────────────────────────────────────────
 
     async def get_attribution(self, **params: Any) -> dict[str, Any]:
-        from ...analytics.performance_attribution import PerformanceAttributionEngine
-
-        trades = await self._trade_log_repo.list_trades(limit=10_000)
-        engine = PerformanceAttributionEngine()
-        if trades:
-            engine.add_trades(trades)
-        report = engine.generate_report()
-        return {
-            "total_pnl": report.total_pnl,
-            "total_trades": report.total_trades,
-            "win_rate": report.overall_win_rate,
-            "sharpe_ratio": report.overall_sharpe,
-            "by_strategy": [
-                {
-                    "strategy_id": s.dimension.removeprefix("strategy:"),
-                    "pnl": s.total_pnl,
-                    "trade_count": s.trade_count,
-                    "win_rate": s.win_rate,
-                }
-                for s in report.by_strategy
-            ],
-            "by_symbol": [
-                {
-                    "symbol": s.dimension.removeprefix("symbol:"),
-                    "pnl": s.total_pnl,
-                    "trade_count": s.trade_count,
-                }
-                for s in report.by_symbol
-            ],
+        _empty = {
+            "total_pnl": 0.0, "total_trades": 0, "win_rate": 0.0,
+            "sharpe_ratio": 0.0, "by_strategy": [], "by_symbol": [],
         }
+        trades = await self._trade_log_repo.list_trades(limit=10_000)
+        if not trades:
+            return _empty
+
+        try:
+            from ...analytics.performance_attribution import PerformanceAttributionEngine
+
+            engine = PerformanceAttributionEngine()
+            engine.add_trades(trades)
+            report = engine.generate_report()
+            return {
+                "total_pnl": report.total_pnl,
+                "total_trades": report.total_trades,
+                "win_rate": report.overall_win_rate,
+                "sharpe_ratio": report.overall_sharpe,
+                "by_strategy": [
+                    {
+                        "strategy_id": s.dimension.removeprefix("strategy:"),
+                        "pnl": s.total_pnl,
+                        "trade_count": s.trade_count,
+                        "win_rate": s.win_rate,
+                    }
+                    for s in report.by_strategy
+                ],
+                "by_symbol": [
+                    {
+                        "symbol": s.dimension.removeprefix("symbol:"),
+                        "pnl": s.total_pnl,
+                        "trade_count": s.trade_count,
+                    }
+                    for s in report.by_symbol
+                ],
+            }
+        except Exception:
+            logger.warning("Attribution engine failed, computing from trade_log", exc_info=True)
+            pnls = [float(t.net_value or 0) for t in trades]
+            non_zero = [p for p in pnls if p != 0.0]
+            wins = sum(1 for p in non_zero if p > 0)
+            return {
+                "total_pnl": round(sum(pnls), 2),
+                "total_trades": len(non_zero),
+                "win_rate": round(wins / max(len(non_zero), 1) * 100, 1),
+                "sharpe_ratio": sharpe(pnls) if len(pnls) >= 2 else 0.0,
+                "by_strategy": [],
+                "by_symbol": [],
+            }
 
     async def get_monthly_pnl(self) -> list[dict[str, Any]]:
         return await self._trade_log_repo.aggregate_monthly_pnl()

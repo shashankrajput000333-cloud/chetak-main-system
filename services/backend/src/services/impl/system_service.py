@@ -30,6 +30,7 @@ class SystemServiceImpl(SystemService):
         strategy_repo: StrategyRepository | None = None,
         order_repo: OrderRepository | None = None,
         fill_repo: FillRepository | None = None,
+        kafka_producer: Any = None,
     ) -> None:
         self._pool = db_pool
         self._redis = redis_reader
@@ -37,6 +38,7 @@ class SystemServiceImpl(SystemService):
         self._strategy_repo = strategy_repo
         self._order_repo = order_repo
         self._fill_repo = fill_repo
+        self._kafka_producer = kafka_producer
 
     async def get_health(self) -> SystemHealthResult:
         db_ok = False
@@ -63,15 +65,12 @@ class SystemServiceImpl(SystemService):
             except Exception:
                 pass
 
-        # Check Kafka status from Redis
-        if self._redis is not None:
-            try:
-                raw = await self._redis.get(2, "kafka:status")
-                if raw:
-                    kafka_ok = True
-                    details["kafka"] = {"status": "connected"}
-            except Exception:
-                pass
+        # Check Kafka — producer is initialized in main.py lifespan via _kafka_connect()
+        if self._kafka_producer is not None:
+            kafka_ok = True
+            details["kafka"] = {"status": "connected"}
+        else:
+            details["kafka"] = {"status": "disconnected"}
 
         # Determine overall status
         if db_ok and redis_ok:
@@ -172,13 +171,28 @@ class SystemServiceImpl(SystemService):
 
         assert self._redis is not None  # caller checks
 
-        # Today's P&L — written by brain every 5s
+        # Today's P&L — written by brain every 5s (30s TTL, expires when brain stops)
         try:
             raw = await self._redis.get(2, "engine:daily_pnl")
             if raw:
                 today_pnl = float(raw)
         except Exception:
             logger.debug("KPI: engine:daily_pnl read failed", exc_info=True)
+
+        # Fallback: if engine:daily_pnl expired, sum today's perf snapshots
+        if today_pnl == 0.0:
+            from datetime import date as _date
+
+            today_str = _date.today().isoformat()
+            try:
+                keys = await self._redis.scan_keys(2, f"perf:*:{today_str}")
+                for key in keys:
+                    raw = await self._redis.get(2, key)
+                    if raw:
+                        snap = orjson.loads(raw)
+                        today_pnl += float(snap.get("total_pnl", 0.0))
+            except Exception:
+                logger.debug("KPI: today perf snapshot fallback failed", exc_info=True)
 
         # Aggregate from perf snapshots: perf:{strategy_id}:{YYYY-MM-DD}
         try:
