@@ -62,7 +62,7 @@ class PositionManager:
         self,
         strategy_id: str,
         max_position_size: int = 100,
-        risk_budget: float = 50_000.0,
+        risk_budget: float = 20_000.0,
         sizing_method: str = "simple",
         sizing_params: dict | None = None,
     ) -> None:

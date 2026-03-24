@@ -6,6 +6,9 @@ Capabilities:
   * Session-type awareness: different configs for expiry days
   * Auto-undeploy on error count threshold
 
+Ready for activation when operational schedules are defined. Populate via
+autopilot:config Redis key or DB table.
+
 Usage::
 
     scheduler = StrategyScheduler(engine, db_url)

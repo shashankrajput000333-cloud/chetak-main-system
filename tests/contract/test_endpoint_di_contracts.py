@@ -25,7 +25,7 @@ def test_no_app_state_in_endpoints():
     for f in sorted(ENDPOINT_DIR.glob("*.py")):
         if f.name in DEFERRED or f.name == "__init__.py":
             continue
-        source = f.read_text()
+        source = f.read_text(encoding="utf-8")
         for i, line in enumerate(source.splitlines(), 1):
             stripped = line.strip()
             if "app.state" in stripped and not stripped.startswith("#") and not stripped.startswith("NOTE:"):
@@ -43,7 +43,7 @@ def test_no_raw_helper_functions_in_endpoints():
     for f in sorted(ENDPOINT_DIR.glob("*.py")):
         if f.name == "__init__.py":
             continue
-        source = f.read_text()
+        source = f.read_text(encoding="utf-8")
         for pattern in banned_patterns:
             if pattern in source:
                 violations.append(f"{f.name}: has {pattern}")

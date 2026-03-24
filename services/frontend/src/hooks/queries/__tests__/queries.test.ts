@@ -76,7 +76,7 @@ describe("Query Hooks", () => {
         wrapper: createWrapper(),
       });
       await waitFor(() => expect(result.current.isSuccess).toBe(true));
-      expect(mockGet).toHaveBeenCalledWith("/strategies", {
+      expect(mockGet).toHaveBeenCalledWith("/strategies/", {
         params: undefined,
       });
     });
@@ -87,7 +87,7 @@ describe("Query Hooks", () => {
         wrapper: createWrapper(),
       });
       await waitFor(() => expect(result.current.isSuccess).toBe(true));
-      expect(mockGet).toHaveBeenCalledWith("/strategies", { params });
+      expect(mockGet).toHaveBeenCalledWith("/strategies/", { params });
     });
   });
 
@@ -124,7 +124,7 @@ describe("Query Hooks", () => {
         wrapper: createWrapper(),
       });
       await waitFor(() => expect(result.current.isSuccess).toBe(true));
-      expect(mockGet).toHaveBeenCalledWith("/trading/orders", {
+      expect(mockGet).toHaveBeenCalledWith("/trading/orders/", {
         params: undefined,
       });
     });

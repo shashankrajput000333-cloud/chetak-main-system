@@ -117,8 +117,8 @@ class TestIntelligenceServiceImpl:
     @pytest.mark.asyncio
     async def test_get_allocation_defaults(self, svc):
         result = await svc.get_allocation()
-        assert result.total_budget == 500_000
-        assert result.cash == 500_000
+        assert result.total_budget == 20_000
+        assert result.cash == 20_000
 
     @pytest.mark.asyncio
     async def test_get_ml_comparison_empty(self, svc):
@@ -128,7 +128,7 @@ class TestIntelligenceServiceImpl:
     @pytest.mark.asyncio
     async def test_get_config_defaults(self, svc):
         result = await svc.get_config()
-        assert result["risk_budget"] == 500_000
+        assert result["risk_budget"] == 20_000
 
     @pytest.mark.asyncio
     async def test_get_autopilot_log_empty(self, svc):

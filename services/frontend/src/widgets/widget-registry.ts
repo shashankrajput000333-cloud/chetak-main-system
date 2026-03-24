@@ -121,8 +121,8 @@ registerWidget({
   title: "KPI Summary",
   category: "trading",
   component: KPICards,
-  defaultSize: { w: 12, h: 2 },
-  minSize: { w: 6, h: 2 },
+  defaultSize: { w: 12, h: 3 },
+  minSize: { w: 6, h: 3 },
   description: "Key performance indicators — P&L, win rate, positions, orders",
 });
 

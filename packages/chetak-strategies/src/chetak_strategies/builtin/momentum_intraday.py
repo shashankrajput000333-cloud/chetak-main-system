@@ -74,22 +74,31 @@ class MomentumIntradayStrategy(BaseStrategy):
         breakout_pct = (tick.price - range_high) / range_high * 100
         if breakout_pct >= self._momentum_pct:
             self._entry_triggered[symbol] = True
-            return Signal(
+            sig = Signal(
                 strategy_id=sid, symbol=symbol, signal_type=SignalType.BUY,
                 price=tick.price,
                 confidence=min(1.0, breakout_pct / 3.0) * self._confidence_boost,
             )
+            return self._apply_sector_adjustment(sig)
 
         breakdown_pct = (range_low - tick.price) / range_low * 100
         if breakdown_pct >= self._momentum_pct:
             self._entry_triggered[symbol] = True
-            return Signal(
+            sig = Signal(
                 strategy_id=sid, symbol=symbol, signal_type=SignalType.SELL,
                 price=tick.price,
                 confidence=min(1.0, breakdown_pct / 3.0) * self._confidence_boost,
             )
+            return self._apply_sector_adjustment(sig)
 
         return None
+
+    def _apply_sector_adjustment(self, signal: Signal) -> Signal:
+        """Reduce confidence by 15% in lagging/weakening sectors."""
+        sector_phase = getattr(self, "_current_sector_phase", None)
+        if sector_phase in ("lagging", "weakening"):
+            signal.confidence = max(0.0, min(1.0, signal.confidence * 0.85))
+        return signal
 
     def adjust_for_regime(self, regime: Any, hurst: float = 0.5) -> None:
         """Boost confidence in trending regimes with high Hurst exponent.

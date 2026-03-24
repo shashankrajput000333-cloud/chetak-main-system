@@ -5,6 +5,10 @@ Deploys two versions of the same strategy (e.g. EMA 9/21 vs 12/26):
   * Version B runs in shadow/paper mode (signals tracked, no real orders)
   * After N days, compare performance -> auto-promote winner
 
+Ready for activation when account supports parallel strategy variants.
+Needs minimum 8-10 position capacity. Create tests via
+POST /api/v1/experiments/ab-test (endpoint to be added).
+
 Usage::
 
     tester = ABTester(engine)

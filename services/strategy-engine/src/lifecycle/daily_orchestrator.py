@@ -473,6 +473,21 @@ class DailyOrchestrator:
             await engine.start_tick_consumer(all_symbols)
             logger.info("Started tick consumer: %d symbols", len(all_symbols))
 
+        # 2b. Publish active symbols for scout dynamic subscription
+        try:
+            import orjson
+
+            r = await engine._redis_manager.get(2)
+            active_symbols_json = orjson.dumps(list(set(all_symbols))).decode()
+            await r.set("engine:active_symbols", active_symbols_json)
+            await r.publish("engine:symbols_updated", active_symbols_json)
+            logger.info(
+                "Published engine:active_symbols (%d symbols) for scout",
+                len(set(all_symbols)),
+            )
+        except Exception:
+            logger.warning("Failed to publish active symbols", exc_info=True)
+
         # 3. Position recovery (in case of overnight restart)
         try:
             await engine._recover_positions()

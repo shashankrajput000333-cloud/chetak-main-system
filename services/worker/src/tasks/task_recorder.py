@@ -13,12 +13,13 @@ The backend ``GET /api/v1/system/pipeline-status`` reads these lists.
 from __future__ import annotations
 
 import logging
-import time
 from datetime import UTC, datetime
 from typing import Any
 
 import orjson
 from celery.signals import task_failure, task_postrun, task_revoked
+
+from chetak_config_common.clock import now_ms
 
 logger = logging.getLogger(__name__)
 
@@ -41,7 +42,7 @@ def _build_record(
         "task_name": task_name,
         "task_id": task_id,
         "status": status,
-        "timestamp_ms": int(time.time() * 1000),
+        "timestamp_ms": now_ms(),
         "duration_ms": round(duration_ms, 1),
         "result_summary": result_summary or {},
         "error": error,

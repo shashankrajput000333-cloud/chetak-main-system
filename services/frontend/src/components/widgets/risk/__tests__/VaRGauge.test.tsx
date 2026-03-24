@@ -14,11 +14,11 @@ vi.mock("recharts", () => ({
 }));
 
 vi.mock("@/hooks/queries/useRisk", () => ({
-  useRiskMetrics: vi.fn(),
+  useVaR: vi.fn(),
 }));
 
-import { useRiskMetrics } from "@/hooks/queries/useRisk";
-const mockHook = vi.mocked(useRiskMetrics);
+import { useVaR } from "@/hooks/queries/useRisk";
+const mockHook = vi.mocked(useVaR);
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -31,7 +31,7 @@ describe("VaRGauge", () => {
       isLoading: true,
       error: null,
       refetch: vi.fn(),
-    } as unknown as ReturnType<typeof useRiskMetrics>);
+    } as unknown as ReturnType<typeof useVaR>);
 
     renderWithProviders(<VaRGauge />);
     expect(screen.getByTestId("gauge-chart-loading")).toBeInTheDocument();
@@ -39,11 +39,11 @@ describe("VaRGauge", () => {
 
   it("renders with VaR data", () => {
     mockHook.mockReturnValue({
-      data: { var_pct: 3.2, var_confidence: 95 },
+      data: { var_95: 3.2, var_99: 4.5 },
       isLoading: false,
       error: null,
       refetch: vi.fn(),
-    } as unknown as ReturnType<typeof useRiskMetrics>);
+    } as unknown as ReturnType<typeof useVaR>);
 
     renderWithProviders(<VaRGauge />);
     expect(screen.getByTestId("var-gauge")).toBeInTheDocument();
@@ -57,7 +57,7 @@ describe("VaRGauge", () => {
       isLoading: false,
       error: null,
       refetch: vi.fn(),
-    } as unknown as ReturnType<typeof useRiskMetrics>);
+    } as unknown as ReturnType<typeof useVaR>);
 
     renderWithProviders(<VaRGauge />);
     expect(screen.getByTestId("var-gauge")).toBeInTheDocument();
@@ -70,7 +70,7 @@ describe("VaRGauge", () => {
       isLoading: false,
       error: new Error("API error"),
       refetch: vi.fn(),
-    } as unknown as ReturnType<typeof useRiskMetrics>);
+    } as unknown as ReturnType<typeof useVaR>);
 
     renderWithProviders(<VaRGauge />);
     expect(screen.getByTestId("gauge-chart-error")).toBeInTheDocument();

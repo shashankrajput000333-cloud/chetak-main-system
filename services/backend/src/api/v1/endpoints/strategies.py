@@ -28,7 +28,7 @@ class StrategyCreate(BaseModel):
     strategy_type: str
     symbols: list[str]
     params: dict[str, Any] = {}
-    risk_budget: float = 50_000.0
+    risk_budget: float = 20_000.0
     max_position_size: int = 100
 
 

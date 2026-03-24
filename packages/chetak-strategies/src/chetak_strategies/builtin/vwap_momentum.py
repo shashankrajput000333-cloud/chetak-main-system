@@ -86,7 +86,7 @@ class VWAPMomentumStrategy(BaseStrategy):
             distance_pct = abs(tick.price - vwap) / vwap if vwap > 0 else 0
             confidence = min(1.0, 0.6 + distance_pct * 10.0)
             self._last_signal_at[tick.symbol] = now
-            return Signal(
+            sig = Signal(
                 strategy_id=sid,
                 symbol=tick.symbol,
                 signal_type=SignalType.BUY,
@@ -94,13 +94,14 @@ class VWAPMomentumStrategy(BaseStrategy):
                 confidence=confidence,
                 metadata={"vwap": vwap, "ema": ema},
             )
+            return self._apply_sector_adjustment(sig)
 
         # Cross below VWAP + EMA falling = SELL
         if not above_vwap and prev_above and ema <= prev_ema_val:
             distance_pct = abs(tick.price - vwap) / vwap if vwap > 0 else 0
             confidence = min(1.0, 0.6 + distance_pct * 10.0)
             self._last_signal_at[tick.symbol] = now
-            return Signal(
+            sig = Signal(
                 strategy_id=sid,
                 symbol=tick.symbol,
                 signal_type=SignalType.SELL,
@@ -108,8 +109,16 @@ class VWAPMomentumStrategy(BaseStrategy):
                 confidence=confidence,
                 metadata={"vwap": vwap, "ema": ema},
             )
+            return self._apply_sector_adjustment(sig)
 
         return None
+
+    def _apply_sector_adjustment(self, signal: Signal) -> Signal:
+        """Reduce confidence by 15% in lagging/weakening sectors."""
+        sector_phase = getattr(self, "_current_sector_phase", None)
+        if sector_phase in ("lagging", "weakening"):
+            signal.confidence = max(0.0, min(1.0, signal.confidence * 0.85))
+        return signal
 
     def adjust_for_regime(self, regime: Any, hurst: float = 0.5) -> None:
         """Adjust momentum threshold based on market regime.

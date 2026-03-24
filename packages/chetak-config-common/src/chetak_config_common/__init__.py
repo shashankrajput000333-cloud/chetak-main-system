@@ -37,6 +37,7 @@ from chetak_config_common.tracing import (
     instrument_redis,
     trace_span,
 )
+from chetak_config_common.trading_defaults import TRADING_DEFAULTS, TradingDefaults
 
 __all__ = [
     "ChetakBaseSettings",
@@ -78,4 +79,7 @@ __all__ = [
     # Retry
     "async_retry",
     "retry_call",
+    # Trading defaults
+    "TradingDefaults",
+    "TRADING_DEFAULTS",
 ]

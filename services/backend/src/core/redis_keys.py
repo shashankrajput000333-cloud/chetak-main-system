@@ -32,6 +32,8 @@ class _Session:
     ENGINE_DAILY_PNL = "engine:daily_pnl"
     ENGINE_POSITIONS_SNAPSHOT = "engine:positions:snapshot"
     ENGINE_REGIME = "engine:regime"
+    ENGINE_ACTIVE_SYMBOLS = "engine:active_symbols"
+    ENGINE_SYMBOLS_UPDATED = "engine:symbols_updated"
     ML_PIPELINE_STATUS = "ml:pipeline:status"
     KILLSWITCH_STATE_CHANNEL = "killswitch:state"
     DECISIONS_FEED_CHANNEL = "decisions:feed"
@@ -91,6 +93,10 @@ class _Cache:
     @staticmethod
     def attribution(date: str) -> str:
         return f"attribution:{date}"
+
+    @staticmethod
+    def universe_audit(date: str) -> str:
+        return f"universe:audit:{date}"
 
     @staticmethod
     def autonomous_download_status() -> str:

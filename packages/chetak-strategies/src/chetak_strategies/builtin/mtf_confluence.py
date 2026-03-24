@@ -102,7 +102,7 @@ class MTFConfluenceStrategy(BaseStrategy):
             and macd_h > 0
         ):
             self._last_signal_at[tick.symbol] = now
-            return Signal(
+            sig = Signal(
                 strategy_id=sid,
                 symbol=tick.symbol,
                 signal_type=SignalType.BUY,
@@ -114,6 +114,7 @@ class MTFConfluenceStrategy(BaseStrategy):
                     "target": tick.price + 2 * atr,
                 },
             )
+            return self._apply_sector_adjustment(sig)
 
         if (
             bearish_1m and bearish_5m and bearish_15m
@@ -122,7 +123,7 @@ class MTFConfluenceStrategy(BaseStrategy):
             and macd_h < 0
         ):
             self._last_signal_at[tick.symbol] = now
-            return Signal(
+            sig = Signal(
                 strategy_id=sid,
                 symbol=tick.symbol,
                 signal_type=SignalType.SELL,
@@ -134,8 +135,16 @@ class MTFConfluenceStrategy(BaseStrategy):
                     "target": tick.price - 2 * atr,
                 },
             )
+            return self._apply_sector_adjustment(sig)
 
         return None
+
+    def _apply_sector_adjustment(self, signal: Signal) -> Signal:
+        """Reduce confidence by 15% in lagging/weakening sectors."""
+        sector_phase = getattr(self, "_current_sector_phase", None)
+        if sector_phase in ("lagging", "weakening"):
+            signal.confidence = max(0.0, min(1.0, signal.confidence * 0.85))
+        return signal
 
     def adjust_for_regime(self, regime: Any, hurst: float = 0.5) -> None:
         """Tighten ADX filter in ranging markets, loosen in trends."""

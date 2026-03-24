@@ -43,8 +43,8 @@
 |----|---------|-------------|-----|-----------|-----------|
 | 0 | Celery/Worker | (Celery internal) | Varies | Celery | rider, guru, scribe, sentinel |
 | 1 | Feed/Ticks | `tick:{symbol}` (Redis Streams) | ~10K items/symbol (MAXLEN) | scout | brain, arena (paper trading) |
-| 2 | Sessions/Engine | `sub:sym:{symbol}`, `sub:strat:{strategy_id}`, `config:strategy_updated` (pub/sub), `perf:{strategy_id}:daily_returns` (list), `perf:{strategy_id}:{date}` (hash), `journal:{strategy_id}:{date}` (stream), `engine:daily_pnl` (30s TTL), `identity:session:{broker}`, `trade_log:persist` (Redis Stream, consumer group `tradelog-writer-cg`) | 90 days (perf), 30s (daily_pnl), None (sub/config/identity) | forge, brain, scout | forge, brain, rider |
-| 3 | Cache/Sim/AutoPilot/Sentiment | `cache:{key}`, `backtest:result:{id}`, `backtest:index`, `autopilot:snapshot:{date}` (30-day TTL), `autopilot:log:{date}` (30-day TTL), `autopilot:config` (persistent), `autonomous:download:status` (hash), `sentiment:{symbol}` (2h TTL), `sentiment:summary:{date}` (24h TTL), `attribution:{date}` (24h TTL), `scanner:premarket:{date}` (24h TTL), `bhavcopy:{date}` (24h TTL) | Configurable | forge, arena, rider | forge, arena, brain |
+| 2 | Sessions/Engine | `sub:sym:{symbol}`, `sub:strat:{strategy_id}`, `config:strategy_updated` (pub/sub), `perf:{strategy_id}:daily_returns` (list), `perf:{strategy_id}:{date}` (hash), `journal:{strategy_id}:{date}` (stream), `engine:daily_pnl` (30s TTL), `engine:active_symbols` (JSON, no TTL), `identity:session:{broker}`, `trade_log:persist` (Redis Stream, consumer group `tradelog-writer-cg`) | 90 days (perf), 30s (daily_pnl), None (sub/config/identity/active_symbols) | forge, brain, scout | forge, brain, rider, scout |
+| 3 | Cache/Sim/AutoPilot/Sentiment | `cache:{key}`, `backtest:result:{id}`, `backtest:index`, `autopilot:snapshot:{date}` (30-day TTL), `autopilot:log:{date}` (30-day TTL), `autopilot:config` (persistent), `autonomous:download:status` (hash), `sentiment:{symbol}` (2h TTL), `sentiment:summary:{date}` (24h TTL), `attribution:{date}` (24h TTL), `scanner:premarket:{date}` (24h TTL), `bhavcopy:{date}` (24h TTL), `universe:audit:{date}` (30-day TTL), `scanner:chartink:{date}` (24h TTL) | Configurable | forge, arena, rider, guru | forge, arena, brain |
 | 4 | ML | `ml:model:{type}:champion`, `ml:model:{type}:meta`, `ml:model:updated` (pub/sub), `ml:challenger:{type}:shadow_log` (list), `ml:challenger:{type}:start_date`, `ml:drift_reference:{symbol}` (30-day TTL) | None (overwrite), 30 days (drift ref) | guru | brain (ModelServer) |
 | 5 | OMS | `oms:book:{symbol}`, `oms:heartbeat` (3s write, 8s TTL), `engine:heartbeat`, `engine:positions:snapshot` (v2 with entries), `auth:refresh:revoked:{jti}`, `ws:session:{id}`, `ws:user_sessions:{user}`, `positions:{user_id}`, `position_details:{user_id}:{symbol}`, `open_orders:{user_id}`, `fills:persist` (Redis Stream, consumer group `fill-writer-cg`) | Various (8s heartbeat, 30s snapshot, 3600s sessions) | forge, brain, scribe | forge, brain, visor, rider |
 
@@ -72,6 +72,7 @@
 | `instruments:updated` | String (exchange) | forge (InstrumentSyncer) | brain (SymbolMapper) | Hot-swap instrument cache after daily sync |
 | `ticks:*` (pattern sub) | JSON (NormalizedTick) | forge (tick-relay task) | visor (WebSocket) | Relays ticks from Redis DB 1 to frontend WS `symbol` subscribers |
 | `recon:corrections` | JSON (symbol, timeframe, corrections) | rider (reconciliation_tasks) | (subscribers) | OHLCV candle correction notifications after intra-day reconciliation |
+| `engine:symbols_updated` | JSON (symbol list) | brain (DailyOrchestrator) | scout (processor.py) | Dynamic tick subscription update after universe/strategy symbol changes |
 
 Order channels (`orders:*`) and `killswitch:state` operate on **Redis DB 5** (OMS). Engine/session channels (`config:*`, `killswitch:strategy`, `identity:*`, `instruments:*`) use **Redis DB 2**. ML model notifications use **DB 4**. `ticks:*` pattern subscription reads from **DB 1**.
 
@@ -411,6 +412,44 @@ brain receives corrected price               |
 **QuoteValidator** (scout): Runs as background task in `processor.start()`. Uses `run_in_executor` for sync broker HTTP calls. Only polls symbols with open positions.
 
 **Reconciliation Task** (rider): `worker.reconcile_intraday` on `data` queue. Full broker OHLCV overwrite (NOT GREATEST/LEAST merge). Logs corrections to `market_data.data_quality` table, publishes summary to `recon:corrections` Redis channel.
+
+---
+
+## 10c. Universe Pipeline Flow
+
+```
+Worker (guru) — rank_universe_daily Celery beat task
+  |
+  +---> L1: OHLCV fetch → alpha signal ranking (6 filters)
+  +---> L2: Sector diversification + turnover smoothing → top 20
+  +---> Redis DB 3: universe:top20:{date} (24h TTL)
+  +---> Redis DB 3: universe:audit:{date} (30d TTL)
+  |
+Worker (rider) — autopilot_run Celery beat task (17:30 IST)
+  |
+  +---> Reads universe:top20:{date} from Redis DB 3
+  +---> Updates DB strategies.parameters.symbols for each active strategy
+  +---> Writes engine:active_symbols (JSON) to Redis DB 2 (no TTL)
+  |
+Brain (daily_orchestrator) — _pre_open phase (09:10 IST)
+  |
+  +---> Collects symbols from all active strategies
+  +---> Writes engine:active_symbols to Redis DB 2
+  +---> Publishes engine:symbols_updated via Redis pub/sub (DB 2)
+  |
+Scout (processor.py + main.py) — tick subscription layer
+  |
+  +---> Startup: reads engine:active_symbols from Redis DB 2
+  +---> Runtime: subscribes to engine:symbols_updated pub/sub
+  +---> On change: SubscriptionManager.compute_diff() with position protection
+  +---> Applies subscribe/unsubscribe to broker WebSocket
+```
+
+**Key invariants**:
+- Benchmark symbols (NIFTY50, NIFTYBANK) are always included via `TradingDefaults.benchmark_symbols`
+- Symbols with open positions are never unsubscribed (position guard in `SubscriptionManager`)
+- `engine:active_symbols` has no TTL -- persists until next write
+- Scout polls `engine:active_symbols` every 5 min as pub/sub fallback
 
 ---
 

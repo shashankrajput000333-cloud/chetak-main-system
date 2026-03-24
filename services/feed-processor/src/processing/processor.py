@@ -43,11 +43,29 @@ from ..metrics import (
     TICKS_REJECTED,
 )
 from ..models import NormalizedTick
+from ..subscription_manager import SubscriptionManager
 from .codec import BinaryTickCodec
 from .dispatcher import TieredDispatcher
 from .quote_validator import QuoteValidator
 
 logger = logging.getLogger(__name__)
+
+# Fyers index symbols for canonical-to-broker symbol conversion
+_FYERS_INDEX_SYMBOLS = frozenset({
+    "NIFTY50", "NIFTYBANK", "NIFTY", "BANKNIFTY", "FINNIFTY",
+    "MIDCPNIFTY", "NIFTY100", "NIFTYNXT50", "INDIA VIX",
+})
+
+
+def _canonical_to_fyers(canonical: str) -> str:
+    """Convert canonical symbol (NSE:RELIANCE) to Fyers format (NSE:RELIANCE-EQ)."""
+    if canonical.endswith(("-EQ", "-INDEX")):
+        return canonical
+    parts = canonical.split(":", 1)
+    tradingsymbol = parts[1] if len(parts) == 2 else canonical
+    if tradingsymbol in _FYERS_INDEX_SYMBOLS:
+        return f"{canonical}-INDEX"
+    return f"{canonical}-EQ"
 
 # Regime-to-multiplier mapping: scale deviation thresholds during volatile regimes
 _REGIME_MULTIPLIERS: dict[str, float] = {
@@ -103,6 +121,12 @@ class OptimizedFeedProcessor:
 
         # Quote validator (initialised in start())
         self._quote_validator: QuoteValidator | None = None
+
+        # Dynamic subscription management
+        self._subscription_manager = SubscriptionManager()
+        self._pending_symbol_changes: set[str] = set()
+        # Track last-tick timestamps per symbol for resubscribe verification
+        self._last_tick_at_per_symbol: dict[str, float] = {}
 
         # Control
         self._shutdown_event = asyncio.Event()
@@ -203,6 +227,16 @@ class OptimizedFeedProcessor:
                 qv_task = asyncio.create_task(self._quote_validator.run())
                 self._background_tasks.add(qv_task)
                 qv_task.add_done_callback(self._background_tasks.discard)
+
+        # 9. Symbol update listener (engine:symbols_updated pub/sub)
+        sym_task = asyncio.create_task(self._listen_symbol_updates())
+        self._background_tasks.add(sym_task)
+        sym_task.add_done_callback(self._background_tasks.discard)
+
+        # 10. Fallback symbol poll (5-min interval)
+        poll_task = asyncio.create_task(self._poll_active_symbols())
+        self._background_tasks.add(poll_task)
+        poll_task.add_done_callback(self._background_tasks.discard)
 
         self._started = True
         logger.info("Feed Processor started (all components ready)")
@@ -432,6 +466,8 @@ class OptimizedFeedProcessor:
         try:
             await self._dispatcher.dispatch(tick)
             TICKS_PROCESSED.labels(broker=tick.broker).inc()
+            # Track per-symbol tick arrival for resubscribe watchdog
+            self._last_tick_at_per_symbol[symbol] = time.monotonic()
             if self._quote_validator is not None:
                 self._quote_validator.update_last_price(tick.symbol, tick.price, tick.volume)
         except Exception as exc:
@@ -553,6 +589,167 @@ class OptimizedFeedProcessor:
             return
         except Exception:
             logger.warning("Instrument update listener died", exc_info=True)
+
+    # -- Dynamic symbol subscription -------------------------------------------
+
+    async def _listen_symbol_updates(self) -> None:
+        """Subscribe to ``engine:symbols_updated`` and resubscribe broker WS.
+
+        Time gate: during market hours (09:15-15:30 IST), changes are deferred
+        to ``_pending_symbol_changes``.  Applied at next pre-open or outside
+        market hours.  Fyers SDK ``subscribe()`` REPLACES entire list -- safe
+        only when strategies are not actively generating signals.
+        """
+        try:
+            r = await self._redis_manager.get(2)  # Session/Engine DB
+            pubsub = r.pubsub()
+            await pubsub.subscribe("engine:symbols_updated")
+            async for msg in pubsub.listen():
+                if self._shutdown_event.is_set():
+                    break
+                if msg.get("type") != "message":
+                    continue
+                try:
+                    import orjson
+
+                    symbols: list[str] = orjson.loads(msg["data"])
+                    if self._is_market_hours():
+                        self._pending_symbol_changes = set(symbols)
+                        logger.info(
+                            "Symbol update received during market hours "
+                            "-- deferred (%d symbols)",
+                            len(symbols),
+                        )
+                    else:
+                        await self._apply_symbol_update(symbols)
+                except Exception:
+                    logger.warning(
+                        "Failed to process symbol update", exc_info=True,
+                    )
+        except asyncio.CancelledError:
+            return
+        except Exception:
+            logger.warning("Symbol update listener failed", exc_info=True)
+
+    async def _poll_active_symbols(self, interval: float = 300.0) -> None:
+        """Poll ``engine:active_symbols`` every 5 minutes as pub/sub fallback.
+
+        Catches missed pub/sub messages.  Applies the same time-gate logic:
+        during market hours, changes are deferred; outside hours, applied
+        immediately.
+        """
+        try:
+            while not self._shutdown_event.is_set():
+                await asyncio.sleep(interval)
+                if self._shutdown_event.is_set():
+                    break
+                try:
+                    r = await self._redis_manager.get(2)
+                    active_raw = await r.get("engine:active_symbols")
+                    if not active_raw:
+                        continue
+                    import orjson
+
+                    canonical_symbols: list[str] = orjson.loads(active_raw)
+                    current = self._subscription_manager.current_subscriptions
+                    if set(canonical_symbols) == current:
+                        continue  # No changes
+
+                    if self._is_market_hours():
+                        self._pending_symbol_changes = set(canonical_symbols)
+                        logger.info(
+                            "Fallback poll: symbol change detected during market "
+                            "hours -- deferred (%d symbols)",
+                            len(canonical_symbols),
+                        )
+                    else:
+                        await self._apply_symbol_update(canonical_symbols)
+                except Exception:
+                    logger.warning(
+                        "Fallback symbol poll failed", exc_info=True,
+                    )
+        except asyncio.CancelledError:
+            return
+
+    async def _apply_symbol_update(self, canonical_symbols: list[str]) -> None:
+        """Apply a symbol subscription update via full broker resubscribe.
+
+        Converts canonical symbols to Fyers format, audits the diff via
+        ``SubscriptionManager``, and calls ``resubscribe_all()`` on the
+        broker connection manager.
+        """
+        if self._broker_mgr is None:
+            return
+
+        new_set = set(canonical_symbols)
+
+        # Audit diff
+        to_add, to_remove = self._subscription_manager.compute_diff(
+            new_top20=new_set, open_positions=None,
+        )
+        self._subscription_manager.apply_diff(to_add, to_remove)
+
+        # Convert to Fyers format for broker subscription
+        fyers_symbols = [_canonical_to_fyers(s) for s in canonical_symbols]
+
+        # Snapshot current tick timestamps for watchdog baseline
+        resubscribe_time = time.monotonic()
+        self._last_tick_at_per_symbol = {}  # Reset for new set
+
+        # Full replace via broker manager
+        await self._broker_mgr.resubscribe_all(fyers_symbols)
+        logger.info(
+            "Applied symbol update: +%d -%d = %d total",
+            len(to_add),
+            len(to_remove),
+            len(canonical_symbols),
+        )
+
+        # Start tick verification watchdog (30s delayed check)
+        asyncio.get_event_loop().call_later(
+            30.0,
+            lambda: asyncio.ensure_future(
+                self._check_tick_flow(set(canonical_symbols), resubscribe_time),
+            ),
+        )
+
+    async def _check_tick_flow(
+        self, expected_symbols: set[str], since: float,
+    ) -> None:
+        """Verify all expected symbols have received at least one tick.
+
+        Called 30s after a resubscribe.  Logs WARNING for any silent symbols
+        so operators can investigate feed gaps.
+        """
+        silent: list[str] = []
+        for sym in expected_symbols:
+            last_ts = self._last_tick_at_per_symbol.get(sym, 0.0)
+            if last_ts < since:
+                silent.append(sym)
+        if silent:
+            logger.warning(
+                "Tick watchdog: %d/%d symbols silent 30s after resubscribe: %s",
+                len(silent),
+                len(expected_symbols),
+                sorted(silent)[:10],  # Cap log output
+            )
+        else:
+            logger.info(
+                "Tick watchdog: all %d symbols receiving ticks after resubscribe",
+                len(expected_symbols),
+            )
+
+    @staticmethod
+    def _is_market_hours() -> bool:
+        """Return True if current IST time is within market hours (09:15-15:30)."""
+        from datetime import datetime
+
+        from chetak_config_common.clock import IST
+
+        now = datetime.now(IST)
+        market_minutes = now.hour * 60 + now.minute
+        # 09:15 = 555 minutes, 15:30 = 930 minutes
+        return 555 <= market_minutes <= 930
 
     # -- Regime state polling ---------------------------------------------------
 

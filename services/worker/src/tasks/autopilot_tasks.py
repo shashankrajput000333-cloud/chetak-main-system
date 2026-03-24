@@ -51,6 +51,7 @@ class AllocationDecision:
 
 
 _MANUAL_ONLY = frozenset({"pair_trading"})
+_BENCHMARK_SYMBOLS = ("NSE:NIFTY50", "NSE:NIFTYBANK")
 
 
 def _compute_autopilot_allocations(
@@ -364,13 +365,98 @@ def _load_nifty200_symbols() -> list[dict]:
     return data.get("indices", []) + data.get("equities", [])
 
 
+async def _read_guru_top20(redis_db3: object, date_str: str) -> list[str]:
+    """Read guru's top-20 symbol list from Redis DB 3.
+
+    Returns empty list if key is missing (graceful degradation).
+    """
+    raw = await redis_db3.get(f"universe:top20:{date_str}")  # type: ignore[union-attr]
+    if raw is None:
+        logger.info("AutoPilot: no universe:top20:%s — keeping existing symbols", date_str)
+        return []
+    try:
+        symbols = json.loads(raw)
+        if isinstance(symbols, list):
+            return [s for s in symbols if isinstance(s, str)]
+    except (json.JSONDecodeError, TypeError):
+        logger.warning("AutoPilot: malformed universe:top20:%s", date_str)
+    return []
+
+
+async def _read_position_held_symbols(redis_db5: object) -> set[str]:
+    """Extract symbols with non-zero qty from engine:positions:snapshot (Redis DB 5).
+
+    Snapshot format (v2):
+        {"version": 2, "strategies": [{"positions": [{"symbol": "...", "quantity": N}]}]}
+    """
+    raw = await redis_db5.get("engine:positions:snapshot")  # type: ignore[union-attr]
+    if raw is None:
+        return set()
+    try:
+        snap = json.loads(raw)
+        held: set[str] = set()
+        for strat in snap.get("strategies", []):
+            for pos in strat.get("positions", []):
+                qty = pos.get("quantity", 0)
+                symbol = pos.get("symbol", "")
+                if symbol and qty != 0:
+                    held.add(symbol)
+        return held
+    except (json.JSONDecodeError, TypeError, KeyError):
+        logger.warning("AutoPilot: malformed engine:positions:snapshot")
+        return set()
+
+
+async def _assign_symbols_to_strategies(
+    pool: object,
+    all_symbols: list[str],
+) -> int:
+    """Update parameters->'symbols' for ALL active strategies in DB.
+
+    Returns the number of rows updated.
+    """
+    symbols_json = json.dumps(all_symbols)
+    async with pool.acquire() as conn:  # type: ignore[union-attr]
+        result = await conn.execute(
+            """
+            UPDATE strategies
+            SET parameters = jsonb_set(
+                COALESCE(parameters, '{}'::jsonb),
+                '{symbols}',
+                $1::jsonb
+            ),
+            updated_at = NOW()
+            WHERE is_active = TRUE
+            """,
+            symbols_json,
+        )
+    # asyncpg returns "UPDATE N"
+    try:
+        return int(result.split()[-1])
+    except (ValueError, IndexError, AttributeError):
+        return 0
+
+
+async def _write_engine_active_symbols(
+    redis_db2: object,
+    all_symbols: list[str],
+) -> None:
+    """Write engine:active_symbols to Redis DB 2 (no TTL)."""
+    payload = json.dumps(all_symbols)
+    await redis_db2.set("engine:active_symbols", payload)  # type: ignore[union-attr]
+    logger.info(
+        "AutoPilot: wrote engine:active_symbols (%d symbols) to Redis DB 2",
+        len(all_symbols),
+    )
+
+
 # ── Celery task ──────────────────────────────────────────────────────────
 
 try:
     from src.celery_app import app
 
     @app.task(name="worker.autopilot_daily", bind=True, max_retries=2)
-    def autopilot_daily(self: object, risk_budget: float = 500_000) -> dict:
+    def autopilot_daily(self: object, risk_budget: float = 20_000) -> dict:
         """Daily auto-pilot: compute allocations and apply changes."""
         return asyncio.run(_autopilot_daily_async(risk_budget))
 
@@ -494,11 +580,81 @@ async def _autopilot_daily_async(risk_budget: float) -> dict:
         current_state: dict = {}
         await _publish_allocation_changes(redis, decisions, current_state)
 
+        # ── WP3: Assign guru top-20 symbols to all active strategies ──
+        symbols_assigned = 0
+        try:
+            guru_top20 = await _read_guru_top20(redis, date_str)
+
+            # Build the union: guru top-20 + benchmarks + position-held symbols
+            all_active_symbols: list[str] = list(guru_top20)
+            for bench in _BENCHMARK_SYMBOLS:
+                if bench not in all_active_symbols:
+                    all_active_symbols.append(bench)
+
+            # Read position-held symbols from Redis DB 5 (OMS)
+            redis5 = await get_redis(5)
+            try:
+                held = await _read_position_held_symbols(redis5)
+                for sym in sorted(held):
+                    if sym not in all_active_symbols:
+                        all_active_symbols.append(sym)
+                if held:
+                    logger.info("AutoPilot: %d position-held symbols retained", len(held))
+            finally:
+                await redis5.close()
+
+            if all_active_symbols:
+                # Update DB: assign symbols to all active strategies
+                if db_url:
+                    try:
+                        import asyncpg as _apg
+
+                        sym_pool = await _apg.create_pool(
+                            db_url, min_size=1, max_size=3, command_timeout=30,
+                        )
+                        try:
+                            symbols_assigned = await _assign_symbols_to_strategies(
+                                sym_pool, all_active_symbols,
+                            )
+                            logger.info(
+                                "AutoPilot: assigned %d symbols to %d active strategies",
+                                len(all_active_symbols), symbols_assigned,
+                            )
+                        finally:
+                            await sym_pool.close()
+                    except Exception:
+                        logger.exception("AutoPilot: DB symbol assignment failed")
+
+                # Write engine:active_symbols to Redis DB 2 (session/engine)
+                redis2_sym = await get_redis(2)
+                try:
+                    await _write_engine_active_symbols(redis2_sym, all_active_symbols)
+                finally:
+                    await redis2_sym.close()
+
+                # Publish config:strategy_updated for each active strategy
+                # so brain hot-reloads symbol lists
+                active_types = {d.strategy_type for d in decisions if d.active}
+                for stype in sorted(active_types):
+                    await redis.publish(
+                        "config:strategy_updated",
+                        json.dumps({
+                            "strategy_type": stype,
+                            "event": "symbols_rotated",
+                            "symbols": all_active_symbols,
+                        }),
+                    )
+            else:
+                logger.info("AutoPilot: no guru ranking available — symbols unchanged")
+        except Exception:
+            logger.exception("AutoPilot: symbol assignment step failed (non-fatal)")
+
         return {
             "status": "applied",
             "date": date_str,
             "active_count": active_count,
             "total_count": len(decisions),
+            "symbols_assigned": symbols_assigned,
         }
     finally:
         await redis.close()

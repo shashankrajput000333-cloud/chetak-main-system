@@ -1,3 +1,9 @@
+"""Implied-Volatility Surface builder for options pricing.
+
+Ready for activation when options strategies go live (account >= Rs 15K).
+Registered in DI registry as 'iv_surface'. Request via required_deps in
+options strategies.
+"""
 import logging
 import time
 from dataclasses import dataclass

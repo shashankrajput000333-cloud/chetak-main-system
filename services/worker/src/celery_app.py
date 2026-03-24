@@ -321,6 +321,12 @@ app.conf.update(
             "schedule": 900.0,
             "options": {"queue": "ml_training"},
         },
+        # Monthly membership refresh: 1st of month at 07:00 IST
+        "refresh-universe-membership": {
+            "task": "worker.refresh_universe_membership",
+            "schedule": crontab(day_of_month=1, hour=7, minute=0),
+            "options": {"queue": "data"},
+        },
 
         # ── Monthly Universe Re-Scan ──────────────────────────────────────
         # Scan all Nifty 200 symbols against all strategies: 1st of month, 20:00 IST
@@ -465,6 +471,7 @@ app.conf.update(
         "worker.persist_autonomous_transitions": {"queue": "data"},
         "worker.snapshot_margin": {"queue": "maintenance"},
         "worker.ingest_fundamentals": {"queue": "data"},
+        "worker.refresh_universe_membership": {"queue": "data"},
         "tasks.bhavcopy_tasks.download_bhavcopy": {"queue": "data"},
         "tasks.risk_tasks.*": {"queue": "compliance"},
         "tasks.scanner_tasks.*": {"queue": "data"},

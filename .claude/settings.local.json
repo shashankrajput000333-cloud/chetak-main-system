@@ -168,7 +168,20 @@
       "Bash(mkdir -p \"C:/Users/shash/Documents/Algo/shashank-active-algo-24feb/shashank-algo-3-cursor/chetak-main-system/.claude/skills/service-layer-pattern\")",
       "Bash(for c:*)",
       "Bash(python -c \"print\\(''hello''\\)\")",
-      "Bash(PYTHONPATH=src python -c \":*)"
+      "Bash(PYTHONPATH=src python -c \":*)",
+      "Bash(/dev/null --include=*.py --include=*.ts --include=*.tsx)",
+      "Bash(/dev/null --include=*.py)",
+      "Bash(grep -A 12 '\"\"ml\"\"' src/widgets/presets.ts)",
+      "Bash(agent-browser open:*)",
+      "Bash(agent-browser wait:*)",
+      "Bash(agent-browser screenshot:*)",
+      "Bash(tasklist /FI 'PID eq 40700')",
+      "Bash(tasklist /FI 'PID eq 31200')",
+      "Bash(tasklist /FI 'PID eq 46648')",
+      "Bash(wmic process:*)",
+      "Bash(grep -E \"\\\\.\\(py\\)$\")",
+      "Bash(TOKEN=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJhZG1pbiIsInJvbGUiOiJhZG1pbiIsImV4cCI6MTc3NDMzMjkyNH0.5kvJDpS6OXshbh7xHYYDVKK-SiP8tEIPrXbkRVqGu20)",
+      "Bash(node -e \":*)"
     ]
   },
   "enableAllProjectMcpServers": true,

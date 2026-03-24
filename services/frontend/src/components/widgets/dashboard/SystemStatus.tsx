@@ -2,7 +2,7 @@ import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useSystemHealth } from "@/hooks/queries/useSystem";
 import { useRiskMetrics } from "@/hooks/queries/useRisk";
-import { formatTimeAgo, formatDuration } from "@/lib/formatters";
+import { formatDuration } from "@/lib/formatters";
 import { secondsToMarketClose } from "@/lib/constants";
 import { cn } from "@/lib/utils";
 
@@ -41,11 +41,12 @@ function StatusDot({
 }
 
 interface SystemHealthData {
-  engine?: { status?: string; phase?: string };
-  oms?: { heartbeat_age_ms?: number; status?: string };
-  broker?: { connected?: boolean; name?: string };
-  ml?: { champion_model?: string; accuracy?: number };
-  strategies?: { active?: number; total?: number };
+  overall?: string;
+  database?: { connected?: boolean; pool_size?: number; pool_free?: number };
+  redis?: { connected?: boolean; used_memory_mb?: number };
+  kafka?: { connected?: boolean; consumer_lag?: number };
+  celery?: { workers?: number; active_tasks?: number; queued_tasks?: number };
+  containers?: Array<{ name?: string; codename?: string; status?: string; port?: number }>;
 }
 
 /**
@@ -74,24 +75,15 @@ export function SystemStatus() {
   const health = (healthData ?? {}) as SystemHealthData;
   const risk = (riskData ?? {}) as Record<string, unknown>;
 
-  const engineStatus = health.engine?.status ?? health.engine?.phase ?? "unknown";
-  const engineOk =
-    engineStatus === "running" ||
-    engineStatus === "open" ||
-    engineStatus === "pre_market" ||
-    engineStatus === "post_market";
+  const overallOk = health.overall === "healthy" || health.overall === "ok";
+  const dbOk = health.database?.connected ?? false;
+  const redisOk = health.redis?.connected ?? false;
+  const kafkaOk = health.kafka?.connected ?? false;
+  const celeryWorkers = health.celery?.workers ?? 0;
 
-  const omsHeartbeatMs = health.oms?.heartbeat_age_ms;
-  const omsOk = omsHeartbeatMs !== undefined && omsHeartbeatMs < 10_000;
-
-  const brokerConnected = health.broker?.connected ?? false;
-  const brokerName = health.broker?.name ?? "Broker";
-
-  const championModel = health.ml?.champion_model ?? (risk.champion_model as string | undefined) ?? "--";
-  const mlAccuracy = health.ml?.accuracy ?? (risk.ml_accuracy as number | undefined);
-
-  const activeStrats = health.strategies?.active ?? (risk.active_strategies as number | undefined) ?? 0;
-  const totalStrats = health.strategies?.total ?? (risk.total_strategies as number | undefined) ?? 0;
+  // Regime from risk metrics
+  const regime = (risk.regime as string | undefined) ?? "unknown";
+  const killSwitchActive = (risk.kill_switch_active as boolean | undefined) ?? false;
 
   const secsToClose = secondsToMarketClose();
 
@@ -112,52 +104,65 @@ export function SystemStatus() {
       className="flex items-center flex-wrap gap-1 overflow-x-auto h-full"
       data-testid="system-status"
     >
-      <StatusItem label="Engine">
-        <StatusDot ok={engineOk} />
+      <StatusItem label="Platform">
+        <StatusDot ok={overallOk} />
         <Badge
           className={cn(
             "text-[10px] px-1.5 py-0",
-            engineOk
+            overallOk
               ? "bg-[var(--color-profit)] text-white"
               : "bg-[var(--color-loss)] text-white",
           )}
         >
-          {engineStatus.replace(/_/g, " ").toUpperCase()}
+          {(health.overall ?? "UNKNOWN").toUpperCase()}
         </Badge>
       </StatusItem>
 
-      <StatusItem label="OMS">
-        <StatusDot ok={omsOk} />
+      <StatusItem label="Database">
+        <StatusDot ok={dbOk} />
         <span className="font-mono text-xs text-[var(--color-text-primary)]">
-          {omsHeartbeatMs !== undefined
-            ? formatTimeAgo(Date.now() - omsHeartbeatMs)
-            : "--"}
+          {dbOk ? `Pool ${health.database?.pool_size ?? 0}` : "Down"}
         </span>
       </StatusItem>
 
-      <StatusItem label={brokerName}>
-        <StatusDot ok={brokerConnected} />
-        <span className="text-xs text-[var(--color-text-primary)]">
-          {brokerConnected ? "Connected" : "Disconnected"}
-        </span>
-      </StatusItem>
-
-      <StatusItem label="ML">
-        <span className="font-mono text-xs text-[var(--color-text-primary)] truncate max-w-[80px]">
-          {championModel}
-        </span>
-        {mlAccuracy !== undefined && (
-          <span className="font-mono text-[10px] text-[var(--color-text-secondary)]">
-            {(mlAccuracy * 100).toFixed(1)}%
-          </span>
-        )}
-      </StatusItem>
-
-      <StatusItem label="Strategies">
+      <StatusItem label="Redis">
+        <StatusDot ok={redisOk} />
         <span className="font-mono text-xs text-[var(--color-text-primary)]">
-          {activeStrats}/{totalStrats} active
+          {redisOk ? `${health.redis?.used_memory_mb?.toFixed(0) ?? 0}MB` : "Down"}
         </span>
       </StatusItem>
+
+      <StatusItem label="Kafka">
+        <StatusDot ok={kafkaOk} />
+      </StatusItem>
+
+      <StatusItem label="Workers">
+        <StatusDot ok={celeryWorkers > 0} />
+        <span className="font-mono text-xs text-[var(--color-text-primary)]">
+          {celeryWorkers}
+        </span>
+      </StatusItem>
+
+      <StatusItem label="Regime">
+        <Badge
+          className={cn(
+            "text-[10px] px-1.5 py-0",
+            regime === "TRENDING" ? "bg-[var(--color-profit)] text-white"
+              : regime === "VOLATILE" ? "bg-[var(--color-warn)] text-black"
+              : "bg-[var(--color-surface-3)] text-[var(--color-text-primary)]",
+          )}
+        >
+          {regime.toUpperCase()}
+        </Badge>
+      </StatusItem>
+
+      {killSwitchActive && (
+        <StatusItem label="Kill Switch">
+          <Badge className="text-[10px] px-1.5 py-0 bg-[var(--color-loss)] text-white">
+            ACTIVE
+          </Badge>
+        </StatusItem>
+      )}
 
       {secsToClose > 0 && (
         <StatusItem label="Market Close">

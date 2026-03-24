@@ -3,7 +3,7 @@ from __future__ import annotations
 
 
 class TestRealisticDefaults:
-    """Fix 2: Verify config defaults are realistic for Rs 1K paper account."""
+    """Fix 2: Verify config defaults are realistic for Rs 20K paper account."""
 
     def test_max_position_size_is_five(self):
         from src.config import EngineConfig
@@ -20,7 +20,7 @@ class TestRealisticDefaults:
         config = EngineConfig()
         assert config.max_exposure == 10_000.0
 
-    def test_paper_capital_is_one_thousand(self):
+    def test_paper_capital_is_twenty_thousand(self):
         from src.config import EngineConfig
         config = EngineConfig()
-        assert config.paper_capital == 1_000.0
+        assert config.paper_capital == 20_000.0

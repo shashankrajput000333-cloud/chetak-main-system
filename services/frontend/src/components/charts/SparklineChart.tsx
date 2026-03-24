@@ -1,10 +1,10 @@
-import { LineChart, Line, ResponsiveContainer } from "recharts";
+import { AreaChart, Area, ResponsiveContainer } from "recharts";
 import { cn } from "@/lib/utils";
 
 interface SparklineChartProps {
   /** Array of numeric values to plot */
   data: number[];
-  /** Line color (default: primary) */
+  /** Line color (default: auto by trend) */
   color?: string;
   /** Width in pixels or CSS string */
   width?: number | string;
@@ -15,20 +15,28 @@ interface SparklineChartProps {
 }
 
 /**
- * SparklineChart — Tiny inline Recharts LineChart with no axes, labels, or tooltips.
+ * SparklineChart — Tiny inline Recharts AreaChart with gradient fill.
  * Designed for use in table cells, KPI cards, and compact spaces.
+ * Auto-colors green/red based on value trend (last vs first).
  */
 export function SparklineChart({
   data,
-  color = "var(--color-primary)",
+  color,
   width = 80,
   height = 24,
   className,
 }: SparklineChartProps) {
   if (data.length === 0) return null;
 
-  // Convert to recharts data format
+  // Auto-detect trend color if no explicit color provided
+  const trendColor =
+    color ??
+    (data[data.length - 1] >= data[0]
+      ? "var(--color-profit)"
+      : "var(--color-loss)");
+
   const chartData = data.map((value, idx) => ({ idx, value }));
+  const gradientId = `spark-${Math.random().toString(36).slice(2, 8)}`;
 
   return (
     <div
@@ -37,16 +45,23 @@ export function SparklineChart({
       data-testid="sparkline-chart"
     >
       <ResponsiveContainer width="100%" height="100%">
-        <LineChart data={chartData}>
-          <Line
+        <AreaChart data={chartData}>
+          <defs>
+            <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor={trendColor} stopOpacity={0.3} />
+              <stop offset="100%" stopColor={trendColor} stopOpacity={0.02} />
+            </linearGradient>
+          </defs>
+          <Area
             type="monotone"
             dataKey="value"
-            stroke={color}
+            stroke={trendColor}
             strokeWidth={1.5}
+            fill={`url(#${gradientId})`}
             dot={false}
             isAnimationActive={false}
           />
-        </LineChart>
+        </AreaChart>
       </ResponsiveContainer>
     </div>
   );

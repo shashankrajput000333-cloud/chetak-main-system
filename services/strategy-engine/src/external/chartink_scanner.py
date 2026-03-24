@@ -19,6 +19,8 @@ from typing import TYPE_CHECKING
 from chetak_config_common.clock import IST
 
 if TYPE_CHECKING:
+    from chetak_infra_common import RedisManager
+
     from ..engine import StrategyExecutionEngine
 
 logger = logging.getLogger(__name__)
@@ -55,12 +57,14 @@ class ChartInkScanner:
         scan_url: str = DEFAULT_SCAN_URL,
         scan_condition: str = DEFAULT_SCAN_CONDITION,
         max_stocks: int = 20,
+        redis_manager: RedisManager | None = None,
     ) -> None:
         self._scan_url = scan_url
         self._scan_condition = scan_condition
         self._max_stocks = max_stocks
         self._cancel_event = asyncio.Event()
         self._last_scan_results: list[str] = []
+        self._redis_manager = redis_manager
 
     async def schedule(self, engine: StrategyExecutionEngine) -> None:
         """Wait until 9:20 AM IST and fetch scanner results.
@@ -135,6 +139,7 @@ class ChartInkScanner:
                     len(data_list),
                     len(symbols),
                 )
+                await self._publish_to_redis(symbols)
                 return symbols
 
         except Exception:
@@ -151,6 +156,28 @@ class ChartInkScanner:
                 logger.info(
                     "Injected %d scanner symbols into %s", len(symbols), sid,
                 )
+
+    async def _publish_to_redis(self, symbols: list[str]) -> None:
+        """Persist scan results to Redis DB 3 for cross-service visibility."""
+        if not self._redis_manager or not symbols:
+            return
+        try:
+            from datetime import date
+
+            import orjson
+
+            r = await self._redis_manager.get(3)  # Cache DB
+            await r.set(
+                f"scanner:chartink:{date.today().isoformat()}",
+                orjson.dumps(symbols).decode(),
+                ex=86400,
+            )
+            logger.info(
+                "Published ChartInk scan results to Redis: %d symbols",
+                len(symbols),
+            )
+        except Exception:
+            logger.debug("Failed to publish ChartInk results to Redis", exc_info=True)
 
     @property
     def last_scan_results(self) -> list[str]:

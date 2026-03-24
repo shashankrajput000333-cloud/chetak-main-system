@@ -31,6 +31,11 @@ class DashboardSummary(BaseModel):
     kill_switch_active: bool = False
     kill_switch_reason: str = ""
     timestamp_ms: int = 0
+    # KPI fields consumed by frontend KPICards widget
+    today_pnl: float = 0.0
+    total_equity: float = 0.0
+    win_rate: float = 0.0
+    sharpe_ratio: float = 0.0
 
 
 @router.get("/summary", response_model=DashboardSummary)
@@ -45,6 +50,7 @@ async def dashboard_summary(
     orders = data.get("orders", {})
     ks = data.get("kill_switch", {})
 
+    kpi = data.get("kpi", {})
     return DashboardSummary(
         total_strategies=strategies.get("total", 0),
         active_strategies=strategies.get("enabled", 0),
@@ -54,4 +60,8 @@ async def dashboard_summary(
         total_positions=data.get("positions", {}).get("total", 0),
         kill_switch_active=ks.get("triggered", False),
         timestamp_ms=data.get("timestamp", 0),
+        today_pnl=kpi.get("today_pnl", 0.0),
+        total_equity=kpi.get("total_equity", 0.0),
+        win_rate=kpi.get("win_rate", 0.0),
+        sharpe_ratio=kpi.get("sharpe_ratio", 0.0),
     )

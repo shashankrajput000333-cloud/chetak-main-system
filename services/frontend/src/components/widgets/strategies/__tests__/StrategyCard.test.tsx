@@ -3,8 +3,12 @@ import { renderWithProviders, screen, fireEvent } from "@/test/test-utils";
 import { StrategyCard } from "../StrategyCard";
 import type { StrategyData } from "../types";
 
-// Mock recharts
+// Mock recharts — SparklineChart uses AreaChart
 vi.mock("recharts", () => ({
+  AreaChart: ({ children }: { children: React.ReactNode }) => (
+    <div data-testid="mock-area-chart">{children}</div>
+  ),
+  Area: () => null,
   LineChart: ({ children }: { children: React.ReactNode }) => (
     <div data-testid="mock-line-chart">{children}</div>
   ),

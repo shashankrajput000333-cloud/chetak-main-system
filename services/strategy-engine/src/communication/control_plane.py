@@ -49,7 +49,7 @@ def _request_to_config(request) -> StrategyConfig:
         strategy_type=params.get("strategy_type", "ema_crossover"),
         symbols=symbols,
         params={k: v for k, v in params.items() if k not in ("name", "strategy_type", "symbols", "risk_budget", "max_position_size")},
-        risk_budget=float(params.get("risk_budget", 50_000.0)),
+        risk_budget=float(params.get("risk_budget", 20_000.0)),
         max_position_size=int(params.get("max_position_size", 100)),
         enabled=True,
     )

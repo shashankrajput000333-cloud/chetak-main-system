@@ -18,11 +18,11 @@ vi.mock("recharts", () => ({
 }));
 
 vi.mock("@/hooks/queries/useRisk", () => ({
-  useRiskMetrics: vi.fn(),
+  useOTR: vi.fn(),
 }));
 
-import { useRiskMetrics } from "@/hooks/queries/useRisk";
-const mockHook = vi.mocked(useRiskMetrics);
+import { useOTR } from "@/hooks/queries/useRisk";
+const mockHook = vi.mocked(useOTR);
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -35,7 +35,7 @@ describe("OTRMonitor", () => {
       isLoading: true,
       error: null,
       refetch: vi.fn(),
-    } as unknown as ReturnType<typeof useRiskMetrics>);
+    } as unknown as ReturnType<typeof useOTR>);
 
     renderWithProviders(<OTRMonitor />);
     expect(screen.getByTestId("otr-chart-loading")).toBeInTheDocument();
@@ -44,17 +44,16 @@ describe("OTRMonitor", () => {
   it("renders with OTR data below limit", () => {
     mockHook.mockReturnValue({
       data: {
-        otr_count: 12,
-        otr_history: [
-          { timestamp: Date.now() - 60000, count: 8 },
-          { timestamp: Date.now() - 30000, count: 10 },
-          { timestamp: Date.now(), count: 12 },
-        ],
+        current_otr: 12,
+        threshold: 50,
+        status: "ok",
+        orders_sent: 120,
+        orders_filled: 10,
       },
       isLoading: false,
       error: null,
       refetch: vi.fn(),
-    } as unknown as ReturnType<typeof useRiskMetrics>);
+    } as unknown as ReturnType<typeof useOTR>);
 
     renderWithProviders(<OTRMonitor />);
     expect(screen.getByTestId("otr-monitor")).toBeInTheDocument();
@@ -64,11 +63,11 @@ describe("OTRMonitor", () => {
 
   it("renders with OTR data at limit", () => {
     mockHook.mockReturnValue({
-      data: { otr_count: 50 },
+      data: { current_otr: 50 },
       isLoading: false,
       error: null,
       refetch: vi.fn(),
-    } as unknown as ReturnType<typeof useRiskMetrics>);
+    } as unknown as ReturnType<typeof useOTR>);
 
     renderWithProviders(<OTRMonitor />);
     expect(screen.getByTestId("otr-current")).toHaveTextContent("50 / 50");
@@ -80,7 +79,7 @@ describe("OTRMonitor", () => {
       isLoading: false,
       error: new Error("fail"),
       refetch: vi.fn(),
-    } as unknown as ReturnType<typeof useRiskMetrics>);
+    } as unknown as ReturnType<typeof useOTR>);
 
     renderWithProviders(<OTRMonitor />);
     expect(screen.getByTestId("otr-chart-error")).toBeInTheDocument();
@@ -92,7 +91,7 @@ describe("OTRMonitor", () => {
       isLoading: false,
       error: null,
       refetch: vi.fn(),
-    } as unknown as ReturnType<typeof useRiskMetrics>);
+    } as unknown as ReturnType<typeof useOTR>);
 
     renderWithProviders(<OTRMonitor />);
     expect(screen.getByTestId("otr-current")).toHaveTextContent("0 / 50");

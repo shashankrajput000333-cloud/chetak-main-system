@@ -196,7 +196,7 @@ describe("SparklineChart", () => {
   it("renders sparkline with data", () => {
     render(<SparklineChart data={[1, 2, 3, 2, 4]} />);
     expect(screen.getByTestId("sparkline-chart")).toBeInTheDocument();
-    expect(screen.getByTestId("line-chart")).toBeInTheDocument();
+    expect(screen.getByTestId("area-chart")).toBeInTheDocument();
   });
 
   it("renders nothing with empty data", () => {

@@ -6,8 +6,12 @@ vi.mock("@/hooks/queries/useStrategies", () => ({
   useStrategies: vi.fn(),
 }));
 
-// Mock recharts
+// Mock recharts — SparklineChart uses AreaChart
 vi.mock("recharts", () => ({
+  AreaChart: ({ children }: { children: React.ReactNode }) => (
+    <div data-testid="mock-area-chart">{children}</div>
+  ),
+  Area: () => null,
   LineChart: ({ children }: { children: React.ReactNode }) => (
     <div data-testid="mock-line-chart">{children}</div>
   ),

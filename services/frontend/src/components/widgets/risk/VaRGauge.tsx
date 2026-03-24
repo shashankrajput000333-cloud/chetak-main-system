@@ -1,5 +1,5 @@
 import { GaugeChart } from "@/components/charts/GaugeChart";
-import { useRiskMetrics } from "@/hooks/queries/useRisk";
+import { useVaR } from "@/hooks/queries/useRisk";
 
 const VAR_THRESHOLDS = [
   { value: 0, color: "var(--color-profit)" },   // Green: < 2%
@@ -12,17 +12,17 @@ const VAR_THRESHOLDS = [
  *
  * Green zone < 2%, Yellow 2-5%, Red > 5%.
  * Shows current VaR percentage with 95% confidence label.
- * Data from useRiskMetrics() (refreshed every 5s).
+ * Data from useVaR() (/risk/var endpoint, refreshed every 30s).
  */
 export function VaRGauge() {
-  const { data, isLoading, error, refetch } = useRiskMetrics();
+  const { data, isLoading, error, refetch } = useVaR();
 
   const metrics = data as
-    | { var_pct?: number; var_confidence?: number }
+    | { var_95?: number; var_99?: number; method?: string }
     | undefined;
 
-  const varPct = metrics?.var_pct ?? 0;
-  const confidence = metrics?.var_confidence ?? 95;
+  const varPct = metrics?.var_95 ?? 0;
+  const confidence = 95;
 
   return (
     <div className="p-3 h-full" data-testid="var-gauge">

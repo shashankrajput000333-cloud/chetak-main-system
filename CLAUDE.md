@@ -373,6 +373,7 @@ When using ANY library API not verified in this session: check `node_modules/<pk
 | `killswitch:strategy` | Forge API → Engine | Per-strategy halt/resume |
 | `ticks:*` (pattern sub) | Forge tick-relay → Frontend WS | Relays ticks from Redis DB 1 to WebSocket symbol subscribers |
 | `recon:corrections` | Worker → subscribers | OHLCV candle correction notifications from intra-day reconciliation |
+| `engine:symbols_updated` | Brain → Scout | Dynamic tick subscription update after universe/strategy symbol changes |
 
 ## Redis DB Allocation
 
@@ -380,8 +381,8 @@ When using ANY library API not verified in this session: check `node_modules/<pk
 |----|---------|
 | 0 | Celery/Worker |
 | 1 | Feed/Ticks |
-| 2 | Sessions/Engine (incl. `engine:daily_pnl` — 30s TTL, read by OMS DailyLossGuard) |
-| 3 | Cache/Sim/Instruments/AutoPilot/Sentiment (incl. `sentiment:{symbol}` 2h TTL, `attribution:{date}`, `scanner:premarket:{date}`, `bhavcopy:{date}`, `platform:readiness:status` 24h TTL) |
+| 2 | Sessions/Engine (incl. `engine:daily_pnl` — 30s TTL, read by OMS DailyLossGuard; `engine:active_symbols` — JSON list of currently subscribed symbols, no TTL) |
+| 3 | Cache/Sim/Instruments/AutoPilot/Sentiment (incl. `sentiment:{symbol}` 2h TTL, `attribution:{date}`, `scanner:premarket:{date}`, `bhavcopy:{date}`, `platform:readiness:status` 24h TTL, `universe:audit:{date}` 30d TTL, `scanner:chartink:{date}` 24h TTL) |
 | 4 | ML |
 | 5 | OMS |
 
@@ -521,6 +522,7 @@ All docs MUST use cavalry codenames (ADR-008): visor=Frontend, arena=Simulation,
 | Add durable event | Call `outbox_publisher.write(channel, payload)` from source + add `elif` branch in `main.py:_outbox_event_handler` |
 | Add background task | Follow `_write_oms_heartbeat()` pattern: async function + `asyncio.create_task()` in lifespan + cancel in shutdown |
 | Trigger ML cold-start | `POST /api/v1/autonomous/seed/ml` or guru auto-triggers `ensure_platform_ready` on boot (30s countdown) |
+| Modify symbol universe | `universe_ranking_tasks.py` (guru ranking + filters) → `autopilot_tasks.py` (symbol assignment to strategies) → `daily_orchestrator.py` (brain publishes `engine:active_symbols`) → `processor.py` (scout resubscribes) |
 
 ## Context Loading Priority
 

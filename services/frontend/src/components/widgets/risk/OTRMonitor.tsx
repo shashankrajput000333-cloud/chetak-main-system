@@ -9,14 +9,17 @@ import {
   CartesianGrid,
 } from "recharts";
 import { ChartWrapper } from "@/components/charts/ChartWrapper";
-import { useRiskMetrics } from "@/hooks/queries/useRisk";
+import { useOTR } from "@/hooks/queries/useRisk";
 import { SEBI_OTR_LIMIT } from "@/lib/constants";
 import { formatISTTime } from "@/lib/formatters";
 import { cn } from "@/lib/utils";
 
 interface OTRData {
-  otr_count?: number;
-  otr_history?: Array<{ timestamp: number; count: number }>;
+  current_otr?: number;
+  threshold?: number;
+  status?: string;
+  orders_sent?: number;
+  orders_filled?: number;
 }
 
 /**
@@ -64,21 +67,13 @@ function OTRTooltip({
  * Polling every 5s via useRiskMetrics().
  */
 export function OTRMonitor() {
-  const { data, isLoading, error, refetch } = useRiskMetrics();
+  const { data, isLoading, error, refetch } = useOTR();
 
   const metrics = data as OTRData | undefined;
-  const currentOTR = metrics?.otr_count ?? 0;
-  const history = metrics?.otr_history ?? [];
+  const currentOTR = metrics?.current_otr ?? 0;
 
-  // If no history, create a single-point series from current count
-  const chartData =
-    history.length > 0
-      ? history.map((h) => ({
-          time: formatISTTime(h.timestamp),
-          count: h.count,
-          timestamp: h.timestamp,
-        }))
-      : [{ time: "now", count: currentOTR, timestamp: Date.now() }];
+  // No historical OTR endpoint — show single-point series
+  const chartData = [{ time: "now", count: currentOTR, timestamp: Date.now() }];
 
   const isAboveLimit = currentOTR >= SEBI_OTR_LIMIT;
 

@@ -90,7 +90,7 @@ class DatabaseReader:
                 strategy_type=row["strategy_type"],
                 symbols=symbols,
                 params=params,
-                risk_budget=params.get("risk_budget", 50_000.0),
+                risk_budget=params.get("risk_budget", 20_000.0),
                 max_position_size=int(params.get("max_position_size", 100)),
                 enabled=True,
             )

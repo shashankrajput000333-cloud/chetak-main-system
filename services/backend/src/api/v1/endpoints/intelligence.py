@@ -68,7 +68,7 @@ class OverrideRequest(BaseModel):
 
 
 class AutoPilotConfig(BaseModel):
-    risk_budget: float = 500_000
+    risk_budget: float = 20_000
     min_sharpe: float = 0.3
     max_single_pct: float = 0.30
     max_type_pct: float = 0.50

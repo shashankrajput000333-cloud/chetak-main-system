@@ -101,3 +101,26 @@ class SignalAggregator:
                 "ml_conf": ml_confidence,
             },
         )
+
+    def combine_confidence(
+        self,
+        rule_confidence: float,
+        ml_confidence: float,
+    ) -> float:
+        """Blend rule-based and ML confidences into a single score.
+
+        Unlike :meth:`combine`, this returns a raw float (0.0-1.0) without
+        constructing a Signal.  Used by SignalService when the aggregator is
+        opted-in via ``ENGINE_USE_AGGREGATOR=true``.
+
+        If *ml_confidence* is non-positive the rule confidence is returned
+        unchanged (ML not available).
+        """
+        if ml_confidence <= 0:
+            return float(rule_confidence)
+        total = self._rule_weight + self._ml_weight
+        blended = (
+            self._rule_weight * rule_confidence
+            + self._ml_weight * ml_confidence
+        ) / total
+        return max(0.0, min(1.0, blended))

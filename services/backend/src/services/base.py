@@ -69,7 +69,7 @@ class StrategyDetail:
     symbols: list[str] = field(default_factory=list)
     params: dict[str, Any] = field(default_factory=dict)
     enabled: bool = True
-    risk_budget: float = 50_000.0
+    risk_budget: float = 20_000.0
     max_position_size: int = 100
     created_at: int = 0
     updated_at: int = 0

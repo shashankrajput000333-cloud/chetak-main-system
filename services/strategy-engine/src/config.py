@@ -44,13 +44,16 @@ class EngineConfig(ChetakBaseSettings):
     universe_poll_interval: int = 900     # seconds between universe refresh (15 min)
     l1_alpha_threshold: float = 0.3       # minimum alpha_score to pass L1 gate
 
+    # Signal aggregator (opt-in: blends rule + ML confidence before sizing)
+    use_aggregator: bool = False
+
     # Multi-timeframe indicators
     indicator_timeframes: list[str] = ["1m", "5m", "15m"]
 
     # Paper trading
     paper_mode: bool = False
     paper_slippage_bps: float = 5.0  # simulated slippage in basis points
-    paper_capital: float = 1_000.0  # starting capital for paper mode
+    paper_capital: float = 20_000.0  # starting capital for paper mode
 
     # Metrics (override base default of 8000)
     metrics_port: int = 8002

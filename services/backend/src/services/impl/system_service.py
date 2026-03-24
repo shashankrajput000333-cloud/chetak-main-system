@@ -144,7 +144,83 @@ class SystemServiceImpl(SystemService):
                 pass
 
         result["timestamp"] = now_ms()
+
+        # --- KPI metrics for frontend KPICards widget ---
+        kpi: dict[str, float] = {
+            "today_pnl": 0.0, "total_equity": 0.0,
+            "win_rate": 0.0, "sharpe_ratio": 0.0,
+        }
+        if self._redis is not None:
+            kpi = await self._compute_kpi_metrics()
+        result["kpi"] = kpi
+
         return result
+
+    async def _compute_kpi_metrics(self) -> dict[str, float]:
+        """Compute KPI metrics from Redis performance snapshots.
+
+        Reads engine:daily_pnl (today's P&L) and perf:* snapshots
+        (cumulative PnL, win/trade counts, daily returns for Sharpe).
+        """
+        import os
+
+        today_pnl = 0.0
+        cumulative_pnl = 0.0
+        total_wins = 0
+        total_trades_count = 0
+        daily_pnls: list[float] = []
+
+        assert self._redis is not None  # caller checks
+
+        # Today's P&L — written by brain every 5s
+        try:
+            raw = await self._redis.get(2, "engine:daily_pnl")
+            if raw:
+                today_pnl = float(raw)
+        except Exception:
+            logger.debug("KPI: engine:daily_pnl read failed", exc_info=True)
+
+        # Aggregate from perf snapshots: perf:{strategy_id}:{YYYY-MM-DD}
+        try:
+            keys = await self._redis.scan_keys(2, "perf:*")
+            for key in keys:
+                parts = key.split(":")
+                # Only daily snapshots (3 parts, date-shaped last segment)
+                if len(parts) != 3 or len(parts[2]) != 10 or not parts[2][0].isdigit():
+                    continue
+                raw = await self._redis.get(2, key)
+                if not raw:
+                    continue
+                snap = orjson.loads(raw)
+                pnl = float(snap.get("total_pnl", 0.0))
+                cumulative_pnl += pnl
+                daily_pnls.append(pnl)
+                total_wins += int(snap.get("wins", snap.get("win_count", 0)))
+                total_trades_count += int(snap.get("trades", snap.get("trade_count", 0)))
+        except Exception:
+            logger.debug("KPI: perf snapshot aggregation failed", exc_info=True)
+
+        paper_capital = float(os.environ.get("PAPER_CAPITAL", "10000"))
+        total_equity = paper_capital + cumulative_pnl
+
+        win_rate = 0.0
+        if total_trades_count > 0:
+            win_rate = round(total_wins / total_trades_count * 100, 1)
+
+        sharpe_ratio = 0.0
+        if len(daily_pnls) >= 2 and total_equity > 0:
+            # Normalize daily PnLs to returns (fraction of equity)
+            daily_returns = [p / max(total_equity, 1.0) for p in daily_pnls]
+            from .analytics_math import sharpe
+
+            sharpe_ratio = sharpe(daily_returns)
+
+        return {
+            "today_pnl": round(today_pnl, 2),
+            "total_equity": round(total_equity, 2),
+            "win_rate": win_rate,
+            "sharpe_ratio": round(sharpe_ratio, 2),
+        }
 
     async def get_pipeline_status(self, date: str) -> dict[str, Any]:
         """Read task execution records from Redis DB 3 for the given date.

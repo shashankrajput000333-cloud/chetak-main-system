@@ -208,6 +208,55 @@ class BrokerConnectionManager:
             self._subscribed_symbols.update(syms)
             logger.info("[%s] Subscribed to %d symbols in %s mode", broker_name, len(syms), mode)
 
+    async def resubscribe_all(
+        self,
+        symbols: list[str],
+        mode: str = "MODE_L2_FULL",
+    ) -> None:
+        """Replace ALL subscriptions with the given symbol list.
+
+        Unlike ``subscribe()`` which filters already-subscribed symbols,
+        this passes the FULL list to each broker adapter.  Fyers SDK
+        ``subscribe()`` REPLACES the entire subscription set on each call,
+        so this method must always send the complete list.
+
+        Resets ``_subscribed_symbols`` to exactly the new set.
+        """
+        if not symbols:
+            return
+
+        adapter_names = list(self._adapters.keys())
+        if not adapter_names:
+            logger.error("No adapters connected; cannot resubscribe")
+            return
+
+        # Rebuild broker map: round-robin distribution
+        new_broker_map: dict[str, str] = {}
+        per_broker: dict[str, list[str]] = {}
+        for i, sym in enumerate(symbols):
+            broker = adapter_names[i % len(adapter_names)]
+            new_broker_map[sym] = broker
+            per_broker.setdefault(broker, []).append(sym)
+
+        # Subscribe via each adapter (full replace -- no dedup filtering)
+        for broker_name, syms in per_broker.items():
+            adapter = self._adapters[broker_name]
+            try:
+                await self._loop.run_in_executor(None, adapter.subscribe, syms, mode)
+            except Exception:
+                logger.warning(
+                    "resubscribe_all failed for %s", broker_name, exc_info=True,
+                )
+
+        # RESET tracker to exactly the new set (not additive)
+        self._subscribed_symbols = set(symbols)
+        self._symbol_broker_map = new_broker_map
+        logger.info(
+            "Resubscribed ALL: %d symbols across %d brokers",
+            len(symbols),
+            len(self._adapters),
+        )
+
     async def unsubscribe(self, symbols: list[str]) -> None:
         """Unsubscribe from symbols, routing to the correct broker adapters."""
         per_broker: dict[str, list[str]] = {}

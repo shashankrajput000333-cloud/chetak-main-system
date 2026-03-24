@@ -311,9 +311,11 @@ class StrategyExecutionEngine:
         from .signal_pipeline.signal_aggregator import SignalAggregator
         self._signal_aggregator = SignalAggregator()
 
-        # Chartink Scanner (C5 — dormant activation)
+        # Chartink Scanner (C5 — dormant activation, publishes to Redis DB 3)
         from .external.chartink_scanner import ChartInkScanner
-        self._chartink_scanner = ChartInkScanner()
+        self._chartink_scanner = ChartInkScanner(
+            redis_manager=self._redis_manager,
+        )
 
         # Position auto-rectifier
         self._rectifier = PositionRectifier(
@@ -343,6 +345,7 @@ class StrategyExecutionEngine:
             alpha_pyramid_mode=self._config.alpha_pyramid_mode if hasattr(self._config, "alpha_pyramid_mode") else "disabled",
             l1_alpha_threshold=self._config.l1_alpha_threshold if hasattr(self._config, "l1_alpha_threshold") else 0.3,
             stat_validator=self._stat_validator,
+            signal_aggregator=self._signal_aggregator if self._config.use_aggregator else None,
         )
 
         self._tick_eval = TickEvaluationService(

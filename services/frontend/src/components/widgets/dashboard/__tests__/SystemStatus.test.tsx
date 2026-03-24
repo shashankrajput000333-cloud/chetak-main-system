@@ -39,28 +39,25 @@ describe("SystemStatus", () => {
   it("renders with health data", () => {
     mockHealth.mockReturnValue({
       data: {
-        engine: { status: "running" },
-        oms: { heartbeat_age_ms: 3000 },
-        broker: { connected: true, name: "Fyers" },
-        ml: { champion_model: "xgboost_v2", accuracy: 0.72 },
-        strategies: { active: 19, total: 23 },
+        overall: "healthy",
+        database: { connected: true, pool_size: 10, pool_free: 5 },
+        redis: { connected: true, used_memory_mb: 24 },
+        kafka: { connected: true },
+        celery: { workers: 3, active_tasks: 1, queued_tasks: 0 },
       },
       isLoading: false,
       error: null,
     } as ReturnType<typeof useSystemHealth>);
     mockRisk.mockReturnValue({
-      data: {},
+      data: { regime: "TRENDING" },
       isLoading: false,
       error: null,
     } as ReturnType<typeof useRiskMetrics>);
 
     renderWithProviders(<SystemStatus />);
     expect(screen.getByTestId("system-status")).toBeInTheDocument();
-    expect(screen.getByText("RUNNING")).toBeInTheDocument();
-    expect(screen.getByText("Connected")).toBeInTheDocument();
-    expect(screen.getByText("xgboost_v2")).toBeInTheDocument();
-    expect(screen.getByText("72.0%")).toBeInTheDocument();
-    expect(screen.getByText("19/23 active")).toBeInTheDocument();
+    expect(screen.getByText("HEALTHY")).toBeInTheDocument();
+    expect(screen.getByText("TRENDING")).toBeInTheDocument();
   });
 
   it("renders error state when both hooks fail", () => {
@@ -79,13 +76,14 @@ describe("SystemStatus", () => {
     expect(screen.getByTestId("system-status-error")).toBeInTheDocument();
   });
 
-  it("shows disconnected broker", () => {
+  it("shows degraded state when database down", () => {
     mockHealth.mockReturnValue({
       data: {
-        engine: { status: "running" },
-        oms: { heartbeat_age_ms: 3000 },
-        broker: { connected: false, name: "Fyers" },
-        strategies: { active: 10, total: 10 },
+        overall: "degraded",
+        database: { connected: false },
+        redis: { connected: true, used_memory_mb: 10 },
+        kafka: { connected: true },
+        celery: { workers: 0 },
       },
       isLoading: false,
       error: null,
@@ -97,28 +95,31 @@ describe("SystemStatus", () => {
     } as ReturnType<typeof useRiskMetrics>);
 
     renderWithProviders(<SystemStatus />);
-    expect(screen.getByText("Disconnected")).toBeInTheDocument();
+    expect(screen.getByText("DEGRADED")).toBeInTheDocument();
+    expect(screen.getByText("Down")).toBeInTheDocument();
   });
 
-  it("shows engine status labels", () => {
+  it("shows regime from risk data", () => {
     mockHealth.mockReturnValue({
       data: {
-        engine: { status: "pre_market" },
-        oms: { heartbeat_age_ms: 1000 },
-        broker: { connected: true, name: "Fyers" },
-        strategies: { active: 5, total: 10 },
+        overall: "healthy",
+        database: { connected: true, pool_size: 5 },
+        redis: { connected: true, used_memory_mb: 12 },
+        kafka: { connected: true },
+        celery: { workers: 2 },
       },
       isLoading: false,
       error: null,
     } as ReturnType<typeof useSystemHealth>);
     mockRisk.mockReturnValue({
-      data: {},
+      data: { regime: "VOLATILE", kill_switch_active: true },
       isLoading: false,
       error: null,
     } as ReturnType<typeof useRiskMetrics>);
 
     renderWithProviders(<SystemStatus />);
-    expect(screen.getByText("PRE MARKET")).toBeInTheDocument();
+    expect(screen.getByText("VOLATILE")).toBeInTheDocument();
+    expect(screen.getByText("ACTIVE")).toBeInTheDocument();
   });
 
   it("renders with empty data gracefully", () => {

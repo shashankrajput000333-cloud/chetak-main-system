@@ -22,7 +22,7 @@ class StrategyResponse(BaseModel):
     parameters: dict[str, Any] = {}
     params: dict[str, Any]
     enabled: bool
-    risk_budget: float = 50_000.0
+    risk_budget: float = 20_000.0
     max_position_size: int = 100
     created_at: int = 0
     updated_at: int = 0

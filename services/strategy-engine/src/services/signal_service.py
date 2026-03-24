@@ -30,6 +30,7 @@ if TYPE_CHECKING:
     from ..positions.portfolio_state import PortfolioState
     from ..positions.position_manager import PositionManager
     from ..risk.pre_trade_validator import PreTradeValidator
+    from ..signal_pipeline.signal_aggregator import SignalAggregator
     from ..strategies.base import BaseStrategy
 
 logger = get_logger(__name__)
@@ -59,6 +60,7 @@ class SignalService:
         alpha_pyramid_mode: str = "disabled",
         l1_alpha_threshold: float = 0.3,
         stat_validator: StrategyStatValidator | None = None,
+        signal_aggregator: SignalAggregator | None = None,
     ) -> None:
         self._strategies = strategies
         self._strategy_configs = strategy_configs
@@ -75,6 +77,7 @@ class SignalService:
         self._alpha_pyramid_mode = alpha_pyramid_mode
         self._l1_alpha_threshold = l1_alpha_threshold
         self._stat_validator = stat_validator
+        self._signal_aggregator = signal_aggregator
         self._order_publisher: OrderPublisher | None = None
         self._ml_publisher: MlStatePublisher | None = None
         # Cooldown tracker: maps "strategy_id:symbol" → expiry timestamp.
@@ -191,7 +194,18 @@ class SignalService:
                 # Combine all penalties multiplicatively, apply single floor.
                 # Prevents cascading int() truncation from zeroing quantity.
                 combined_penalty = 1.0
-                if ml_penalty < 1.0:
+
+                # Opt-in aggregator: blend rule confidence + ML confidence
+                # into a single score instead of treating them as separate
+                # multiplicative penalties.  Falls back to default behaviour
+                # when aggregator is None (ENGINE_USE_AGGREGATOR=false).
+                if self._signal_aggregator is not None and ml_penalty < 1.0:
+                    _blended = self._signal_aggregator.combine_confidence(
+                        rule_confidence=getattr(signal, "confidence", 1.0),
+                        ml_confidence=ml_penalty,
+                    )
+                    combined_penalty *= _blended
+                elif ml_penalty < 1.0:
                     combined_penalty *= ml_penalty
 
                 signal_regime = self._regime_detector.get_regime(signal.symbol)

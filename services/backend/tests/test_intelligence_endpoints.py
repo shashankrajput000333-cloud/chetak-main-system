@@ -178,7 +178,7 @@ class TestAllocation:
         ) as client:
             resp = await client.get("/api/v1/intelligence/allocation")
         assert resp.status_code == 200
-        assert resp.json()["cash"] == 500000
+        assert resp.json()["cash"] == 20000
 
 
 class TestMlComparison:
@@ -332,7 +332,7 @@ class TestConfig:
         ) as client:
             resp = await client.get("/api/v1/intelligence/config")
         assert resp.status_code == 200
-        assert resp.json()["risk_budget"] == 500000
+        assert resp.json()["risk_budget"] == 20000
 
     @pytest.mark.asyncio
     async def test_update_config(self, app_with_mocks) -> None:

@@ -70,7 +70,7 @@ class StrategyServiceImpl(StrategyService):
             symbols=kwargs.get("symbols", []),
             params=kwargs.get("params", {}),
             enabled=True,
-            risk_budget=kwargs.get("risk_budget", 50_000.0),
+            risk_budget=kwargs.get("risk_budget", 20_000.0),
             max_position_size=kwargs.get("max_position_size", 100),
         )
         await self._repo.insert(record)

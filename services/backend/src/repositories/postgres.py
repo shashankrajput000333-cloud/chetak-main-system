@@ -50,6 +50,17 @@ from .mapper import json_col
 
 logger = logging.getLogger(__name__)
 
+
+def _ts_to_epoch_ms(val: Any) -> int:
+    """Convert TIMESTAMPTZ (or int/None) to epoch milliseconds for DTOs."""
+    if val is None:
+        return 0
+    if isinstance(val, int):
+        return val
+    # datetime object from asyncpg
+    return int(val.timestamp() * 1000)
+
+
 __all__ = [
     "PgOrderRepository", "PgStrategyRepository", "PgUserRepository",
     "PgBacktestResultRepository", "PgWalkForwardResultRepository",
@@ -125,9 +136,8 @@ class PgOrderRepository(OrderRepository):
 
     async def update_status(self, order_id: str, status: str) -> None:
         await self._pool.execute(
-            "UPDATE orders SET status = $1, updated_at = $2 WHERE order_id = $3",
+            "UPDATE orders SET status = $1, updated_at = NOW() WHERE order_id = $2",
             status,
-            now_ms(),
             order_id,
         )
 
@@ -164,8 +174,8 @@ class PgOrderRepository(OrderRepository):
             user_id=row.get("user_id", ""),
             strategy_id=row.get("strategy_id", ""),
             broker_order_id=row.get("broker_order_id", ""),
-            created_at=row.get("created_at", 0),
-            updated_at=row.get("updated_at", 0),
+            created_at=_ts_to_epoch_ms(row.get("created_at")),
+            updated_at=_ts_to_epoch_ms(row.get("updated_at")),
         )
 
 
@@ -324,15 +334,6 @@ class PgStrategyRepository(StrategyRepository):
             })
         return results
 
-    @staticmethod
-    def _ts_to_epoch_ms(val: Any) -> int:
-        """Convert TIMESTAMPTZ to epoch milliseconds for the DTO."""
-        if val is None:
-            return 0
-        if isinstance(val, int):
-            return val
-        # datetime object from asyncpg
-        return int(val.timestamp() * 1000)
 
     @staticmethod
     def _to_record(row: asyncpg.Record) -> StrategyRecord:
@@ -340,7 +341,7 @@ class PgStrategyRepository(StrategyRepository):
         # Extract well-known fields, leave the rest as generic params.
         params = json_col(row, "parameters", default={})
         symbols = params.pop("symbols", [])
-        risk_budget = float(params.pop("risk_budget", 50_000))
+        risk_budget = float(params.pop("risk_budget", 20_000))
         max_position_size = int(params.pop("max_position_size", 100))
         return StrategyRecord(
             strategy_id=row["strategy_id"],
@@ -351,8 +352,8 @@ class PgStrategyRepository(StrategyRepository):
             enabled=row.get("is_active", True),
             risk_budget=risk_budget,
             max_position_size=max_position_size,
-            created_at=PgStrategyRepository._ts_to_epoch_ms(row.get("created_at")),
-            updated_at=PgStrategyRepository._ts_to_epoch_ms(row.get("updated_at")),
+            created_at=_ts_to_epoch_ms(row.get("created_at")),
+            updated_at=_ts_to_epoch_ms(row.get("updated_at")),
         )
 
 

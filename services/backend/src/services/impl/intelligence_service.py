@@ -59,13 +59,13 @@ class IntelligenceServiceImpl(IntelligenceService):
 
     async def get_allocation(self, date: str | None = None) -> AllocationResult:
         if self._reader is None:
-            return AllocationResult(total_budget=500_000, active_capital=0, cash=500_000)
+            return AllocationResult(total_budget=20_000, active_capital=0, cash=20_000)
 
         import orjson
         # Read config for total budget
         config_raw = await self._reader.get(3, "autopilot:config")
         config = orjson.loads(config_raw) if config_raw else {}
-        total_budget = config.get("risk_budget", 500_000)
+        total_budget = config.get("risk_budget", 20_000)
 
         date_str = date or datetime.now(UTC).strftime("%Y-%m-%d")
         raw = await self._reader.get(3, f"autopilot:snapshot:{date_str}")
@@ -166,7 +166,7 @@ class IntelligenceServiceImpl(IntelligenceService):
     async def get_config(self) -> dict[str, Any]:
         if self._reader is None:
             return {
-                "risk_budget": 500_000, "min_sharpe": 0.3,
+                "risk_budget": 20_000, "min_sharpe": 0.3,
                 "max_single_pct": 0.30, "max_type_pct": 0.50, "enabled": True,
             }
 
@@ -174,7 +174,7 @@ class IntelligenceServiceImpl(IntelligenceService):
         raw = await self._reader.get(3, "autopilot:config")
         if not raw:
             return {
-                "risk_budget": 500_000, "min_sharpe": 0.3,
+                "risk_budget": 20_000, "min_sharpe": 0.3,
                 "max_single_pct": 0.30, "max_type_pct": 0.50, "enabled": True,
             }
         return orjson.loads(raw)

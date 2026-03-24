@@ -33,9 +33,9 @@ function KPICard({
         )}
         data-testid={testId ? `${testId}-loading` : undefined}
       >
-        <CardContent className="p-4 space-y-2">
+        <CardContent className="p-5 space-y-3">
           <Skeleton className="h-3 w-20 bg-[var(--color-surface-2)]" />
-          <Skeleton className="h-7 w-28 bg-[var(--color-surface-2)]" />
+          <Skeleton className="h-8 w-32 bg-[var(--color-surface-2)]" />
           <Skeleton className="h-5 w-16 bg-[var(--color-surface-2)]" />
         </CardContent>
       </Card>
@@ -49,8 +49,8 @@ function KPICard({
       )}
       data-testid={testId}
     >
-      <CardContent className="p-4">
-        <p className="text-xs text-[var(--color-text-secondary)] uppercase tracking-wider mb-1">
+      <CardContent className="p-5">
+        <p className="text-xs text-[var(--color-text-secondary)] uppercase tracking-wider mb-2">
           {label}
         </p>
         <div className="flex items-end justify-between gap-2">
@@ -59,10 +59,10 @@ function KPICard({
               <PriceFlash
                 value={value}
                 format={format}
-                className="text-xl font-mono font-semibold"
+                className="text-2xl font-mono font-semibold"
               />
             ) : (
-              <span className="text-xl font-mono font-semibold text-[var(--color-text-primary)]">
+              <span className="text-2xl font-mono font-semibold text-[var(--color-text-primary)]">
                 {format(value)}
               </span>
             )}
@@ -70,13 +70,8 @@ function KPICard({
           {sparkData.length > 0 && (
             <SparklineChart
               data={sparkData}
-              color={
-                colorBySign && value < 0
-                  ? "var(--color-loss)"
-                  : "var(--color-primary)"
-              }
-              width={72}
-              height={28}
+              width={80}
+              height={36}
             />
           )}
         </div>

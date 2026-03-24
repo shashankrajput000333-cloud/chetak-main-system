@@ -8,7 +8,7 @@ const api = axios.create({
   headers: { "Content-Type": "application/json" },
 });
 
-// Request interceptor: attach JWT + CSRF
+// Request interceptor: attach JWT + CSRF + trailing slash
 api.interceptors.request.use((config) => {
   const token = useAuthStore.getState().token;
   if (token) {
@@ -19,6 +19,21 @@ api.interceptors.request.use((config) => {
     config.headers["X-CSRF-Token"] = decodeURIComponent(csrfMatch[1]);
   }
   config.headers["X-Requested-With"] = "XMLHttpRequest";
+
+  // Ensure trailing slash on all paths — FastAPI redirect_slashes sends 307
+  // to internal Docker hostname (forge:8000) which browser cannot reach.
+  if (config.url) {
+    const qIdx = config.url.indexOf("?");
+    if (qIdx === -1) {
+      if (!config.url.endsWith("/")) config.url += "/";
+    } else {
+      const path = config.url.slice(0, qIdx);
+      if (!path.endsWith("/")) {
+        config.url = path + "/" + config.url.slice(qIdx);
+      }
+    }
+  }
+
   return config;
 });
 

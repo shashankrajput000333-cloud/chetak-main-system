@@ -78,6 +78,16 @@ Backend DI migration and feature gap remediation. 18 tasks across 4 phases.
 - [x] TradingService OMS methods (submit_manual_order, close_position, run_reconciliation)
 - [x] 6 contract tests enforcing DI compliance
 
+### Universe Management Pipeline (2026-03-24)
+
+- **Status**: IMPLEMENTED
+- **Design**: `docs/plans/2026-03-24-universe-pipeline-design.md`
+- **Architecture**: 5-layer institutional model (Definition -> Signal -> Trading -> Subscription -> Execution)
+- **Key**: AutoPilot assigns guru top-20 to strategies at 17:30. Brain publishes engine:active_symbols at 09:10. Scout resubscribes dynamically.
+- **Files**: `universe_ranking_tasks.py` (L1+L2), `autopilot_tasks.py` (L3), `daily_orchestrator.py` (L3->L4 bridge), `processor.py` + `main.py` (L4)
+- **Contract tests**: 16 tests in `tests/contract/test_symbol_feedback_contracts.py` (Redis key consistency, benchmark symbols, position guard, capital consistency)
+- **Redis keys**: `engine:active_symbols` (DB 2, no TTL), `engine:symbols_updated` (DB 2 pub/sub), `universe:top20:{date}` (DB 3, 24h TTL), `universe:audit:{date}` (DB 3, 30d TTL)
+
 ### Kafka Topics
 
 See [CLAUDE.md Kafka Topics Reference](../../CLAUDE.md) for the full 11-topic table. Key topics:
