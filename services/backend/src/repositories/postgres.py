@@ -858,7 +858,8 @@ class PgFillRepository(FillRepository):
             id=r["id"], fill_id=r["fill_id"], order_id=r["order_id"],
             strategy_id=r.get("strategy_id", ""),
             symbol=r["symbol"], side=r["side"], quantity=r["quantity"],
-            price_paisa=r["price_paisa"], timestamp=r.get("timestamp"),
+            price_paisa=r.get("fill_price_paisa", r.get("price_paisa", 0)),
+            timestamp=r.get("timestamp"),
             broker_fill_id=r.get("broker_fill_id", ""),
         )
 
