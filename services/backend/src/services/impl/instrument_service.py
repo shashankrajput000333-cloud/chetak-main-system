@@ -27,7 +27,8 @@ class InstrumentServiceImpl(InstrumentService):
         if not query:
             return []
 
-        clauses = ["(symbol ILIKE $1 OR name ILIKE $1)"]
+        # instruments table has no 'name' column — search symbol only
+        clauses = ["symbol ILIKE $1"]
         args: list[Any] = [f"%{query}%"]
         idx = 2
 

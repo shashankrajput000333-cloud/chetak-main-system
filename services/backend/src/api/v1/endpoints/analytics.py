@@ -8,7 +8,6 @@ from collections import defaultdict
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel
 
-from ....analytics.performance_attribution import PerformanceAttributionEngine
 from ....core.auth import require_roles
 from ....core.rate_limit import rate_limiter
 from ....repositories.base import TradeLogRepository
@@ -87,34 +86,22 @@ async def get_attribution(
     end_date: str | None = None,
     _: dict = Depends(require_roles("admin", "trader")),
     __: None = Depends(analytics_limiter),
-    trade_repo: TradeLogRepository = Depends(get_trade_log_repo),
+    svc: AnalyticsService = Depends(get_analytics_service),
 ):
     """Get P&L attribution report grouped by strategy and symbol."""
-    trades = await trade_repo.list_trades(limit=10_000)
-    engine = PerformanceAttributionEngine()
-    # Engine expects TradeRecord objects; list_trades returns dicts from mock.
-    # In production the adapter will convert; for now we pass whatever we have.
-    if trades:
-        engine.add_trades(trades)
-    report = engine.generate_report()
+    data = await svc.get_attribution()
     return AttributionResponse(
-        total_pnl=report.total_pnl,
-        total_trades=report.total_trades,
-        win_rate=report.overall_win_rate,
-        sharpe_ratio=report.overall_sharpe,
+        total_pnl=data.get("total_pnl", 0.0),
+        total_trades=data.get("total_trades", 0),
+        win_rate=data.get("win_rate", 0.0),
+        sharpe_ratio=data.get("sharpe_ratio", 0.0),
         by_strategy=[
-            StrategyAttribution(
-                strategy_id=s.dimension.removeprefix("strategy:"),
-                pnl=s.total_pnl, trade_count=s.trade_count, win_rate=s.win_rate,
-            )
-            for s in report.by_strategy
+            StrategyAttribution(**s)
+            for s in data.get("by_strategy", [])
         ],
         by_symbol=[
-            SymbolAttribution(
-                symbol=s.dimension.removeprefix("symbol:"),
-                pnl=s.total_pnl, trade_count=s.trade_count,
-            )
-            for s in report.by_symbol
+            SymbolAttribution(**s)
+            for s in data.get("by_symbol", [])
         ],
     )
 
