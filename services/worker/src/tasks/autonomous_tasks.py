@@ -351,19 +351,31 @@ def bulk_historical_download(
         log.info("Legacy broker download: days=%d, broker=%s", days, broker)
         return {"status": "pending", "days": days, "broker": broker}
 
-    # Compute date range
+    # Compute date range.
+    # IMPORTANT: Always use the earliest possible date as start_date.
+    # The gap-aware logic in _async_bulk_download skips symbols that
+    # already have data — so setting start_date=2016-01-01 is cheap
+    # (only downloads the gap between latest_date and today).
+    #
+    # DO NOT use a sliding window (end_date - years*365) — that would
+    # lose old data as years pass. Quant systems NEVER shrink their
+    # data range. More history = better ML, better regime detection.
     end_date = datetime.now(IST).date()
-    if years > 0:
-        start_date = end_date - timedelta(days=years * 365)
-    else:
-        start_date = end_date - timedelta(days=days)
 
-    # Clamp to Yahoo min backfill date
     from .historical_data import MIN_BACKFILL_DATES
 
     min_date = MIN_BACKFILL_DATES.get("yahoo", date(2016, 1, 1))
+
+    if years > 0:
+        computed_start = end_date - timedelta(days=years * 365)
+        # Use the EARLIER of computed start vs min backfill date
+        # This ensures we never lose old data as years pass
+        start_date = min(computed_start, min_date)
+    else:
+        start_date = end_date - timedelta(days=days)
+
+    # Always clamp to data source's earliest available date
     if start_date < min_date:
-        log.warning("Clamped start_date from %s to %s", start_date, min_date)
         start_date = min_date
 
     symbols = _load_nifty200_symbols()
