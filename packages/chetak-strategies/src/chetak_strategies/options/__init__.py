@@ -11,6 +11,7 @@ from abc import abstractmethod
 from typing import Any
 
 from chetak_models import NormalizedTick, OrderRequest, StrategyConfig
+
 from chetak_strategies.base import BaseStrategy, Signal
 
 

@@ -5,8 +5,8 @@ from __future__ import annotations
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-
 from chetak_config_common.clock import now_ms
+
 from src.models import NormalizedTick
 from src.processing.instrument_metadata_cache import InstrumentMetadata
 

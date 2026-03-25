@@ -42,7 +42,7 @@ def select_features_by_importance(
     abs_imp = [abs(v) for v in importances]
 
     # Select features above threshold
-    above = [(name, imp) for name, imp in zip(feature_names, abs_imp) if imp >= threshold]
+    above = [(name, imp) for name, imp in zip(feature_names, abs_imp, strict=False) if imp >= threshold]
 
     if len(above) >= min_features:
         # Preserve original order
@@ -51,7 +51,7 @@ def select_features_by_importance(
 
     # Not enough above threshold — take top min_features by importance
     ranked = sorted(
-        zip(feature_names, abs_imp), key=lambda x: x[1], reverse=True,
+        zip(feature_names, abs_imp, strict=False), key=lambda x: x[1], reverse=True,
     )
     top_set = {name for name, _ in ranked[:min_features]}
     return [n for n in feature_names if n in top_set]

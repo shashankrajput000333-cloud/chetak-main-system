@@ -32,9 +32,9 @@ from collections import deque
 from dataclasses import dataclass, field
 
 import numpy as np
+from chetak_models import NormalizedTick
 from numpy.lib.stride_tricks import sliding_window_view
 
-from chetak_models import NormalizedTick
 from chetak_strategies.indicators.support_resistance import compute_support_resistance
 
 logger = logging.getLogger(__name__)

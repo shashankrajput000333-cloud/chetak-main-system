@@ -85,7 +85,7 @@ async def _collect_and_score() -> dict[str, Any]:
 
     # Aggregate per symbol
     symbol_scores: dict[str, list[dict[str, Any]]] = {}
-    for article, score_val in zip(articles, numeric_scores):
+    for article, score_val in zip(articles, numeric_scores, strict=False):
         for sym in article.get("symbols", []):
             if sym not in symbol_scores:
                 symbol_scores[sym] = []

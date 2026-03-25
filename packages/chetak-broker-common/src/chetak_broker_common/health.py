@@ -4,8 +4,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from chetak_broker_common.enums import ConnectionState
 from chetak_config_common.clock import now_ms
+
+from chetak_broker_common.enums import ConnectionState
 
 
 @dataclass(slots=True)

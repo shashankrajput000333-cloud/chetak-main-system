@@ -25,9 +25,8 @@ import pickle
 import time
 
 import numpy as np
-from redis.asyncio import Redis
-
 from chetak_infra_common import RedisManager
+from redis.asyncio import Redis
 
 from ..metrics import ML_INFERENCE_LATENCY, ML_INFERENCES, ML_MODEL_LOADED
 from .accuracy_tracker import AccuracyTracker

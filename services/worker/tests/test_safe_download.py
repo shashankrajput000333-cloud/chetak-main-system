@@ -6,11 +6,6 @@ for the 10-year × 202 symbol download with integrity checks.
 from __future__ import annotations
 
 import hashlib
-import math
-from datetime import date, datetime
-from unittest.mock import MagicMock, patch
-
-import pytest
 
 # ---------------------------------------------------------------------------
 # yahoo_fetcher tests

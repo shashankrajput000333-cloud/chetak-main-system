@@ -10,7 +10,6 @@ from __future__ import annotations
 import logging
 
 import asyncpg
-
 from chetak_infra_common import KafkaProducerManager, RedisManager
 
 from ..celery_app import app

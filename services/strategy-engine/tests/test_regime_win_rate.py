@@ -2,8 +2,8 @@
 from __future__ import annotations
 
 import pytest
-
 from chetak_strategies.regime import MarketRegime
+
 from src.analytics.performance_tracker import PerformanceTracker
 
 

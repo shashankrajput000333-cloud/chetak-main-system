@@ -144,7 +144,7 @@ def _allocate(
     capped = [min(a, max_alloc) for a in raw_allocs]
 
     type_totals: dict[str, float] = {}
-    for (s, _), alloc in zip(active, capped):
+    for (s, _), alloc in zip(active, capped, strict=False):
         type_totals[s.strategy_type] = type_totals.get(s.strategy_type, 0) + alloc
     type_cap = risk_budget * max_type_pct
     type_scale = {
@@ -153,7 +153,7 @@ def _allocate(
     }
 
     final = [
-        a * type_scale.get(s.strategy_type, 1.0) for (s, _), a in zip(active, capped)
+        a * type_scale.get(s.strategy_type, 1.0) for (s, _), a in zip(active, capped, strict=False)
     ]
     final_total = sum(final) or 1.0
     final = [a * risk_budget / final_total for a in final]
@@ -162,7 +162,7 @@ def _allocate(
         AllocationDecision(
             s.strategy_type, s.symbol, round(a, 2), round(b, 4), True, "promoted",
         )
-        for (s, b), a in zip(active, final)
+        for (s, b), a in zip(active, final, strict=False)
     ]
     results.extend(
         AllocationDecision(s.strategy_type, s.symbol, 0.0, round(b, 4), False, r)

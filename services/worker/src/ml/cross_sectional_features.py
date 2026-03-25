@@ -129,7 +129,7 @@ class CrossSectionalFeatureComputer:
             sector_returns[sector] = float(np.mean(ret_5d[indices]))
         sector_vals = list(sector_returns.values())
         sector_ranks = _percentile_rank(np.array(sector_vals))
-        sector_rank_map = dict(zip(sector_returns.keys(), sector_ranks))
+        sector_rank_map = dict(zip(sector_returns.keys(), sector_ranks, strict=False))
         for i, s in enumerate(symbols):
             sect = sectors.get(s, "Unknown")
             result[i, 5] = sector_rank_map.get(sect, 0.5)

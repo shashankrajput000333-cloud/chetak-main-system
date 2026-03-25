@@ -147,7 +147,7 @@ class ParamOptimizer:
         results: list[OptimizationResult] = []
 
         for combo in combos:
-            params = dict(zip(names, combo))
+            params = dict(zip(names, combo, strict=False))
             result = self._evaluate(params, ticks)
             results.append(result)
 

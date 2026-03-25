@@ -13,9 +13,8 @@ import asyncio
 import logging
 from typing import TYPE_CHECKING
 
-from fastapi import Query
-
 from chetak_config_common.health import create_health_router
+from fastapi import Query
 
 if TYPE_CHECKING:
     from .processing.processor import OptimizedFeedProcessor

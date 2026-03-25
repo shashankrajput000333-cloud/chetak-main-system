@@ -15,6 +15,7 @@ class TestSignalServiceWiring:
         from decimal import Decimal
 
         from chetak_models.enums import OrderSide
+
         from src.models import OrderRequest, StrategyConfig
         from src.services.signal_service import SignalService
 
@@ -128,6 +129,7 @@ class TestDecisionContextMetadata:
         from decimal import Decimal
 
         from chetak_models.enums import OrderSide
+
         from src.models import OrderRequest, StrategyConfig
         from src.services.signal_service import SignalService
 

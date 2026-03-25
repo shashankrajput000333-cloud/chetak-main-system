@@ -15,7 +15,6 @@ import logging
 from datetime import UTC, datetime
 
 import numpy as np
-
 from chetak_config_common.clock import IST
 
 from ..celery_app import app

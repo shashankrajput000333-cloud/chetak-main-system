@@ -15,10 +15,9 @@ import time
 from typing import TYPE_CHECKING
 
 import orjson
-from redis.asyncio import Redis
-
 from chetak_config_common.clock import now_ms
 from chetak_infra_common import RedisManager
+from redis.asyncio import Redis
 
 if TYPE_CHECKING:
     from ..ml.drift_monitor import DriftMonitor

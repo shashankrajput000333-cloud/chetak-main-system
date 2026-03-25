@@ -11,9 +11,8 @@ import asyncio
 import logging
 
 import orjson
-from redis.asyncio import Redis
-
 from chetak_infra_common import RedisManager
+from redis.asyncio import Redis
 
 from ..positions.portfolio_state import PortfolioState
 

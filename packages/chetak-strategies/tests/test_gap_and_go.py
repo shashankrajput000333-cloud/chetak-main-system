@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from chetak_models import NormalizedTick, StrategyConfig
 from chetak_models.enums import SignalType
+
 from chetak_strategies.builtin.gap_and_go import GapAndGoStrategy
 
 # Timestamps: 09:15 IST on 2025-03-06 in epoch ms

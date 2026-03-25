@@ -26,7 +26,6 @@ from __future__ import annotations
 import logging
 
 import numpy as np
-
 from chetak_features.drift import PSI_WARNING, classify_psi, compute_psi
 from chetak_features.registry import CORE_FEATURES
 

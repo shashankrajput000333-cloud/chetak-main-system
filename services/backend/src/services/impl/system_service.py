@@ -5,7 +5,6 @@ import logging
 from typing import Any
 
 import orjson
-
 from chetak_config_common.clock import now_ms
 
 from ...core.redis_keys import RedisKeys as K

@@ -4,8 +4,8 @@ from __future__ import annotations
 import time
 
 import pytest
-
 from chetak_config_common.clock import now_ms
+
 from src.models import NormalizedTick, SignalType
 from src.risk.stop_manager import StopManager, StopOrder, StopType
 

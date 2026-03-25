@@ -9,7 +9,6 @@ from decimal import Decimal
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-
 from chetak_models.enums import OrderSide, OrderType, SignalType
 from chetak_models.order import OrderRequest
 from chetak_strategies.base import Signal
@@ -57,6 +56,7 @@ def _make_signal_service():
       correlation_monitor, trade_journal, indicator_cache
     """
     from chetak_strategies.regime import MarketRegime
+
     from src.services.signal_service import SignalService
 
     # Mock strategy that returns an order on_signal

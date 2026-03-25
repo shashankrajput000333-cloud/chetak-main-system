@@ -11,7 +11,6 @@ import asyncio
 import logging
 
 import orjson
-
 from chetak_config_common.clock import now_ms
 from chetak_infra_common import RedisManager
 from chetak_models.kill_switch import KillSwitchSource, KillSwitchSyncMessage

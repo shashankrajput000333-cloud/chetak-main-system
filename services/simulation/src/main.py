@@ -10,7 +10,6 @@ import logging
 from contextlib import asynccontextmanager
 
 import uvicorn
-
 from chetak_config_common.tracing import configure_tracing, instrument_fastapi, instrument_redis
 
 from . import metrics as _metrics  # noqa: F401 - register Prometheus collectors

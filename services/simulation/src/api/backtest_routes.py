@@ -11,12 +11,11 @@ import uuid
 from typing import Any
 
 import orjson
+from chetak_infra_common import RedisManager
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 from redis.asyncio import Redis
-
-from chetak_infra_common import RedisManager
 
 from ..backtesting.engine import BacktestConfig, BacktestEngine, BacktestResult, Trade
 from ..backtesting.portfolio_engine import (

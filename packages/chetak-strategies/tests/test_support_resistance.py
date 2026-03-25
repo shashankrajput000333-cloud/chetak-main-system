@@ -353,6 +353,7 @@ class TestEngineIntegration:
         """Feed 55 ticks through IndicatorEngine; S/R keys should appear."""
         from chetak_config_common.clock import now_ms
         from chetak_models.tick import NormalizedTick
+
         from chetak_strategies.indicators.engine import IndicatorEngine
 
         engine = IndicatorEngine()
@@ -382,6 +383,7 @@ class TestEngineIntegration:
         """For the default 1m timeframe, S/R keys must NOT have a _1m suffix."""
         from chetak_config_common.clock import now_ms
         from chetak_models.tick import NormalizedTick
+
         from chetak_strategies.indicators.engine import IndicatorEngine
 
         engine = IndicatorEngine()

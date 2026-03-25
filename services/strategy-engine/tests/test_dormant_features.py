@@ -62,6 +62,7 @@ class TestSignalAggregatorInHandleSignal:
     def _build_service(*, aggregator=None):
         """Build a minimal SignalService with mocked deps."""
         from chetak_models.enums import OrderSide
+
         from src.models import OrderRequest, StrategyConfig
         from src.services.signal_service import SignalService
 

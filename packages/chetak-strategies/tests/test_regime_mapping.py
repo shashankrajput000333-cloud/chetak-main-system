@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from chetak_models import NormalizedTick, StrategyConfig
+
 from chetak_strategies.base import BaseStrategy, Signal
 from chetak_strategies.builtin.ema_crossover import EMACrossoverStrategy
 from chetak_strategies.builtin.mean_reversion import MeanReversionStrategy

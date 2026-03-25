@@ -134,7 +134,7 @@ class StrategyAllocator:
         final_allocs = allocs
 
         results: list[AllocationDecision] = []
-        for (s, b), alloc in zip(active, final_allocs):
+        for (s, b), alloc in zip(active, final_allocs, strict=False):
             results.append(
                 AllocationDecision(
                     strategy_type=s.strategy_type,

@@ -25,9 +25,8 @@ import time
 from enum import Enum
 
 import orjson
-from redis.asyncio import Redis
-
 from chetak_infra_common import KafkaProducerManager, RedisManager
+from redis.asyncio import Redis
 
 from ..config import FeedConfig
 from ..grpc.grpc_service import TickServicer

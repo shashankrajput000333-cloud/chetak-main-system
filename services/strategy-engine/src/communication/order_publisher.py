@@ -15,10 +15,9 @@ import logging
 import time
 
 import orjson
-from redis.asyncio import Redis
-
 from chetak_config_common.clock import now_ms
 from chetak_infra_common import RedisManager
+from redis.asyncio import Redis
 
 from ..metrics import (
     ACKS_DROPPED,

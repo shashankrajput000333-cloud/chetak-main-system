@@ -39,7 +39,7 @@ def _make_price_data(
             "avg_daily_value": dv,
             "close_20d_ago": c20,
         }
-        for s, p, dv, c20 in zip(symbols, prices, daily_values, close_20d)
+        for s, p, dv, c20 in zip(symbols, prices, daily_values, close_20d, strict=False)
     }
 
 

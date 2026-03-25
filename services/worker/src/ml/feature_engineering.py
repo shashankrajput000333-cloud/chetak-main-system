@@ -17,7 +17,6 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
-
 from chetak_features.compute import FeatureComputer
 from chetak_features.registry import CORE_FEATURES
 
@@ -336,7 +335,7 @@ class OfflineFeatureEngineer:
         features: list[np.ndarray] = []
         valid_indices: list[int] = []
         for idx, (indicators, candle) in enumerate(
-            zip(indicator_rows, candles)
+            zip(indicator_rows, candles, strict=False)
         ):
             vec = self._computer.compute(
                 indicators=indicators,

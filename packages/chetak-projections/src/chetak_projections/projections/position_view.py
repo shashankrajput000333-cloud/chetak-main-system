@@ -7,7 +7,6 @@ from decimal import Decimal
 from typing import Any
 
 import redis.asyncio as redis
-
 from chetak_events import (
     BaseEvent,
     OrderFilledEvent,

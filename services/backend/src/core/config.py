@@ -5,9 +5,8 @@ Extends ChetakBaseSettings for shared Redis/Kafka/Postgres config.
 """
 from __future__ import annotations
 
-from pydantic import AliasChoices, Field, model_validator
-
 from chetak_config_common.base import ChetakBaseSettings
+from pydantic import AliasChoices, Field, model_validator
 
 
 class BackendConfig(ChetakBaseSettings):

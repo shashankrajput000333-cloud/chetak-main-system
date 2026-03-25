@@ -131,7 +131,7 @@ async def _async_bulk_download_interval(
     """
     import time as _time
 
-    from ..data.yahoo_fetcher import canonical_to_yahoo, yahoo_to_canonical
+    from ..data.yahoo_fetcher import canonical_to_yahoo
 
     result = {"status": "completed", "downloaded": 0, "failed": 0, "interval": interval}
 
@@ -174,9 +174,9 @@ async def _async_bulk_download_interval(
 
     # Update data_sync_metadata for this interval
     try:
+
         from ..config import WorkerConfig
         from ..db import get_shared_pool
-        import hashlib
 
         config = WorkerConfig()
         pool = await get_shared_pool(config)
@@ -488,8 +488,6 @@ def bulk_historical_download(
         hourly_start = max(end_date - timedelta(days=730), start_date)
         log.info("Phase 2/3: Hourly OHLCV (730 days from %s)...", hourly_start)
         try:
-            from ..data.yahoo_fetcher import fetch_daily_ohlcv as _fetch
-            from .historical_data import _store_daily_candles
 
             hourly_result = asyncio.run(
                 _async_bulk_download_interval(

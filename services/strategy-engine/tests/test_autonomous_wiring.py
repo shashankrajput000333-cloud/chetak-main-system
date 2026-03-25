@@ -92,6 +92,7 @@ class TestCrossManagerEvents:
     def test_kill_switch_event_tightens_risk(self) -> None:
         """Kill switch event should trigger DEFENSIVE on risk manager."""
         from chetak_config_common.autonomous import LifecycleEvent, LifecycleEventBus
+
         from src.autonomous.adaptive_risk_manager import AdaptiveRiskManager, RiskRegime
 
         bus = LifecycleEventBus()

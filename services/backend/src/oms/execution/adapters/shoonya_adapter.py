@@ -9,7 +9,6 @@ import asyncio
 import logging
 
 import httpx
-
 from chetak_config_common.clock import now_ms
 
 from ...models import FillRecord, ManagedOrder

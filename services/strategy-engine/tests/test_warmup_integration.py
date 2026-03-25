@@ -8,7 +8,6 @@ These tests verify that:
 from __future__ import annotations
 
 import pytest
-
 from chetak_config_common.clock import now_ms
 from chetak_models.tick import NormalizedTick
 from chetak_strategies.indicators.engine import IndicatorEngine

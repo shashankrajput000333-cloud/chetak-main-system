@@ -9,6 +9,7 @@ from collections import deque
 
 from chetak_models import NormalizedTick, StrategyConfig
 from chetak_models.enums import SignalType
+
 from chetak_strategies.builtin.obv_divergence import OBVDivergenceStrategy
 
 

@@ -12,7 +12,6 @@ from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 
 import httpx
-
 from chetak_config_common.clock import IST
 
 if TYPE_CHECKING:

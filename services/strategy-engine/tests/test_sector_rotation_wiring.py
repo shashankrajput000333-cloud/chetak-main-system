@@ -130,6 +130,7 @@ class TestSectorPhaseInjectedIntoStrategy:
     @pytest.mark.asyncio
     async def test_strategy_gets_sector_phase(self) -> None:
         from chetak_strategies.regime.sector_rotation import SectorPhase
+
         from src.models import StrategyState
 
         sector_rotation = MagicMock()

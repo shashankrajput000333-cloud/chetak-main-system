@@ -8,6 +8,7 @@ class TestCrossManagerKillSwitch:
     def test_kill_switch_trigger_tightens_risk(self) -> None:
         """KillSwitchRecovery trigger -> AdaptiveRisk goes DEFENSIVE."""
         from chetak_config_common.autonomous import LifecycleEventBus
+
         from src.autonomous.adaptive_risk_manager import AdaptiveRiskManager, RiskRegime
         from src.autonomous.kill_switch_recovery_manager import KillSwitchRecoveryManager
 
@@ -28,6 +29,7 @@ class TestCrossManagerKillSwitch:
     def test_kill_switch_trigger_emits_event(self) -> None:
         """KillSwitchRecovery should emit event on trigger."""
         from chetak_config_common.autonomous import LifecycleEvent, LifecycleEventBus
+
         from src.autonomous.kill_switch_recovery_manager import KillSwitchRecoveryManager
 
         bus = LifecycleEventBus()
@@ -52,6 +54,7 @@ class TestCrossManagerModelDemotion:
 
     def test_model_demotion_emits_event(self) -> None:
         from chetak_config_common.autonomous import LifecycleEvent, LifecycleEventBus
+
         from src.autonomous.model_lifecycle_manager import ModelLifecycleManager
 
         bus = LifecycleEventBus()

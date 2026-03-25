@@ -17,7 +17,6 @@ import time
 from datetime import datetime
 
 import grpc
-
 from chetak_config_common.clock import now_ms
 
 from ..metrics import TICKS_DROPPED, TICKS_RECEIVED

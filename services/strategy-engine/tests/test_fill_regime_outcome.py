@@ -56,6 +56,7 @@ class TestRegimeOutcomeRecording:
     async def test_regime_outcome_recorded_on_position_close(self) -> None:
         """When a position closes with PnL > 0, record win."""
         from chetak_strategies.regime import MarketRegime
+
         from src.models import OrderSide
 
         regime_detector = MagicMock()

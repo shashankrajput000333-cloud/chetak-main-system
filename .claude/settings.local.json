@@ -181,7 +181,16 @@
       "Bash(wmic process:*)",
       "Bash(grep -E \"\\\\.\\(py\\)$\")",
       "Bash(TOKEN=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJhZG1pbiIsInJvbGUiOiJhZG1pbiIsImV4cCI6MTc3NDMzMjkyNH0.5kvJDpS6OXshbh7xHYYDVKK-SiP8tEIPrXbkRVqGu20)",
-      "Bash(node -e \":*)"
+      "Bash(node -e \":*)",
+      "Bash(MSYS_NO_PATHCONV=1 tasklist //FI \"PID eq 31200\" 2>&1)",
+      "Bash(MSYS_NO_PATHCONV=1 docker exec chetak-forge cat /app/src/services/impl/analytics_service.py)",
+      "Bash(MSYS_NO_PATHCONV=1 docker exec chetak-forge grep -n \"attribution\" /app/src/api/v1/endpoints/analytics.py 2>&1)",
+      "Bash(MSYS_NO_PATHCONV=1 docker exec chetak-forge sed -n '84,100p' /app/src/api/v1/endpoints/analytics.py 2>&1)",
+      "Bash(TOKEN=\"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJhZG1pbiIsInJvbGUiOiJhZG1pbiIsImV4cCI6MTc3NDQ0NTYxNn0.__y5KYdMuxAIK9OMrEKJsfHVEeXeqaIJJE7S2k0A320\")",
+      "Bash(TOKEN=\"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJhZG1pbiIsInJvbGUiOiJhZG1pbiIsImV4cCI6MTc3NDQ0NzA2MH0.MwBcfupmbAewoN1qvL6iYCxx0mnkXn0bsHA5adelGHc\")",
+      "Bash(find /c/Users/shash/Documents/Algo/shashank-active-algo-24feb/shashank-algo-3-cursor/chetak-main-system/services/backend -type f \\\\\\(-name alembic.ini -o -path */alembic/* \\\\\\))",
+      "Bash(find /c/Users/shash/Documents/Algo/shashank-active-algo-24feb/shashank-algo-3-cursor/chetak-main-system -type f \\\\\\(-name *restore* -o -name *import* -o -name *seed* \\\\\\))",
+      "Bash(C:/Python312/python.exe -c \":*)"
     ]
   },
   "enableAllProjectMcpServers": true,

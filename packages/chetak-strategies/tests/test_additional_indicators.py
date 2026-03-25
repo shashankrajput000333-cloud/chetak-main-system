@@ -6,9 +6,9 @@ correct values with known inputs and respect minimum-bar guards.
 from __future__ import annotations
 
 import pytest
-
 from chetak_config_common.clock import now_ms
 from chetak_models.tick import NormalizedTick
+
 from chetak_strategies.indicators.engine import IndicatorEngine
 
 # ---------------------------------------------------------------------------
@@ -56,7 +56,7 @@ def _feed_engine_candles(
 
     if highs is not None and lows is not None:
         # Two ticks per candle: first sets high, second sets low and close
-        for i, (p, h, lo) in enumerate(zip(prices, highs, lows)):
+        for i, (p, h, lo) in enumerate(zip(prices, highs, lows, strict=False)):
             candle_ts = ts + i * interval_ms
             # Tick at high
             tick_h = NormalizedTick(

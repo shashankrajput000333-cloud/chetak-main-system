@@ -132,7 +132,7 @@ class UniverseModelTrainer:
         List of (symbol, alpha_score) sorted descending by score.
         """
         scores = self.predict(model, X)
-        paired = list(zip(symbols, scores.tolist()))
+        paired = list(zip(symbols, scores.tolist(), strict=False))
         paired.sort(key=lambda x: x[1], reverse=True)
         return paired
 

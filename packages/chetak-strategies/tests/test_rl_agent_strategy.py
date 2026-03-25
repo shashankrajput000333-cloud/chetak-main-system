@@ -9,9 +9,9 @@ from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
-
 from chetak_models import NormalizedTick, StrategyConfig
 from chetak_models.enums import SignalType
+
 from chetak_strategies.builtin.rl_agent import RLAgentStrategy
 from chetak_strategies.regime import MarketRegime
 

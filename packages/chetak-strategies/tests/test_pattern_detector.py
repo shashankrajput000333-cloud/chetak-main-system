@@ -145,7 +145,7 @@ class TestAscendingTriangleDetection:
             min_resistance_touches=3,
             min_support_points=2,
         )
-        for h, l, c in zip(highs, lows, closes):
+        for h, l, c in zip(highs, lows, closes, strict=False):
             pd.update("NSE:TEST", h, l, c)
 
         pattern = pd.detect_ascending_triangle("NSE:TEST")
@@ -242,7 +242,7 @@ class TestAscendingTriangleDetection:
             min_resistance_touches=3,
             min_support_points=2,
         )
-        for h, l, c in zip(highs, lows, closes):
+        for h, l, c in zip(highs, lows, closes, strict=False):
             pd.update("NSE:SLOPE", h, l, c)
 
         pattern = pd.detect_ascending_triangle("NSE:SLOPE")
@@ -260,7 +260,7 @@ class TestAscendingTriangleDetection:
             min_resistance_touches=3,
             min_support_points=2,
         )
-        for h, l, c in zip(highs, lows, closes):
+        for h, l, c in zip(highs, lows, closes, strict=False):
             pd.update("NSE:TARGET", h, l, c)
 
         pattern = pd.detect_ascending_triangle("NSE:TARGET")
@@ -276,7 +276,7 @@ class TestAscendingTriangleDetection:
             min_resistance_touches=3,
             min_support_points=2,
         )
-        for h, l, c in zip(highs, lows, closes):
+        for h, l, c in zip(highs, lows, closes, strict=False):
             pd.update("NSE:CONF", h, l, c)
 
         pattern = pd.detect_ascending_triangle("NSE:CONF")

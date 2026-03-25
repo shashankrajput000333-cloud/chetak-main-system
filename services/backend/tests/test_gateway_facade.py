@@ -10,9 +10,9 @@ from decimal import Decimal
 from unittest.mock import MagicMock
 
 import pytest
-
 from chetak_models.enums import OrderSide, OrderType
 from chetak_models.order import OrderRequest
+
 from src.oms.gateway import LocalOMSGateway
 from src.oms.services import (
     OrderFillService,

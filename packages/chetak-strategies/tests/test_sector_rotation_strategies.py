@@ -8,6 +8,7 @@ from __future__ import annotations
 from unittest.mock import MagicMock
 
 from chetak_models.tick import NormalizedTick
+
 from chetak_strategies.base import Signal
 from chetak_strategies.builtin.momentum_intraday import MomentumIntradayStrategy
 from chetak_strategies.builtin.mtf_confluence import MTFConfluenceStrategy

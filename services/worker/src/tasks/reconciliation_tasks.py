@@ -14,9 +14,8 @@ from datetime import datetime
 from typing import TYPE_CHECKING
 
 import orjson
-from prometheus_client import Counter
-
 from chetak_config_common.clock import IST
+from prometheus_client import Counter
 
 from ..celery_app import app
 from ..db import get_shared_pool

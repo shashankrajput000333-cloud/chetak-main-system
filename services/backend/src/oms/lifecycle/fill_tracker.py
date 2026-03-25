@@ -12,7 +12,6 @@ from decimal import Decimal
 from typing import Any
 
 import orjson
-
 from chetak_analytics_common.fill_math import slippage_bps, weighted_avg_price
 from chetak_config_common.clock import now_ms
 from chetak_events import EventPublisher, OrderFilledEvent

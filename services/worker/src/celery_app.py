@@ -16,7 +16,6 @@ import tempfile
 from celery import Celery, Task
 from celery.schedules import crontab
 from celery.signals import worker_process_shutdown, worker_ready, worker_shutdown
-
 from chetak_config_common.tracing import configure_tracing, instrument_redis, shutdown_tracing
 
 # Prometheus multiprocess mode: each Celery prefork worker writes metrics to

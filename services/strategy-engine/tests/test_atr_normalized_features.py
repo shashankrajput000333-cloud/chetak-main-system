@@ -10,9 +10,9 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-
 from chetak_config_common.clock import now_ms
 from chetak_models.tick import NormalizedTick
+
 from src.risk.anomaly_detector import _CHI2_P99_SQRT, AnomalyDetector, _auto_threshold
 from src.services.tick_evaluation import TickEvaluationService
 

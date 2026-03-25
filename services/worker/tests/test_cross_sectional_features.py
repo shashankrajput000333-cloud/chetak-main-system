@@ -27,7 +27,7 @@ def _make_mock_universe(n_symbols: int = 200, n_days: int = 60) -> dict:
 
     return {
         "symbols": symbols,
-        "sectors": dict(zip(symbols, sectors)),
+        "sectors": dict(zip(symbols, sectors, strict=False)),
         "daily_returns": daily_returns,
         "daily_volume": daily_volume,
         "market_caps": market_caps,

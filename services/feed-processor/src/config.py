@@ -7,10 +7,9 @@ Broker-specific credentials use the broker name as prefix
 
 from __future__ import annotations
 
+from chetak_config_common import ChetakBaseSettings
 from pydantic import Field
 from pydantic_settings import BaseSettings
-
-from chetak_config_common import ChetakBaseSettings
 
 
 class FeedConfig(ChetakBaseSettings):

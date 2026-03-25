@@ -93,7 +93,7 @@ class TimeOfDayResponse(BaseModel):
 def to_drawdown_response(result: DrawdownResult) -> DrawdownResponse:
     points = [
         DrawdownPoint(date=d, drawdown_pct=dd)
-        for d, dd in zip(result.dates, result.underwater_curve)
+        for d, dd in zip(result.dates, result.underwater_curve, strict=False)
     ]
     return DrawdownResponse(
         max_drawdown_pct=result.max_drawdown_pct,

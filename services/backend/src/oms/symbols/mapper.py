@@ -53,7 +53,7 @@ class CanonicalSymbolMapper:
 
         results = await pipe.execute()
 
-        for k, tokens_json in zip(keys, results):
+        for k, tokens_json in zip(keys, results, strict=False):
             # Key format: instruments:EXCHANGE:SYMBOL -> "NSE:NIFTY50"
             # RedisManager.get() returns decoded strings by default (decode_responses=True)
             key_str = k if isinstance(k, str) else k.decode("utf-8")

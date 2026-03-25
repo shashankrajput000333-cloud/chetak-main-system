@@ -113,7 +113,7 @@ class WalkForwardOptimizer:
         values = list(self._param_grid.values())
         combos = []
         for combo in itertools.product(*values):
-            combos.append(dict(zip(keys, combo)))
+            combos.append(dict(zip(keys, combo, strict=False)))
         return combos
 
     async def run(self, start_date: str, end_date: str) -> WalkForwardResult:

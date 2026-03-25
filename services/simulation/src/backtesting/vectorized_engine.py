@@ -22,7 +22,6 @@ import time
 from typing import Any
 
 import numpy as np
-
 from chetak_config_common.clock import iso_to_epoch_ms, now_ms
 
 from .data_loader import DataLoader, HistoricalCandle
