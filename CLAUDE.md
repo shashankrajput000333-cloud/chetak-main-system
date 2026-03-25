@@ -219,6 +219,23 @@ At the start of ANY implementation task: read `CLAUDE.md`, read relevant service
 ### Rule 8: Verify Before You Call — No API Guessing
 When using ANY library API not verified in this session: check `node_modules/<pkg>/dist/*.d.ts`, or use Context7 MCP, or use Perplexity, or read source. NEVER assume API from memory. High-risk: react-grid-layout v1→v2, recharts v2→v3, lightweight-charts v4→v5, motion vs framer-motion, Tailwind v3→v4.
 
+### Rule 9: Integration Gate — No Isolated Features (BLOCKING)
+**Before committing ANY new feature** (task, endpoint, table, pipeline stage, subsystem), run the 12-point integration checklist from `.claude/agents/integration-gate.md`. Every new feature MUST be verified against:
+1. **Monitoring** — production-lifecycle-monitor knows about it
+2. **Health check** — health_check task verifies it
+3. **Dashboard** — UI can display its status
+4. **API** — REST endpoint to query its state
+5. **Daily report** — included in narrative
+6. **Docker** — volumes/mounts for persistence
+7. **Lifecycle** — fits IST timeline, correct ordering
+8. **Cold start** — bootstrap handles it
+9. **Disaster recovery** — survives crashes, has retry
+10. **Alerting** — Grafana/notification on failure
+11. **Documentation** — in CLAUDE.md + relevant docs
+12. **Backup** — data is backed up or documented as ephemeral
+
+**If ANY point is "no", fix it in the SAME commit.** Never commit isolated features with "TODO: wire later". This rule exists because the "built but not wired" pattern occurred 17+ times in this codebase despite 8 other rules trying to prevent it.
+
 ## Shared Infrastructure Patterns
 
 - **`chetak_clock`** (`chetak-config-common/clock.py`): `now_ms()`, `IST`, `parse_iso_utc()`, `iso_to_epoch_ms()`, `epoch_ms_to_utc()`, `floor_to_interval()`, `trading_day_start_ms()`. Never hand-roll epoch-ms or IST definitions.
