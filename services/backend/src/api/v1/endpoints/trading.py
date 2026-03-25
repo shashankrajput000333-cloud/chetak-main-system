@@ -14,7 +14,7 @@ from ....core.rate_limit import rate_limiter
 from ....notifications.in_app_notifier import in_app_notifier
 from ....repositories.base import OrderRepository
 from ....services.base import TradingService
-from ...deps import get_order_repo, get_redis_writer, get_trading_service
+from ...deps import get_order_repo, get_redis_reader, get_redis_writer, get_trading_service
 from ..schemas.trading import WebhookAckResponse
 
 logger = logging.getLogger(__name__)
@@ -204,30 +204,29 @@ class LivePnLResponse(BaseModel):
 
 @router.get("/positions", response_model=list[PositionItem])
 async def list_positions(
-    request: Request,
     _: dict = Depends(require_roles("admin", "trader", "viewer")),
     svc: TradingService = Depends(get_trading_service),
+    redis_reader=Depends(get_redis_reader),
 ):
     """List current positions enriched with last traded price from Redis.
 
-    LTP sourced from Redis DB 1 (tick relay). Falls back to None if
-    no recent tick available. P&L computed from LTP when available.
+    LTP sourced from Redis DB 1 (tick relay) via DI-injected RedisReader.
+    Falls back to None if no recent tick available.
+    P&L computed from LTP when available.
     """
     summaries = await svc.list_positions()
 
     # Enrich with LTP from Redis ticks (Sprint 4)
     ltp_cache: dict[str, float | None] = {}
     try:
-        redis_mgr = getattr(request.app.state, "redis_manager", None)
-        if redis_mgr:
+        if redis_reader:
             import orjson
 
-            r = await redis_mgr.get(1)  # Redis DB 1 = ticks
             for p in summaries:
-                raw = await r.get(f"ticks:{p.symbol}")
+                raw = await redis_reader.get(1, f"ticks:{p.symbol}")
                 if raw:
                     try:
-                        tick = orjson.loads(raw)
+                        tick = orjson.loads(raw) if isinstance(raw, (str, bytes)) else raw
                         ltp_cache[p.symbol] = float(tick.get("price", tick.get("ltp", 0)))
                     except Exception:
                         pass
