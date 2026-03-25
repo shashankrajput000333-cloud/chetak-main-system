@@ -113,6 +113,57 @@ def realized_pnl(
     return (avg_entry_price - close_price) * qty_d - fees
 
 
+def estimate_transaction_cost(
+    price: Decimal,
+    qty: int,
+    side: str,
+    product_type: str = "MIS",
+) -> Decimal:
+    """Estimate Indian equity transaction costs for a single trade leg.
+
+    Simplified model matching IndianTransactionCostModel in simulation.
+    Used by paper fills to produce realistic P&L (not zero fees).
+
+    Components (NSE equity, 2025 SEBI schedule):
+    - Brokerage: min(0.03% turnover, Rs 20 flat)
+    - STT: 0.025% sell side (MIS), 0.1% both (CNC)
+    - Exchange: 0.00345% both sides
+    - GST: 18% on (brokerage + exchange)
+    - SEBI: 0.0001% (Rs 10/crore)
+    - Stamp: 0.003% buy only (MIS), 0.015% buy only (CNC)
+    """
+    d_qty = Decimal(qty)
+    turnover = price * d_qty
+    side_up = side.upper()
+
+    # Brokerage
+    pct_brokerage = turnover * Decimal("0.0003")
+    brokerage = min(pct_brokerage, Decimal("20"))
+
+    # STT
+    if product_type.upper() == "MIS":
+        stt = turnover * Decimal("0.00025") if side_up == "SELL" else _ZERO
+    else:
+        stt = turnover * Decimal("0.001")
+
+    # Exchange charges
+    exchange = turnover * Decimal("0.0000345")
+
+    # GST
+    gst = (brokerage + exchange) * Decimal("0.18")
+
+    # SEBI fee
+    sebi = turnover * Decimal("0.000001")
+
+    # Stamp duty (buy only)
+    if side_up == "BUY":
+        stamp = turnover * (Decimal("0.00003") if product_type.upper() == "MIS" else Decimal("0.00015"))
+    else:
+        stamp = _ZERO
+
+    return brokerage + stt + exchange + gst + sebi + stamp
+
+
 def unrealized_pnl(
     avg_entry_price: Decimal,
     current_price: Decimal,

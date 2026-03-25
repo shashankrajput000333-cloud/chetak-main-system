@@ -363,7 +363,7 @@ class BacktestEngine:
 # Helper metric functions
 # ---------------------------------------------------------------------------
 
-def _compute_sortino(equity_curve: list[float], risk_free_rate: float = 0.06) -> float:
+def _compute_sortino(equity_curve: list[float], risk_free_rate: float = 0.07) -> float:
     if len(equity_curve) < 2:
         return 0.0
     returns = [(equity_curve[i] - equity_curve[i - 1]) / equity_curve[i - 1]

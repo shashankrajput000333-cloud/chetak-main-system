@@ -239,7 +239,7 @@ def _aggregate_equity_curves(
 
 
 def _compute_sharpe_from_equity(
-    equity: list[float], risk_free_rate: float = 0.06,
+    equity: list[float], risk_free_rate: float = 0.07,
 ) -> float:
     """Compute annualized Sharpe ratio from equity curve."""
     returns = _equity_returns(equity)

@@ -352,6 +352,19 @@ class OrderPublisher:
             # Sell releases margin
             self._paper_used_margin = max(0.0, self._paper_used_margin - notional)
 
+        # Sprint 6: Estimate realistic transaction costs for paper fills
+        # (was Decimal("0") — made paper P&L unrealistically high)
+        try:
+            from chetak_analytics_common.fill_math import estimate_transaction_cost
+
+            estimated_fees = estimate_transaction_cost(
+                fill_price, order.quantity, order.side.value,
+                product_type=getattr(order, "product_type", None)
+                and order.product_type.value or "MIS",
+            )
+        except Exception:
+            estimated_fees = Decimal("0")
+
         fill = OrderFill(
             order_id=f"paper-{self._paper_order_counter}",
             strategy_id=order.strategy_id,
@@ -360,7 +373,7 @@ class OrderPublisher:
             quantity=order.quantity,
             fill_price=fill_price,
             timestamp=now_ms(),
-            fees=Decimal("0"),
+            fees=estimated_fees,
         )
 
         try:

@@ -32,7 +32,7 @@ class PerformanceCalculator:
     """Calculate backtest performance metrics from trade history."""
 
     @staticmethod
-    def calculate(trades: list[dict], equity_curve: list[float], risk_free_rate: float = 0.06) -> PerformanceMetrics:
+    def calculate(trades: list[dict], equity_curve: list[float], risk_free_rate: float = 0.07) -> PerformanceMetrics:
         """Calculate all performance metrics.
         
         Args:

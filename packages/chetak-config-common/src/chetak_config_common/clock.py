@@ -36,6 +36,14 @@ MARKET_OPEN_IST: Final[time] = time(9, 15)
 MARKET_CLOSE_IST: Final[time] = time(15, 30)
 """NSE market close: 15:30 IST."""
 
+RISK_FREE_RATE: Final[float] = 0.07
+"""India 10-year G-Sec yield ~7%. Used for Sharpe ratio, Black-Scholes, DCF.
+Centralized here to prevent the 0.06 vs 0.07 inconsistency found in 2026-03-25 audit.
+Import: ``from chetak_config_common.clock import RISK_FREE_RATE``."""
+
+TRADING_DAYS_PER_YEAR: Final[int] = 252
+"""NSE trading days per year. For annualized metrics (Sharpe, return)."""
+
 _IST_OFFSET_S: Final[int] = 5 * 3600 + 30 * 60  # 19800 seconds
 _IST_OFFSET_MS: Final[int] = _IST_OFFSET_S * 1000  # 19800000 ms
 
