@@ -1146,6 +1146,38 @@ CREATE TABLE IF NOT EXISTS ml_features.learning_log (
     created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
+-- ML prediction audit: persistent record of every prediction vs actual outcome.
+-- Enables: accuracy tracking, model drift analysis, regime-specific evaluation,
+-- and correct champion/challenger promotion (replaces in-memory AccuracyTracker).
+CREATE TABLE IF NOT EXISTS ml_features.prediction_audit (
+    ts TIMESTAMPTZ NOT NULL,
+    symbol VARCHAR(50) NOT NULL,
+    model_type VARCHAR(50) NOT NULL,
+    prediction FLOAT NOT NULL,          -- predicted score/direction
+    actual_direction FLOAT,             -- actual price move direction (+/-)
+    actual_pnl FLOAT,                   -- realized P&L (from fills, not heuristic)
+    confidence FLOAT,                   -- signal confidence at prediction time
+    regime VARCHAR(20),                 -- market regime at prediction time
+    strategy_id VARCHAR(100),
+    correct BOOLEAN,                    -- prediction sign matched actual direction
+    PRIMARY KEY (ts, symbol, model_type)
+);
+
+SELECT create_hypertable(
+    'ml_features.prediction_audit', 'ts',
+    chunk_time_interval => INTERVAL '7 days',
+    if_not_exists => TRUE
+);
+
+CREATE INDEX IF NOT EXISTS idx_prediction_audit_symbol
+    ON ml_features.prediction_audit (symbol, ts DESC);
+
+SELECT add_retention_policy(
+    'ml_features.prediction_audit',
+    INTERVAL '180 days',
+    if_not_exists => TRUE
+);
+
 -- Autonomous lifecycle management — immutable audit trail
 CREATE TABLE IF NOT EXISTS autonomous_transitions (
     id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,

@@ -516,38 +516,41 @@ async def _async_daily_learning() -> dict:
 
     conn = await asyncpg.connect(db_url)
     try:
+        # Read from trade_log which has actual realized P&L (net_value)
+        # computed by brain's fill_processing, NOT the old BUY=win heuristic.
         rows = await conn.fetch(
             """
-            SELECT symbol, side, status, fill_price, quantity,
-                   parameters
-            FROM orders
-            WHERE DATE(created_at AT TIME ZONE 'Asia/Kolkata') = $1
-              AND status IN ('FILLED', 'PARTIALLY_FILLED')
-            ORDER BY created_at ASC
+            SELECT tl.symbol, tl.side, tl.net_value,
+                   o.metadata
+            FROM trade_log tl
+            LEFT JOIN orders o ON o.order_id = tl.order_id
+            WHERE DATE(tl.created_at AT TIME ZONE 'Asia/Kolkata') = $1
+              AND tl.status = 'FILLED'
+            ORDER BY tl.created_at ASC
             """,
             today,
         )
     finally:
         await conn.close()
 
-    # Build TradeOutcome list from filled orders.
-    # Without live ML prediction tracking in DB, infer outcome:
-    #   actual = 1 (winning) if fill resulted in profit direction, else 0
-    #   predicted = 1 (always predicted win — conservative baseline)
+    # Build TradeOutcome list from trade_log with ACTUAL P&L.
+    # net_value > 0 = winning trade, net_value <= 0 = losing trade.
+    # This replaces the old broken heuristic (BUY=win, SELL=loss).
     outcomes: list[TradeOutcome] = []
     for row in rows:
-        params = {}
-        if row["parameters"]:
+        metadata = {}
+        if row["metadata"]:
             try:
-                params = orjson.loads(row["parameters"]) if isinstance(row["parameters"], (str, bytes)) else dict(row["parameters"])
+                metadata = orjson.loads(row["metadata"]) if isinstance(row["metadata"], (str, bytes)) else dict(row["metadata"])
             except Exception:
                 pass
-        regime = params.get("regime", "")
-        strategy = params.get("strategy_type", "")
+        decision_ctx = metadata.get("decision_context", {})
+        regime = decision_ctx.get("regime", "")
+        strategy = metadata.get("strategy_type", decision_ctx.get("strategy_type", ""))
 
-        # Determine actual outcome: BUY orders with positive fill = 1, else 0
-        # This is a simplified heuristic; real P&L tracking happens elsewhere
-        actual = 1 if row["side"] == "BUY" else 0
+        # Actual outcome from realized P&L (correct: works for both long and short)
+        net_value = float(row["net_value"]) if row["net_value"] is not None else 0.0
+        actual = 1 if net_value > 0 else 0
         predicted = 1  # baseline: model predicted all as winning
 
         outcomes.append(TradeOutcome(
