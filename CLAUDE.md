@@ -229,6 +229,30 @@ When using ANY library API not verified in this session: check `node_modules/<pk
 - **`fill_math`** (`chetak-analytics-common`): `realized_pnl()`, `unrealized_pnl()`, `update_avg_price()`, `slippage_bps()`, `weighted_avg_price()`. Never hand-roll PnL/avg price math.
 - **`DuplicateOrderCheck`** (`chetak-risk-common`): Configurable key composition. Used by PreTradeValidator (engine) and RiskLayer3 (OMS). **`LotSizeCheck`**, **`CircuitLimitCheck`** also in shared package.
 
+## Wiring Definition (Mandatory for ALL New Code)
+
+Code is **WIRED** when ALL of these are true:
+1. **EXPORTED** from its module
+2. **IMPORTED** by at least one non-test consumer (grep → 2+ matches)
+3. **REGISTERED** (if decorated: `@register_*`, `@app.task` → must be in `beat_schedule` or called by another task)
+4. **MOUNTED** (endpoints in `router.py`, widgets in `widget-registry.ts` + `useLayoutPersist.ts`)
+5. **CALLED** (non-test code actually invokes it — not just imported)
+6. **DATA SOURCE EXISTS** (if endpoint reads from a table/Redis key, something WRITES to it)
+7. **TESTED** (at least one test exercises the feature)
+8. **DOCUMENTED** (new Redis keys in Redis DB Allocation, new Kafka topics in Kafka Topics Reference)
+
+### Unwired Anti-Patterns (BLOCK in CI)
+- Endpoint in router but no data writer → **dormant** (e.g., `/reports/margin`)
+- Widget in registry but not in any layout → **invisible**
+- `@app.task` but not in `beat_schedule` and not called by any other task → **orphaned** (14 found in 2026-03-25 audit)
+- Service defined but never instantiated in `main.py` → **dead code**
+- Function exported but grep shows only 1 match (definition itself) → **orphan**
+- Redis key used in code but not in CLAUDE.md Redis DB Allocation → **undocumented**
+
+### Production Monitoring
+- **Agent**: `.claude/agents/production-lifecycle-monitor.md` — 9-point check protocol for VPS system health
+- **Master Plan**: `docs/plans/2026-03-25-platform-overhaul-master-plan.md` — 8-sprint overhaul with TDD
+
 ## Gotchas
 
 > Service-specific gotchas: see `services/backend/CLAUDE.md`, `services/strategy-engine/CLAUDE.md`, `services/feed-processor/CLAUDE.md`
