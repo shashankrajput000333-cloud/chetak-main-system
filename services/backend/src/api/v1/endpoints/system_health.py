@@ -156,3 +156,53 @@ async def get_pipeline_status(
         tasks=tasks,
         summary=PipelineSummary(**summary_data),
     )
+
+
+# ---------------------------------------------------------------------------
+# Market session phase
+# ---------------------------------------------------------------------------
+
+
+class MarketSessionResponse(BaseModel):
+    """Current NSE market session phase + metadata."""
+
+    phase: str  # pre_market | open | post_market | closed
+    trading_mode: str  # paper | live
+    next_refresh_ms: int  # Client polling hint
+    is_holiday: bool = False
+    timestamp_ms: int = 0
+
+
+@router.get("/market-session", response_model=MarketSessionResponse)
+async def get_market_session() -> MarketSessionResponse:
+    """Return current market phase, trading mode, and polling hint.
+
+    No auth required — lightweight status check for frontend polling logic.
+    """
+    from ...schemas.common import (
+        _REFRESH_MS,
+        get_market_phase,
+        get_trading_mode,
+    )
+    from chetak_config_common.clock import now_ms as _now_ms
+
+    phase = get_market_phase()
+    is_holiday = False
+    try:
+        from exchange_calendars import get_calendar
+
+        cal = get_calendar("XNSE")
+        import pandas as pd
+
+        today = pd.Timestamp.now(tz="Asia/Kolkata").normalize()
+        is_holiday = not cal.is_session(today)
+    except Exception:
+        pass  # exchange_calendars optional
+
+    return MarketSessionResponse(
+        phase=phase,
+        trading_mode=get_trading_mode(),
+        next_refresh_ms=_REFRESH_MS.get(phase, 300_000),
+        is_holiday=is_holiday,
+        timestamp_ms=_now_ms(),
+    )

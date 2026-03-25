@@ -36,6 +36,11 @@ class DashboardSummary(BaseModel):
     total_equity: float = 0.0
     win_rate: float = 0.0
     sharpe_ratio: float = 0.0
+    # Trading mode + meta (Sprint 4 overhaul)
+    trading_mode: str = "paper"
+    market_phase: str = "closed"
+    data_freshness: str = "live"
+    next_refresh_ms: int = 5000
 
 
 @router.get("/summary", response_model=DashboardSummary)
@@ -51,6 +56,12 @@ async def dashboard_summary(
     ks = data.get("kill_switch", {})
 
     kpi = data.get("kpi", {})
+
+    # Sprint 4: Add market phase + trading mode metadata
+    from ...schemas.common import get_market_phase, get_trading_mode, _REFRESH_MS
+
+    phase = get_market_phase()
+
     return DashboardSummary(
         total_strategies=strategies.get("total", 0),
         active_strategies=strategies.get("enabled", 0),
@@ -64,4 +75,8 @@ async def dashboard_summary(
         total_equity=kpi.get("total_equity", 0.0),
         win_rate=kpi.get("win_rate", 0.0),
         sharpe_ratio=kpi.get("sharpe_ratio", 0.0),
+        trading_mode=get_trading_mode(),
+        market_phase=phase,
+        data_freshness="closing" if phase in ("post_market", "closed") else "live",
+        next_refresh_ms=_REFRESH_MS.get(phase, 5000),
     )

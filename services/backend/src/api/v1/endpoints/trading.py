@@ -204,19 +204,59 @@ class LivePnLResponse(BaseModel):
 
 @router.get("/positions", response_model=list[PositionItem])
 async def list_positions(
+    request: Request,
     _: dict = Depends(require_roles("admin", "trader", "viewer")),
     svc: TradingService = Depends(get_trading_service),
 ):
-    """List current positions aggregated from fills."""
+    """List current positions enriched with last traded price from Redis.
+
+    LTP sourced from Redis DB 1 (tick relay). Falls back to None if
+    no recent tick available. P&L computed from LTP when available.
+    """
     summaries = await svc.list_positions()
-    return [
-        PositionItem(
+
+    # Enrich with LTP from Redis ticks (Sprint 4)
+    ltp_cache: dict[str, float | None] = {}
+    try:
+        redis_mgr = getattr(request.app.state, "redis_manager", None)
+        if redis_mgr:
+            import orjson
+
+            r = await redis_mgr.get(1)  # Redis DB 1 = ticks
+            for p in summaries:
+                raw = await r.get(f"ticks:{p.symbol}")
+                if raw:
+                    try:
+                        tick = orjson.loads(raw)
+                        ltp_cache[p.symbol] = float(tick.get("price", tick.get("ltp", 0)))
+                    except Exception:
+                        pass
+    except Exception:
+        pass  # Graceful degradation — LTP stays None
+
+    items = []
+    for p in summaries:
+        avg = p.avg_price or 0.0
+        ltp = ltp_cache.get(p.symbol)
+        pnl = None
+        pnl_pct = None
+        if ltp and avg > 0 and p.quantity:
+            # Unrealized P&L: (ltp - avg_entry) * qty for long, inverse for short
+            if p.side.lower() == "buy":
+                pnl = round((ltp - avg) * p.quantity, 2)
+            else:
+                pnl = round((avg - ltp) * p.quantity, 2)
+            pnl_pct = round(pnl / (avg * abs(p.quantity)) * 100, 2) if avg else None
+
+        items.append(PositionItem(
             symbol=p.symbol, side=p.side, quantity=p.quantity,
             avg_price=p.avg_price, avg_entry=p.avg_price,
-            avg_price_paisa=int(p.avg_price * 100) if p.avg_price is not None else 0,
-        )
-        for p in summaries
-    ]
+            avg_price_paisa=int(avg * 100),
+            ltp=ltp,
+            pnl=pnl,
+            pnl_percent=pnl_pct,
+        ))
+    return items
 
 
 class ClosePositionRequest(BaseModel):
