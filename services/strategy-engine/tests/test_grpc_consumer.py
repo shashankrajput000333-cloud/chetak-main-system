@@ -5,8 +5,8 @@ from datetime import datetime
 from unittest.mock import patch
 
 import pytest
-from chetak_config_common.clock import IST as _IST
 
+from chetak_config_common.clock import IST as _IST
 from src.communication.grpc_tick_consumer import GrpcTickConsumer
 
 

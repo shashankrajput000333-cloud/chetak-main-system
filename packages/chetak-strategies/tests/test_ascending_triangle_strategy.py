@@ -17,7 +17,6 @@ from __future__ import annotations
 
 from chetak_models import NormalizedTick, StrategyConfig
 from chetak_models.enums import SignalType
-
 from chetak_strategies.builtin.ascending_triangle import AscendingTriangleStrategy
 from chetak_strategies.indicators.pattern_detector import AscendingTrianglePattern
 from chetak_strategies.regime import MarketRegime

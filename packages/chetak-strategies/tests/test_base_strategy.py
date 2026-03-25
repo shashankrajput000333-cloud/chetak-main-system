@@ -1,9 +1,9 @@
 """Tests for BaseStrategy ABC contract."""
 
 import pytest
+
 from chetak_models import NormalizedTick, StrategyConfig
 from chetak_models.enums import SignalType
-
 from chetak_strategies.base import BaseStrategy, Signal
 
 

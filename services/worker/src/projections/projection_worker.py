@@ -7,10 +7,11 @@ import logging
 import os
 import signal
 
-from chetak_infra_common import RedisManager
-from chetak_projections import EventConsumer
 from prometheus_client import Counter, Gauge
 from sqlalchemy.ext.asyncio import create_async_engine
+
+from chetak_infra_common import RedisManager
+from chetak_projections import EventConsumer
 
 from ..metrics_server import start_metrics_server
 

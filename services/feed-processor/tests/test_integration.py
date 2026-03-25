@@ -18,8 +18,8 @@ from __future__ import annotations
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from chetak_config_common.clock import now_ms
 
+from chetak_config_common.clock import now_ms
 from src.config import FeedConfig
 from src.grpc.grpc_service import TickServicer
 from src.models import NormalizedTick
@@ -379,7 +379,6 @@ class TestSharedPackageTypes:
     def test_normalized_tick_is_from_chetak_models(self) -> None:
         """NormalizedTick imported via models.py should be the shared package version."""
         from chetak_models.tick import NormalizedTick as SharedTick
-
         from src.models import NormalizedTick as LocalTick
 
         assert LocalTick is SharedTick
@@ -387,7 +386,6 @@ class TestSharedPackageTypes:
     def test_broker_name_is_from_chetak_broker_common(self) -> None:
         """BrokerName imported via models.py should be the shared package version."""
         from chetak_broker_common.enums import BrokerName as SharedBrokerName
-
         from src.models import BrokerName as LocalBrokerName
 
         assert LocalBrokerName is SharedBrokerName
@@ -395,7 +393,6 @@ class TestSharedPackageTypes:
     def test_connection_state_is_from_chetak_broker_common(self) -> None:
         """ConnectionState imported via models.py should be the shared version."""
         from chetak_broker_common.enums import ConnectionState as SharedCS
-
         from src.models import ConnectionState as LocalCS
 
         assert LocalCS is SharedCS
@@ -403,7 +400,6 @@ class TestSharedPackageTypes:
     def test_tick_data_is_from_chetak_models(self) -> None:
         """TickData imported via models.py should be the shared package version."""
         from chetak_models.tick import TickData as SharedTickData
-
         from src.models import TickData as LocalTickData
 
         assert LocalTickData is SharedTickData

@@ -22,6 +22,7 @@ from enum import Enum
 from typing import Any
 
 import httpx
+
 from chetak_config_common.clock import now_ms
 
 logger = logging.getLogger(__name__)

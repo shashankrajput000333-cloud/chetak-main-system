@@ -6,8 +6,9 @@ from datetime import datetime
 from datetime import time as dt_time
 from typing import Any
 
-from chetak_config_common.clock import IST, now_ms
 from pydantic import BaseModel
+
+from chetak_config_common.clock import IST, now_ms
 
 # ---------------------------------------------------------------------------
 # Market session detection
@@ -97,7 +98,7 @@ def build_response_meta(
     stale = False
     freshness = "live"
 
-    if phase == _PHASE_CLOSED or phase == _PHASE_POST_MARKET:
+    if phase in (_PHASE_CLOSED, _PHASE_POST_MARKET):
         freshness = "closing"
     elif prices_as_of_ms is not None:
         age_ms = ts - prices_as_of_ms

@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import numpy as np
+
 from chetak_config_common.logging import get_logger
 
 logger = get_logger(__name__)

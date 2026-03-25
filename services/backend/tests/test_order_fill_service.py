@@ -5,9 +5,9 @@ from decimal import Decimal
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+
 from chetak_models.enums import OrderSide, OrderType
 from chetak_models.order import OrderRequest
-
 from src.oms.models import ManagedOrder, OrderStatus
 from src.oms.services.order_fill import OrderFillService
 

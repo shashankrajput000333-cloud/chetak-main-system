@@ -5,12 +5,13 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine
+
 from chetak_events import (
     BaseEvent,
     PositionClosedEvent,
 )
-from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncEngine
 
 from ..base import BaseProjection
 

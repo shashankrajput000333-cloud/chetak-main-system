@@ -8,7 +8,6 @@ from __future__ import annotations
 
 from chetak_models import NormalizedTick, StrategyConfig
 from chetak_models.enums import SignalType
-
 from chetak_strategies.builtin.opening_range_breakout import (
     OpeningRangeBreakoutStrategy,
 )

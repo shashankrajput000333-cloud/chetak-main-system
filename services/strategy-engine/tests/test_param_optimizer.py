@@ -2,8 +2,8 @@
 from __future__ import annotations
 
 import pytest
-from chetak_config_common.clock import now_ms
 
+from chetak_config_common.clock import now_ms
 from src.models import NormalizedTick, SignalType
 from src.optimization.param_optimizer import (
     OptimizationResult,

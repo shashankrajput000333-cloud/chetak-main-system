@@ -6,6 +6,7 @@ import logging
 from typing import Any
 
 import redis.asyncio as redis
+
 from chetak_events import (
     BaseEvent,
     OrderCancelledEvent,

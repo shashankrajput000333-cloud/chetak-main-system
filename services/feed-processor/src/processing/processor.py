@@ -18,9 +18,10 @@ import collections
 import logging
 import time
 
+from redis.asyncio import Redis
+
 from chetak_config_common.clock import now_ms
 from chetak_infra_common import IdentityService, RedisManager
-from redis.asyncio import Redis
 
 from ..broker_adapters.connection_manager import BrokerConnectionManager
 from ..config import FeedConfig

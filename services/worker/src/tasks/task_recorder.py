@@ -18,6 +18,7 @@ from typing import Any
 
 import orjson
 from celery.signals import task_failure, task_postrun, task_revoked
+
 from chetak_config_common.clock import now_ms
 
 logger = logging.getLogger(__name__)

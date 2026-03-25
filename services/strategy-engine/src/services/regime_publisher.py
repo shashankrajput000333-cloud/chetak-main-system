@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 import orjson
+
 from chetak_config_common.logging import get_logger
 
 if TYPE_CHECKING:

@@ -12,6 +12,7 @@ import logging
 from typing import Any
 
 import asyncpg
+
 from chetak_config_common.clock import now_ms
 
 from .base import (

@@ -4,9 +4,9 @@ from __future__ import annotations
 from decimal import Decimal
 
 import pytest
+
 from chetak_models.enums import OrderSide, ProductType
 from chetak_models.order import OrderRequest
-
 from src.oms.funds_cache import FundsCache
 from src.oms.risk.margin_simulator import MarginSimulator
 

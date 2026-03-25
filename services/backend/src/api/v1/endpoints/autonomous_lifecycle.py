@@ -7,8 +7,9 @@ from __future__ import annotations
 import logging
 
 import orjson
-from chetak_config_common.clock import now_ms
 from fastapi import APIRouter, Depends
+
+from chetak_config_common.clock import now_ms
 
 from ....services.base import RedisReader, RedisWriter
 from ...deps import get_redis_reader, get_redis_writer

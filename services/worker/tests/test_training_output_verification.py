@@ -12,7 +12,6 @@ import pandas as pd
 def test_l2_feature_count_contract() -> None:
     """L2 training should produce exactly 82 features (42 base + 40 multi-TF)."""
     from chetak_config_common.feature_dims import L2_TOTAL
-
     from src.ml.enhanced_features import EnhancedFeatureEngineer
     from src.ml.multi_tf_features import MultiTFFeatureComputer
 

@@ -18,11 +18,11 @@ import math
 from dataclasses import dataclass
 
 import pytest
-from chetak_config_common.clock import now_ms
-from chetak_models.tick import NormalizedTick
 
 # Trigger @register_strategy decorators for all 19 builtin strategies
 import chetak_strategies.builtin  # noqa: F401
+from chetak_config_common.clock import now_ms
+from chetak_models.tick import NormalizedTick
 from chetak_strategies import STRATEGY_REGISTRY
 from chetak_strategies.indicators.engine import IndicatorEngine
 

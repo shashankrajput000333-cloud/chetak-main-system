@@ -4,9 +4,9 @@ from __future__ import annotations
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+
 from chetak_models.enums import OrderSide, OrderType, SignalType
 from chetak_strategies.regime import MarketRegime
-
 from src.analytics.performance_tracker import PerformanceTracker
 from src.models import OrderRequest
 from src.services.signal_service import SignalService

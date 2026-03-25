@@ -23,7 +23,6 @@ from typing import Any
 
 from chetak_models import NormalizedTick, StrategyConfig
 from chetak_models.enums import SignalType
-
 from chetak_strategies.base import BaseStrategy, Signal
 from chetak_strategies.indicators import IndicatorEngine
 from chetak_strategies.indicators.liquidity_levels import (

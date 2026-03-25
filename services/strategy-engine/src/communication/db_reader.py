@@ -11,6 +11,7 @@ import logging
 from typing import Any
 
 import asyncpg
+
 from chetak_risk_common.policy import RiskPolicy, RiskThresholds
 
 from ..models import StrategyConfig

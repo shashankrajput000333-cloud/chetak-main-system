@@ -73,13 +73,13 @@ class TestOHLCVValidation:
 
     def test_high_less_than_close_skipped(self):
         """If High < Close, OHLCV is inconsistent."""
-        h, low, o, c = 101.0, 95.0, 100.0, 103.0
-        assert h < max(o, c), "Should be caught by h < max(o,c) check"
+        high, _low, open_p, close = 101.0, 95.0, 100.0, 103.0
+        assert high < max(open_p, close), "Should be caught by h < max(o,c) check"
 
     def test_zero_price_skipped(self):
         """Rows with zero prices should be filtered out."""
-        o, h, low, c = 0.0, 105.0, 95.0, 102.0
-        assert o <= 0, "Zero open should trigger skip"
+        open_p = 0.0
+        assert open_p <= 0, "Zero open should trigger skip"
 
 
 class TestRateLimiting:

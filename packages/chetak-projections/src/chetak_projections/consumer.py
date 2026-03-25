@@ -10,11 +10,12 @@ from typing import Any
 
 import redis.asyncio as redis
 from aiokafka import AIOKafkaConsumer, AIOKafkaProducer
+from sqlalchemy.ext.asyncio import AsyncEngine
+
 from chetak_events import (
     EVENT_TYPE_REGISTRY,
     EventSerializer,
 )
-from sqlalchemy.ext.asyncio import AsyncEngine
 
 from .projections.order_book_view import OrderBookView
 from .projections.pnl_view import PnLView

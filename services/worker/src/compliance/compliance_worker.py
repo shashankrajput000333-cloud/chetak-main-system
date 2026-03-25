@@ -8,9 +8,10 @@ import os
 import signal
 from typing import Any
 
-from chetak_infra_common import KafkaProducerManager
 from prometheus_client import Counter, Gauge
 from sqlalchemy.ext.asyncio import create_async_engine
+
+from chetak_infra_common import KafkaProducerManager
 
 from ..metrics_server import start_metrics_server
 from .otr_calculator import OTRCalculator

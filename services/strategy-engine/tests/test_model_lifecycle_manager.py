@@ -332,7 +332,6 @@ class TestThompsonSampling:
 class TestEventEmission:
     def test_promote_emits_event(self) -> None:
         from chetak_config_common.autonomous.event_bus import LifecycleEventBus
-
         from src.autonomous.model_lifecycle_manager import ModelLifecycleManager
 
         bus = LifecycleEventBus()
@@ -360,7 +359,6 @@ class TestEventEmission:
 
     def test_demote_emits_event(self) -> None:
         from chetak_config_common.autonomous.event_bus import LifecycleEventBus
-
         from src.autonomous.model_lifecycle_manager import ModelLifecycleManager
 
         bus = LifecycleEventBus()

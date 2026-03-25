@@ -14,8 +14,8 @@ import re
 from pathlib import Path
 
 import pytest
-from chetak_config_common.clock import now_ms
 
+from chetak_config_common.clock import now_ms
 from chetak_strategies.indicators.engine import IndicatorEngine
 
 BUILTIN_DIR = Path(__file__).resolve().parent.parent / "src" / "chetak_strategies" / "builtin"

@@ -6,7 +6,6 @@ import time
 
 from chetak_models import NormalizedTick, StrategyConfig
 from chetak_models.enums import OrderSide, SignalType
-
 from chetak_strategies.options.iron_condor import IronCondorStrategy
 from chetak_strategies.regime import MarketRegime
 

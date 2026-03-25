@@ -7,7 +7,6 @@ from __future__ import annotations
 
 from chetak_models import NormalizedTick, StrategyConfig
 from chetak_models.enums import SignalType
-
 from chetak_strategies.builtin.vwap_momentum import VWAPMomentumStrategy
 
 

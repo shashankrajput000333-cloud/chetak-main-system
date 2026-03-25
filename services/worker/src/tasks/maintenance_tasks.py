@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 
 import asyncpg
+
 from chetak_infra_common import KafkaProducerManager, RedisManager
 
 from ..celery_app import app
@@ -203,9 +204,6 @@ def backup_database(self, retention_days: int = 30) -> dict:
     date_short = datetime.now(IST).strftime("%Y-%m-%d")
     backup_dir = "/backups/daily"
     ohlcv_dir = "/backups/ohlcv"
-    container = "chetak-vault"
-    db_name = "trading_db"
-    db_user = "chetak"
 
     logger.info(
         "backup_database: starting (retention=%d days, attempt=%d/%d)",
@@ -233,7 +231,6 @@ def backup_database(self, retention_days: int = 30) -> dict:
         # In Docker, pg_dump runs locally (rider has asyncpg, can use pg_dump)
         # If running inside the same Docker network, use the DB host directly
         config = _get_config()
-        db_url = config.database_url.replace("postgresql+asyncpg://", "")
 
         # Use asyncpg to do a logical backup via COPY
         # OR shell out to pg_dump if available
@@ -249,7 +246,7 @@ def backup_database(self, retention_days: int = 30) -> dict:
                     "--no-owner", "--no-privileges",
                     f"--file={full_path}",
                 ],
-                capture_output=True, text=True, timeout=600,
+                capture_output=True, text=True, timeout=600, check=False,
             )
             if result.returncode == 0:
                 size_mb = os.path.getsize(full_path) / (1024 * 1024)

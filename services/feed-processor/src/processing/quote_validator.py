@@ -16,9 +16,10 @@ from datetime import datetime
 from typing import Any
 
 import orjson
+from prometheus_client import Counter
+
 from chetak_config_common.clock import IST, now_ms
 from chetak_infra_common import RedisManager
-from prometheus_client import Counter
 
 from ..broker_adapters.base import BrokerAdapterBase
 from ..models import NormalizedTick

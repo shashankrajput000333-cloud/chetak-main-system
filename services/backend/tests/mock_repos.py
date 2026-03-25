@@ -9,7 +9,6 @@ from __future__ import annotations
 from typing import Any
 
 from chetak_config_common.clock import now_ms
-
 from src.repositories.base import (
     BacktestResultRecord,
     BacktestResultRepository,

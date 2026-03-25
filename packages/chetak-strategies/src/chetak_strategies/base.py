@@ -10,7 +10,6 @@ from typing import Any
 
 from chetak_models import NormalizedTick, OrderFill, OrderRequest, StrategyConfig
 from chetak_models.enums import SignalType
-
 from chetak_strategies.regime import MarketRegime
 
 

@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 import numpy as np
+
 from chetak_config_common.tracing import trace_span
 
 from ..models import NormalizedTick, StrategyState

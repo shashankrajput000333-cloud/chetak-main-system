@@ -7,9 +7,9 @@ from decimal import Decimal
 from typing import Any
 
 import pytest
+
 from chetak_models.enums import OrderSide, OrderType
 from chetak_models.order import OrderAck, OrderRequest
-
 from src.oms.guards.protocol import GuardContext, GuardPipeline, OrderGuard
 
 
