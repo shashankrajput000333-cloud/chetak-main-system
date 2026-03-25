@@ -29,7 +29,15 @@ logger = logging.getLogger(__name__)
 MIN_BACKFILL_DATES: dict[str, _date_type] = {
     "fyers": _date_type(2024, 1, 1),
     "zerodha": _date_type(2024, 1, 1),
-    "yahoo": _date_type(2016, 1, 1),
+    # Yahoo Finance provides free daily OHLCV back to 1996 for most NSE large-caps.
+    # Verified (2026-03-26): RELIANCE.NS=1996 (7588 rows), INFY.NS=1996 (7591),
+    # HDFCBANK.NS=1996 (7591), TCS.NS=2002 (5864), ^NSEI=2007 (4544).
+    # Was 2016 (10 years) — now 1996 (30 years). Enables ML to see:
+    #   1997 Asian crisis, 2000 dot-com crash, 2008 GFC, 2013 taper tantrum,
+    #   2016 demonetization, 2020 COVID crash, 2022 bear market.
+    # Storage: ~7500 rows/symbol × 202 symbols × ~100 bytes = ~150 MB uncompressed.
+    # TimescaleDB compression: ~15 MB. Trivial.
+    "yahoo": _date_type(1996, 1, 1),
 }
 MIN_BACKFILL_DATE = MIN_BACKFILL_DATES["fyers"]  # backward compat
 

@@ -36,10 +36,14 @@ class TestSignalsLogTable:
                      "reject_reason", "decision_context"]:
             assert col in block, f"signals_log missing column: {col}"
 
-    def test_has_retention_policy(self):
-        idx = self.sql.find("signals_log")
-        block = self.sql[idx:idx + 1200]
-        assert "retention_policy" in block
+    def test_no_retention_policy(self):
+        """signals_log must NOT have a DROP retention policy (SEBI compliance)."""
+        import re
+        match = re.search(r"add_retention_policy\(\s*'analytics\.signals_log'", self.sql)
+        assert match is None, (
+            "signals_log has a DROP retention policy — SEBI requires indefinite "
+            "retention of algo trading audit trails"
+        )
 
     def test_has_strategy_index(self):
         assert "idx_signals_log_strategy" in self.sql
