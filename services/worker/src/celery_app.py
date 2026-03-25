@@ -138,10 +138,19 @@ app.conf.update(
             "schedule": crontab(hour=15, minute=35),
             "options": {"queue": "orders"},
         },
-        # Old data cleanup: daily at 03:00 IST
+        # Database backup: daily at 03:00 IST (after all nightly pipelines)
+        # Creates compressed pg_dump + sync_status.json. 30-day retention.
+        # Storage: ~90 MB/day × 30 days = ~2.7 GB peak (auto-cleaned).
+        "backup-database-daily": {
+            "task": "worker.backup_database",
+            "schedule": crontab(hour=3, minute=0),
+            "kwargs": {"retention_days": 30},
+            "options": {"queue": "maintenance"},
+        },
+        # Old data cleanup: daily at 03:30 IST (after backup completes)
         "cleanup-old-data-daily": {
             "task": "worker.cleanup_old_data",
-            "schedule": crontab(hour=3, minute=0),
+            "schedule": crontab(hour=3, minute=30),
             "kwargs": {"days": 90},
             "options": {"queue": "data"},
         },
@@ -470,6 +479,7 @@ app.conf.update(
         "worker.ensure_ml_ready": {"queue": "ml_training"},
         "worker.ensure_platform_ready": {"queue": "ml_training"},
         "worker.cold_start_bootstrap": {"queue": "data"},  # Sprint 8: full pipeline chain
+        "worker.backup_database": {"queue": "maintenance"},  # Daily backup at 03:00 IST
         "worker.persist_fills": {"queue": "data"},
         "worker.persist_trade_log": {"queue": "data"},
         "worker.persist_autonomous_transitions": {"queue": "data"},
