@@ -491,3 +491,113 @@ def ensure_platform_ready(self) -> dict:
     except Exception:
         logger.exception("ensure_platform_ready failed")
         return {"status": "failed", "error": "see logs"}
+
+
+@app.task(name="worker.cold_start_bootstrap", bind=True, max_retries=1)
+def cold_start_bootstrap(self, years: int = 10) -> dict:
+    """Full pipeline bootstrap for first-time or fresh VPS deployments.
+
+    Runs the COMPLETE pipeline in the correct dependency order:
+      1. Download historical OHLCV (10 years × 202 symbols from Yahoo)
+      2. ensure_platform_ready (ML data check + model training)
+      3. auto_backtest (all strategies on 90 days)
+      4. autopilot_daily (symbol rotation + capital allocation)
+
+    This is what the nightly scheduled pipeline does across 16:00-18:00 IST,
+    but collapsed into a single sequential chain for cold start.
+
+    Sprint 1 fixed the task ORDERING (download before train). This task
+    applies that same ordering for first-time boot.
+
+    Usage:
+      # Manual trigger from rider container:
+      celery -A src.celery_app call worker.cold_start_bootstrap \\
+          --queue=data --kwargs='{"years":10}'
+
+      # Or via API:
+      POST /api/v1/autonomous/seed/bootstrap
+    """
+    import asyncio as _asyncio
+
+    logger.info(
+        "cold_start_bootstrap: starting full pipeline (years=%d, attempt=%d/%d)",
+        years, self.request.retries, self.max_retries,
+    )
+    results: dict = {"steps": []}
+
+    # ── Step 1: Download historical data ─────────────────────────────
+    logger.info("Step 1/4: Downloading %d years of OHLCV data...", years)
+    try:
+        from .autonomous_tasks import bulk_historical_download
+
+        dl_result = bulk_historical_download.apply(
+            kwargs={"years": years, "source": "yahoo"},
+            queue="data",
+        ).get(timeout=1800)  # 30 min max
+        results["steps"].append({"step": "download", "status": "completed", **dl_result})
+        logger.info("Step 1/4 complete: %d symbols downloaded", dl_result.get("completed", 0))
+    except Exception as exc:
+        logger.exception("Step 1/4 failed: historical download")
+        results["steps"].append({"step": "download", "status": "failed", "error": str(exc)})
+        # Continue — ML readiness will backfill what it can
+
+    # ── Step 2: ML readiness (data check + model training) ───────────
+    logger.info("Step 2/4: Ensuring ML readiness (data + models)...")
+    try:
+        ml_result = _asyncio.run(_async_ensure_ml_ready(force=True))
+        results["steps"].append({"step": "ml_ready", "status": ml_result.get("status", "unknown")})
+        logger.info("Step 2/4 complete: ML readiness %s", ml_result.get("status"))
+    except Exception as exc:
+        logger.exception("Step 2/4 failed: ML readiness")
+        results["steps"].append({"step": "ml_ready", "status": "failed", "error": str(exc)})
+
+    # ── Step 3: Auto-backtest all strategies ──────────────────────────
+    logger.info("Step 3/4: Running auto-backtest...")
+    try:
+        from .backtest_tasks import auto_backtest
+
+        bt_result = auto_backtest.apply(
+            kwargs={"lookback_days": 90},
+            queue="simulation",
+        ).get(timeout=600)  # 10 min max
+        results["steps"].append({"step": "backtest", "status": "completed", **bt_result})
+        logger.info("Step 3/4 complete: backtest done")
+    except Exception as exc:
+        logger.exception("Step 3/4 failed: auto-backtest")
+        results["steps"].append({"step": "backtest", "status": "failed", "error": str(exc)})
+
+    # ── Step 4: Autopilot strategy rotation ──────────────────────────
+    logger.info("Step 4/4: Running autopilot allocation...")
+    try:
+        from .autopilot_tasks import autopilot_daily
+
+        ap_result = autopilot_daily.apply(
+            kwargs={"risk_budget": 10_000},
+            queue="simulation",
+        ).get(timeout=300)  # 5 min max
+        results["steps"].append({"step": "autopilot", "status": "completed", **ap_result})
+        logger.info("Step 4/4 complete: autopilot done")
+    except Exception as exc:
+        logger.exception("Step 4/4 failed: autopilot")
+        results["steps"].append({"step": "autopilot", "status": "failed", "error": str(exc)})
+
+    # ── Publish cold-start status ────────────────────────────────────
+    all_ok = all(s.get("status") == "completed" for s in results["steps"])
+    results["status"] = "completed" if all_ok else "partial"
+    results["completed_at"] = datetime.now(IST).isoformat()
+
+    try:
+        from ..config import WorkerConfig
+
+        redis_client = _get_sync_redis(WorkerConfig().redis_url, db=3)
+        redis_client.set(
+            "platform:cold_start:result",
+            orjson.dumps(results).decode(),
+            ex=86400 * 7,  # 7-day TTL
+        )
+        redis_client.close()
+    except Exception:
+        pass
+
+    logger.info("cold_start_bootstrap complete: %s", results["status"])
+    return results

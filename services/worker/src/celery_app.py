@@ -469,6 +469,7 @@ app.conf.update(
         "worker.train_hmm_regime": {"queue": "ml_training"},
         "worker.ensure_ml_ready": {"queue": "ml_training"},
         "worker.ensure_platform_ready": {"queue": "ml_training"},
+        "worker.cold_start_bootstrap": {"queue": "data"},  # Sprint 8: full pipeline chain
         "worker.persist_fills": {"queue": "data"},
         "worker.persist_trade_log": {"queue": "data"},
         "worker.persist_autonomous_transitions": {"queue": "data"},
