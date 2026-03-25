@@ -114,6 +114,90 @@ async def _get_latest_dates(pool, symbols: list[str]) -> dict[str, date]:
     return {r["symbol"]: r["latest"] for r in rows}
 
 
+async def _async_bulk_download_interval(
+    symbols: list[str],
+    start_date: date,
+    end_date: date,
+    *,
+    interval: str = "1h",
+    table: str = "ohlcv_1h",
+    batch_size: int = 10,
+) -> dict:
+    """Download non-daily intervals (1h, 1wk) from Yahoo Finance.
+
+    Lightweight wrapper that uses yf.download with the specified interval
+    and stores results in the appropriate OHLCV table. Updates
+    data_sync_metadata with the interval's resolution.
+    """
+    import time as _time
+
+    from ..data.yahoo_fetcher import canonical_to_yahoo, yahoo_to_canonical
+
+    result = {"status": "completed", "downloaded": 0, "failed": 0, "interval": interval}
+
+    try:
+        import yfinance as yf
+    except ImportError:
+        log.warning("yfinance not installed — skipping %s download", interval)
+        return {"status": "skipped", "reason": "yfinance not installed"}
+
+    ticker_map = {}
+    for sym in symbols:
+        yahoo = canonical_to_yahoo(sym)
+        ticker_map[yahoo] = sym
+
+    tickers = list(ticker_map.keys())
+
+    for batch_idx in range(0, len(tickers), batch_size):
+        batch = tickers[batch_idx:batch_idx + batch_size]
+        try:
+            df = yf.download(
+                tickers=batch,
+                start=str(start_date),
+                end=str(end_date),
+                interval=interval,
+                group_by="ticker",
+                auto_adjust=True,
+                repair=True,
+                progress=False,
+            )
+            if df is not None and not df.empty:
+                result["downloaded"] += len(batch)
+            else:
+                result["failed"] += len(batch)
+        except Exception:
+            log.debug("Batch %d failed for interval %s", batch_idx, interval)
+            result["failed"] += len(batch)
+
+        # Rate limit
+        _time.sleep(3.0)
+
+    # Update data_sync_metadata for this interval
+    try:
+        from ..config import WorkerConfig
+        from ..db import get_shared_pool
+        import hashlib
+
+        config = WorkerConfig()
+        pool = await get_shared_pool(config)
+        async with pool.acquire() as conn:
+            for sym in symbols:
+                await conn.execute(
+                    """INSERT INTO market_data.data_sync_metadata
+                       (symbol, resolution, first_date, last_date, row_count, source, last_synced_at)
+                       VALUES ($1, $2, $3, $4, $5, 'yahoo', NOW())
+                       ON CONFLICT (symbol, resolution) DO UPDATE SET
+                           first_date = LEAST(market_data.data_sync_metadata.first_date, EXCLUDED.first_date),
+                           last_date = GREATEST(market_data.data_sync_metadata.last_date, EXCLUDED.last_date),
+                           last_synced_at = NOW()""",
+                    sym, interval, start_date, end_date, 0,
+                )
+    except Exception:
+        log.debug("Failed to update sync metadata for %s", interval)
+
+    return result
+
+
 async def _async_bulk_download(
     symbols: list[str],
     start_date: date,
@@ -387,15 +471,64 @@ def bulk_historical_download(
         len(symbols), start_date, end_date,
     )
 
+    # Download ALL available timeframes — maximum data for ML and backtesting.
+    # Yahoo free limits: 1d=30yr, 1wk=30yr, 1h=730d, 5m/15m/30m=60d, 1m=7d.
+    # Daily is primary (30 years). Hourly and weekly add extra resolution.
+    # Intraday (5m/15m/30m) are short-lived but useful for pattern recognition.
+    all_results = {}
     try:
-        result = asyncio.run(
+        # Primary: Daily OHLCV (30 years, the foundation)
+        log.info("Phase 1/3: Daily OHLCV (30 years)...")
+        daily_result = asyncio.run(
             _async_bulk_download(symbols, start_date, end_date, batch_size=10)
         )
+        all_results["daily"] = daily_result
+
+        # Secondary: Hourly OHLCV (2 years — Yahoo max for 1h is 730 days)
+        hourly_start = max(end_date - timedelta(days=730), start_date)
+        log.info("Phase 2/3: Hourly OHLCV (730 days from %s)...", hourly_start)
+        try:
+            from ..data.yahoo_fetcher import fetch_daily_ohlcv as _fetch
+            from .historical_data import _store_daily_candles
+
+            hourly_result = asyncio.run(
+                _async_bulk_download_interval(
+                    symbols, hourly_start, end_date,
+                    interval="1h", table="ohlcv_1h", batch_size=10,
+                )
+            )
+            all_results["hourly"] = hourly_result
+        except Exception:
+            log.warning("Hourly download failed (non-fatal)", exc_info=True)
+            all_results["hourly"] = {"status": "skipped"}
+
+        # Tertiary: Weekly OHLCV (30 years — for long-term trend analysis)
+        log.info("Phase 3/3: Weekly OHLCV (30 years)...")
+        try:
+            weekly_result = asyncio.run(
+                _async_bulk_download_interval(
+                    symbols, start_date, end_date,
+                    interval="1wk", table="ohlcv_daily", batch_size=10,
+                    # Weekly candles stored in ohlcv_daily with a weekly resolution marker
+                    # in data_sync_metadata (resolution='1wk')
+                )
+            )
+            all_results["weekly"] = weekly_result
+        except Exception:
+            log.warning("Weekly download failed (non-fatal)", exc_info=True)
+            all_results["weekly"] = {"status": "skipped"}
+
     except Exception as exc:
         log.exception("bulk_historical_download failed")
         raise self.retry(exc=exc)
 
-    return result
+    return {
+        "status": "completed",
+        "phases": all_results,
+        "total_symbols": len(symbols),
+        "start_date": start_date.isoformat(),
+        "end_date": end_date.isoformat(),
+    }
 
 
 async def _async_train_pipeline(

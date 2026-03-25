@@ -334,3 +334,86 @@ async def get_premarket_scanner(
         for r in signals if isinstance(r, dict)
     ]
     return ScannerPremarketResponse(date=target_date, results=results)
+
+
+# ---------------------------------------------------------------------------
+# Data Catalog — What the vault contains (Sprint 8+)
+# ---------------------------------------------------------------------------
+
+
+class VaultSummaryItem(BaseModel):
+    resolution: str
+    symbols: int = 0
+    earliest_date: str | None = None
+    latest_date: str | None = None
+    total_rows: int = 0
+    current_count: int = 0
+    outdated_count: int = 0
+
+
+class DataCatalogResponse(BaseModel):
+    """Complete inventory of what data the vault contains."""
+
+    summary: list[VaultSummaryItem] = []
+    total_symbols: int = 0
+    total_rows: int = 0
+    total_resolutions: int = 0
+
+
+@router.get(
+    "/catalog",
+    response_model=DataCatalogResponse,
+    dependencies=[Depends(require_roles("user", "admin"))],
+)
+async def get_data_catalog(pool=Depends(get_db_pool)):
+    """Return complete data inventory — symbols, timeframes, date ranges.
+
+    Queries data_sync_metadata + vault_summary view to show exactly
+    what the database contains. Essential for quant systems to know
+    their data coverage before running backtests or ML training.
+    """
+    async with pool.acquire() as conn:
+        # Try the vault_summary view first (created in init.sql)
+        try:
+            rows = await conn.fetch(
+                """SELECT resolution,
+                    COUNT(DISTINCT symbol) AS symbols,
+                    MIN(first_date)::text AS earliest_date,
+                    MAX(last_date)::text AS latest_date,
+                    SUM(row_count)::int AS total_rows,
+                    COUNT(CASE WHEN (CURRENT_DATE - last_date) <= 2 THEN 1 END) AS current_count,
+                    COUNT(CASE WHEN (CURRENT_DATE - last_date) > 7 THEN 1 END) AS outdated_count
+                FROM market_data.data_sync_metadata
+                GROUP BY resolution
+                ORDER BY resolution"""
+            )
+        except Exception:
+            # View may not exist yet (pre-migration)
+            rows = []
+
+        total_symbols = await conn.fetchval(
+            "SELECT COUNT(DISTINCT symbol) FROM market_data.data_sync_metadata"
+        ) or 0
+        total_rows = await conn.fetchval(
+            "SELECT SUM(row_count) FROM market_data.data_sync_metadata"
+        ) or 0
+
+    summary = [
+        VaultSummaryItem(
+            resolution=r["resolution"],
+            symbols=r["symbols"],
+            earliest_date=r["earliest_date"],
+            latest_date=r["latest_date"],
+            total_rows=r["total_rows"] or 0,
+            current_count=r["current_count"],
+            outdated_count=r["outdated_count"],
+        )
+        for r in rows
+    ]
+
+    return DataCatalogResponse(
+        summary=summary,
+        total_symbols=total_symbols,
+        total_rows=total_rows,
+        total_resolutions=len(summary),
+    )

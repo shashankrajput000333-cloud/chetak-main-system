@@ -747,6 +747,60 @@ CREATE TABLE IF NOT EXISTS market_data.data_sync_metadata (
     PRIMARY KEY (symbol, resolution)
 );
 
+-- Data catalog summary view: one query to see everything in the vault.
+-- How quant systems track their data inventory.
+-- Query: SELECT * FROM market_data.data_catalog ORDER BY resolution, symbol;
+CREATE OR REPLACE VIEW market_data.data_catalog AS
+SELECT
+    m.symbol,
+    m.resolution,
+    m.first_date,
+    m.last_date,
+    m.row_count,
+    m.source,
+    m.last_synced_at,
+    CASE
+        WHEN m.last_date IS NOT NULL
+        THEN (CURRENT_DATE - m.last_date)
+        ELSE NULL
+    END AS days_stale,
+    CASE
+        WHEN m.first_date IS NOT NULL AND m.last_date IS NOT NULL
+        THEN (m.last_date - m.first_date)
+        ELSE 0
+    END AS days_range,
+    CASE
+        WHEN (CURRENT_DATE - m.last_date) <= 2 THEN 'current'
+        WHEN (CURRENT_DATE - m.last_date) <= 7 THEN 'stale'
+        ELSE 'outdated'
+    END AS freshness
+FROM market_data.data_sync_metadata m;
+
+COMMENT ON VIEW market_data.data_catalog IS
+    'Data inventory: what the vault contains per symbol and resolution. '
+    'Query to check: symbols, date ranges, freshness, row counts. '
+    'Updated by bulk_historical_download after each sync.';
+
+-- Vault summary: aggregate stats across all data.
+-- Query: SELECT * FROM market_data.vault_summary;
+CREATE OR REPLACE VIEW market_data.vault_summary AS
+SELECT
+    resolution,
+    COUNT(DISTINCT symbol) AS symbols,
+    MIN(first_date) AS earliest_date,
+    MAX(last_date) AS latest_date,
+    SUM(row_count) AS total_rows,
+    AVG(CASE WHEN last_date IS NOT NULL THEN (CURRENT_DATE - last_date) ELSE NULL END)::int AS avg_days_stale,
+    COUNT(CASE WHEN (CURRENT_DATE - last_date) <= 2 THEN 1 END) AS current_count,
+    COUNT(CASE WHEN (CURRENT_DATE - last_date) > 7 THEN 1 END) AS outdated_count
+FROM market_data.data_sync_metadata
+GROUP BY resolution
+ORDER BY resolution;
+
+COMMENT ON VIEW market_data.vault_summary IS
+    'Aggregate data inventory by resolution. Shows total symbols, date range, '
+    'row counts, and freshness distribution across the entire data vault.';
+
 CREATE INDEX IF NOT EXISTS idx_sync_stale
     ON market_data.data_sync_metadata (last_date)
     WHERE last_date IS NOT NULL;
