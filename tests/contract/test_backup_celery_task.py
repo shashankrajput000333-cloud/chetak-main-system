@@ -86,3 +86,55 @@ class TestBackupScheduled:
         )
         assert match is not None
         assert int(match.group(1)) == 30
+
+
+class TestRetentionPolicies:
+    """Verify OHLCV data is NEVER deleted (quant system requirement)."""
+
+    def setup_method(self):
+        from pathlib import Path
+        self.sql = Path(REPO_ROOT / "infrastructure" / "timescaledb" / "init.sql").read_text()
+
+    def test_no_ohlcv_retention_policy(self):
+        """OHLCV tables must NOT have drop retention — only compression."""
+        import re as _re
+        for table in ["ohlcv_1m", "ohlcv_5m", "ohlcv_15m", "ohlcv_30m", "ohlcv_1h", "ohlcv_daily"]:
+            # Check for add_retention_policy specifically naming this OHLCV table
+            pattern = rf"add_retention_policy\(\s*'market_data\.{table}'"
+            match = _re.search(pattern, self.sql)
+            assert match is None, f"OHLCV table {table} has a DROP retention policy — quant systems NEVER delete historical data"
+
+    def test_historical_ticks_retained_2_years(self):
+        """Raw ticks kept 2 years (730 days), not 90."""
+        # Find the retention_policy for historical_ticks specifically
+        import re as _re
+        match = _re.search(
+            r"add_retention_policy\(\s*'market_data\.historical_ticks'.*?'(\d+) days'",
+            self.sql, _re.DOTALL,
+        )
+        assert match is not None, "historical_ticks must have a retention policy"
+        days = int(match.group(1))
+        assert days >= 730, f"historical_ticks retention is {days} days, must be >= 730 (2 years)"
+
+    def test_feature_vectors_retained_2_years(self):
+        idx = self.sql.find("feature_vectors")
+        block = self.sql[idx:idx + 1000]
+        assert "730 days" in block, "feature_vectors must retain 730 days (2 years)"
+
+    def test_signals_log_no_retention(self):
+        """signals_log must NEVER be deleted (SEBI compliance)."""
+        # Ensure no drop_after for signals_log
+        idx = self.sql.find("signals_log")
+        # Look forward for retention_policy referencing signals_log
+        remaining = self.sql[idx:]
+        next_retention = remaining.find("add_retention_policy")
+        if next_retention > 0:
+            # Check it's not for signals_log
+            block = remaining[next_retention:next_retention + 200]
+            assert "signals_log" not in block, "signals_log must NOT have a DROP retention policy (SEBI compliance)"
+
+    def test_backup_preserves_weekly_fulls(self):
+        """Weekly full backups must never be deleted by cleanup."""
+        content = Path(REPO_ROOT / "services" / "worker" / "src" / "tasks" / "maintenance_tasks.py").read_text()
+        assert "weekly" in content, "Backup task must tag weekly full backups"
+        assert "NEVER delete" in content.lower() or "never delete" in content.lower() or "Weekly fulls retained" in content

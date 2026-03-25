@@ -270,7 +270,13 @@ def aggregate_ohlcv(symbol: str | None = None, timeframe: str = "1m") -> dict:
     retry_backoff=True,
     retry_backoff_max=120,
 )
-def cleanup_old_data(days: int = 90) -> dict:
-    """Remove data older than retention period."""
-    logger.info("Cleaning up data older than %d days...", days)
+def cleanup_old_data(days: int = 730) -> dict:
+    """Remove RAW TICK data older than retention period.
+
+    Only drops historical_ticks chunks (raw per-tick data).
+    OHLCV tables are NEVER cleaned up — they use compression instead.
+    OHLCV data is essential for ML training and backtesting across
+    multiple market cycles. Default: 730 days (2 years of raw ticks).
+    """
+    logger.info("Cleaning up raw tick data older than %d days...", days)
     return asyncio.run(_async_cleanup_old_data(days))

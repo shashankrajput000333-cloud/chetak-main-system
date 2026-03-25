@@ -348,10 +348,12 @@ SELECT add_compression_policy(
     if_not_exists => TRUE
 );
 
--- Retention policy: drop chunks older than 90 days
+-- Retention policy: keep raw ticks for 2 years (reconstructable from broker).
+-- OHLCV tables have NO retention (never delete — compression reduces storage 90%).
+-- Quant systems NEVER delete historical data: more data = better ML, better regime detection.
 SELECT add_retention_policy(
     'market_data.historical_ticks',
-    drop_after => INTERVAL '90 days',
+    drop_after => INTERVAL '730 days',
     if_not_exists => TRUE
 );
 
@@ -667,9 +669,11 @@ SELECT create_hypertable(
 
 CREATE INDEX IF NOT EXISTS idx_ml_features_symbol ON ml_features.feature_vectors(symbol);
 
+-- Feature vectors: keep 2 years for ML retraining on historical data.
+-- Was 180 days — too short for walk-forward validation (needs 1+ year windows).
 SELECT add_retention_policy(
     'ml_features.feature_vectors',
-    drop_after => INTERVAL '180 days',
+    drop_after => INTERVAL '730 days',
     if_not_exists => TRUE
 );
 
@@ -1172,9 +1176,10 @@ SELECT create_hypertable(
 CREATE INDEX IF NOT EXISTS idx_prediction_audit_symbol
     ON ml_features.prediction_audit (symbol, ts DESC);
 
+-- Prediction audit: keep 2 years for ML accuracy analysis across market cycles.
 SELECT add_retention_policy(
     'ml_features.prediction_audit',
-    INTERVAL '180 days',
+    INTERVAL '730 days',
     if_not_exists => TRUE
 );
 
@@ -1210,11 +1215,8 @@ SELECT create_hypertable(
 CREATE INDEX IF NOT EXISTS idx_signals_log_strategy
     ON analytics.signals_log (strategy_id, ts DESC);
 
-SELECT add_retention_policy(
-    'analytics.signals_log',
-    INTERVAL '365 days',
-    if_not_exists => TRUE
-);
+-- signals_log: NO retention policy — SEBI requires indefinite algo trading audit trail.
+-- Compression (configured above) handles storage: ~90% reduction after 7 days.
 
 -- Regime transition log: market regime changes with detection metadata.
 -- Enables: attribution analysis, regime-aware performance review.

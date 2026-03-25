@@ -147,11 +147,13 @@ app.conf.update(
             "kwargs": {"retention_days": 30},
             "options": {"queue": "maintenance"},
         },
-        # Old data cleanup: daily at 03:30 IST (after backup completes)
+        # Raw tick cleanup: daily at 03:30 IST (after backup completes)
+        # Only drops historical_ticks chunks. OHLCV is NEVER deleted.
+        # 730 days = 2 years of raw tick data retained.
         "cleanup-old-data-daily": {
             "task": "worker.cleanup_old_data",
             "schedule": crontab(hour=3, minute=30),
-            "kwargs": {"days": 90},
+            "kwargs": {"days": 730},
             "options": {"queue": "data"},
         },
 

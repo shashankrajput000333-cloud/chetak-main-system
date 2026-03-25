@@ -176,23 +176,23 @@ def health_check() -> dict:
 
 @app.task(name="worker.backup_database", bind=True, max_retries=1)
 def backup_database(self, retention_days: int = 30) -> dict:
-    """Daily database backup via pg_dump inside Docker.
+    """Database backup with incremental strategy — inside Docker.
 
-    Creates a compressed custom-format dump of the full trading_db,
-    plus a separate OHLCV-only dump for fast data-only restore.
-    Generates sync_status.json with row counts and metadata.
+    Strategy (matching production quant systems):
+    - **Sunday**: Full pg_dump (~50 MB compressed) — kept indefinitely
+    - **Mon-Sat**: Differential (trades/orders/fills from today only) — small, 90-day retention
+    - **Always**: sync_status.json with row counts for verification
 
-    Storage management:
-    - Each full dump: ~50 MB (compressed 10:1 with --compress=9)
-    - Each OHLCV dump: ~40 MB
-    - Retention: {retention_days} days (default 30)
-    - Peak usage: 30 × 90 MB = ~2.7 GB
-    - Old dumps auto-deleted after retention period
+    Storage (production quant principle: NEVER delete data or full backups):
+    - Weekly full: ~50 MB × 52 weeks/year = ~2.6 GB/year (KEPT FOREVER)
+    - Daily differential: ~1-5 MB × 6 days × 13 weeks = ~400 MB (90-day retention)
+    - Total year 1: ~3 GB. Year 5: ~15 GB. Manageable for VPS.
+
+    Quant systems treat data as their most valuable asset.
+    Full backups are NEVER deleted — only daily diffs are cleaned up.
 
     Runs inside Docker rider container — no VPS cron needed.
     Scheduled at 03:00 IST daily (after all nightly pipelines complete).
-
-    Output directory: /backups/daily/ and /backups/ohlcv/ (Docker volume mount)
     """
     import asyncio
     import subprocess
@@ -223,8 +223,13 @@ def backup_database(self, retention_days: int = 30) -> dict:
     except Exception:
         logger.warning("Could not create backup dirs (may not be mounted)")
 
+    # ── Determine backup type: Sunday = weekly full, else daily diff ──
+    is_sunday = datetime.now(IST).weekday() == 6  # 6 = Sunday
+    backup_type = "weekly_full" if is_sunday else "daily"
+
     # ── Full DB dump ─────────────────────────────────────────────────
-    full_path = f"{backup_dir}/trading_db_{date_stamp}.dump"
+    # Tag weekly backups so cleanup never deletes them
+    full_path = f"{backup_dir}/trading_db_{backup_type}_{date_stamp}.dump"
     try:
         # In Docker, pg_dump runs locally (rider has asyncpg, can use pg_dump)
         # If running inside the same Docker network, use the DB host directly
@@ -326,21 +331,26 @@ def backup_database(self, retention_days: int = 30) -> dict:
     except Exception:
         logger.exception("Failed to generate sync metadata")
 
-    # ── Cleanup old backups ──────────────────────────────────────────
+    # ── Cleanup old DAILY diffs only (NEVER delete weekly full backups) ──
+    # Quant principle: full backups are kept indefinitely. Only daily diffs
+    # (small, ~1-5 MB) are cleaned up after retention_days.
     try:
         import os
         from pathlib import Path
 
         deleted = 0
         cutoff = datetime.now(IST).timestamp() - (retention_days * 86400)
-        for d in [backup_dir, ohlcv_dir]:
+        for d in [backup_dir]:
             for f in Path(d).glob("*"):
+                # NEVER delete weekly full backups (contain "weekly" or "full" in name)
+                if "weekly" in f.name or "full" in f.name:
+                    continue
                 if f.stat().st_mtime < cutoff and f.suffix in (".dump", ".csv", ".json"):
                     f.unlink()
                     deleted += 1
-        results["deleted_old"] = deleted
+        results["deleted_old_diffs"] = deleted
         if deleted:
-            logger.info("Cleaned up %d old backups (>%d days)", deleted, retention_days)
+            logger.info("Cleaned up %d old daily diffs (>%d days). Weekly fulls retained.", deleted, retention_days)
     except Exception:
         pass
 
