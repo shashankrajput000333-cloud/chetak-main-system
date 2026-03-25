@@ -286,8 +286,8 @@ async def get_daily_report(
     Sources all data from DB (persistent — works after market hours).
     This is the JSON version of the daily_narrative Celery task.
     """
-    import asyncio as _asyncio
-    from datetime import date as _date, datetime as _dt
+    from datetime import date as _date
+    from datetime import datetime as _dt
 
     from chetak_config_common.clock import IST
 
@@ -299,14 +299,10 @@ async def get_daily_report(
     try:
         # Import the JSON builder from worker's daily_narrative
         # NOTE: In Docker this runs in the backend container, NOT worker.
-        # We duplicate the DB query logic to avoid cross-container imports.
-        # The query pattern is identical to daily_narrative._build_narrative_json().
-        from ....repositories.postgres import PostgresRepository
-
-        repo = PostgresRepository.__new__(PostgresRepository)
-
-        # Simple inline query — avoids importing worker code in backend
+        # Simple inline query — avoids importing worker code in backend.
+        # Query pattern matches daily_narrative._build_narrative_json().
         from ....core.database import get_pool
+
         pool = get_pool()
         async with pool.acquire() as conn:
             pnl_row = await conn.fetchrow(

@@ -58,7 +58,7 @@ async def dashboard_summary(
     kpi = data.get("kpi", {})
 
     # Sprint 4: Add market phase + trading mode metadata
-    from ...schemas.common import get_market_phase, get_trading_mode, _REFRESH_MS
+    from ...schemas.common import _REFRESH_MS, get_market_phase, get_trading_mode
 
     phase = get_market_phase()
 

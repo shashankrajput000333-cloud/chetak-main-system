@@ -179,12 +179,13 @@ async def get_market_session() -> MarketSessionResponse:
 
     No auth required — lightweight status check for frontend polling logic.
     """
+    from chetak_config_common.clock import now_ms as _now_ms
+
     from ...schemas.common import (
         _REFRESH_MS,
         get_market_phase,
         get_trading_mode,
     )
-    from chetak_config_common.clock import now_ms as _now_ms
 
     phase = get_market_phase()
     is_holiday = False
