@@ -184,6 +184,144 @@ async def _build_narrative(config: WorkerConfig) -> str:
     return "\n".join(lines)
 
 
+async def _build_narrative_json(config: WorkerConfig, target_date: date | None = None) -> dict:
+    """Build a JSON report dict with all narrative data — for API consumption.
+
+    Returns structured data instead of HTML string, enabling:
+    - GET /api/v1/reports/daily endpoint
+    - File archival to /var/reports/daily/{date}.json
+    - Frontend Reports page rendering
+    """
+    pool = await create_worker_pool(config)
+    today_val = target_date or date.today()
+    try:
+        async with pool.acquire() as conn:
+            pnl_row = await conn.fetchrow(
+                """SELECT
+                    COALESCE(SUM(
+                        CASE WHEN side='SELL' THEN fill_price_paisa * quantity
+                             ELSE -fill_price_paisa * quantity END
+                    ), 0) / 100.0 AS day_pnl,
+                    COUNT(DISTINCT order_id) AS trade_count
+                FROM fills WHERE timestamp::date = $1""",
+                today_val,
+            )
+            day_pnl = float(pnl_row["day_pnl"]) if pnl_row else 0.0
+            trade_count = int(pnl_row["trade_count"]) if pnl_row else 0
+
+            prev_row = await conn.fetchrow(
+                """SELECT COALESCE(SUM(
+                    CASE WHEN side='SELL' THEN fill_price_paisa * quantity
+                         ELSE -fill_price_paisa * quantity END
+                ), 0) / 100.0 AS prev_pnl
+                FROM fills WHERE timestamp::date = $1 - INTERVAL '1 day'""",
+                today_val,
+            )
+            prev_pnl = float(prev_row["prev_pnl"]) if prev_row else 0.0
+
+            mtd_row = await conn.fetchrow(
+                """SELECT COALESCE(SUM(
+                    CASE WHEN side='SELL' THEN fill_price_paisa * quantity
+                         ELSE -fill_price_paisa * quantity END
+                ), 0) / 100.0 AS mtd_pnl
+                FROM fills
+                WHERE timestamp >= date_trunc('month', $1::date::timestamp)""",
+                today_val,
+            )
+            mtd_pnl = float(mtd_row["mtd_pnl"]) if mtd_row else 0.0
+
+            strat_rows = await conn.fetch(
+                """SELECT
+                    COALESCE(s.name, f.strategy_id, 'unknown') AS strategy_name,
+                    f.strategy_id,
+                    COUNT(DISTINCT f.order_id) AS trades,
+                    SUM(CASE WHEN f.side='SELL' THEN f.fill_price_paisa * f.quantity
+                             ELSE -f.fill_price_paisa * f.quantity END) / 100.0 AS pnl,
+                    COUNT(DISTINCT CASE
+                        WHEN f.side='SELL'
+                         AND f.fill_price_paisa * f.quantity > 0 THEN f.order_id
+                    END) AS wins,
+                    COUNT(DISTINCT CASE WHEN f.side='SELL' THEN f.order_id END) AS sell_trades
+                FROM fills f
+                LEFT JOIN strategies s ON f.strategy_id = s.strategy_id
+                WHERE f.timestamp::date = $1
+                GROUP BY COALESCE(s.name, f.strategy_id, 'unknown'), f.strategy_id
+                ORDER BY pnl DESC""",
+                today_val,
+            )
+
+            symbol_rows = await conn.fetch(
+                """SELECT symbol,
+                    SUM(CASE WHEN side='SELL' THEN fill_price_paisa * quantity
+                             ELSE -fill_price_paisa * quantity END) / 100.0 AS pnl
+                FROM fills WHERE timestamp::date = $1
+                GROUP BY symbol ORDER BY pnl DESC""",
+                today_val,
+            )
+
+            open_pos = await conn.fetch(
+                """SELECT symbol, current_qty, avg_entry_price_paisa / 100.0 AS avg_price
+                FROM positions WHERE current_qty != 0
+                ORDER BY ABS(current_qty) DESC LIMIT 10"""
+            )
+
+            order_count = await conn.fetchval(
+                "SELECT COUNT(*) FROM orders WHERE created_at::date = $1",
+                today_val,
+            ) or 0
+
+            active_strategies = await conn.fetchval(
+                "SELECT COUNT(*) FROM strategies WHERE is_active = TRUE",
+            ) or 0
+
+    finally:
+        await pool.close()
+
+    strategies = []
+    for row in strat_rows:
+        sells = int(row["sell_trades"])
+        wins = int(row["wins"])
+        strategies.append({
+            "name": row["strategy_name"],
+            "strategy_id": row["strategy_id"],
+            "trades": int(row["trades"]),
+            "pnl": round(float(row["pnl"]), 2),
+            "win_rate": round(100 * wins / max(sells, 1), 1),
+        })
+
+    symbols = [
+        {"symbol": r["symbol"], "pnl": round(float(r["pnl"]), 2)}
+        for r in symbol_rows
+    ]
+
+    positions = [
+        {"symbol": r["symbol"], "qty": r["current_qty"],
+         "avg_price": round(float(r["avg_price"]), 2)}
+        for r in open_pos
+    ]
+
+    return {
+        "date": today_val.isoformat(),
+        "pnl": {
+            "today": round(day_pnl, 2),
+            "previous_day": round(prev_pnl, 2),
+            "change": round(day_pnl - prev_pnl, 2),
+            "mtd": round(mtd_pnl, 2),
+        },
+        "trades": trade_count,
+        "orders": order_count,
+        "active_strategies": active_strategies,
+        "strategies": strategies,
+        "top_movers": {
+            "best": symbols[0] if symbols else None,
+            "worst": symbols[-1] if len(symbols) > 1 else None,
+            "all": symbols,
+        },
+        "positions": positions,
+        "positions_count": len(positions),
+    }
+
+
 @app.task(name="worker.send_daily_narrative")
 def send_daily_narrative() -> dict:
     """Generate and send a rich daily performance narrative via Telegram."""

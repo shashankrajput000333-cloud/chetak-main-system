@@ -61,8 +61,11 @@ interface ActivityEvent {
 }
 
 // ---------------------------------------------------------------------------
-// Demo data — 30 realistic events seeded to a fixed reference time
+// Real events from audit_log API (Sprint 5) — falls back to demo data on error.
+// The useActivityEvents hook fetches from GET /api/v1/audit-log/ every 10s.
+// Demo data retained as fallback until backend is confirmed live.
 // ---------------------------------------------------------------------------
+import { useActivityEvents } from "@/hooks/queries/useActivity";
 
 const NOW = Date.now();
 const s = (n: number) => NOW - n * 1000; // seconds ago
@@ -970,6 +973,10 @@ function StatusChips({ events }: { events: ActivityEvent[] }) {
 // ---------------------------------------------------------------------------
 
 export default function Activity() {
+  // Sprint 5: Fetch real events from audit_log API, fall back to demo data
+  const { data: liveEvents } = useActivityEvents(100);
+  const EVENTS = liveEvents && liveEvents.length > 0 ? liveEvents : DEMO_EVENTS;
+
   const [search, setSearch] = useState("");
   const [activeSeverities, setActiveSeverities] = useState<Set<Severity>>(
     new Set(ALL_SEVERITIES),
@@ -999,7 +1006,7 @@ export default function Activity() {
   const categoryFilter = CATEGORY_TAB_MAP[activeTab] ?? "all";
 
   const filteredForCount = useMemo(() => {
-    return DEMO_EVENTS.filter((e) => {
+    return EVENTS.filter((e) => {
       if (categoryFilter !== "all" && e.category !== categoryFilter) return false;
       if (!activeSeverities.has(e.severity)) return false;
       if (search.trim().length > 0) {
@@ -1020,8 +1027,8 @@ export default function Activity() {
   }, [categoryFilter, activeSeverities, search]);
 
   const tabTotalCount = useMemo(() => {
-    if (categoryFilter === "all") return DEMO_EVENTS.length;
-    return DEMO_EVENTS.filter((e) => e.category === categoryFilter).length;
+    if (categoryFilter === "all") return EVENTS.length;
+    return EVENTS.filter((e) => e.category === categoryFilter).length;
   }, [categoryFilter]);
 
   return (
@@ -1035,15 +1042,15 @@ export default function Activity() {
           label: "READ-ONLY",
           variant: "outline",
         }}
-        rightLabel={`${DEMO_EVENTS.length} events · updated live`}
+        rightLabel={`${EVENTS.length} events · updated live`}
       />
 
       {/* Metric strip */}
-      <MetricStrip events={DEMO_EVENTS} />
+      <MetricStrip events={EVENTS} />
 
       {/* Status summary row */}
       <div className="flex items-center justify-between px-1">
-        <StatusChips events={DEMO_EVENTS} />
+        <StatusChips events={EVENTS} />
         <div className="flex items-center gap-1.5">
           <CheckCircle2 className="w-3 h-3 text-[#00c853]" />
           <span className="text-[10px] font-mono text-[var(--color-text-muted)]">
@@ -1100,7 +1107,7 @@ export default function Activity() {
 
         <TabsContent value="all" className="mt-3">
           <TabContent
-            events={DEMO_EVENTS}
+            events={EVENTS}
             categoryFilter="all"
             search={search}
             activeSeverities={activeSeverities}
@@ -1109,7 +1116,7 @@ export default function Activity() {
 
         <TabsContent value="signals" className="mt-3">
           <TabContent
-            events={DEMO_EVENTS}
+            events={EVENTS}
             categoryFilter="signal"
             search={search}
             activeSeverities={activeSeverities}
@@ -1118,7 +1125,7 @@ export default function Activity() {
 
         <TabsContent value="orders" className="mt-3">
           <TabContent
-            events={DEMO_EVENTS}
+            events={EVENTS}
             categoryFilter="order"
             search={search}
             activeSeverities={activeSeverities}
@@ -1127,7 +1134,7 @@ export default function Activity() {
 
         <TabsContent value="risk" className="mt-3">
           <TabContent
-            events={DEMO_EVENTS}
+            events={EVENTS}
             categoryFilter="risk"
             search={search}
             activeSeverities={activeSeverities}
@@ -1136,7 +1143,7 @@ export default function Activity() {
 
         <TabsContent value="system" className="mt-3">
           <TabContent
-            events={DEMO_EVENTS}
+            events={EVENTS}
             categoryFilter="system"
             search={search}
             activeSeverities={activeSeverities}

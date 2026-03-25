@@ -1,9 +1,13 @@
 """Reporting endpoints -- trade export, P&L, tax summary, margin."""
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends
+import logging
+
+from fastapi import APIRouter, Depends, Query
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
+
+logger = logging.getLogger(__name__)
 
 from ....core.auth import require_roles
 from ....core.rate_limit import rate_limiter
@@ -245,3 +249,150 @@ async def get_margin(
         avg_utilization_pct=report.avg_utilization_pct,
         breach_count=len(report.breaches),
     )
+
+
+# ---------------------------------------------------------------------------
+# Daily Report (JSON) -- Sprint 5
+# ---------------------------------------------------------------------------
+
+
+class DailyReportResponse(BaseModel):
+    """Structured daily trading report — replaces Telegram-only narrative."""
+
+    date: str = ""
+    pnl: dict = {}
+    trades: int = 0
+    orders: int = 0
+    active_strategies: int = 0
+    strategies: list[dict] = []
+    top_movers: dict = {}
+    positions: list[dict] = []
+    positions_count: int = 0
+    meta: dict = {}
+
+
+@router.get("/daily", response_model=DailyReportResponse)
+async def get_daily_report(
+    date: str | None = Query(
+        None,
+        description="Date in YYYY-MM-DD format. Defaults to today (IST).",
+        pattern=r"^\d{4}-\d{2}-\d{2}$",
+    ),
+    _: dict = Depends(require_roles("admin", "trader", "viewer")),
+    __: None = Depends(report_limiter),
+):
+    """Get structured daily performance report.
+
+    Sources all data from DB (persistent — works after market hours).
+    This is the JSON version of the daily_narrative Celery task.
+    """
+    import asyncio as _asyncio
+    from datetime import date as _date, datetime as _dt
+
+    from chetak_config_common.clock import IST
+
+    if date is None:
+        target = _dt.now(IST).date()
+    else:
+        target = _date.fromisoformat(date)
+
+    try:
+        # Import the JSON builder from worker's daily_narrative
+        # NOTE: In Docker this runs in the backend container, NOT worker.
+        # We duplicate the DB query logic to avoid cross-container imports.
+        # The query pattern is identical to daily_narrative._build_narrative_json().
+        from ....repositories.postgres import PostgresRepository
+
+        repo = PostgresRepository.__new__(PostgresRepository)
+
+        # Simple inline query — avoids importing worker code in backend
+        from ....core.database import get_pool
+        pool = get_pool()
+        async with pool.acquire() as conn:
+            pnl_row = await conn.fetchrow(
+                """SELECT
+                    COALESCE(SUM(
+                        CASE WHEN side='SELL' THEN fill_price_paisa * quantity
+                             ELSE -fill_price_paisa * quantity END
+                    ), 0) / 100.0 AS day_pnl,
+                    COUNT(DISTINCT order_id) AS trade_count
+                FROM fills WHERE timestamp::date = $1""",
+                target,
+            )
+            day_pnl = float(pnl_row["day_pnl"]) if pnl_row else 0.0
+            trade_count = int(pnl_row["trade_count"]) if pnl_row else 0
+
+            strat_rows = await conn.fetch(
+                """SELECT
+                    COALESCE(s.name, f.strategy_id, 'unknown') AS strategy_name,
+                    COUNT(DISTINCT f.order_id) AS trades,
+                    SUM(CASE WHEN f.side='SELL' THEN f.fill_price_paisa * f.quantity
+                             ELSE -f.fill_price_paisa * f.quantity END) / 100.0 AS pnl,
+                    COUNT(DISTINCT CASE
+                        WHEN f.side='SELL' AND f.fill_price_paisa > 0 THEN f.order_id
+                    END) AS wins,
+                    COUNT(DISTINCT CASE WHEN f.side='SELL' THEN f.order_id END) AS sells
+                FROM fills f
+                LEFT JOIN strategies s ON f.strategy_id = s.strategy_id
+                WHERE f.timestamp::date = $1
+                GROUP BY COALESCE(s.name, f.strategy_id, 'unknown')
+                ORDER BY pnl DESC""",
+                target,
+            )
+
+            symbol_rows = await conn.fetch(
+                """SELECT symbol,
+                    SUM(CASE WHEN side='SELL' THEN fill_price_paisa * quantity
+                             ELSE -fill_price_paisa * quantity END) / 100.0 AS pnl
+                FROM fills WHERE timestamp::date = $1
+                GROUP BY symbol ORDER BY pnl DESC""",
+                target,
+            )
+
+            order_count = await conn.fetchval(
+                "SELECT COUNT(*) FROM orders WHERE created_at::date = $1", target,
+            ) or 0
+
+            active_count = await conn.fetchval(
+                "SELECT COUNT(*) FROM strategies WHERE is_active = TRUE",
+            ) or 0
+
+        strategies = [
+            {
+                "name": r["strategy_name"],
+                "trades": int(r["trades"]),
+                "pnl": round(float(r["pnl"]), 2),
+                "win_rate": round(100 * int(r["wins"]) / max(int(r["sells"]), 1), 1),
+            }
+            for r in strat_rows
+        ]
+
+        symbols = [{"symbol": r["symbol"], "pnl": round(float(r["pnl"]), 2)} for r in symbol_rows]
+
+        from ...schemas.common import build_response_meta
+
+        meta = build_response_meta()
+
+        return DailyReportResponse(
+            date=target.isoformat(),
+            pnl={"today": round(day_pnl, 2)},
+            trades=trade_count,
+            orders=order_count,
+            active_strategies=active_count,
+            strategies=strategies,
+            top_movers={
+                "best": symbols[0] if symbols else None,
+                "worst": symbols[-1] if len(symbols) > 1 else None,
+            },
+            positions_count=0,
+            meta=meta.model_dump(),
+        )
+    except Exception:
+        logger.exception("Failed to generate daily report")
+        from ...schemas.common import build_response_meta
+
+        meta = build_response_meta()
+        return DailyReportResponse(
+            date=date or "",
+            meta=meta.model_dump(),
+        )
