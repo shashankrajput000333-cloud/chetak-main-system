@@ -476,25 +476,48 @@ async def _autopilot_daily_async(risk_budget: float) -> dict:
     redis = await get_redis(3)
 
     try:
-        # Read backtest results (written by auto_backtest at 17:00)
+        # Read backtest results (written by auto_backtest at 17:30)
+        # Key format: backtest:ranking:latest:{strategy_id} (set by _store_ranking)
+        # FIX: Was reading backtest:{date}:{type}:{symbol} which never existed.
         backtest_results: dict[tuple[str, str], dict] = {}
-        for sym_data in symbols:
-            sym = sym_data["symbol"]
-            for strategy_type in [
-                "ema_crossover", "macd_momentum", "supertrend_follow",
-                "momentum_intraday", "mean_reversion", "stochastic_scalper",
-                "breakout_range", "bollinger_breakout", "rsi_adx_trend",
-                "vwap_momentum", "opening_range_breakout", "volume_breakout",
-                "gap_and_go", "pivot_bounce", "mtf_confluence",
-                "obv_divergence", "chartink_momentum", "ml_signal",
-            ]:
-                key = f"backtest:{date_str}:{strategy_type}:{sym}"
-                raw = await redis.get(key)
-                if raw:
-                    try:
-                        backtest_results[(strategy_type, sym)] = json.loads(raw)
-                    except json.JSONDecodeError:
-                        pass
+        cursor = b"0"
+        while True:
+            cursor, keys = await redis.scan(cursor, match="backtest:ranking:latest:*", count=100)
+            for key in keys:
+                key_str = key.decode() if isinstance(key, bytes) else key
+                raw = await redis.get(key_str)
+                if not raw:
+                    continue
+                try:
+                    data = json.loads(raw) if isinstance(raw, (str, bytes)) else raw
+                    strategy_id = data.get("strategy_id", key_str.split(":")[-1])
+                    strategy_type = data.get("strategy_type", strategy_id.rsplit("-", 1)[0].replace("-", "_"))
+                    # Extract symbol from strategy config or use all symbols
+                    bt_symbols = data.get("symbols", [])
+                    sharpe = data.get("sharpe_ratio", 0.0)
+                    win_rate = data.get("win_rate", 0.0)
+                    total_pnl = data.get("total_pnl", 0.0)
+                    max_dd = data.get("max_drawdown", 0.0)
+                    bt_entry = {
+                        "sharpe_ratio": sharpe,
+                        "win_rate": win_rate,
+                        "total_pnl": total_pnl,
+                        "max_drawdown": max_dd,
+                        "strategy_id": strategy_id,
+                    }
+                    # If backtest covers multiple symbols, create an entry per symbol
+                    if bt_symbols:
+                        for sym in bt_symbols:
+                            backtest_results[(strategy_type, sym)] = bt_entry
+                    else:
+                        # Single-symbol or strategy-level result
+                        backtest_results[(strategy_type, strategy_id)] = bt_entry
+                except (json.JSONDecodeError, Exception):
+                    logger.debug("Failed to parse backtest ranking: %s", key_str)
+            if cursor == b"0" or cursor == 0:
+                break
+
+        logger.info("AutoPilot: loaded %d backtest results from Redis", len(backtest_results))
 
         # Read live performance from Redis DB 2
         redis2 = await get_redis(2)
@@ -521,6 +544,43 @@ async def _autopilot_daily_async(risk_budget: float) -> dict:
                         pass
         finally:
             await redis2.close()
+
+        # Read walk-forward viability and penalize non-viable strategies.
+        # If a strategy's symbol has viable=False from walk-forward validation,
+        # set its backtest Sharpe to 0 so the allocator disables it.
+        wf_disabled_count = 0
+        try:
+            cursor_wf = b"0"
+            while True:
+                cursor_wf, wf_keys = await redis.scan(
+                    cursor_wf, match="autonomous:walkforward:results:*", count=100,
+                )
+                for wf_key in wf_keys:
+                    key_str = wf_key.decode() if isinstance(wf_key, bytes) else wf_key
+                    wf_data = await redis.hgetall(key_str)
+                    if not wf_data:
+                        continue
+                    viable_str = wf_data.get("viable", wf_data.get(b"viable", b"True"))
+                    if isinstance(viable_str, bytes):
+                        viable_str = viable_str.decode()
+                    if viable_str.lower() == "false":
+                        # Extract symbol from key: autonomous:walkforward:results:{symbol}
+                        sym = key_str.split(":", 3)[-1] if ":" in key_str else ""
+                        # Zero out all backtest entries for this symbol
+                        for bt_key in list(backtest_results.keys()):
+                            if bt_key[1] == sym:
+                                backtest_results[bt_key]["sharpe_ratio"] = 0.0
+                                backtest_results[bt_key]["_wf_disabled"] = True
+                                wf_disabled_count += 1
+                if cursor_wf == b"0" or cursor_wf == 0:
+                    break
+            if wf_disabled_count:
+                logger.info(
+                    "AutoPilot: %d strategy-symbol pairs disabled by walk-forward viability",
+                    wf_disabled_count,
+                )
+        except Exception:
+            logger.debug("Walk-forward viability check skipped", exc_info=True)
 
         # Compute allocations
         optimization_method = os.environ.get(

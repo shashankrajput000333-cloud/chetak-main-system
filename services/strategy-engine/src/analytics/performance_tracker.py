@@ -182,6 +182,55 @@ class PerformanceTracker:
             return None
         return sum(outcomes) / len(outcomes)
 
+    async def save_regime_outcomes(self, redis) -> int:
+        """Persist regime outcome deques to Redis DB 2 for crash recovery.
+
+        Called at EOD (_eod phase) and post_market. Without this, all
+        regime-adaptive learning is lost on engine restart.
+        Returns number of keys saved.
+        """
+        import json as _json
+
+        saved = 0
+        for key, outcomes in self._regime_outcomes.items():
+            if not outcomes:
+                continue
+            redis_key = f"regime:outcomes:{key}"
+            data = _json.dumps(list(outcomes))
+            await redis.set(redis_key, data, ex=90 * 86400)  # 90-day TTL
+            saved += 1
+        return saved
+
+    async def restore_regime_outcomes(self, redis) -> int:
+        """Restore regime outcome deques from Redis DB 2 on startup.
+
+        Called at pre_market phase. Prevents loss of adaptive learning
+        across engine restarts.
+        Returns number of keys restored.
+        """
+        import json as _json
+
+        restored = 0
+        cursor = b"0"
+        while True:
+            cursor, keys = await redis.scan(cursor, match="regime:outcomes:*", count=100)
+            for rkey in keys:
+                key_str = rkey.decode() if isinstance(rkey, bytes) else rkey
+                raw = await redis.get(key_str)
+                if not raw:
+                    continue
+                try:
+                    # key_str = "regime:outcomes:{strategy_id}:{regime}"
+                    outcome_key = key_str.replace("regime:outcomes:", "", 1)
+                    outcomes = _json.loads(raw)
+                    self._regime_outcomes[outcome_key] = deque(outcomes, maxlen=50)
+                    restored += 1
+                except Exception:
+                    pass
+            if cursor == b"0" or cursor == 0:
+                break
+        return restored
+
     def _get_or_create(self, strategy_id: str) -> StrategyPerformance:
         if strategy_id not in self._performances:
             self._performances[strategy_id] = StrategyPerformance(
