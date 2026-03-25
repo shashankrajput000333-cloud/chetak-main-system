@@ -400,6 +400,8 @@ services:
       interval: 30s
       timeout: 10s
       retries: 3
+    volumes:
+      - backup-data:/backups    # Persist backups across container restarts
     networks:
       - chetak-infra
       - chetak-app
@@ -868,6 +870,7 @@ volumes:
   mirror-data:
   chronicle-data:
   tracer-data:
+  backup-data:        # DB backups (weekly full + daily diff). NEVER docker compose down -v this.
 
 
 networks:
