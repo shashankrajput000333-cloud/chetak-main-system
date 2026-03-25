@@ -729,6 +729,27 @@ CREATE TABLE IF NOT EXISTS market_data.india_vix (
 SELECT create_hypertable('market_data.india_vix', 'ts',
     chunk_time_interval => INTERVAL '1 month', if_not_exists => TRUE);
 
+-- Data sync metadata: tracks what OHLCV data exists per symbol + resolution.
+-- Used by safe_bulk_download to skip up-to-date symbols and detect gaps.
+CREATE TABLE IF NOT EXISTS market_data.data_sync_metadata (
+    symbol VARCHAR(50) NOT NULL,
+    resolution VARCHAR(10) NOT NULL,  -- '1m', '5m', '15m', '30m', '1h', '1d'
+    first_date DATE,
+    last_date DATE,
+    row_count INTEGER DEFAULT 0,
+    checksum VARCHAR(64),             -- SHA-256 of downloaded data
+    source VARCHAR(20) DEFAULT 'yahoo',
+    last_synced_at TIMESTAMPTZ DEFAULT NOW(),
+    PRIMARY KEY (symbol, resolution)
+);
+
+CREATE INDEX IF NOT EXISTS idx_sync_stale
+    ON market_data.data_sync_metadata (last_date)
+    WHERE last_date IS NOT NULL;
+
+COMMENT ON TABLE market_data.data_sync_metadata IS
+    'Versioned metadata for historical data downloads. Tracks per-symbol, per-resolution data completeness for gap-aware incremental sync.';
+
 -- =============================================================================
 -- Schema: analytics (strategy performance)
 -- =============================================================================

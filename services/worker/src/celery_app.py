@@ -147,24 +147,26 @@ app.conf.update(
         },
 
         # ── Historical Data Pipeline ────────────────────────────────────
-        # Daily historical download: 16:30 IST (after market close)
+        # ORDERING: download (16:00) → gaps (16:15) → reconcile (16:30)
+        # → ML train (17:00) → backtest (17:30) → autopilot (18:00)
+        # NOTE: download MUST complete before ML training starts.
         "download-historical-daily": {
             "task": "worker.download_historical_data",
-            "schedule": crontab(hour=16, minute=30),
+            "schedule": crontab(hour=16, minute=0),
             "kwargs": {"symbol": "__ALL__", "broker": "fyers", "days": 1},
             "options": {"queue": "data"},
         },
-        # Daily gap detection: 17:00 IST
+        # Daily gap detection: 16:15 IST (after download at 16:00)
         "detect-data-gaps-daily": {
             "task": "worker.detect_data_gaps",
-            "schedule": crontab(hour=17, minute=0),
+            "schedule": crontab(hour=16, minute=15),
             "kwargs": {"symbol": "__ALL__", "days": 7},
             "options": {"queue": "data"},
         },
-        # Daily reconciliation: 17:30 IST (after historical download at 16:30)
+        # Daily reconciliation: 16:30 IST (after gap detection)
         "reconcile-candles-daily": {
             "task": "worker.reconcile_candles",
-            "schedule": crontab(hour=17, minute=30),
+            "schedule": crontab(hour=16, minute=30),
             "kwargs": {"symbol": "__ALL__", "broker": "fyers"},
             "options": {"queue": "data"},
         },
@@ -187,40 +189,41 @@ app.conf.update(
             "schedule": crontab(hour=15, minute=45),
             "options": {"queue": "notifications"},
         },
-        # Auto gap backfill: 16:00 IST daily
+        # Auto gap backfill: 16:45 IST daily (after reconcile at 16:30)
         "auto-gap-backfill-daily": {
             "task": "worker.detect_data_gaps",
-            "schedule": crontab(hour=16, minute=0),
+            "schedule": crontab(hour=16, minute=45),
             "kwargs": {"symbol": "__ALL__", "days": 7, "auto_fill": True},
             "options": {"queue": "data"},
         },
 
+        # ── ML Training Pipeline ──────────────────────────────────────────
+        # FIXED: ML training at 17:00 (was 16:00 — ran BEFORE download)
+        # Dependency chain: download (16:00) → reconcile (16:30) → train (17:00)
+        "train-ml-models-daily": {
+            "task": "worker.train_models_batch",
+            "schedule": crontab(hour=17, minute=0),
+            "kwargs": {"lookback_days": 90},
+            "options": {"queue": "ml_training"},
+        },
+
         # ── Auto Self-Backtesting ────────────────────────────────────────
-        # Auto-backtest: daily at 17:00 IST (after historical data download at 16:30)
+        # Auto-backtest: 17:30 IST (after ML training at 17:00)
         "auto-backtest-daily": {
             "task": "worker.auto_backtest",
-            "schedule": crontab(hour=17, minute=0),
+            "schedule": crontab(hour=17, minute=30),
             "kwargs": {"lookback_days": 90},
             "options": {"queue": "simulation"},
         },
 
         # ── Auto-Pilot Strategy Rotation ────────────────────────────────────
-        # Auto-pilot: daily at 17:30 IST (after auto-backtest at 17:00)
+        # Auto-pilot: 18:00 IST (after backtest at 17:30)
+        # FIXED: was 17:30 (same time as backtest — race condition)
         "autopilot-daily": {
             "task": "worker.autopilot_daily",
-            "schedule": crontab(hour=17, minute=30),
+            "schedule": crontab(hour=18, minute=0),
             "kwargs": {"risk_budget": 10_000},
             "options": {"queue": "simulation"},
-        },
-
-        # ── ML Training Pipeline ──────────────────────────────────────────
-        # ML batch training: 16:00 IST daily (after market close + 30min buffer)
-        # Fan-out across all configured symbols in parallel via Celery group()
-        "train-ml-models-daily": {
-            "task": "worker.train_models_batch",
-            "schedule": crontab(hour=16, minute=0),
-            "kwargs": {"lookback_days": 90},
-            "options": {"queue": "ml_training"},
         },
 
         # ── Daily Narrative Report ─────────────────────────────────────────
@@ -252,7 +255,7 @@ app.conf.update(
         "bulk-historical-download": {
             "task": "worker.bulk_historical_download",
             "schedule": crontab(hour=22, minute=0),
-            "kwargs": {"years": 1, "source": "yahoo"},
+            "kwargs": {"years": 10, "source": "yahoo"},
             "options": {"queue": "data"},
         },
         "train-autonomous-pipeline": {

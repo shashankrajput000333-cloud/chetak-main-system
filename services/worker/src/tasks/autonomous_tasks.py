@@ -227,7 +227,7 @@ async def _async_bulk_download(
                     stored = await _store_daily_candles(pool, sym, candles)
                     total_candles += stored
                     completed += 1
-                    # Audit log
+                    # Audit log + data_sync_metadata update
                     try:
                         async with pool.acquire() as conn:
                             await conn.execute(
@@ -241,8 +241,31 @@ async def _async_bulk_download(
                                        completed_at = EXCLUDED.completed_at""",
                                 sym, effective_start.get(sym, batch_start), end_date, stored,
                             )
+                            # Update data_sync_metadata for gap-aware sync
+                            if candles:
+                                first_ts = candles[0]["ts"]
+                                last_ts = candles[-1]["ts"]
+                                first_d = first_ts.date() if hasattr(first_ts, "date") else first_ts
+                                last_d = last_ts.date() if hasattr(last_ts, "date") else last_ts
+                                import hashlib
+                                checksum = hashlib.sha256(
+                                    f"{sym}:{len(candles)}:{first_d}:{last_d}".encode()
+                                ).hexdigest()[:16]
+                                await conn.execute(
+                                    """INSERT INTO market_data.data_sync_metadata
+                                       (symbol, resolution, first_date, last_date,
+                                        row_count, checksum, source, last_synced_at)
+                                       VALUES ($1, '1d', $2, $3, $4, $5, 'yahoo', NOW())
+                                       ON CONFLICT (symbol, resolution) DO UPDATE SET
+                                           first_date = LEAST(market_data.data_sync_metadata.first_date, EXCLUDED.first_date),
+                                           last_date = GREATEST(market_data.data_sync_metadata.last_date, EXCLUDED.last_date),
+                                           row_count = market_data.data_sync_metadata.row_count + EXCLUDED.row_count,
+                                           checksum = EXCLUDED.checksum,
+                                           last_synced_at = NOW()""",
+                                    sym, first_d, last_d, stored, checksum,
+                                )
                     except Exception:
-                        log.debug("Failed to write download_log for %s", sym)
+                        log.debug("Failed to write download_log/sync_metadata for %s", sym)
                 except Exception:
                     log.exception("Failed to store candles for %s", sym)
                     failed += 1
@@ -354,7 +377,7 @@ def bulk_historical_download(
 
     try:
         result = asyncio.run(
-            _async_bulk_download(symbols, start_date, end_date, batch_size=5)
+            _async_bulk_download(symbols, start_date, end_date, batch_size=10)
         )
     except Exception as exc:
         log.exception("bulk_historical_download failed")

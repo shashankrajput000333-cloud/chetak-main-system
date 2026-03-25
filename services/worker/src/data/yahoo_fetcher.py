@@ -271,8 +271,8 @@ def fetch_daily_ohlcv(
         except Exception:
             logger.exception("yf.download failed for batch starting at %d", batch_idx)
 
-        # Rate limit between batches
+        # Rate limit between batches (3s + jitter for 10-symbol batches)
         if batch_idx + batch_size < len(tickers):
-            time.sleep(1.5)
+            time.sleep(3.0 + random.uniform(0, 1))
 
     return result
