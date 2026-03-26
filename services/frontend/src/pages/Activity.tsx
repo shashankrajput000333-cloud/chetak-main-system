@@ -975,7 +975,9 @@ function StatusChips({ events }: { events: ActivityEvent[] }) {
 export default function Activity() {
   // Sprint 5: Fetch real events from audit_log API, fall back to demo data
   const { data: liveEvents } = useActivityEvents(100);
-  const EVENTS = liveEvents && liveEvents.length > 0 ? liveEvents : DEMO_EVENTS;
+  const EVENTS: ActivityEvent[] = liveEvents && liveEvents.length > 0
+    ? (liveEvents as unknown as ActivityEvent[])
+    : DEMO_EVENTS;
 
   const [search, setSearch] = useState("");
   const [activeSeverities, setActiveSeverities] = useState<Set<Severity>>(
