@@ -359,11 +359,18 @@ class TieredDispatcher:
                         maxlen=10_000,
                         approximate=True,
                     )
-                    # Dual-write: simple SET for LTP cache (read by positions endpoint).
-                    # Stream (XADD) is for historical replay; SET is for latest-value GET.
+                    # Dual-write: JSON SET for LTP cache (read by positions endpoint).
+                    # Stream (XADD) stores binary for replay; SET stores JSON for API GET.
+                    # Positions endpoint does orjson.loads() — must be JSON, not binary.
+                    import orjson as _orjson
+
                     pipe.set(
                         f"ticks:{item['symbol']}",
-                        tick_bytes,
+                        _orjson.dumps({
+                            "price": item["price"],
+                            "volume": item["volume"],
+                            "timestamp": item["timestamp"],
+                        }),
                         ex=120,  # 2-min TTL (stale after market close)
                     )
                 await asyncio.wait_for(pipe.execute(), timeout=5.0)
