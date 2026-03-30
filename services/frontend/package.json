@@ -34,7 +34,7 @@
     "react-grid-layout": "^2.2.2",
     "react-plotly.js": "^2.6.0",
     "react-router-dom": "^7.0.0",
-    "recharts": "^2.15.0",
+    "recharts": "^3.8.1",
     "sonner": "^2.0.7",
     "tailwind-merge": "^3.5.0",
     "tailwindcss": "^4.0.0",
