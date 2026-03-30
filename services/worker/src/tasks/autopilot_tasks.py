@@ -353,16 +353,29 @@ async def _publish_allocation_changes(
 
 
 def _load_nifty200_symbols() -> list[dict]:
-    """Load Nifty 200 symbols from JSON file."""
-    json_path = (
-        Path(__file__).resolve().parents[4] / "scripts" / "nifty200_symbols.json"
-    )
-    if not json_path.exists():
-        logger.warning("nifty200_symbols.json not found at %s", json_path)
-        return []
-    with open(json_path) as f:
-        data = json.load(f)
-    return data.get("indices", []) + data.get("equities", [])
+    """Load Nifty 200 symbols from JSON file.
+
+    Checks Docker path first (/app/scripts/), then repo-relative path.
+    FIX: parents[4] causes IndexError in Docker where path is only 3 deep.
+    """
+    # Docker path (always available in container)
+    paths = [Path("/app/scripts/nifty200_symbols.json")]
+    # Repo-relative path (for local dev)
+    try:
+        paths.append(
+            Path(__file__).resolve().parents[4] / "scripts" / "nifty200_symbols.json"
+        )
+    except IndexError:
+        pass  # Docker: path too shallow, /app path already covers it
+
+    for json_path in paths:
+        if json_path.exists():
+            with open(json_path) as f:
+                data = json.load(f)
+            return data.get("indices", []) + data.get("equities", [])
+
+    logger.warning("nifty200_symbols.json not found at any expected path")
+    return []
 
 
 async def _read_guru_top20(redis_db3: object, date_str: str) -> list[str]:
