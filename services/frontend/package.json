@@ -31,7 +31,7 @@
     "radix-ui": "^1.4.3",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
-    "react-grid-layout": "^2.2.2",
+    "react-grid-layout": "^2.2.3",
     "react-plotly.js": "^2.6.0",
     "react-router-dom": "^7.0.0",
     "recharts": "^2.15.0",
