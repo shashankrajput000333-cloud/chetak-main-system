@@ -515,15 +515,23 @@ class TrainingPipeline:
             best_type = result_metadata.get("best_model_type", config.model_types[0])
             model_type = f"{best_type}_signal_{config.symbol.lower()}"
 
-            # Check if champion already exists — if yes, publish as challenger
+            # Always publish as champion — latest CV-validated model replaces
+            # the previous one. Old champion demoted to prev_champion for rollback.
+            # FIX: Was always downgrading to "challenger" if champion existed,
+            # meaning only the FIRST training run ever produced a champion.
             role = "champion"
             if redis is not None:
                 try:
                     existing = await redis.get(f"ml:model:{model_type}:champion")
                     if existing is not None:
-                        role = "challenger"
+                        # Demote current champion for rollback (7-day TTL)
+                        await redis.set(
+                            f"ml:model:{model_type}:prev_champion",
+                            existing,
+                            ex=7 * 86400,
+                        )
                 except Exception:
-                    logger.debug("Could not check existing champion, defaulting to champion role")
+                    logger.debug("Could not demote existing champion")
 
             key = await publisher.publish_model(
                 model_type=model_type,

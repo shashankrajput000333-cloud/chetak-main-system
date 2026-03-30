@@ -15,7 +15,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
 
 import orjson
@@ -526,20 +526,28 @@ def cold_start_bootstrap(self, years: int = 10) -> dict:
     results: dict = {"steps": []}
 
     # ── Step 1: Download historical data ─────────────────────────────
+    # FIX: Call async function directly instead of task.apply().get()
+    # which deadlocks in Celery prefork workers.
     logger.info("Step 1/4: Downloading %d years of OHLCV data...", years)
     try:
-        from .autonomous_tasks import bulk_historical_download
+        from .autonomous_tasks import _async_bulk_download, _load_nifty200_symbols
+        from .historical_data import MIN_BACKFILL_DATES
 
-        dl_result = bulk_historical_download.apply(
-            kwargs={"years": years, "source": "yahoo"},
-            queue="data",
-        ).get(timeout=1800)  # 30 min max
+        symbols = _load_nifty200_symbols()
+        end_date = datetime.now(IST).date()
+        min_date = MIN_BACKFILL_DATES.get("yahoo", date(1996, 1, 1))
+        start_date = min(end_date - timedelta(days=years * 365), min_date)
+        if start_date < min_date:
+            start_date = min_date
+
+        dl_result = _asyncio.run(
+            _async_bulk_download(symbols, start_date, end_date, batch_size=10)
+        )
         results["steps"].append({"step": "download", "status": "completed", **dl_result})
         logger.info("Step 1/4 complete: %d symbols downloaded", dl_result.get("completed", 0))
     except Exception as exc:
         logger.exception("Step 1/4 failed: historical download")
         results["steps"].append({"step": "download", "status": "failed", "error": str(exc)})
-        # Continue — ML readiness will backfill what it can
 
     # ── Step 2: ML readiness (data check + model training) ───────────
     logger.info("Step 2/4: Ensuring ML readiness (data + models)...")
@@ -552,30 +560,26 @@ def cold_start_bootstrap(self, years: int = 10) -> dict:
         results["steps"].append({"step": "ml_ready", "status": "failed", "error": str(exc)})
 
     # ── Step 3: Auto-backtest all strategies ──────────────────────────
+    # FIX: Call async function directly (no .get() deadlock)
     logger.info("Step 3/4: Running auto-backtest...")
     try:
-        from .backtest_tasks import auto_backtest
+        from .backtest_tasks import _async_auto_backtest
 
-        bt_result = auto_backtest.apply(
-            kwargs={"lookback_days": 90},
-            queue="simulation",
-        ).get(timeout=600)  # 10 min max
-        results["steps"].append({"step": "backtest", "status": "completed", **bt_result})
+        bt_result = _asyncio.run(_async_auto_backtest(lookback_days=90))
+        results["steps"].append({"step": "backtest", "status": "completed", **(bt_result or {})})
         logger.info("Step 3/4 complete: backtest done")
     except Exception as exc:
         logger.exception("Step 3/4 failed: auto-backtest")
         results["steps"].append({"step": "backtest", "status": "failed", "error": str(exc)})
 
     # ── Step 4: Autopilot strategy rotation ──────────────────────────
+    # FIX: Call async function directly (no .get() deadlock)
     logger.info("Step 4/4: Running autopilot allocation...")
     try:
-        from .autopilot_tasks import autopilot_daily
+        from .autopilot_tasks import _autopilot_daily_async
 
-        ap_result = autopilot_daily.apply(
-            kwargs={"risk_budget": 10_000},
-            queue="simulation",
-        ).get(timeout=300)  # 5 min max
-        results["steps"].append({"step": "autopilot", "status": "completed", **ap_result})
+        ap_result = _asyncio.run(_autopilot_daily_async(risk_budget=10_000))
+        results["steps"].append({"step": "autopilot", "status": "completed", **(ap_result or {})})
         logger.info("Step 4/4 complete: autopilot done")
     except Exception as exc:
         logger.exception("Step 4/4 failed: autopilot")

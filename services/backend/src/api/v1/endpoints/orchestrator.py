@@ -15,6 +15,7 @@ from ....core.auth import require_roles, verify_trading_pin
 from ....core.rate_limit import rate_limiter
 from ....notifications.in_app_notifier import in_app_notifier
 from ....orchestrator.strategy_manager import StrategyManager
+from ...deps import get_redis_reader
 from ..schemas.orchestrator import OrchestratorStatusResponse, StrategyActionResponse
 
 router = APIRouter()
@@ -213,11 +214,26 @@ async def resume_strategy(
 
 
 @router.get("/status", response_model=OrchestratorStatusResponse)
-async def orchestrator_status(_: dict = Depends(require_roles("admin", "trader", "viewer"))):
-    """Get overall orchestrator status."""
+async def orchestrator_status(
+    _: dict = Depends(require_roles("admin", "trader", "viewer")),
+    redis_reader=Depends(get_redis_reader),
+):
+    """Get overall orchestrator status with live engine connectivity."""
     mgr = get_strategy_manager()
     active = mgr.active_sessions
+
+    # FIX: Check oms:heartbeat in Redis DB 5 to determine engine_connected.
+    # Was always False because no code read the heartbeat key.
+    engine_connected = False
+    if redis_reader:
+        try:
+            hb = await redis_reader.get(5, "oms:heartbeat")
+            engine_connected = hb is not None
+        except Exception:
+            pass
+
     return {
+        "engine_connected": engine_connected,
         "active_sessions": len(active),
         "total_sessions": mgr.total_sessions,
         "total_strategies": mgr.total_sessions,

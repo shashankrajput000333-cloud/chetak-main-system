@@ -59,9 +59,22 @@ async def get_risk_regime(
     if redis_reader is None:
         return _defaults
     try:
+        # FIX: Try engine's LIVE regime first (DB 2, updated every tick during market).
+        # Falls back to autonomous risk multipliers (DB 5, written by worker tasks).
+        # Was only reading DB 5 which is stale outside nightly pipeline runs.
+        live_regime = await redis_reader.get(2, "engine:regime")
+        if live_regime:
+            regime_data = orjson.loads(live_regime)
+            return {
+                "regime": regime_data.get("regime", regime_data.get("label", "normal")),
+                "multipliers": _defaults["multipliers"],
+                "vol": regime_data.get("volatility", regime_data.get("vol", 0.0)),
+                "stale": False,
+            }
+
         raw = await redis_reader.get(5, "autonomous:risk:multipliers")
     except Exception:
-        logger.warning("Failed to read risk multipliers", exc_info=True)
+        logger.warning("Failed to read risk regime", exc_info=True)
         raw = None
     if not raw:
         return _defaults

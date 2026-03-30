@@ -359,6 +359,13 @@ class TieredDispatcher:
                         maxlen=10_000,
                         approximate=True,
                     )
+                    # Dual-write: simple SET for LTP cache (read by positions endpoint).
+                    # Stream (XADD) is for historical replay; SET is for latest-value GET.
+                    pipe.set(
+                        f"ticks:{item['symbol']}",
+                        tick_bytes,
+                        ex=120,  # 2-min TTL (stale after market close)
+                    )
                 await asyncio.wait_for(pipe.execute(), timeout=5.0)
                 REDIS_WRITES.inc()
                 REDIS_BATCH_SIZE.observe(len(batch))
