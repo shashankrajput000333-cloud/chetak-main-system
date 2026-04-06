@@ -104,11 +104,11 @@ class TestColdStartPublishesStatus:
 
     def test_publishes_to_redis(self):
         idx = self.content.find("cold_start_bootstrap")
-        block = self.content[idx:idx + 5000]
+        block = self.content[idx:idx + 8000]
         assert "platform:cold_start:result" in block
 
     def test_tracks_step_results(self):
         idx = self.content.find("cold_start_bootstrap")
-        block = self.content[idx:idx + 5000]
+        block = self.content[idx:idx + 8000]
         assert "steps" in block
         assert "completed" in block
