@@ -184,3 +184,82 @@ class TestPreOpenPublishesActiveSymbols:
         # Pre-open completed without crash
         # (grpc_consumer.update_symbols was called before the Redis step)
         engine._grpc_consumer.update_symbols.assert_called_once()
+
+    @pytest.mark.asyncio
+    async def test_pre_open_merges_universe_symbols(self) -> None:
+        """Universe subscriber symbols should be merged into active set."""
+        from src.lifecycle.daily_orchestrator import DailyOrchestrator
+
+        cfg1 = _make_strategy_config("strat1", ["NSE:RELIANCE"])
+
+        engine = _make_engine_mock(
+            strategies={"strat1": MagicMock()},
+            strategy_configs={"strat1": cfg1},
+        )
+
+        # Universe subscriber has additional symbols from guru ranking
+        engine._universe_subscriber.top_symbols = [
+            "NSE:COFORGE", "NSE:AFFLE", "NSE:ONGC",
+        ]
+
+        mock_redis = AsyncMock()
+        engine._redis_manager.get = AsyncMock(return_value=mock_redis)
+
+        orch = DailyOrchestrator(engine)
+
+        with patch("src.lifecycle.daily_orchestrator.WarmupManager") as wm_cls:
+            wm_instance = MagicMock()
+            wm_instance.warmup_all = AsyncMock(return_value={})
+            wm_cls.return_value = wm_instance
+
+            await orch._pre_open()
+
+        # Verify published symbols include BOTH strategy config + universe
+        set_calls = [
+            c for c in mock_redis.set.call_args_list
+            if c.args[0] == "engine:active_symbols"
+        ]
+        assert len(set_calls) == 1
+        written_symbols = json.loads(set_calls[0].args[1])
+        assert "NSE:RELIANCE" in written_symbols   # from strategy config
+        assert "NSE:COFORGE" in written_symbols     # from universe
+        assert "NSE:AFFLE" in written_symbols       # from universe
+        assert "NSE:ONGC" in written_symbols        # from universe
+
+    @pytest.mark.asyncio
+    async def test_pre_open_works_without_universe_symbols(self) -> None:
+        """Pre-open should work normally when universe subscriber has no symbols."""
+        from src.lifecycle.daily_orchestrator import DailyOrchestrator
+
+        cfg1 = _make_strategy_config("strat1", ["NSE:RELIANCE", "NSE:TCS"])
+
+        engine = _make_engine_mock(
+            strategies={"strat1": MagicMock()},
+            strategy_configs={"strat1": cfg1},
+        )
+
+        # Empty universe — no guru ranking available
+        engine._universe_subscriber.top_symbols = []
+
+        mock_redis = AsyncMock()
+        engine._redis_manager.get = AsyncMock(return_value=mock_redis)
+
+        orch = DailyOrchestrator(engine)
+
+        with patch("src.lifecycle.daily_orchestrator.WarmupManager") as wm_cls:
+            wm_instance = MagicMock()
+            wm_instance.warmup_all = AsyncMock(return_value={})
+            wm_cls.return_value = wm_instance
+
+            await orch._pre_open()
+
+        # Should still publish original strategy symbols
+        set_calls = [
+            c for c in mock_redis.set.call_args_list
+            if c.args[0] == "engine:active_symbols"
+        ]
+        assert len(set_calls) == 1
+        written_symbols = json.loads(set_calls[0].args[1])
+        assert "NSE:RELIANCE" in written_symbols
+        assert "NSE:TCS" in written_symbols
+        assert len(written_symbols) == 2  # No extras from universe

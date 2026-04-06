@@ -464,6 +464,19 @@ class DailyOrchestrator:
         all_symbols: list[str] = []
         for cfg in engine._strategy_configs.values():
             all_symbols.extend(cfg.symbols)
+
+        # 2a. Merge universe rankings (fallback if autopilot hasn't updated DB)
+        try:
+            universe_symbols = engine._universe_subscriber.top_symbols
+            if universe_symbols:
+                all_symbols.extend(universe_symbols)
+                logger.info(
+                    "PRE-OPEN: Merged %d universe symbols into active set",
+                    len(universe_symbols),
+                )
+        except Exception:
+            logger.warning("PRE-OPEN: Universe symbol merge failed", exc_info=True)
+
         all_symbols = list(set(all_symbols))
 
         if engine._grpc_consumer:

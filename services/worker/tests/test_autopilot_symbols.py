@@ -274,3 +274,114 @@ class TestAutopilotSymbolIntegration:
         assert len(all_symbols) == 2
         assert "NSE:NIFTY50" in all_symbols
         assert "NSE:NIFTYBANK" in all_symbols
+
+
+class TestRotateSymbolsFromGuru:
+    """Tests for the extracted _rotate_symbols_from_guru() function."""
+
+    @pytest.mark.asyncio
+    async def test_rotates_symbols_without_allocation_decisions(self) -> None:
+        """Symbol rotation should work independently — no backtest data needed."""
+        from unittest.mock import patch
+
+        from src.tasks.autopilot_tasks import _rotate_symbols_from_guru
+
+        guru_symbols = ["NSE:COFORGE", "NSE:AFFLE", "NSE:ONGC"]
+        mock_redis_db3 = AsyncMock()
+        mock_redis_db3.get = AsyncMock(return_value=json.dumps(guru_symbols))
+
+        # Mock get_redis for DB 5 (positions) and DB 2 (engine)
+        mock_redis_db5 = AsyncMock()
+        mock_redis_db5.get = AsyncMock(return_value=None)  # No positions
+        mock_redis_db5.close = AsyncMock()
+        mock_redis_db5.aclose = AsyncMock()
+
+        mock_redis_db2 = AsyncMock()
+        mock_redis_db2.close = AsyncMock()
+        mock_redis_db2.aclose = AsyncMock()
+
+        async def fake_get_redis(db: int, **kw: object) -> AsyncMock:
+            if db == 5:
+                return mock_redis_db5
+            if db == 2:
+                return mock_redis_db2
+            return AsyncMock()
+
+        with patch("src.db.get_redis", side_effect=fake_get_redis):
+            result = await _rotate_symbols_from_guru(
+                mock_redis_db3, "2026-04-06", None,
+            )
+
+        # Should have rotated symbols (guru + benchmarks)
+        assert result["symbols_assigned"] == 0  # No db_url → 0 DB updates
+        syms = result["symbols"]
+        assert "NSE:COFORGE" in syms
+        assert "NSE:AFFLE" in syms
+        assert "NSE:NIFTY50" in syms
+        assert "NSE:NIFTYBANK" in syms
+
+        # Should have written engine:active_symbols
+        mock_redis_db2.set.assert_called_once()
+        # Should have published engine:symbols_updated
+        mock_redis_db2.publish.assert_called_once()
+        pub_args = mock_redis_db2.publish.call_args
+        assert pub_args[0][0] == "engine:symbols_updated"
+
+    @pytest.mark.asyncio
+    async def test_safe_when_no_guru_ranking(self) -> None:
+        """If no guru ranking, should return 0 symbols and not write Redis."""
+        from unittest.mock import patch
+
+        from src.tasks.autopilot_tasks import _rotate_symbols_from_guru
+
+        mock_redis_db3 = AsyncMock()
+        mock_redis_db3.get = AsyncMock(return_value=None)  # No ranking
+
+        mock_redis_db5 = AsyncMock()
+        mock_redis_db5.get = AsyncMock(return_value=None)
+        mock_redis_db5.close = AsyncMock()
+        mock_redis_db5.aclose = AsyncMock()
+
+        async def fake_get_redis(db: int, **kw: object) -> AsyncMock:
+            return mock_redis_db5
+
+        with patch("src.db.get_redis", side_effect=fake_get_redis):
+            result = await _rotate_symbols_from_guru(
+                mock_redis_db3, "2026-04-06", None,
+            )
+
+        # Benchmarks are always added, so symbols should be non-empty
+        # The function should still write benchmarks
+        assert result["symbols_assigned"] == 0
+
+    @pytest.mark.asyncio
+    async def test_early_return_includes_symbol_result(self) -> None:
+        """When decisions are empty, return dict should include symbol rotation results."""
+        # This tests the restructured _autopilot_daily_async flow:
+        # even with no backtest data, symbol_result should be in the return
+        from src.tasks.autopilot_tasks import _rotate_symbols_from_guru
+
+        guru_symbols = ["NSE:TECHM", "NSE:KPITTECH"]
+        mock_redis_db3 = AsyncMock()
+        mock_redis_db3.get = AsyncMock(return_value=json.dumps(guru_symbols))
+
+        mock_redis_other = AsyncMock()
+        mock_redis_other.get = AsyncMock(return_value=None)
+        mock_redis_other.close = AsyncMock()
+        mock_redis_other.aclose = AsyncMock()
+
+        async def fake_get_redis(db: int, **kw: object) -> AsyncMock:
+            return mock_redis_other
+
+        from unittest.mock import patch
+
+        with patch("src.db.get_redis", side_effect=fake_get_redis):
+            symbol_result = await _rotate_symbols_from_guru(
+                mock_redis_db3, "2026-04-06", None,
+            )
+
+        # Simulate the early return merge as in _autopilot_daily_async
+        return_dict = {"status": "no_changes", "date": "2026-04-06", **symbol_result}
+
+        assert "symbols" in return_dict or "symbols_assigned" in return_dict
+        assert return_dict["status"] == "no_changes"

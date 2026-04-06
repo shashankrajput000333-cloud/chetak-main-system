@@ -463,6 +463,89 @@ async def _write_engine_active_symbols(
     )
 
 
+async def _rotate_symbols_from_guru(
+    redis_db3: object,
+    date_str: str,
+    db_url: str | None,
+) -> dict:
+    """Rotate active symbols from guru top-20 ranking.
+
+    Runs independently of allocation decisions — even without backtest
+    data, the guru ranking should drive which symbols are subscribed.
+
+    Returns dict with ``symbols_assigned`` count and ``symbols`` list.
+    """
+    from ..db import get_redis
+
+    try:
+        guru_top20 = await _read_guru_top20(redis_db3, date_str)
+
+        # Build union: guru top-20 + benchmarks + position-held symbols
+        all_active_symbols: list[str] = list(guru_top20)
+        for bench in _BENCHMARK_SYMBOLS:
+            if bench not in all_active_symbols:
+                all_active_symbols.append(bench)
+
+        # Read position-held symbols from Redis DB 5 (OMS)
+        redis5 = await get_redis(5)
+        try:
+            held = await _read_position_held_symbols(redis5)
+            for sym in sorted(held):
+                if sym not in all_active_symbols:
+                    all_active_symbols.append(sym)
+            if held:
+                logger.info("AutoPilot: %d position-held symbols retained", len(held))
+        finally:
+            await redis5.close()
+
+        if not all_active_symbols:
+            logger.info("AutoPilot: no guru ranking available — symbols unchanged")
+            return {"symbols_assigned": 0}
+
+        symbols_assigned = 0
+
+        # Update DB: assign symbols to all active strategies
+        if db_url:
+            try:
+                import asyncpg
+
+                pool = await asyncpg.create_pool(
+                    db_url, min_size=1, max_size=3, command_timeout=30,
+                )
+                try:
+                    symbols_assigned = await _assign_symbols_to_strategies(
+                        pool, all_active_symbols,
+                    )
+                    logger.info(
+                        "AutoPilot: assigned %d symbols to %d active strategies",
+                        len(all_active_symbols), symbols_assigned,
+                    )
+                finally:
+                    await pool.close()
+            except Exception:
+                logger.exception("AutoPilot: DB symbol assignment failed")
+
+        # Write engine:active_symbols to Redis DB 2 (session/engine)
+        redis2 = await get_redis(2)
+        try:
+            await _write_engine_active_symbols(redis2, all_active_symbols)
+            # Publish to channel that scout actually listens to
+            await redis2.publish(
+                "engine:symbols_updated",
+                json.dumps(all_active_symbols),
+            )
+        finally:
+            await redis2.close()
+
+        return {
+            "symbols_assigned": symbols_assigned,
+            "symbols": all_active_symbols,
+        }
+    except Exception:
+        logger.exception("AutoPilot: symbol rotation failed (non-fatal)")
+        return {"symbols_assigned": 0}
+
+
 # ── Celery task ──────────────────────────────────────────────────────────
 
 try:
@@ -612,11 +695,16 @@ async def _autopilot_daily_async(risk_budget: float) -> dict:
                 risk_budget=risk_budget,
             )
 
+        # ── WP3: Rotate symbols (independent of allocation decisions) ──
+        from ..config import WorkerConfig
+        db_url = WorkerConfig().database_url
+        symbol_result = await _rotate_symbols_from_guru(redis, date_str, db_url)
+
         if not decisions:
             logger.warning(
                 "AutoPilot: no strategies scored — keeping current allocation",
             )
-            return {"status": "no_changes", "date": date_str}
+            return {"status": "no_changes", "date": date_str, **symbol_result}
 
         active_count = sum(1 for d in decisions if d.active)
         logger.info(
@@ -630,8 +718,6 @@ async def _autopilot_daily_async(risk_budget: float) -> dict:
         await _store_autopilot_log(redis, decisions, date_str)
 
         # Apply to DB if we have a database URL
-        from ..config import WorkerConfig
-        db_url = WorkerConfig().database_url
         if db_url:
             try:
                 import asyncpg
@@ -653,81 +739,12 @@ async def _autopilot_daily_async(risk_budget: float) -> dict:
         current_state: dict = {}
         await _publish_allocation_changes(redis, decisions, current_state)
 
-        # ── WP3: Assign guru top-20 symbols to all active strategies ──
-        symbols_assigned = 0
-        try:
-            guru_top20 = await _read_guru_top20(redis, date_str)
-
-            # Build the union: guru top-20 + benchmarks + position-held symbols
-            all_active_symbols: list[str] = list(guru_top20)
-            for bench in _BENCHMARK_SYMBOLS:
-                if bench not in all_active_symbols:
-                    all_active_symbols.append(bench)
-
-            # Read position-held symbols from Redis DB 5 (OMS)
-            redis5 = await get_redis(5)
-            try:
-                held = await _read_position_held_symbols(redis5)
-                for sym in sorted(held):
-                    if sym not in all_active_symbols:
-                        all_active_symbols.append(sym)
-                if held:
-                    logger.info("AutoPilot: %d position-held symbols retained", len(held))
-            finally:
-                await redis5.close()
-
-            if all_active_symbols:
-                # Update DB: assign symbols to all active strategies
-                if db_url:
-                    try:
-                        import asyncpg as _apg
-
-                        sym_pool = await _apg.create_pool(
-                            db_url, min_size=1, max_size=3, command_timeout=30,
-                        )
-                        try:
-                            symbols_assigned = await _assign_symbols_to_strategies(
-                                sym_pool, all_active_symbols,
-                            )
-                            logger.info(
-                                "AutoPilot: assigned %d symbols to %d active strategies",
-                                len(all_active_symbols), symbols_assigned,
-                            )
-                        finally:
-                            await sym_pool.close()
-                    except Exception:
-                        logger.exception("AutoPilot: DB symbol assignment failed")
-
-                # Write engine:active_symbols to Redis DB 2 (session/engine)
-                redis2_sym = await get_redis(2)
-                try:
-                    await _write_engine_active_symbols(redis2_sym, all_active_symbols)
-                finally:
-                    await redis2_sym.close()
-
-                # Publish config:strategy_updated for each active strategy
-                # so brain hot-reloads symbol lists
-                active_types = {d.strategy_type for d in decisions if d.active}
-                for stype in sorted(active_types):
-                    await redis.publish(
-                        "config:strategy_updated",
-                        json.dumps({
-                            "strategy_type": stype,
-                            "event": "symbols_rotated",
-                            "symbols": all_active_symbols,
-                        }),
-                    )
-            else:
-                logger.info("AutoPilot: no guru ranking available — symbols unchanged")
-        except Exception:
-            logger.exception("AutoPilot: symbol assignment step failed (non-fatal)")
-
         return {
             "status": "applied",
             "date": date_str,
             "active_count": active_count,
             "total_count": len(decisions),
-            "symbols_assigned": symbols_assigned,
+            **symbol_result,
         }
     finally:
         await redis.close()
