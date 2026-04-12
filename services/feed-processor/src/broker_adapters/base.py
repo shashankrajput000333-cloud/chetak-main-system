@@ -184,10 +184,33 @@ class BrokerAdapterBase(ABC):
         self._errors += 1
         error_msg = args[0] if args else kwargs.get("error", "unknown")
         logger.error("[%s] WebSocket error: %s", self.broker_name, error_msg)
-        self._state = ConnectionState.ERROR
         BROKER_ERRORS.labels(
             broker=self.broker_name, error_type="websocket"
         ).inc()
+
+        # Authentication/token errors (-300) mean the SDK's cached token is
+        # stale.  Transition straight to reconnect so that _force_reconnect
+        # tears down the singleton and re-creates it with a fresh token.
+        is_auth_error = (
+            isinstance(error_msg, dict) and error_msg.get("code") == -300
+        )
+        if is_auth_error:
+            logger.warning(
+                "[%s] Token rejected (code -300) — scheduling full reconnect "
+                "with SDK teardown",
+                self.broker_name,
+            )
+            self._state = ConnectionState.RECONNECTING
+            # Use _force_reconnect (not _do_reconnect) to tear down the SDK
+            # singleton and create a fresh instance with new credentials.
+            try:
+                self._loop.call_soon_threadsafe(
+                    lambda: asyncio.ensure_future(self._force_reconnect()),
+                )
+            except RuntimeError:
+                pass  # Event loop closed
+        else:
+            self._state = ConnectionState.ERROR
 
     def _on_reconnect(self, *args, **kwargs) -> None:  # noqa: ARG002
         logger.info("[%s] Reconnecting...", self.broker_name)
@@ -317,7 +340,10 @@ class BrokerAdapterBase(ABC):
         while True:
             await asyncio.sleep(self.STALENESS_CHECK_INTERVAL)
             try:
-                if self._state != ConnectionState.CONNECTED:
+                if self._state not in (
+                    ConnectionState.CONNECTED,
+                    ConnectionState.ERROR,
+                ):
                     continue
                 if not self._subscribed_symbols:
                     continue

@@ -340,3 +340,94 @@ class TestOnConnectStartsWatchdog:
         with patch.object(adapter, "_start_watchdog") as mock_sw:
             adapter._on_connect()
         mock_sw.assert_called_once()
+
+
+# ── Auth error (-300) triggers force reconnect ──────────────────────
+
+
+class TestAuthErrorReconnect:
+    """Fyers -300 'invalid token' must trigger _force_reconnect, not sit in ERROR."""
+
+    def test_auth_error_schedules_force_reconnect(self, adapter: _StubAdapter) -> None:
+        """on_error with code -300 must schedule _force_reconnect via event loop."""
+        adapter._state = ConnectionState.CONNECTED
+
+        with patch.object(adapter._loop, "call_soon_threadsafe") as mock_call:
+            adapter._on_error({"code": -300, "message": "Please provide valid token"})
+
+        # State should be RECONNECTING (not ERROR)
+        assert adapter._state == ConnectionState.RECONNECTING
+        # call_soon_threadsafe must have been called to schedule _force_reconnect
+        mock_call.assert_called_once()
+
+    def test_non_auth_error_sets_error_state(self, adapter: _StubAdapter) -> None:
+        """Non-auth errors must still set ERROR state (old behavior)."""
+        adapter._state = ConnectionState.CONNECTED
+        adapter._on_error("some random network error")
+
+        assert adapter._state == ConnectionState.ERROR
+
+    def test_auth_error_does_not_set_error_state(self, adapter: _StubAdapter) -> None:
+        """Auth error must NOT leave adapter in ERROR (which blocks watchdog)."""
+        adapter._state = ConnectionState.CONNECTED
+
+        with patch.object(adapter._loop, "call_soon_threadsafe"):
+            adapter._on_error({"code": -300, "message": "Please provide valid token"})
+
+        assert adapter._state != ConnectionState.ERROR
+
+    def test_non_dict_error_sets_error_state(self, adapter: _StubAdapter) -> None:
+        """String errors must set ERROR state (regression check)."""
+        adapter._state = ConnectionState.CONNECTED
+        adapter._on_error("WebSocket connection lost")
+        assert adapter._state == ConnectionState.ERROR
+
+
+# ── Watchdog fires in ERROR state too ───────────────────────────────
+
+
+class TestWatchdogErrorState:
+    """Watchdog must also trigger for ERROR state (defense-in-depth)."""
+
+    @pytest.mark.asyncio
+    async def test_watchdog_triggers_reconnect_in_error_state(self, loop) -> None:
+        """If state=ERROR + market hours + stale ticks → reconnect."""
+        adapter = _StubAdapter(loop)
+        adapter.set_tick_queue(asyncio.Queue(maxsize=1000))
+        adapter._state = ConnectionState.ERROR  # Previously blocked the watchdog
+        adapter._subscribed_symbols = {"NSE:RELIANCE"}
+        adapter._credentials = {"access_token": "test"}
+        adapter.STALENESS_THRESHOLD = 0.1
+        adapter.STALENESS_CHECK_INTERVAL = 0.05
+        adapter._last_tick_mono = time.monotonic() - 1.0
+
+        adapter._force_reconnect = AsyncMock()
+
+        with patch.object(BrokerAdapterBase, "_in_market_hours", return_value=True):
+            task = asyncio.ensure_future(adapter._tick_staleness_watchdog())
+            await asyncio.sleep(0.15)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+
+        adapter._force_reconnect.assert_called()
+
+    @pytest.mark.asyncio
+    async def test_watchdog_still_skips_reconnecting(self, loop) -> None:
+        """RECONNECTING state must still be skipped (avoid double reconnect)."""
+        adapter = _StubAdapter(loop)
+        adapter._state = ConnectionState.RECONNECTING
+        adapter._subscribed_symbols = {"NSE:RELIANCE"}
+        adapter._last_tick_mono = time.monotonic() - 120.0
+        adapter.STALENESS_CHECK_INTERVAL = 0.05
+
+        adapter._force_reconnect = AsyncMock()
+
+        with patch.object(BrokerAdapterBase, "_in_market_hours", return_value=True):
+            task = asyncio.ensure_future(adapter._tick_staleness_watchdog())
+            await asyncio.sleep(0.15)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+
+        adapter._force_reconnect.assert_not_called()
